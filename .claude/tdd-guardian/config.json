@@ -625,6 +625,15 @@
       ],
       "coverage": "none",
       "timeoutMs": 180000
+    },
+    {
+      "name": "signing-environment-node",
+      "description": "#910 signing secrets only in workflow jobs that declare the release-signing environment.",
+      "command": "node scripts/tdd/node-lane.mjs scripts/agents/signing-environment.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
     }
   ],
   "coverageThresholds": {
