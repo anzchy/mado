@@ -13,6 +13,12 @@
 // the top-level `jobs:`; its environment is its own `environment:` key (scalar, `name:` block or flow mapping), never a
 // deeper key such as a step's `with: environment:`. Secret references are matched on every line, comments included, so
 // the scanner errs towards failing.
+//
+// Fix round 1 (audit i910-r1): a line scanner cannot follow YAML anchors and aliases (`env: &x` in one job, `env: *x` in
+// another copies the secret reference without repeating it), nor an expression split over lines. So any anchor, alias
+// or merge key in YAML structure fails (`yaml-anchor`), and so does any `${{` that does not close on its own line
+// (`unterminated-expression`), block-scalar text included, since GitHub expands expressions there too. `&` and `*` inside
+// quotes, expressions, comments and block-scalar text (run scripts) are not YAML anchors and are left alone.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -29,8 +35,27 @@ const DYNAMIC_INDEX_REF = new RegExp(String.raw`${SECRETS_WORD}\s*\[(?!\s*(['"])
 const WHOLE_CONTEXT_REF = new RegExp(String.raw`${SECRETS_WORD}(?![\w-])(?!\s*[.[])`, 'i');
 const EXPRESSION = /\$\{\{([\s\S]*?)\}\}/g;
 const KEY = /^(\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'#:][^:#]*?))\s*:(?:\s+(.*))?$/;
+// A block scalar header: the value right after `key:` or after sequence dashes is `|` or `>` with optional modifiers.
+const BLOCK_AFTER_KEY = /:\s+[|>][0-9+-]*\s*(?:#.*)?$/;
+const BLOCK_AFTER_DASH = /^(\s*(?:-\s+)*-)\s+[|>][0-9+-]*\s*(?:#.*)?$/;
+// An anchor (&name) or alias (*name, also in `<<: *name`) where a YAML node starts: after indentation and dashes,
+// after `key:`, or after a flow `[`, `{` or `,`. Run on structure lines with quotes, expressions and comments removed.
+const ANCHOR = /(?:^[\s-]*|:\s+|[[{,]\s*)[&*][^\s,[\]{}]/;
 
 const indentOf = (line) => line.length - line.trimStart().length;
+const dashColumn = (line) => /^\s*(?:-\s+)*/.exec(line)[0].length;
+const unquotedStructure = (line) => line.replace(/\$\{\{[\s\S]*?\}\}/g, ' ').replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, ' ')
+  .replace(/(^|\s)#.*$/, '$1');
+/** True when a `${{` on the line has no `}}` after it on the same line. */
+export function hasUnterminatedExpression(line) {
+  let at = line.indexOf('${{');
+  while (at >= 0) {
+    const close = line.indexOf('}}', at + 3);
+    if (close < 0) return true;
+    at = line.indexOf('${{', close + 2);
+  }
+  return false;
+}
 const meaningful = (line) => line.trim() !== '' && !line.trimStart().startsWith('#');
 const stripComment = (value) => value.replace(/(^|\s)#.*$/, '').trim();
 const unquote = (value) => value.replace(/^(['"])(.*)\1$/, '$2');
@@ -59,8 +84,8 @@ function environmentValue(value) {
 
 /** Jobs (id, line, own environment, signing secrets referenced) and signing-secret references outside any job. */
 export function scanWorkflow(text) {
-  const jobs = [], outside = [];
-  let inJobs = false, jobIndent = null, job = null, envBlock = null;
+  const jobs = [], outside = [], structural = [];
+  let inJobs = false, jobIndent = null, job = null, envBlock = null, blockColumn = null;
   const record = (secrets, lineNo) => {
     for (const secret of secrets) {
       if (job) {
@@ -68,8 +93,15 @@ export function scanWorkflow(text) {
       } else if (!outside.some((ref) => ref.secret === secret)) outside.push({ secret, line: lineNo });
     }
   };
-  text.split('\n').forEach((line, index) => {
+  text.split(/\r?\n/).forEach((line, index) => {
     const lineNo = index + 1;
+    // Block-scalar text (a run script) is not YAML structure: only secret references and expressions are read in it.
+    if (blockColumn !== null && (line.trim() === '' || indentOf(line) > blockColumn)) {
+      if (hasUnterminatedExpression(line)) structural.push({ line: lineNo, job: job?.id ?? null, problem: 'unterminated-expression' });
+      record(signingSecretsIn(line), lineNo);
+      return;
+    }
+    blockColumn = null;
     if (meaningful(line)) {
       const indent = indentOf(line);
       if (indent === 0) {
@@ -98,19 +130,26 @@ export function scanWorkflow(text) {
           }
         }
       }
+      const dash = BLOCK_AFTER_DASH.exec(line);
+      if (dash) blockColumn = dash[1].length - 1;
+      else if (BLOCK_AFTER_KEY.test(line)) blockColumn = dashColumn(line);
+      if (ANCHOR.test(unquotedStructure(line))) structural.push({ line: lineNo, job: inJobs ? job?.id ?? null : null, problem: 'yaml-anchor' });
     }
+    if (hasUnterminatedExpression(line)) structural.push({ line: lineNo, job: inJobs ? job?.id ?? null : null, problem: 'unterminated-expression' });
     record(signingSecretsIn(line), lineNo);
   });
   return {
     jobs: jobs.map(({ id, line, environment, secrets, secretLines }) => ({ id, line, environment, secrets, secretLines })),
     outside,
+    structural,
   };
 }
 
 /** Problems in one workflow: {file, line, job, secret, problem}, ordered by line. */
 export function checkWorkflow(text, file) {
-  const { jobs, outside } = scanWorkflow(text);
+  const { jobs, outside, structural } = scanWorkflow(text);
   const problems = outside.map(({ secret, line }) => ({ file, line, job: null, secret, problem: 'secret-outside-job' }));
+  for (const { line, job, problem } of structural) problems.push({ file, line, job, secret: null, problem });
   for (const job of jobs) {
     if (job.environment === SIGNING_ENVIRONMENT) {
       if (!job.secrets.length) problems.push({ file, line: job.line, job: job.id, secret: null, problem: 'environment-without-secret' });
@@ -134,6 +173,12 @@ export function describe(problem, dir) {
   const where = `${join(dir, problem.file)}:${problem.line}`;
   if (problem.problem === 'secret-outside-job') {
     return `${where}: secrets.${problem.secret} is referenced outside any job; only a job with environment: ${SIGNING_ENVIRONMENT} may use it`;
+  }
+  if (problem.problem === 'yaml-anchor' || problem.problem === 'unterminated-expression') {
+    const who = problem.job ? `job ${problem.job}` : 'the workflow (outside any job)';
+    return problem.problem === 'yaml-anchor'
+      ? `${where}: ${who} uses a YAML anchor or alias; signing-secret placement cannot be checked through one, so write the keys out`
+      : `${where}: ${who} has a \${{ expression that does not close on its line; signing-secret placement cannot be checked, so keep each expression on one line`;
   }
   if (problem.problem === 'environment-without-secret') {
     return `${where}: job ${problem.job} declares environment: ${SIGNING_ENVIRONMENT} but uses no signing secret; keep secret-free jobs out of the environment`;

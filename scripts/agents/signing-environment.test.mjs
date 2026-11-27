@@ -216,3 +216,75 @@ test('the apple-developer-setup skill says the secrets live in the release-signi
   assert.doesNotMatch(skill, /Secrets go only into GitHub Secrets\./);
   assert.doesNotMatch(skill, /gh secret list -R [\w/]+\n/);
 });
+
+// Fix round 1 (audit i910-r1, gpt F1 / opus M1, L3): the line scanner must not fail open.
+test('fix1: an anchored env carried into a job without the environment fails (gpt F1 two-job case)', () => {
+  const text = 'name: t\non: push\njobs:\n  sign:\n    runs-on: macos-26\n    environment: release-signing\n' +
+    '    env: &signing_vars\n      APPLE_ID: ${{ secrets.APPLE_ID }}\n    steps:\n      - run: echo sign\n' +
+    '  plain:\n    runs-on: ubuntu-latest\n    env: *signing_vars\n    steps:\n      - run: echo plain\n';
+  const found = checkWorkflow(text, 'w.yml');
+  assert.deepEqual(found.map(({ line, job, problem }) => ({ line, job, problem })), [
+    { line: 7, job: 'sign', problem: 'yaml-anchor' },
+    { line: 13, job: 'plain', problem: 'yaml-anchor' },
+  ]);
+});
+
+test('fix1: anchors, aliases and merge keys in YAML structure fail, wherever they sit', () => {
+  for (const [lines, expected] of [
+    [['runs-on: x', 'steps:', '  - &step', '    run: echo'], 7],
+    [['runs-on: x', 'steps:', '  - *step'], 7],
+    [['runs-on: x', 'env:', '  <<: *base', 'steps:', '  - run: echo'], 7],
+    [['runs-on: x', 'env: { A: *v }', 'steps:', '  - run: echo'], 6],
+    [['runs-on: x', 'strategy:', '  matrix:', '    os: [*a, b]', 'steps:', '  - run: echo'], 8],
+  ]) {
+    const found = checkWorkflow(workflow(job('a', lines)), 'w.yml');
+    assert.deepEqual(found.map(({ line, problem }) => [line, problem]), [[expected, 'yaml-anchor']], lines.join(' / '));
+  }
+  // At workflow level, outside any job.
+  const top = checkWorkflow('name: t\non: push\nenv: &e\n  A: b\njobs:\n' + job('a', ['runs-on: x', 'env: *e', 'steps:', '  - run: echo']), 'w.yml');
+  assert.deepEqual(top.map(({ line, job, problem }) => [line, job, problem]), [[3, null, 'yaml-anchor'], [8, 'a', 'yaml-anchor']]);
+});
+
+test('fix1: & and * inside quotes, expressions, block scalars and plain text are not anchors', () => {
+  const lines = ['runs-on: x', "name: 'a &b *c'", 'if: ${{ a && b || c }}', 'env:', '  GLOB: "**/*.swift"',
+    "  CRON: '*/5 * * * *'", 'steps:', '  - run: |', '      ls *foo 2>&1 &', '      echo &bar', '      cmd && *other',
+    '    env:', '      X: y', '  - run: echo a & b && c', '  - name: x # *comment &comment'];
+  assert.deepEqual(checkWorkflow(workflow(job('a', lines)), 'w.yml'), []);
+  // The step key after a block scalar is structure again: an alias there still fails.
+  const after = checkWorkflow(workflow(job('a', ['runs-on: x', 'steps:', '  - run: |', '      echo', '    env: *e'])), 'w.yml');
+  assert.deepEqual(after.map(({ line, problem }) => [line, problem]), [[9, 'yaml-anchor']]);
+});
+
+test('fix1: an expression left open on its line fails (multi-line toJSON(secrets) shape)', () => {
+  const text = workflow(job('a', ['runs-on: x', 'steps:', '  - run: |', '      echo "${{ toJSON(', '        secrets) }}"']));
+  assert.deepEqual(checkWorkflow(text, 'w.yml').map(({ line, job, problem }) => [line, job, problem]), [[8, 'a', 'unterminated-expression']]);
+  const plain = workflow(job('a', ['runs-on: x', 'env:', '  A: ${{ secrets', '    .APPLE_ID }}', 'steps:', '  - run: echo']));
+  assert.deepEqual(checkWorkflow(plain, 'w.yml').map(({ line, problem }) => [line, problem]), [[7, 'unterminated-expression']]);
+  assert.deepEqual(checkWorkflow(workflow(job('a', ['runs-on: x', 'steps:', '  - run: echo ${{ a }} ${{ b }}'])), 'w.yml'), []);
+  assert.deepEqual(checkWorkflow(workflow(job('a', ['runs-on: x', 'steps:', '  - run: echo ${{ a }} ${{ b'])), 'w.yml')
+    .map((f) => f.problem), ['unterminated-expression']);
+});
+
+test('fix1: the CLI names the new problems', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'signing-env-'));
+  try {
+    writeFileSync(join(dir, 'a.yml'), workflow(job('plain', ['runs-on: x', 'env: *x', 'steps:', '  - run: echo ${{ toJSON(', '      secrets) }}'])));
+    const run = spawnSync(process.execPath, [script, '--dir', dir], { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /a\.yml:6: job plain uses a YAML anchor or alias; signing-secret placement cannot be checked through one/);
+    assert.match(run.stderr, /a\.yml:8: job plain has a \$\{\{ expression that does not close on its line/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('fix1 (L3): a CRLF workflow is read like an LF one', () => {
+  const lf = workflow(job('a', ['environment: release-signing', ...secretStep('APPLE_ID')]), job('b', secretStep('KEYCHAIN_PASSWORD')));
+  const crlf = lf.replace(/\n/g, '\r\n');
+  assert.deepEqual(problems(crlf), [{ job: 'b', secret: 'KEYCHAIN_PASSWORD', problem: 'secret-without-environment' }]);
+  assert.deepEqual(scanWorkflow(crlf).jobs.map((j) => j.environment), ['release-signing', null]);
+});
+
+test('fix1: release.yml and ci.yml have no anchor, alias or open expression and still pass', () => {
+  for (const name of ['release.yml', 'ci.yml', 'pages.yml', 'pr-body.yml']) {
+    assert.deepEqual(checkWorkflow(read(join(workflows, name)), name), [], name);
+  }
+});
