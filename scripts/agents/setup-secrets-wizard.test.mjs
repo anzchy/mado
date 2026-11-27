@@ -21,15 +21,22 @@ const fake = (dir, name, body) => {
   chmodSync(file, 0o755);
 };
 
-/** Runs the wizard once. sparkle: match | mismatch | absent; identity: whether a Developer ID identity exists. */
-function runWizard({ args = ['--migrate'], input, sparkle = 'match', identity = true, plistText = plist } = {}) {
+/** Runs the wizard once. sparkle: match | mismatch | absent; identity: whether a Developer ID identity exists;
+ * existing: secret names the environment already holds; publicFile: whether ~/.mado/release/sparkle-public-ed-key.txt exists. */
+function runWizard({ args = ['--migrate'], input, sparkle = 'match', identity = true, plistText = plist, existing = [],
+  publicFile = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'mado-wizard-'));
   const bin = join(dir, 'bin'), log = join(dir, 'log'), tmp = join(dir, 'tmp'), home = join(dir, 'home'), repo = join(dir, 'repo');
   for (const d of [bin, log, tmp, home, join(repo, 'App'), join(dir, 'sparkle/bin')]) mkdirSync(d, { recursive: true });
   if (plistText !== null) writeFileSync(join(repo, 'App/Info.plist'), plistText);
+  if (publicFile) {
+    mkdirSync(join(home, '.mado/release'), { recursive: true });
+    writeFileSync(join(home, '.mado/release/sparkle-public-ed-key.txt'), `${SHIPPED_KEY}\n`);
+  }
   fake(bin, 'gh', `printf 'gh %s | GH_REPO=%s\\n' "$*" "$GH_REPO" >> "$LOG/calls.log"
 case "$1 $2" in
-  "auth status"|"secret list"|"variable set") exit 0 ;;
+  "auth status"|"variable set") exit 0 ;;
+  "secret list") [[ " $* " == *" --json "* ]] && for n in $FAKE_EXISTING; do echo "$n"; done; exit 0 ;;
   "secret set") value=$(cat); printf '%s=%s\\n' "$3" "$value" >> "$LOG/secrets.txt" ;;
   "release view") echo 2.10.0 ;;
   "release download") while (( $# )); do [[ "$1" == --dir ]] && cp "$TARBALL" "$2/Sparkle-2.10.0.tar.xz"; shift; done ;;
@@ -58,7 +65,7 @@ esac`);
     cwd: repo, encoding: 'utf8', timeout: 60000,
     input: input ?? ['', '', '', '', P12_PASSWORD, '', 'owner@example.invalid', APP_PASSWORD, '', '', '', '', ''].join('\n') + '\n',
     env: { PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: home, TMPDIR: tmp, LOG: log, TARBALL: tarball, TERM: 'dumb',
-      FAKE_SPARKLE: sparkle, FAKE_IDENTITY: identity ? '1' : '0', FAKE_PRIVATE: SPARKLE_PRIVATE, SHIPPED_KEY },
+      FAKE_SPARKLE: sparkle, FAKE_IDENTITY: identity ? '1' : '0', FAKE_EXISTING: existing.join(' '), FAKE_PRIVATE: SPARKLE_PRIVATE, SHIPPED_KEY },
   });
   const read = (name) => (existsSync(join(log, name)) ? readFileSync(join(log, name), 'utf8') : '');
   const secrets = Object.fromEntries(read('secrets.txt').split('\n').filter(Boolean).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
@@ -99,6 +106,9 @@ test('migration mode moves the six existing values into the environment without 
   const stored = run.calls.findIndex((c) => /^gh secret set SPARKLE_ED_PRIVATE_KEY /.test(c));
   assert.ok(check >= 0 && check < exported && exported < stored, run.calls.join('\n'));
   has(run.output, /matches SUPublicEDKey/);
+  // #910 fix2 (gpt F3): the Sparkle check runs before ANY secret is stored, not only before the Sparkle key.
+  const firstSet = run.calls.findIndex((c) => /^gh secret set /.test(c));
+  assert.ok(check >= 0 && check < firstSet, 'a secret was stored before the Sparkle key was checked');
 });
 
 test('migration mode never prints a secret value', () => {
@@ -113,6 +123,7 @@ test('migration mode aborts before storing a Sparkle key whose public half diffe
   const run = runWizard({ sparkle: 'mismatch' });
   assert.notEqual(run.status, 0);
   assert.equal(run.secrets.SPARKLE_ED_PRIVATE_KEY, undefined);
+  assert.deepEqual(secretSetCalls(run.calls), [], 'fix2 (gpt F3): a secret was stored before the mismatch stopped the run');
   assert.ok(!run.calls.some((c) => / -x /.test(c)), 'the private key was exported');
   has(run.output, /does not match SUPublicEDKey/);
   assert.ok(!run.output.includes(SPARKLE_PRIVATE));
@@ -122,6 +133,7 @@ test('migration mode aborts when no Sparkle key exists, and never creates one', 
   const run = runWizard({ sparkle: 'absent' });
   assert.notEqual(run.status, 0);
   assert.equal(run.secrets.SPARKLE_ED_PRIVATE_KEY, undefined);
+  assert.deepEqual(secretSetCalls(run.calls), [], 'fix2 (gpt F3): a secret was stored before the absent key stopped the run');
   for (const call of run.calls.filter((c) => c.startsWith('generate_keys'))) assert.match(call, / -p$/, call);
   has(run.output, /no existing Sparkle key/i);
 });
@@ -130,8 +142,29 @@ test('migration mode aborts when App/Info.plist has no SUPublicEDKey to check ag
   const run = runWizard({ plistText: null });
   assert.notEqual(run.status, 0);
   assert.equal(run.secrets.SPARKLE_ED_PRIVATE_KEY, undefined);
+  assert.deepEqual(secretSetCalls(run.calls), [], 'fix2 (gpt F3): a secret was stored before the missing plist key stopped the run');
   assert.ok(!run.calls.some((c) => / -x /.test(c)));
   has(run.output, /SUPublicEDKey/);
+});
+
+test('fix2 (gpt F3): migration checks the Sparkle key even when the environment already holds one, and stores nothing on a mismatch', () => {
+  const run = runWizard({ sparkle: 'mismatch', existing: ['DEVELOPER_ID_P12_BASE64', 'DEVELOPER_ID_P12_PASSWORD', 'KEYCHAIN_PASSWORD',
+    'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'SPARKLE_ED_PRIVATE_KEY'], publicFile: true, input: 'y\n'.repeat(20) });
+  assert.notEqual(run.status, 0, 'a mismatched existing key was kept');
+  assert.ok(run.calls.some((c) => /^generate_keys --account picsee -p$/.test(c)), 'the existing key was not checked');
+  assert.deepEqual(secretSetCalls(run.calls), []);
+  has(run.output, /does not match SUPublicEDKey/);
+});
+
+test('fix2: migration keeps an existing matching Sparkle secret after checking it', () => {
+  const run = runWizard({ existing: ['SPARKLE_ED_PRIVATE_KEY'], publicFile: true,
+    input: ['', '', '', '', P12_PASSWORD, '', 'owner@example.invalid', APP_PASSWORD, '', 'y', '', '', ''].join('\n') + '\n' });
+  assert.equal(run.status, 0, tail(run.output));
+  assert.ok(run.calls.some((c) => /^generate_keys --account picsee -p$/.test(c)), 'the existing key was not checked');
+  assert.ok(!run.calls.some((c) => / -x /.test(c)), 'the kept key was exported again');
+  assert.equal(run.secrets.SPARKLE_ED_PRIVATE_KEY, undefined);
+  assert.deepEqual(Object.keys(run.secrets).sort(), ['APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_ID', 'DEVELOPER_ID_P12_BASE64',
+    'DEVELOPER_ID_P12_PASSWORD', 'KEYCHAIN_PASSWORD']);
 });
 
 test('migration mode requires the existing Developer ID certificate and does not tell the owner to create one', () => {
