@@ -288,3 +288,18 @@ test('fix1: release.yml and ci.yml have no anchor, alias or open expression and 
     assert.deepEqual(checkWorkflow(read(join(workflows, name)), name), [], name);
   }
 });
+
+test('fix1 (opus M3, gpt F2): the owner checklist configures the environment before merge and names the migration mode', () => {
+  const readme = read(join(here, '../../docs/release/README.md'));
+  const start = readme.indexOf('### Moving the six secrets');
+  assert.ok(start >= 0, 'the owner checklist exists');
+  const checklist = readme.slice(start, readme.indexOf('\n## ', start));
+  const step1 = checklist.slice(checklist.indexOf('\n1. '), checklist.indexOf('\n2. '));
+  assert.match(step1, /[Bb]efore merging #910/);
+  assert.match(step1, /before any release run/);
+  assert.match(step1, /auto-created/);
+  assert.match(step1, /configure it/);
+  assert.match(checklist, /setup-secrets-wizard\.sh --migrate/);
+  assert.doesNotMatch(readme, /so every run, rehearsal or tag, waits for the owner's approval/);
+  assert.match(readme, /[Oo]nce the environment is configured/);
+});
