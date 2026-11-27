@@ -249,7 +249,7 @@ test('all discovery probes share the heavy lock and issue-specific integration s
   const manual930=['dispatch-preconditions-node','dispatch-claim-node','dispatch-preconditions-gates-node','audit-dispatch-node',
     'dispatch-provision-node','gates-background-docs-node'];
   // #910: the signing-environment workflow check's receipts (light, manual).
-  const manual910=['signing-environment-node'];
+  const manual910=['signing-environment-node','signing-wizard-node'];
   // #358 (via #871): the for … where ban's RED receipts (light, manual).
   const manual358=['for-where-node'];
   // #861: PR-time Release build receipts (light, manual).

@@ -634,6 +634,15 @@
       "gateOn": ["manual"],
       "coverage": "none",
       "timeoutMs": 120000
+    },
+    {
+      "name": "signing-wizard-node",
+      "description": "#910 fix1: the apple-developer-setup secrets wizard (migration mode, repository) driven with fake gh and Sparkle tools.",
+      "command": "node scripts/tdd/node-lane.mjs scripts/agents/setup-secrets-wizard.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
     }
   ],
   "coverageThresholds": {
