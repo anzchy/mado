@@ -155,3 +155,13 @@ test('first-time mode keeps its create instructions', () => {
   assert.match(text, /App-Specific Passwords → \+ \(Generate\)/);
   assert.match(text, /"\$GEN" --account picsee >\/dev\/null/);
 });
+
+test('every gh call targets anzchy/mado, and the banner names it', () => {
+  const run = runWizard();
+  assert.equal(run.status, 0);
+  const gh = run.calls.filter((line) => line.startsWith('gh '));
+  assert.ok(gh.length > 0);
+  for (const line of gh) assert.ok(line.endsWith('| GH_REPO=anzchy/mado'), 'a gh call ran against another repository');
+  has(run.output, /GitHub \(anzchy\/mado\)/);
+  assert.doesNotMatch(readFileSync(wizard, 'utf8'), /anzchy\/picsee/);
+});
