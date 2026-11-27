@@ -198,3 +198,14 @@ test('every gh call targets anzchy/mado, and the banner names it', () => {
   has(run.output, /GitHub \(anzchy\/mado\)/);
   assert.doesNotMatch(readFileSync(wizard, 'utf8'), /anzchy\/picsee/);
 });
+
+test('fix2 (gpt F3): the runbook and the skill say the Sparkle check runs before any secret is stored', () => {
+  const readme = readFileSync(join(root, 'docs/release/README.md'), 'utf8');
+  const skill = readFileSync(join(root, '.agents/skills/apple-developer-setup/SKILL.md'), 'utf8');
+  const migrateLine = skill.split('\n').find((l) => l.includes('run it with `--migrate`')) ?? '';
+  assert.match(migrateLine, /before storing any secret/, 'the skill still says the check is only before the Sparkle key');
+  assert.doesNotMatch(migrateLine, /before storing it\b/);
+  const steps = readme.slice(readme.indexOf('Run the updated wizard in migration mode'), readme.indexOf('Delete the repository-level copies'));
+  assert.match(steps, /before storing any secret/, 'the runbook does not say the check comes before every secret');
+  assert.ok(steps.indexOf('SUPublicEDKey') < steps.indexOf('Stage 3'), 'the runbook still describes the check after stages 3 and 4');
+});
