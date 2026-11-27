@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # picsee release signing secrets wizard (#217). Run from the repository root: .agents/skills/apple-developer-setup/scripts/setup-secrets-wizard.sh
 # Puts the Developer ID certificate, the notarisation Apple ID + app-specific password and the Sparkle EdDSA private key into the
-# release-signing environment's secrets (#910, not repository secrets) for anzchy/picsee. Secrets are never printed and never written into
+# release-signing environment's secrets (#910, not repository secrets) for anzchy/mado. Secrets are never printed and never written into
 # the repository or a .env file. The environment must exist first (docs/release/README.md, "Signing secrets").
 #
 #   setup-secrets-wizard.sh            first-time setup: creates the certificate, app-specific password and Sparkle key
@@ -221,7 +221,7 @@ for arg in "$@"; do
 done
 
 TOTAL_STAGES=6
-REPO="anzchy/picsee"
+REPO="anzchy/mado"
 SECRET_ENV="release-signing"
 TEAM="GRT84NAK4T"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/picsee-secrets.XXXXXX")
