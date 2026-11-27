@@ -5,7 +5,7 @@ A release is a tag push. [`.github/workflows/release.yml`](../../.github/workflo
 ## Before the first release
 
 - The repository owner enables **Allow GitHub Actions to create and approve pull requests** under **Settings → Actions → General**. This permits the workflow token to open the appcast PR; the workflow retains `pull-requests: write`. The workflow does not change this repository setting or approve/merge the PR.
-- The secrets wizard has run: `.agents/skills/apple-developer-setup/scripts/setup-secrets-wizard.sh`. That puts these into GitHub Secrets: `DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD`, `KEYCHAIN_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `SPARKLE_ED_PRIVATE_KEY`. It also sets the repository variable `DEVELOPMENT_TEAM`. The workflow reads nothing else. See the [apple-developer-setup skill](../../.agents/skills/apple-developer-setup/SKILL.md).
+- The `release-signing` environment exists as described in [Signing secrets](#signing-secrets), and the secrets wizard has run: `.agents/skills/apple-developer-setup/scripts/setup-secrets-wizard.sh`. That puts these into the environment's secrets: `DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD`, `KEYCHAIN_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `SPARKLE_ED_PRIVATE_KEY`. It also sets the repository variable `DEVELOPMENT_TEAM`. The workflow reads nothing else. See the [apple-developer-setup skill](../../.agents/skills/apple-developer-setup/SKILL.md).
 - `MARKETING_VERSION` in `project.yml` is the version you are releasing (0.0.1).
 - The commit to release is on `main`, and CI is green on it.
 - Complete the repository rename to `anzchy/mado` (#554) before the first release. Mado’s configured feed URL, `https://raw.githubusercontent.com/anzchy/mado/main/appcast-mado.xml`, is usable only after that rename; verify the actual response before rollout. `appcast-mado.xml` is Mado’s separate feed and starts without Picsee entries. `appcast.xml` stays frozen as Picsee’s feed with its existing entries; never add Mado entries there.
@@ -23,7 +23,7 @@ gh run view <run-id> --repo anzchy/mado --log
 
 Select **Release → Run workflow** on `main` in Actions if using the web UI. Enter the full commit SHA and its `MARKETING_VERSION`. The optional `notarize_app` input also submits and staples the app; the default stops after the signed entitlement, product identity and package checks. The selected commit may be on a scratch branch for a deliberate failing check. The workflow runs only in `anzchy/mado`, requires the SHA to be reachable from a branch of this repository, and deletes its temporary signing keychain even when a check fails. It does not create or move tags, draft releases, appcast branches or PRs. Confirm the rehearsal passes before pushing a release tag; a rehearsal does not replace the tag commit's green `main` CI requirement.
 
-The workflow definition comes from the dispatched `--ref` (use `main` above), while the selected commit supplies its own local composite actions, build phases and release-check scripts. Those run with the Developer ID identity unlocked. A `commit_sha` from before #861, which predates `scripts/release/release-build.sh`, cannot be rehearsed with today's workflow: the input check stops with that message. Review the exact selected commit before approving a secret-bearing rehearsal, especially a scratch branch; branch reachability prevents a fork-only SHA, but does not make branch code trusted. The shared job still has `contents: write` and `pull-requests: write` for the tag path; checkout does not persist those credentials for a rehearsal. Secrets are not protected by a GitHub environment approval gate. Run rehearsals sequentially: the shared concurrency group allows one running and one pending run, and a third dispatch can cancel the pending run.
+The workflow definition comes from the dispatched `--ref` (use `main` above), while the selected commit supplies its own local composite actions, build phases and release-check scripts. Those run with the Developer ID identity unlocked. A `commit_sha` from before #861, which predates `scripts/release/release-build.sh`, cannot be rehearsed with today's workflow: the input check stops with that message. Review the exact selected commit before approving a secret-bearing rehearsal, especially a scratch branch; branch reachability prevents a fork-only SHA, but does not make branch code trusted. The shared job still has `contents: write` and `pull-requests: write` for the tag path; checkout does not persist those credentials for a rehearsal. The job runs in the `release-signing` environment, so every run, rehearsal or tag, waits for the owner's approval before it starts, and a dispatch from any branch other than `main` is refused (see [Signing secrets](#signing-secrets)). Run rehearsals sequentially: the shared concurrency group allows one running and one pending run, and a third dispatch can cancel the pending run.
 
 ```sh
 git switch main && git pull
@@ -41,6 +41,39 @@ The build number is the tag commit's commit count (`git rev-list --count`), so b
 Before signing, the workflow requires green `Walking skeleton` and `App tests` on the tag commit. It checks the newest `ci.yml` push run on `main` (greatest run ID), using each job's latest execution. Earlier successes retained when only failed jobs were rerun count only when the final confirmed run is successful. Dispatch runs do not count; missing, skipped, incomplete or non-success jobs and API errors block the release. If `App tests` flaked, rerun that failed job on the same commit, then rerun the release using the same-tag recovery below; if a fix needs a new commit, wait for its CI and follow the tag re-push instructions.
 
 If the tag is pushed before its commit's CI has completed, the release fails with “not completed”; once CI is green, choose “Re-run all jobs” on the same tag's release run.
+
+## Signing secrets
+
+The six signing secrets live in the `release-signing` environment, not as repository secrets (#910): `DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD`, `KEYCHAIN_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `SPARKLE_ED_PRIVATE_KEY`. `DEVELOPMENT_TEAM` is not secret and stays a repository variable.
+
+The environment, under **Settings → Environments → `release-signing`**:
+- **Required reviewers:** the owner. Leave **Prevent self-review** off: the owner is the only reviewer and also pushes the tags.
+- **Deployment branches and tags:** **Selected branches and tags**, with the branch rule `main` and the tag rule `mado-v*`. A tag run deploys from its tag; a rehearsal deploys from the dispatched `--ref`, which must be `main`.
+- **Allow administrators to bypass configured protection rules:** off, so the owner's own account also goes through the review.
+
+The release job in `release.yml` declares `environment: release-signing`. When a run reaches it, GitHub holds the job as **Waiting** until the owner opens the run and chooses **Review deployments → Approve and deploy**; only then does it get a runner and the secrets. Its 90-minute timeout starts after approval. No other job may use a signing secret, and no secret-free job may declare the environment (checks, the PR-time Release build in `ci.yml`): `scripts/agents/signing-environment.mjs` fails the Agent tooling lane in either case.
+
+The approval is the owner's own click in the GitHub web UI. An agent never approves or rejects a deployment, never calls the `pending_deployments` API, and never edits the environment or its secrets, even with a gh login that could.
+
+### Rotation
+
+A rotation replaces a value in the environment; it never creates a repository secret.
+- Run the [setup wizard](../../.agents/skills/apple-developer-setup/scripts/setup-secrets-wizard.sh) and answer **n** to "keep" for the stage being replaced, or set one value by hand: `gh secret set <NAME> --env release-signing -R anzchy/mado` (gh reads the value from the prompt or standard input; never pass it as an argument).
+- Then check that no repository-level copy came back: `gh secret list -R anzchy/mado` lists none of the six, and `gh secret list --env release-signing -R anzchy/mado` lists all six.
+- The next release run waits for approval like any other. What to renew and when is in the [apple-developer-setup skill](../../.agents/skills/apple-developer-setup/SKILL.md).
+
+### Moving the six secrets (owner checklist)
+
+GitHub never shows a stored secret's value, so neither the agent nor the owner can copy one across. The owner re-enters each value from where it comes from. These are the same credentials: do not create a new certificate, Sparkle key or Apple ID. Run no signing workflow until the owner confirms that the last step is done.
+
+1. Create the `release-signing` environment with the three settings above.
+2. Run the updated wizard (it now writes only to the environment): `.agents/skills/apple-developer-setup/scripts/setup-secrets-wizard.sh`.
+   - Stage 3 (`DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD`, `KEYCHAIN_PASSWORD`): export the **existing** Developer ID Application certificate from the login keychain; do not create a new one in Xcode. The export password can be new. `KEYCHAIN_PASSWORD` gets a fresh random value: it only protects the runner's temporary keychain, so a new value changes nothing.
+   - Stage 4 (`APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`): paste the existing app-specific password from your password manager instead of generating one. Only if it is lost, generate a new one and revoke the old one on account.apple.com.
+   - Stage 5 (`SPARKLE_ED_PRIVATE_KEY`): exports the existing key from the login keychain (account `picsee`); do not generate a new one. Check that the public key it prints equals `SUPublicEDKey` in `App/Info.plist`. If they differ, stop: installed copies would reject every update signed with that key.
+3. Delete the repository-level copies: `gh secret delete <NAME> -R anzchy/mado` for each of the six.
+4. Check: `gh secret list -R anzchy/mado` lists none of the six; `gh secret list --env release-signing -R anzchy/mado` lists all six.
+5. Tell the delegator that the move is done. The rehearsal on #910 (owner approval per run) then has to wait for your review and pass with the environment's values only.
 
 ## Credentials on the runner
 

@@ -185,3 +185,34 @@ test('the apple-developer-setup wizard reads and writes the signing secrets only
   // Variables (DEVELOPMENT_TEAM) are not secret and stay at repository level, where release.yml's `vars.` reads them.
   assert.match(wizard, /gh variable set "\$name" --body "\$value"/);
 });
+
+// WI-3: the runbook and the setup skill say where the secrets live, how the environment is configured, how a rotation
+// works with it, and what the owner does to move the six values.
+test('the release runbook documents the release-signing environment, rotation and the owner move checklist', () => {
+  const readme = read(join(here, '../../docs/release/README.md'));
+  const start = readme.indexOf('\n## Signing secrets\n');
+  assert.ok(start >= 0, 'docs/release/README.md has a "## Signing secrets" section');
+  const section = readme.slice(start, readme.indexOf('\n## ', start + 1));
+  for (const name of SIGNING_SECRETS) assert.match(section, new RegExp(`\`${name}\``), name);
+  assert.match(section, /`release-signing` environment[^\n]*not (?:as )?repository secrets/);
+  assert.match(section, /required reviewer/i);
+  assert.match(section, /`main`[^\n]*`mado-v\*`/);
+  assert.match(section, /### Rotation\n/);
+  assert.match(section, /gh secret set <NAME> --env release-signing/);
+  assert.match(section, /### Moving the six secrets \(owner checklist\)\n/);
+  assert.match(section, /do not (?:generate|create) a new/i);
+  assert.match(section, /gh secret delete/);
+  assert.match(section, /gh secret list --env release-signing/);
+  assert.match(section, /pending_deployments/);
+  assert.doesNotMatch(readme, /Secrets are not protected by a GitHub environment approval gate/);
+  assert.doesNotMatch(readme, /That puts these into GitHub Secrets/);
+});
+
+test('the apple-developer-setup skill says the secrets live in the release-signing environment', () => {
+  const skill = read(join(here, '../../.agents/skills/apple-developer-setup/SKILL.md'));
+  assert.match(skill, /`release-signing` environment/);
+  assert.match(skill, /gh secret list --env release-signing/);
+  assert.match(skill, /docs\/release\/README\.md#signing-secrets/);
+  assert.doesNotMatch(skill, /Secrets go only into GitHub Secrets\./);
+  assert.doesNotMatch(skill, /gh secret list -R [\w/]+\n/);
+});
