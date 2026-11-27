@@ -289,6 +289,55 @@ test('fix1: release.yml and ci.yml have no anchor, alias or open expression and 
   }
 });
 
+// Fix round 2 (opus confirm i910-confirm1, CONFIRM F1/M1 repros a, b, c, d, i): more YAML encodings fail closed.
+test('fix2 (repro a): a comment ending in ": |" does not start block-scalar text, so the two-job alias still fails', () => {
+  const text = 'name: t\non: push\njobs:\n  sign:\n    runs-on: macos-26\n    environment: release-signing\n' +
+    '    steps: # sign: |\n      - env: &signenv\n          APPLE_ID: ${{ secrets.APPLE_ID }}\n        run: echo sign\n' +
+    '  other:\n    runs-on: ubuntu-latest\n    steps: # build: |\n      - env: *signenv\n        run: echo other\n';
+  assert.deepEqual(checkWorkflow(text, 'w.yml').map(({ line, job, problem }) => [line, job, problem]),
+    [[8, 'sign', 'yaml-anchor'], [14, 'other', 'yaml-anchor']]);
+  // A quoted value ending in ": |" is not a header either.
+  const quoted = workflow(job('a', ['runs-on: x', 'name: "x: |"', 'env: *e', 'steps:', '  - run: echo']));
+  assert.deepEqual(checkWorkflow(quoted, 'w.yml').map(({ line, problem }) => [line, problem]), [[7, 'yaml-anchor']]);
+});
+
+test('fix2 (repros b, i, c): a double-quoted scalar with a backslash escape, or open at the end of its line, fails', () => {
+  for (const [lines, expected] of [
+    [['runs-on: x', 'env:', '  A: "${{ secrets.APPLE_\\x49D }}"', 'steps:', '  - run: echo'], [7]],
+    [['runs-on: x', 'env:', '  A: "$\\x7B{ toJSON(secrets) }}"', 'steps:', '  - run: echo'], [7]],
+    [['runs-on: x', 'env:', '  A: "$\\', '    {{ toJSON(secrets) }}"', 'steps:', '  - run: echo'], [7]],
+    [['runs-on: x', 'steps:', '  - run: "echo \\u0024{{ secrets.KEYCHAIN_PASSWORD }}"'], [7]],
+    [['runs-on: x', 'env: { A: "\\x41" }', 'steps:', '  - run: echo'], [6]],
+  ]) {
+    const found = checkWorkflow(workflow(job('a', lines)), 'w.yml').filter((f) => f.problem === 'quoted-escape');
+    assert.deepEqual(found.map((f) => f.line), expected, lines.join(' / '));
+  }
+});
+
+test('fix2: backslashes in block-scalar text, plain scalars and single quotes are not YAML escapes', () => {
+  const lines = ['runs-on: x', "name: 'a\\b'", 'env:', '  GLOB: "**/*.swift"', 'steps:', '  - run: |',
+    '      echo "a\\nb" | sed "s/\\./x/"', '  - run: printf "%s\\n" x', '  - name: "plain quoted"'];
+  assert.deepEqual(checkWorkflow(workflow(job('a', lines)), 'w.yml'), []);
+});
+
+test('fix2 (repro d): a YAML tag before an anchor does not hide it', () => {
+  for (const lines of [['runs-on: x', 'env: !!map &signenv', '  A: b', 'steps:', '  - run: echo'],
+    ['runs-on: x', 'steps:', '  - !!map &step', '    run: echo']]) {
+    const found = checkWorkflow(workflow(job('a', lines)), 'w.yml');
+    assert.deepEqual(found.map((f) => f.problem), ['yaml-anchor'], lines.join(' / '));
+  }
+});
+
+test('fix2: the CLI names the quoted-escape problem', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'signing-env-'));
+  try {
+    writeFileSync(join(dir, 'a.yml'), workflow(job('plain', ['runs-on: x', 'env:', '  A: "$\\x7B{ toJSON(secrets) }}"', 'steps:', '  - run: echo'])));
+    const run = spawnSync(process.execPath, [script, '--dir', dir], { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /a\.yml:7: job plain has a double-quoted string with a backslash escape or open at the end of its line/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('fix1 (opus M3, gpt F2): the owner checklist configures the environment before merge and names the migration mode', () => {
   const readme = read(join(here, '../../docs/release/README.md'));
   const start = readme.indexOf('### Moving the six secrets');
