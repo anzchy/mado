@@ -44,10 +44,12 @@ Each of these needs the owner's Apple ID with two-factor authentication. The age
    2. waits for the certificate;
    3. has you export it as a .p12 from Keychain Access;
    4. takes the Apple ID and app-specific password and checks them with `xcrun notarytool history`;
-   5. generates the Sparkle EdDSA key with the latest Sparkle `generate_keys`;
+   5. creates the Sparkle EdDSA key with the latest Sparkle `generate_keys`, or reuses the one already in the keychain;
    6. sets the team variable and securely deletes its temporary files.
 
    Stages 3–5 offer to keep secrets that already exist, so a re-run after an interruption only redoes what is missing.
+
+   To move credentials that already exist (the #910 move from repository secrets), run it with `--migrate` instead. Migration mode never tells you to create a certificate, app-specific password or Sparkle key. It stops when the existing certificate is missing, and it checks the existing Sparkle key's public half against `SUPublicEDKey` in `App/Info.plist` before storing it. The steps are in [docs/release/README.md](../../../docs/release/README.md) (Moving the six secrets).
 4. **Check the result**, without reading any secret:
    ```sh
    gh secret list --env release-signing -R anzchy/mado   # all six
