@@ -19,6 +19,12 @@
 // or merge key in YAML structure fails (`yaml-anchor`), and so does any `${{` that does not close on its own line
 // (`unterminated-expression`), block-scalar text included, since GitHub expands expressions there too. `&` and `*` inside
 // quotes, expressions, comments and block-scalar text (run scripts) are not YAML anchors and are left alone.
+//
+// Fix round 2 (opus confirm i910-confirm1): a block-scalar header is read on the line with quotes and comments removed
+// (a comment ending in `: |` used to make the following structure lines look like run-script text); a YAML tag before
+// `&` no longer hides the anchor; and a double-quoted scalar that holds a backslash escape or is left open at the end of
+// its line fails (`quoted-escape`), since YAML decodes `\x7B`, `\u0024` and escaped line breaks before GitHub reads
+// the value, so a secret reference could be spelt without the literal text this scanner matches.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -40,7 +46,10 @@ const BLOCK_AFTER_KEY = /:\s+[|>][0-9+-]*\s*(?:#.*)?$/;
 const BLOCK_AFTER_DASH = /^(\s*(?:-\s+)*-)\s+[|>][0-9+-]*\s*(?:#.*)?$/;
 // An anchor (&name) or alias (*name, also in `<<: *name`) where a YAML node starts: after indentation and dashes,
 // after `key:`, or after a flow `[`, `{` or `,`. Run on structure lines with quotes, expressions and comments removed.
-const ANCHOR = /(?:^[\s-]*|:\s+|[[{,]\s*)[&*][^\s,[\]{}]/;
+// An optional tag (`!!map`, `!x`) may come before the anchor.
+const ANCHOR = /(?:^[\s-]*|:\s+|[[{,]\s*)(?:![^\s,[\]{}]*\s+)?[&*][^\s,[\]{}]/;
+// Where a double-quoted scalar can start: the same node starts, an optional tag, then `"`.
+const QUOTED_START = /(?:^[\s-]*|:\s+|[[{,]\s*)(?:![^\s,[\]{}]*\s+)?"/g;
 
 const indentOf = (line) => line.length - line.trimStart().length;
 const dashColumn = (line) => /^\s*(?:-\s+)*/.exec(line)[0].length;
@@ -53,6 +62,15 @@ export function hasUnterminatedExpression(line) {
     const close = line.indexOf('}}', at + 3);
     if (close < 0) return true;
     at = line.indexOf('${{', close + 2);
+  }
+  return false;
+}
+/** True when a double-quoted scalar on this structure line holds a backslash or does not close on the line. */
+export function hasQuotedEscape(line) {
+  for (const match of line.matchAll(QUOTED_START)) {
+    let at = match.index + match[0].length;
+    for (; at < line.length && line[at] !== '"'; at++) if (line[at] === '\\') return true;
+    if (at >= line.length) return true;
   }
   return false;
 }
@@ -130,10 +148,12 @@ export function scanWorkflow(text) {
           }
         }
       }
-      const dash = BLOCK_AFTER_DASH.exec(line);
+      const structure = unquotedStructure(line);
+      const dash = BLOCK_AFTER_DASH.exec(structure);
       if (dash) blockColumn = dash[1].length - 1;
-      else if (BLOCK_AFTER_KEY.test(line)) blockColumn = dashColumn(line);
-      if (ANCHOR.test(unquotedStructure(line))) structural.push({ line: lineNo, job: inJobs ? job?.id ?? null : null, problem: 'yaml-anchor' });
+      else if (BLOCK_AFTER_KEY.test(structure)) blockColumn = dashColumn(line);
+      if (ANCHOR.test(structure)) structural.push({ line: lineNo, job: inJobs ? job?.id ?? null : null, problem: 'yaml-anchor' });
+      if (hasQuotedEscape(line)) structural.push({ line: lineNo, job: inJobs ? job?.id ?? null : null, problem: 'quoted-escape' });
     }
     if (hasUnterminatedExpression(line)) structural.push({ line: lineNo, job: inJobs ? job?.id ?? null : null, problem: 'unterminated-expression' });
     record(signingSecretsIn(line), lineNo);
@@ -174,8 +194,11 @@ export function describe(problem, dir) {
   if (problem.problem === 'secret-outside-job') {
     return `${where}: secrets.${problem.secret} is referenced outside any job; only a job with environment: ${SIGNING_ENVIRONMENT} may use it`;
   }
-  if (problem.problem === 'yaml-anchor' || problem.problem === 'unterminated-expression') {
+  if (problem.problem === 'yaml-anchor' || problem.problem === 'unterminated-expression' || problem.problem === 'quoted-escape') {
     const who = problem.job ? `job ${problem.job}` : 'the workflow (outside any job)';
+    if (problem.problem === 'quoted-escape') {
+      return `${where}: ${who} has a double-quoted string with a backslash escape or open at the end of its line; signing-secret placement cannot be checked, so write it on one line without escapes`;
+    }
     return problem.problem === 'yaml-anchor'
       ? `${where}: ${who} uses a YAML anchor or alias; signing-secret placement cannot be checked through one, so write the keys out`
       : `${where}: ${who} has a \${{ expression that does not close on its line; signing-secret placement cannot be checked, so keep each expression on one line`;
