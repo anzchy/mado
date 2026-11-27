@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { SIGNING_ENVIRONMENT, SIGNING_SECRETS, checkWorkflow, checkWorkflowDir, scanWorkflow } from './signing-environment.mjs';
+
+const here = new URL('.', import.meta.url).pathname;
+const script = join(here, 'signing-environment.mjs');
+const fixtures = join(here, 'fixtures/signing-environment');
+const read = (file) => readFileSync(file, 'utf8');
+const problems = (text) => checkWorkflow(text, 'w.yml').map(({ job, secret, problem }) => ({ job, secret, problem }));
+const job = (id, lines, indent = '    ') => `  ${id}:\n${lines.map((line) => indent + line).join('\n')}\n`;
+const workflow = (...jobs) => `name: t\non: push\njobs:\n${jobs.join('')}`;
+const secretStep = (name, form = `secrets.${name}`) => [
+  'runs-on: macos-26', 'steps:', '  - env:', `      ${name}: \${{ ${form} }}`, '    run: echo x'];
+
+test('the six signing secrets and the environment name are the ones the issue names', () => {
+  assert.equal(SIGNING_ENVIRONMENT, 'release-signing');
+  assert.deepEqual([...SIGNING_SECRETS].sort(), ['APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_ID', 'DEVELOPER_ID_P12_BASE64',
+    'DEVELOPER_ID_P12_PASSWORD', 'KEYCHAIN_PASSWORD', 'SPARKLE_ED_PRIVATE_KEY']);
+});
+
+test('failing first: the fixture with a signing secret in a job without the environment fails', () => {
+  const found = checkWorkflow(read(join(fixtures, 'bad/secret-without-environment.yml')), 'bad.yml');
+  assert.deepEqual(found.map(({ file, line, job, secret, problem }) => ({ file, line, job, secret, problem })),
+    [{ file: 'bad.yml', line: 13, job: 'sign', secret: 'APPLE_ID', problem: 'secret-without-environment' }]);
+});
+
+test('the fixture whose signing jobs declare the environment passes', () => {
+  assert.deepEqual(checkWorkflow(read(join(fixtures, 'good/release-signing.yml')), 'good.yml'), []);
+});
+
+test('the scanner reads job ids, their own environment and the signing secrets each job references', () => {
+  const scan = scanWorkflow(read(join(fixtures, 'good/release-signing.yml')));
+  assert.deepEqual(scan.jobs.map(({ id, line, environment, secrets }) => ({ id, line, environment, secrets })), [
+    { id: 'checks', line: 6, environment: null, secrets: [] },
+    { id: 'sign', line: 12, environment: 'release-signing', secrets: ['DEVELOPER_ID_P12_BASE64', 'SPARKLE_ED_PRIVATE_KEY'] },
+    { id: 'notarise', line: 29, environment: 'release-signing', secrets: ['APPLE_ID'] },
+  ]);
+  assert.deepEqual(scan.outside, []);
+});
+
+for (const secret of SIGNING_SECRETS) {
+  test(`${secret} without the environment fails; with it, passes`, () => {
+    assert.deepEqual(problems(workflow(job('a', secretStep(secret)))),
+      [{ job: 'a', secret, problem: 'secret-without-environment' }]);
+    assert.deepEqual(problems(workflow(job('a', ['environment: release-signing', ...secretStep(secret)]))), []);
+  });
+}
+
+test('bracket, quoted and lower-case references count; other secrets do not', () => {
+  for (const form of ["secrets['KEYCHAIN_PASSWORD']", 'secrets["KEYCHAIN_PASSWORD"]', 'secrets.keychain_password',
+    "secrets[ 'Keychain_Password' ]", 'secrets . KEYCHAIN_PASSWORD']) {
+    assert.deepEqual(problems(workflow(job('a', secretStep('X', form)))),
+      [{ job: 'a', secret: 'KEYCHAIN_PASSWORD', problem: 'secret-without-environment' }], form);
+  }
+  for (const form of ['secrets.GITHUB_TOKEN', 'secrets.APPLE_ID_HINT', 'secrets.MY_APPLE_ID', 'vars.APPLE_ID', 'env.APPLE_ID']) {
+    assert.deepEqual(problems(workflow(job('a', secretStep('X', form)))), [], form);
+  }
+});
+
+test('a dynamic secrets lookup or the whole secrets context counts as every signing secret', () => {
+  for (const form of ['toJSON(secrets)', 'secrets[inputs.name]', "secrets[format('{0}', inputs.name)]"]) {
+    const found = problems(workflow(job('a', secretStep('X', form))));
+    assert.deepEqual(found.map((f) => f.secret).sort(), [...SIGNING_SECRETS].sort(), form);
+    assert.ok(found.every((f) => f.problem === 'secret-without-environment'), form);
+  }
+});
+
+test('another environment name, an expression or a nested key is not the release-signing environment', () => {
+  for (const env of [['environment: github-pages'], ['environment: release-signing-old'], ['environment: ${{ inputs.env }}'],
+    ['environment:', '  name: staging'], ['environment: { name: staging }']]) {
+    assert.deepEqual(problems(workflow(job('a', [...env, ...secretStep('APPLE_ID')]))),
+      [{ job: 'a', secret: 'APPLE_ID', problem: 'secret-without-environment' }], env.join(' / '));
+  }
+  // `environment:` under a step's `with:` belongs to the step, not to the job.
+  const nested = ['runs-on: x', 'steps:', '  - uses: some/action@v1', '    with:', '      environment: release-signing',
+    '    env:', '      APPLE_ID: ${{ secrets.APPLE_ID }}', '    run: echo'];
+  assert.deepEqual(problems(workflow(job('a', nested))), [{ job: 'a', secret: 'APPLE_ID', problem: 'secret-without-environment' }]);
+});
+
+test('every accepted spelling of the environment is the release-signing environment', () => {
+  for (const env of [["environment: 'release-signing'"], ['environment: "release-signing"'], ['environment: release-signing # gate'],
+    ['environment:', '  name: release-signing'], ['environment:', "  name: 'release-signing'", '  url: https://x.invalid'],
+    ['environment: { name: release-signing, url: https://x.invalid }']]) {
+    assert.deepEqual(problems(workflow(job('a', [...env, ...secretStep('APPLE_ID')]))), [], env.join(' / '));
+  }
+});
+
+test('the environment of one job does not cover the next job, whatever the indentation', () => {
+  const text = workflow(job('signed', ['environment: release-signing', ...secretStep('APPLE_ID')]),
+    job('plain', secretStep('SPARKLE_ED_PRIVATE_KEY')));
+  assert.deepEqual(problems(text), [{ job: 'plain', secret: 'SPARKLE_ED_PRIVATE_KEY', problem: 'secret-without-environment' }]);
+  const four = 'name: t\non: push\njobs:\n    signed:\n        environment: release-signing\n        runs-on: x\n' +
+    '        steps:\n          - run: echo ${{ secrets.APPLE_ID }}\n    "plain":\n        runs-on: x\n' +
+    '        steps:\n          - run: echo ${{ secrets.KEYCHAIN_PASSWORD }}\n';
+  assert.deepEqual(problems(four), [{ job: 'plain', secret: 'KEYCHAIN_PASSWORD', problem: 'secret-without-environment' }]);
+});
+
+test('a more-indented line that looks like a key (run block, step key) stays in its job', () => {
+  const text = workflow(job('a', ['runs-on: x', 'steps:', '  - run: |', '      cat <<X', '      deploy:', '      X',
+    '      echo ${{ secrets.APPLE_ID }}']), job('b', ['environment: release-signing', ...secretStep('KEYCHAIN_PASSWORD')]));
+  assert.deepEqual(problems(text), [{ job: 'a', secret: 'APPLE_ID', problem: 'secret-without-environment' }]);
+  assert.deepEqual(scanWorkflow(text).jobs.map((j) => j.id), ['a', 'b']);
+});
+
+test('a signing secret outside any job (workflow env, on:) fails', () => {
+  const text = 'name: t\non: push\nenv:\n  KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}\njobs:\n' +
+    job('a', ['environment: release-signing', ...secretStep('APPLE_ID')]) + 'defaults:\n  run:\n    shell: bash # ${{ secrets.APPLE_ID }}\n';
+  assert.deepEqual(problems(text), [
+    { job: null, secret: 'SPARKLE_ED_PRIVATE_KEY', problem: 'secret-outside-job' },
+    { job: null, secret: 'APPLE_ID', problem: 'secret-outside-job' },
+  ]);
+  assert.deepEqual(checkWorkflow(text, 'w.yml').map((f) => f.line), [4, 15]);
+});
+
+test('a job with the environment but no signing secret fails: secret-free jobs stay out of the gate', () => {
+  assert.deepEqual(problems(workflow(job('checks', ['environment: release-signing', 'runs-on: x', 'steps:', '  - run: echo ${{ secrets.GITHUB_TOKEN }}']))),
+    [{ job: 'checks', secret: null, problem: 'environment-without-secret' }]);
+});
+
+test('one job referencing a secret twice reports it once, at its first line', () => {
+  const text = workflow(job('a', [...secretStep('APPLE_ID'), '  - run: echo ${{ secrets.APPLE_ID }}']));
+  assert.deepEqual(checkWorkflow(text, 'w.yml').map((f) => [f.secret, f.line]), [['APPLE_ID', 8]]);
+});
+
+test('a workflow without jobs, or with nothing in it, has no problems', () => {
+  assert.deepEqual(checkWorkflow('', 'e.yml'), []);
+  assert.deepEqual(checkWorkflow('name: t\non: push\n', 'e.yml'), []);
+});
+
+test('checkWorkflowDir reads every .yml and .yaml file in name order', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'signing-env-'));
+  try {
+    writeFileSync(join(dir, 'b.yaml'), workflow(job('b', secretStep('APPLE_ID'))));
+    writeFileSync(join(dir, 'a.yml'), workflow(job('a', secretStep('KEYCHAIN_PASSWORD'))));
+    writeFileSync(join(dir, 'c.yml'), workflow(job('c', ['environment: release-signing', ...secretStep('APPLE_ID')])));
+    writeFileSync(join(dir, 'notes.txt'), '${{ secrets.APPLE_ID }}');
+    const result = checkWorkflowDir(dir);
+    assert.deepEqual(result.files, ['a.yml', 'b.yaml', 'c.yml']);
+    assert.deepEqual(result.problems.map((f) => [f.file, f.job, f.secret]), [['a.yml', 'a', 'KEYCHAIN_PASSWORD'], ['b.yaml', 'b', 'APPLE_ID']]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the CLI exits 1 and names file, line, job and secret on the failing fixture; 0 on the passing one', () => {
+  const bad = spawnSync(process.execPath, [script, '--dir', join(fixtures, 'bad')], { encoding: 'utf8' });
+  assert.equal(bad.status, 1, bad.stderr);
+  assert.match(bad.stderr, /secret-without-environment\.yml:13: job sign references secrets\.APPLE_ID without environment: release-signing/);
+  const good = spawnSync(process.execPath, [script, '--dir', join(fixtures, 'good')], { encoding: 'utf8' });
+  assert.equal(good.status, 0, good.stderr);
+  assert.match(good.stdout, /^signing-environment: ok \(1 workflow\)$/m);
+  const missing = spawnSync(process.execPath, [script, '--dir', join(fixtures, 'absent')], { encoding: 'utf8' });
+  assert.equal(missing.status, 2);
+  const usage = spawnSync(process.execPath, [script, '--bogus'], { encoding: 'utf8' });
+  assert.equal(usage.status, 2);
+});
