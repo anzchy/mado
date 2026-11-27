@@ -156,3 +156,20 @@ test('the CLI exits 1 and names file, line, job and secret on the failing fixtur
   const usage = spawnSync(process.execPath, [script, '--bogus'], { encoding: 'utf8' });
   assert.equal(usage.status, 2);
 });
+
+// WI-2: the repository's own workflows.
+const workflows = join(here, '../../.github/workflows');
+
+test("the repository's workflows pass: the release job declares release-signing, secret-free jobs do not", () => {
+  const result = checkWorkflowDir(workflows);
+  assert.ok(result.files.includes('release.yml') && result.files.includes('ci.yml'), result.files.join(', '));
+  assert.deepEqual(result.problems, []);
+  const release = scanWorkflow(read(join(workflows, 'release.yml'))).jobs;
+  assert.deepEqual(release.map(({ id, environment, secrets }) => ({ id, environment, secrets: [...secrets].sort() })),
+    [{ id: 'release', environment: 'release-signing', secrets: [...SIGNING_SECRETS].sort() }]);
+  const ci = scanWorkflow(read(join(workflows, 'ci.yml'))).jobs;
+  assert.ok(ci.some((j) => j.id === 'release-build'), 'the PR-time Release build job (#861) is in ci.yml');
+  for (const j of ci) assert.deepEqual([j.environment, j.secrets], [null, []], j.id);
+  const cli = spawnSync(process.execPath, [script], { cwd: join(here, '../..'), encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+});
