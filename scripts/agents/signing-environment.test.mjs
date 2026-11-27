@@ -173,3 +173,15 @@ test("the repository's workflows pass: the release job declares release-signing,
   const cli = spawnSync(process.execPath, [script], { cwd: join(here, '../..'), encoding: 'utf8' });
   assert.equal(cli.status, 0, cli.stderr);
 });
+
+// WI-4: the setup wizard stores and lists the signing secrets in the environment, never at repository level, so a
+// rotation through it cannot recreate a repository-level copy.
+test('the apple-developer-setup wizard reads and writes the signing secrets only in the release-signing environment', () => {
+  const wizard = read(join(here, '../../.agents/skills/apple-developer-setup/scripts/setup-secrets-wizard.sh'));
+  assert.match(wizard, /^SECRET_ENV="release-signing"$/m);
+  const calls = wizard.split('\n').filter((line) => /\bgh secret (set|list|delete|remove)\b/.test(line));
+  assert.ok(calls.length >= 4, calls.join('\n'));
+  for (const line of calls) assert.match(line, /\bgh secret (set|list|delete|remove)\b[^|;]*--env "?\$SECRET_ENV"?/, line);
+  // Variables (DEVELOPMENT_TEAM) are not secret and stay at repository level, where release.yml's `vars.` reads them.
+  assert.match(wizard, /gh variable set "\$name" --body "\$value"/);
+});
