@@ -5,19 +5,44 @@ import MadoCore
 /// Numbers, plain-text editors) on the same item (spec #866 decision 9). False when the write failed.
 @MainActor public protocol TableClipboardWriting: AnyObject {
     func writeTable(html: String, tabSeparated: String) -> Bool
+    /// One plain-text write: Copy Markdown, or Copy for Spreadsheet (tab-separated text only) (#875). False when the
+    /// write failed.
+    func writeText(_ text: String) -> Bool
+}
+
+extension TableClipboardWriting {
+    /// A writer that only knows Copy Table writes no plain text.
+    public func writeText(_ text: String) -> Bool { false }
 }
 
 /// A recognised table as the result panel shows it (state 41 `result`).
 public struct RecognisedTableResult: Equatable, Sendable {
-    public let table: RecognisedTable
+    /// The recognised cells with the user's edits over them (#875).
+    public internal(set) var edits: EditedRecognisedTable
+    /// The table as edited: what the panel shows and every copy format reads.
+    public var table: RecognisedTable { edits.table }
     /// 「DeepSeek」 for the preset; a custom service is named by its host.
     public let serviceName: String
     /// Copy Table succeeded; 「表格已拷贝」 shows only then (story 45).
     public var copied: Bool
 
     public init(table: RecognisedTable, serviceName: String, copied: Bool = false) {
-        self.table = table; self.serviceName = serviceName; self.copied = copied
+        edits = EditedRecognisedTable(table); self.serviceName = serviceName; self.copied = copied
     }
+
+    /// Cells whose text differs from the recognised text (state 41 `edited`: 「已改 1 处。」).
+    public var changedCellCount: Int { edits.changedCellCount }
+    public var canUndo: Bool { edits.canUndo }
+}
+
+/// What Edit Markdown… did with the text the user confirmed (#875).
+public enum TableMarkdownEdit: Equatable, Sendable {
+    /// The Markdown had the same rows and columns and different cells: they replaced the table's (one undo step).
+    case replaced
+    /// The Markdown reads back as the table already is.
+    case unchanged
+    /// Not a table with the same rows and columns: the table is kept.
+    case notTheSameShape
 }
 
 /// What has to be set up before Recognise Table can send anything (state 41 `setup`, `off`; #877). The capture
@@ -280,6 +305,15 @@ public enum RecogniseTableState: Equatable, Sendable {
         state = .result(result)
         return true
     }
+
+    // MARK: - Editing the result (#875) — stub for WI-2: signatures only, no behaviour.
+
+    @discardableResult public func editCell(row: Int, column: Int, to text: String) -> Bool { false }
+    @discardableResult public func undoEdit() -> Bool { false }
+    @discardableResult public func copyMarkdown() -> Bool { false }
+    @discardableResult public func copyForSpreadsheet() -> Bool { false }
+    public var markdownForEditing: String? { nil }
+    public func replaceCells(fromMarkdown text: String) -> TableMarkdownEdit { .notTheSameShape }
 
     /// The panel or the window closed: whatever is running stops, and nothing is left pending.
     public func close() {
