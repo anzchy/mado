@@ -409,6 +409,7 @@ func issue876TextOnlyRunsOnlyAfterItsOwnFailureButtonIsClicked() async throws {
     var localRuns = 0
     rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
     rig.adapter.recogniseTextOnly = { _ in localRuns += 1 }
+    rig.adapter.selectAgain = {}
     try await rig.runToEnd()
     #expect(rig.adapter.flow?.state == .failed(.noTable))
     #expect(localRuns == 0)

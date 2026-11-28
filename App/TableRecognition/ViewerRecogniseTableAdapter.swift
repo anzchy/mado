@@ -91,14 +91,6 @@ import MadoInfrastructure
     private var retryImage: (@Sendable () async throws -> Data)?
     /// Capture selection is supplied by the capture entry path (#878/#879).
     var selectAgain: (@MainActor () -> Void)?
-    var openSettings: @MainActor () -> Void = {
-        for item in NSApp.mainMenu?.items ?? [] {
-            for command in item.submenu?.items ?? [] where command.keyEquivalent == "," {
-                if let action = command.action { NSApp.sendAction(action, to: command.target, from: command) }
-                return
-            }
-        }
-    }
     var recogniseTextOnly: @MainActor (CanvasWindowController) -> Void = { $0.recogniseTextAdapter.startOnDevice() }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
@@ -475,7 +467,7 @@ import MadoInfrastructure
         guard alert.buttons.indices.contains(index) else { return }
         let action = alert.buttons[index].title
         if action == String(localized: "Open Settings") {
-            openSettings()
+            openSettings(.connectService)
         } else if action == String(localized: "Retry"), let retryImage, let flow {
             runTask = flow.start(image: retryImage)
         } else if action == String(localized: "Select Again") {
