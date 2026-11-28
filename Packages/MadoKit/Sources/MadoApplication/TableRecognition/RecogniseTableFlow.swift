@@ -306,14 +306,56 @@ public enum RecogniseTableState: Equatable, Sendable {
         return true
     }
 
-    // MARK: - Editing the result (#875) — stub for WI-2: signatures only, no behaviour.
+    // MARK: - Editing the result (#875; state 41 `edited`, `more`)
 
-    @discardableResult public func editCell(row: Int, column: Int, to text: String) -> Bool { false }
-    @discardableResult public func undoEdit() -> Bool { false }
-    @discardableResult public func copyMarkdown() -> Bool { false }
-    @discardableResult public func copyForSpreadsheet() -> Bool { false }
-    public var markdownForEditing: String? { nil }
-    public func replaceCells(fromMarkdown text: String) -> TableMarkdownEdit { .notTheSameShape }
+    /// A cell's committed text. False outside a result, for a cell outside the table, or for the text it already
+    /// has. An edit clears 「表格已拷贝」: the clipboard holds the text from before it.
+    @discardableResult public func editCell(row: Int, column: Int, to text: String) -> Bool {
+        changeResult { $0.setCell(row: row, column: column, to: text) }
+    }
+
+    /// Undo: the previous committed change (a cell, or one Edit Markdown… replacement) is taken back.
+    @discardableResult public func undoEdit() -> Bool { changeResult { $0.undo() } }
+
+    /// More › Copy Markdown: the edited table as Markdown, as plain text (spec #866 decision 9: only on request).
+    @discardableResult public func copyMarkdown() -> Bool { copyText(\.markdown) }
+
+    /// More › Copy for Spreadsheet: the edited table as tab-separated text only, no HTML.
+    @discardableResult public func copyForSpreadsheet() -> Bool { copyText(\.tabSeparated) }
+
+    /// The Markdown Edit Markdown… starts from: the table as edited.
+    public var markdownForEditing: String? {
+        guard case .result(let result) = state else { return nil }
+        return (try? TableClipboardPayload.build(from: result.table))?.markdown
+    }
+
+    /// Edit Markdown…'s confirmed text replaces the cells only when it reads back as a table with the same rows and
+    /// columns (and the same header row); anything else keeps the table as it is.
+    public func replaceCells(fromMarkdown text: String) -> TableMarkdownEdit {
+        guard case .result(let result) = state,
+              let parsed = try? RecognisedTable.parseMarkdown(text),
+              parsed.firstRowIsHeader == result.table.firstRowIsHeader,
+              parsed.rowCount == result.table.rowCount,
+              parsed.rows.allSatisfy({ $0.count == result.table.columnCount }) else { return .notTheSameShape }
+        return changeResult { $0.replaceCells(with: parsed.rows) } ? .replaced : .unchanged
+    }
+
+    private func changeResult(_ change: (inout EditedRecognisedTable) -> Bool) -> Bool {
+        guard case .result(var result) = state, change(&result.edits) else { return false }
+        result.copied = false
+        state = .result(result)
+        return true
+    }
+
+    /// One plain-text write of one form of the edited table; only a successful write says 「表格已拷贝」.
+    private func copyText(_ form: KeyPath<TableClipboardPayload, String>) -> Bool {
+        guard case .result(var result) = state,
+              let payload = try? TableClipboardPayload.build(from: result.table),
+              clipboard.writeText(payload[keyPath: form]) else { return false }
+        result.copied = true
+        state = .result(result)
+        return true
+    }
 
     /// The panel or the window closed: whatever is running stops, and nothing is left pending.
     public func close() {
