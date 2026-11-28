@@ -61,8 +61,15 @@ import MadoInfrastructure
     }
     /// Set Up opens Settings › 截图 › 表格识别; Open Settings opens the 云识别 group (#877).
     var openSettings: @MainActor (TableRecognitionSetupStep) -> Void = { step in
-        (NSApp.delegate as? AppDelegate)?.showSettings(revealing: step == .connectService
-            ? .tableRecognition : .cloudRecognition)
+        (NSApp.delegate as? AppDelegate)?.showSettings(revealing: settingsGroup(for: step))
+    }
+
+    /// The Screenshots group each first-use dialog's Set Up or Open Settings opens.
+    static func settingsGroup(for step: TableRecognitionSetupStep) -> SettingsCaptureGroup {
+        switch step {
+        case .connectService: .tableRecognition
+        case .turnOnCloudRecognition: .cloudRecognition
+        }
     }
     var presentNotice: @MainActor (NSWindow?, NSAlert) -> Void = { window, alert in
         guard let window else { alert.runModal(); return }
