@@ -401,6 +401,55 @@ func issue874PanelIsKeyboardOperableAndReturnsFocusOnClose() async throws {
 // MARK: - Words: English and Simplified Chinese, as state 41 writes them
 
 @MainActor @Test(.timeLimit(.minutes(3)))
+func issue876TextOnlyRunsOnlyAfterItsOwnFailureButtonIsClicked() async throws {
+    let rig = try Rig874App(options: options874(consent: true),
+                            transport: Transport874(content: "no table"))
+    defer { rig.close() }
+    var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
+    var localRuns = 0
+    rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+    rig.adapter.recogniseTextOnly = { _ in localRuns += 1 }
+    try await rig.runToEnd()
+    #expect(rig.adapter.flow?.state == .failed(.noTable))
+    #expect(localRuns == 0)
+    #expect(rig.board.string(forType: .string) == "before")
+    let shown = try #require(failure)
+    #expect(shown.0.buttons.map(\.title) == ["Select Again", "Retry", "Recognise Text Only (On-device)"])
+    shown.1(.alertThirdButtonReturn)
+    #expect(localRuns == 1)
+    #expect(rig.board.string(forType: .string) == "before")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876FailureWordsFitBothLanguagesAndAppearancesAtMinimumContentWidth() throws {
+    _ = NSApplication.shared
+    let keys = [
+        "The service doesn't accept this key", "Nothing was recognised or copied. Replace the key in Settings.",
+        "Recognise Text Only uses this Mac and returns text, not a table. Click it separately to run.",
+        "No table found", "The service found no table in this image. Select an area containing just one table.",
+        "Incomplete result", "The service's reply was cut off. Rows or columns may be missing, so it was not treated as success. Select a long table in sections.",
+        "Can't connect to the internet", "Check your connection and retry. The image was not sent.",
+        "This image is too large", "It exceeds the service's size limit and was not sent. Select a smaller area; split a dense or long table into sections.",
+        "The image is never silently reduced: small text may become harder to read.",
+        "Open Settings", "Retry", "Select Again", "Recognise Text Only (On-device)",
+    ]
+    for language in ["en", "zh-Hans"] {
+      for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+        let appearance = try #require(NSAppearance(named: appearanceName))
+        for key in keys {
+            let shown = try catalogue874(key, language)
+            let field = NSTextField(wrappingLabelWithString: shown)
+            field.appearance = appearance
+            field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            field.frame = NSRect(x: 0, y: 0, width: 320, height: 150)
+            expectLayoutFits(layoutLabelMeasure(shown, font: field.font!, frame: field.frame.size), view: field,
+                             shown: shown, locale: "\(language)/\(appearanceName.rawValue)", test: "issue876FailureWordsFit")
+        }
+      }
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
 func issue874EveryStringIsLocalisedAndTheChineseMatchesState41() throws {
     let page = try stateFile874()
     // (key, Chinese, how state 41 writes it, or nil when the page has no such text)

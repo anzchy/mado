@@ -75,6 +75,10 @@ import MadoInfrastructure
         guard let window else { alert.runModal(); return }
         alert.beginSheetModal(for: window)
     }
+    var presentFailure: @MainActor (NSWindow?, NSAlert, @escaping @MainActor (NSApplication.ModalResponse) -> Void) -> Void = { window, alert, answer in
+        guard let window else { answer(alert.runModal()); return }
+        alert.beginSheetModal(for: window) { response in MainActor.assumeIsolated { answer(response) } }
+    }
     private(set) var flow: RecogniseTableFlow?
     private(set) var panel: RecognisedTablePanel?
     /// The task the run is on now (the checks, then the request after the consent answer); tests await it.
@@ -84,6 +88,18 @@ import MadoInfrastructure
     /// The first-use dialog on screen and the state it was drawn for.
     private var guideSheet: (alert: NSAlert, state: RecogniseTableState)?
     private var sourceImage: CGImage?
+    private var retryImage: (@Sendable () async throws -> Data)?
+    /// Capture selection is supplied by the capture entry path (#878/#879).
+    var selectAgain: @MainActor () -> Void = {}
+    var openSettings: @MainActor () -> Void = {
+        for item in NSApp.mainMenu?.items ?? [] {
+            for command in item.submenu?.items ?? [] where command.keyEquivalent == "," {
+                if let action = command.action { NSApp.sendAction(action, to: command.target, from: command) }
+                return
+            }
+        }
+    }
+    var recogniseTextOnly: @MainActor (CanvasWindowController) -> Void = { $0.recogniseTextAdapter.startOnDevice() }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
@@ -131,6 +147,7 @@ import MadoInfrastructure
                 : nil
             return try await ViewerRecogniseTextAdapter.sourceData(image: full ?? image)
         }
+        retryImage = source
         flow?.close()
         consentSheet = nil
         let flow = makeFlow(NativeTablePasteboard(pasteboard)) { [weak self] in self?.render() }
@@ -192,7 +209,12 @@ import MadoInfrastructure
         case .setupNeeded, .cloudOff, .awaitingSetup:
             showGuide(for: flow, in: window)
         case .notSent, .failed:
-            if let alert = Self.noticeAlert(for: flow.state) { presentNotice(window, alert) }
+            guard let alert = Self.noticeAlert(for: flow.state) else { return }
+            let state = flow.state
+            presentFailure(window, alert) { [weak self, weak flow] response in
+                guard let self, let flow, self.flow === flow, flow.state == state else { return }
+                self.handleFailure(response, for: state)
+            }
         }
     }
 
@@ -262,6 +284,7 @@ import MadoInfrastructure
         closePanel(returnFocus: false)
         flow = nil
         sourceImage = nil
+        retryImage = nil
     }
 
     /// The viewer still shows the image the run started on.
@@ -382,15 +405,37 @@ import MadoInfrastructure
         return alert
     }
 
-    /// Interim plain notices until #876 draws the failures: each says what was not sent or not copied, and nothing
-    /// more. Setup and Cloud Recognition off have their own dialogs (`setupAlert`, #877).
+    /// State 41 failures. Every action needs a separate click; no failure writes to the clipboard.
+    /// Setup and Cloud Recognition off retain their own guide dialogs (#877).
     static func noticeAlert(for state: RecogniseTableState) -> NSAlert? {
         let message: String
         let detail: String
+        var actions: [String] = [String(localized: "OK")]
         switch state {
         case .notSent(.imageTooLarge):
             message = String(localized: "This image is too large")
-            detail = String(localized: "It is larger than the service allows and was not sent.")
+            detail = String(localized: "It exceeds the service's size limit and was not sent. Select a smaller area; split a dense or long table into sections.")
+                + "\n\n" + String(localized: "The image is never silently reduced: small text may become harder to read.")
+            actions = [String(localized: "Select Again"), String(localized: "Recognise Text Only (On-device)")]
+        case .failed(.keyRejected):
+            message = String(localized: "The service doesn't accept this key")
+            detail = String(localized: "Nothing was recognised or copied. Replace the key in Settings.")
+                + "\n\n" + String(localized: "Recognise Text Only uses this Mac and returns text, not a table. Click it separately to run.")
+            actions = [String(localized: "Open Settings"), String(localized: "Retry"), String(localized: "Recognise Text Only (On-device)")]
+        case .failed(.noTable):
+            message = String(localized: "No table found")
+            detail = String(localized: "The service found no table in this image. Select an area containing just one table.")
+                + "\n\n" + String(localized: "Nothing was copied.")
+            actions = [String(localized: "Select Again"), String(localized: "Retry"), String(localized: "Recognise Text Only (On-device)")]
+        case .failed(.incomplete):
+            message = String(localized: "Incomplete result")
+            detail = String(localized: "The service's reply was cut off. Rows or columns may be missing, so it was not treated as success. Select a long table in sections.")
+                + "\n\n" + String(localized: "The original image and clipboard are unchanged.")
+            actions = [String(localized: "Select Again"), String(localized: "Retry"), String(localized: "Recognise Text Only (On-device)")]
+        case .failed(.offline):
+            message = String(localized: "Can't connect to the internet")
+            detail = String(localized: "Check your connection and retry. The image was not sent.")
+            actions = [String(localized: "Retry"), String(localized: "Open Settings"), String(localized: "Recognise Text Only (On-device)")]
         case .notSent:
             message = String(localized: "Couldn't recognise the table")
             detail = String(localized: "The image was not sent. Nothing was copied.")
@@ -404,8 +449,24 @@ import MadoInfrastructure
         alert.alertStyle = .warning
         alert.messageText = message
         alert.informativeText = detail
-        alert.addButton(withTitle: String(localized: "OK"))
+        for action in actions { alert.addButton(withTitle: action) }
         return alert
+    }
+
+    private func handleFailure(_ response: NSApplication.ModalResponse, for state: RecogniseTableState) {
+        guard isCurrent, let alert = Self.noticeAlert(for: state) else { return }
+        let index = Int(response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue)
+        guard alert.buttons.indices.contains(index) else { return }
+        let action = alert.buttons[index].title
+        if action == String(localized: "Open Settings") {
+            openSettings()
+        } else if action == String(localized: "Retry"), let retryImage, let flow {
+            runTask = flow.start(image: retryImage)
+        } else if action == String(localized: "Select Again") {
+            selectAgain()
+        } else if action == String(localized: "Recognise Text Only (On-device)"), let controller {
+            recogniseTextOnly(controller)
+        }
     }
 }
 

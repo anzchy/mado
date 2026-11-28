@@ -95,6 +95,16 @@ import MadoInfrastructure
     }
 
     func start() {
+        start(using: nil)
+    }
+
+    /// The table failure's separate local-text action. It never consults Cloud Recognition or a cloud key.
+    func startOnDevice() {
+        let local = TextRecognitionService(onDevice: OnDeviceTextRecognitionProvider())
+        start(using: { data, _ in try await local.recognise(data, intent: .explicit) })
+    }
+
+    private func start(using override: (@Sendable (Data, TextRecognitionIntent) async throws -> TextRecognitionResult)?) {
         guard canStart, let controller, let image = controller.canvas.backdropFrame.image else { return }
         closed = false
         let generation = controller.session.imageLoader.generation
@@ -104,8 +114,11 @@ import MadoInfrastructure
         activeGeneration = generation
         activeRun = UUID()
         let run = activeRun
-        let service = makeRecognitionService()
-        let recognise = self.recognise ?? { data, intent in try await service.recognise(data, intent: intent) }
+        let service = override == nil && recognise == nil ? makeRecognitionService() : nil
+        let recognise = override ?? self.recognise ?? { data, intent in
+            guard let service else { throw TextRecognitionError.invalidImage }
+            return try await service.recognise(data, intent: intent)
+        }
         let newModel = RecogniseTextModel(recognise: { _ in
             let needsFullResolution = image.width != Int(sourceSize.width) || image.height != Int(sourceSize.height)
             let sourceImage = needsFullResolution
