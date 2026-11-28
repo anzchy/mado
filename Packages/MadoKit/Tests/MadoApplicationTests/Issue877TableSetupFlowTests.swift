@@ -259,3 +259,19 @@ func issue877SetupStepNamesWhatToSetUpBeforeAnyImage() async {
         #expect(step == expected, "\(name)")
     }
 }
+
+@MainActor @Test(.timeLimit(.minutes(2)))
+func issue877WithTheSwitchOffTheKeychainIsNotRead() async {
+    // #878 asks before every region selection: with Cloud Recognition off there is nothing to read a key for.
+    let keys = FakeTableKeys869()
+    #expect(await RecogniseTableFlow.setupStep(settings: FakeTableSettings869(.options869(enabled: false)),
+                                               credentials: keys) == .turnOnCloudRecognition)
+    #expect(await keys.readCount == 0)
+    let rig = Rig877(options: .options869(enabled: false), keys: FakeTableKeys869())
+    await rig.flow.start(image: rig.image).value
+    #expect(rig.flow.state == .cloudOff)
+    #expect(await rig.keys.readCount == 0)
+    // Switched on, the key is read once per check.
+    #expect(await RecogniseTableFlow.setupStep(settings: FakeTableSettings869(.options869()), credentials: keys) == nil)
+    #expect(await keys.readCount == 1)
+}

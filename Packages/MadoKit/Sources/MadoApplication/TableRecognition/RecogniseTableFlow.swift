@@ -151,16 +151,17 @@ public enum RecogniseTableState: Equatable, Sendable {
         case ready(TableRecognitionOptions, TableRecognitionEndpoint, host: String)
     }
 
-    /// The switch, then a usable address with a key that is not blank; each read fresh.
+    /// The switch, then a usable address with a key that is not blank; each read fresh. With the switch off the
+    /// keychain is not read.
     private static func readiness(settings: any TableRecognitionSettings,
                                   credentials: any TableRecognitionCredentialStore) async -> Readiness {
         let options = await settings.options()
+        guard options.cloudEnabled else { return .needsSetup(.turnOnCloudRecognition) }
         let target = options.endpoint.flatMap { endpoint in
             TableRecognitionGuards.validURL(for: endpoint).map { (endpoint, $0.host) }
         }
         var key: String?
         if let target { key = await credentials.accessKey(for: target.0) }
-        guard options.cloudEnabled else { return .needsSetup(.turnOnCloudRecognition) }
         guard let target, !(key ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .needsSetup(.connectService)
         }
