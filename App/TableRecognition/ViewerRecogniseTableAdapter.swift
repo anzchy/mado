@@ -90,7 +90,7 @@ import MadoInfrastructure
     private var sourceImage: CGImage?
     private var retryImage: (@Sendable () async throws -> Data)?
     /// Capture selection is supplied by the capture entry path (#878/#879).
-    var selectAgain: @MainActor () -> Void = {}
+    var selectAgain: (@MainActor () -> Void)?
     var openSettings: @MainActor () -> Void = {
         for item in NSApp.mainMenu?.items ?? [] {
             for command in item.submenu?.items ?? [] where command.keyEquivalent == "," {
@@ -210,6 +210,13 @@ import MadoInfrastructure
             showGuide(for: flow, in: window)
         case .notSent, .failed:
             guard let alert = Self.noticeAlert(for: flow.state) else { return }
+            if selectAgain == nil,
+               let button = alert.buttons.first(where: { $0.title == String(localized: "Select Again") }) {
+                button.title = String(localized: "Select Again (Coming Soon)")
+                button.setAccessibilityLabel(String(localized: "Select Again, Coming Soon"))
+                button.keyEquivalent = ""
+                button.isEnabled = false
+            }
             let state = flow.state
             presentFailure(window, alert) { [weak self, weak flow] response in
                 guard let self, let flow, self.flow === flow, flow.state == state else { return }
@@ -463,7 +470,7 @@ import MadoInfrastructure
         } else if action == String(localized: "Retry"), let retryImage, let flow {
             runTask = flow.start(image: retryImage)
         } else if action == String(localized: "Select Again") {
-            selectAgain()
+            selectAgain?()
         } else if action == String(localized: "Recognise Text Only (On-device)"), let controller {
             recogniseTextOnly(controller)
         }

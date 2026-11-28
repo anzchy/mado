@@ -421,6 +421,40 @@ func issue876TextOnlyRunsOnlyAfterItsOwnFailureButtonIsClicked() async throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
+func issue876ViewerCannotOfferSelectAgainBeforeCaptureEntryExists() async throws {
+    let rig = try Rig874App(options: options874(consent: true),
+                            transport: Transport874(content: "no table"))
+    defer { rig.close() }
+    var shown: NSAlert?
+    rig.adapter.presentFailure = { _, alert, _ in shown = alert }
+    try await rig.runToEnd()
+    let button = try #require(shown?.buttons.first)
+    #expect(button.title == "Select Again (Coming Soon)")
+    #expect(!button.isEnabled)
+    #expect(button.accessibilityLabel() == "Select Again, Coming Soon")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876ComingSoonLabelFitsBothLanguagesAndAppearances() throws {
+    _ = NSApplication.shared
+    for language in ["en", "zh-Hans"] {
+        let shown = try catalogue874("Select Again (Coming Soon)", language)
+        let voiceOver = try catalogue874("Select Again, Coming Soon", language)
+        #expect(voiceOver.contains(language == "en" ? "Coming Soon" : "即将推出"))
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let button = NSButton(title: shown, target: nil, action: nil)
+            button.appearance = try #require(NSAppearance(named: name))
+            button.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            button.frame = NSRect(x: 0, y: 0, width: 220, height: 32)
+            let textWidth = (shown as NSString).size(withAttributes: [.font: button.font!]).width
+            expectLayoutFits(layoutButtonMeasure(intrinsicWidth: button.intrinsicContentSize.width,
+                textWidth: textWidth, frame: button.frame.size), view: button, shown: shown,
+                locale: "\(language)/\(name.rawValue)", test: "issue876ComingSoonLabelFits")
+        }
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
 func issue876FailureWordsFitBothLanguagesAndAppearancesAtMinimumContentWidth() throws {
     _ = NSApplication.shared
     let keys = [
