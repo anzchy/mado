@@ -66,7 +66,10 @@ public enum TableRecognitionFailure: Sendable, Equatable {
     case keyRejected
     case addressUnreachable
     case modelCannotReadImages
+    /// Offline before the transport began loading the image.
     case offline
+    /// The transport began loading before the connection failed; the image may have been partly sent.
+    case offlineAfterStart
     case quotaOrBalance
     case tooLarge
     case noTable

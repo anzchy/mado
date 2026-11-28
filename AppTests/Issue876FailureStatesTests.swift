@@ -19,5 +19,8 @@ func issue876EachFailureHasState41MessageAndExplicitNextSteps() throws {
         #expect(alert.buttons.last?.keyEquivalent == "\u{1b}")
         #expect(alert.informativeText.contains("table") || alert.informativeText.contains("image"))
         #expect(!alert.informativeText.contains("Table recognised"))
+        if state == .failed(.keyRejected) || state == .failed(.noTable) || state == .failed(.incomplete) {
+            #expect(!alert.informativeText.contains("was not sent"))
+        }
     }
 }

@@ -35,10 +35,13 @@ private actor Transport874: HTTPTransport {
     private var gate: CheckedContinuation<Void, Never>?
     let reply: HTTPResponse
     let failure: URLError?
+    let reportsLoad: Bool
     init(gated: Bool = false, content: String = "| 公司名称 | 主要产品 |\n|---|---|\n| Sensoror | MEMS <陀螺仪> |",
-         status: Int = 200, finish: String = "stop", failure: URLError? = nil) {
+         status: Int = 200, finish: String = "stop", failure: URLError? = nil,
+         reportsLoad: Bool? = nil) {
         self.gated = gated
         self.failure = failure
+        self.reportsLoad = reportsLoad ?? (failure == nil)
         let body = try! JSONSerialization.data(withJSONObject: ["choices": [[
             "index": 0, "message": ["role": "assistant", "content": content], "finish_reason": finish]]])
         reply = HTTPResponse(statusCode: status, body: body)
@@ -51,6 +54,13 @@ private actor Transport874: HTTPTransport {
         try Task.checkCancellation()
         if let failure { throw failure }
         return reply
+    }
+    func send(_ request: URLRequest, to destination: HTTPDestination,
+              onStart: @escaping @Sendable () async -> Void,
+              onLoad: @escaping @Sendable () -> Void) async throws -> HTTPResponse {
+        await onStart()
+        if reportsLoad { onLoad() }
+        return try await send(request, to: destination)
     }
 }
 
@@ -484,6 +494,30 @@ func issue876Fix1EveryFailureHasANeutralCancelThatDoesNothing() async throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
+func issue876Fix1OfflineWordsMatchWhetherTheTransportStarted() async throws {
+    let cases: [(URLError.Code, Bool, String)] = [
+        (.notConnectedToInternet, false, "Check your connection and retry. The image was not sent."),
+        (.networkConnectionLost, true,
+         "Check your connection and retry. If the connection dropped mid-send, the image may have been partly sent."),
+    ]
+    for (code, reportsLoad, expected) in cases {
+        let transport = Transport874(failure: URLError(code), reportsLoad: reportsLoad)
+        let rig = try Rig874App(options: options874(consent: true), transport: transport)
+        defer { rig.close() }
+        var failure: NSAlert?
+        rig.adapter.presentFailure = { _, alert, _ in failure = alert }
+        try await rig.runToEnd()
+        let alert = try #require(failure)
+        #expect(alert.messageText == "Can't connect to the internet")
+        #expect(alert.informativeText == expected)
+        #expect(await transport.count == 1)
+        #expect(rig.board.string(forType: .string) == "before")
+    }
+    #expect(try catalogue874("Check your connection and retry. If the connection dropped mid-send, the image may have been partly sent.", "zh-Hans")
+        == "请检查网络后重试。网络中断时图片可能已经部分发送。")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
 func issue876ComingSoonLabelFitsBothLanguagesAndAppearances() throws {
     _ = NSApplication.shared
     for language in ["en", "zh-Hans"] {
@@ -528,6 +562,7 @@ func issue876FailureWordsFitBothLanguagesAndAppearancesAtMinimumContentWidth() t
         "No table found", "The service found no table in this image. Select an area containing just one table.",
         "Incomplete result", "The service's reply was cut off. Rows or columns may be missing, so it was not treated as success. Select a long table in sections.",
         "Can't connect to the internet", "Check your connection and retry. The image was not sent.",
+        "Check your connection and retry. If the connection dropped mid-send, the image may have been partly sent.",
         "This image is too large", "It exceeds the service's size limit and was not sent. Select a smaller area; split a dense or long table into sections.",
         "The image is never silently reduced: small text may become harder to read.",
         "Open Settings", "Retry", "Select Again", "Recognise Text Only (On-device)",

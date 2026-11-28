@@ -444,6 +444,10 @@ import MadoInfrastructure
             message = String(localized: "Can't connect to the internet")
             detail = String(localized: "Check your connection and retry. The image was not sent.")
             actions = [String(localized: "Retry"), String(localized: "Open Settings"), String(localized: "Recognise Text Only (On-device)")]
+        case .failed(.offlineAfterStart):
+            message = String(localized: "Can't connect to the internet")
+            detail = String(localized: "Check your connection and retry. If the connection dropped mid-send, the image may have been partly sent.")
+            actions = [String(localized: "Retry"), String(localized: "Open Settings"), String(localized: "Recognise Text Only (On-device)")]
         case .notSent:
             message = String(localized: "Couldn't recognise the table")
             detail = String(localized: "The image was not sent. Nothing was copied.")

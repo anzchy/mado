@@ -55,7 +55,7 @@ private extension TableRecognitionFailure {
         case .keyRejected: "keyRejected"
         case .addressUnreachable: "addressUnreachable"
         case .modelCannotReadImages: "modelCannotReadImages"
-        case .offline: "offline"
+        case .offline, .offlineAfterStart: "offline"
         case .quotaOrBalance: "quotaOrBalance"
         case .tooLarge: "tooLarge"
         case .noTable: "noTable"

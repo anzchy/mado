@@ -46,6 +46,17 @@ actor RecordingTransport869: HTTPTransport {
         }
     }
 
+    /// Scripted errors are pre-load refusals by default. Tests for a dropped mid-send connection use a transport
+    /// that explicitly fires `onLoad` before throwing.
+    func send(_ request: URLRequest, to destination: HTTPDestination,
+              onStart: @escaping @Sendable () async -> Void,
+              onLoad: @escaping @Sendable () -> Void) async throws -> HTTPResponse {
+        await onStart()
+        let answer = script.first ?? fallback
+        if case .response = answer { onLoad() }
+        return try await send(request, to: destination)
+    }
+
     var didEnter: Bool { hasEntered }
 
     func open() { gate?.resume(); gate = nil }
