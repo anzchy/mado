@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { HELP_SITE_BASE, checkHelpLinks, helpLinksIn, main } from "./check-help-links.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const script = fileURLToPath(new URL("./check-help-links.mjs", import.meta.url));
+
+/** A fake fetch: `routes` maps URL → status (number), {status, location}, or an Error to throw. */
+function fakeFetch(routes) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    const route = routes[String(url)];
+    if (route === undefined) return { status: 404, headers: new Headers() };
+    if (route instanceof Error) throw route;
+    if (typeof route === "number") return { status: route, headers: new Headers() };
+    return { status: route.status, headers: new Headers(route.location ? { location: route.location } : {}) };
+  };
+  return { fetch, calls };
+}
+
+const quiet = () => { const lines = []; return { write: (text) => { lines.push(text); return true; }, text: () => lines.join("") }; };
+
+test("finds every help-site URL literal with its file and line, and ignores other hosts", () => {
+  const { links, errors } = helpLinksIn([
+    { path: "App/UI/A.swift", text: [
+      'enum A {',
+      '    static let helpURL = URL(string: "https://anzchy.github.io/mado/screen-recording.html")!',
+      '    static let termsURL = URL(string: "https://ai.baidu.com/ai-doc/REFERENCE/kk3dwjg7d")!',
+      '    static let sourceURL = URL(string: "https://github.com/anzchy/mado")!',
+      '}',
+    ].join("\n") },
+    { path: "App/UI/B.swift", text: 'let k = URL(string: "https://anzchy.github.io/mado/baidu-key.html")!\n' },
+  ]);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(links, [
+    { url: "https://anzchy.github.io/mado/screen-recording.html", path: "App/UI/A.swift", line: 2 },
+    { url: "https://anzchy.github.io/mado/baidu-key.html", path: "App/UI/B.swift", line: 1 },
+  ]);
+});
+
+test("a help-site URL written any other way is an error naming its file and line, so no link escapes the check", () => {
+  for (const text of [
+    'let u = URL(string: base + "deepseek-key.html")!\nlet base = "https://anzchy.github.io/mado/"\n',
+    'let u = URL(string: "https://anzchy.github.io/mado/")!.appendingPathComponent("a.html")\n',
+    'let u = URL(string: "http://anzchy.github.io/mado/a.html")!\n',
+    'let u = URL(string: "HTTPS://ANZCHY.GITHUB.IO/mado/a.html")!\n',
+    'let u = URL(string: "https://anzchy.github.io/mado/a.html?x=\\(y)")!\n',
+  ]) {
+    const { errors } = helpLinksIn([{ path: "App/UI/C.swift", text }]);
+    assert.ok(errors.length >= 1, text);
+    assert.ok(errors.every((error) => /^App\/UI\/C\.swift:\d+: /.test(error)), errors.join("\n"));
+  }
+});
+
+test("the real App sources link exactly the published help pages, each of which exists in site/", () => {
+  const sources = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+      const path = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith(".swift")) sources.push({ path, text: readFileSync(join(root, path), "utf8") });
+    }
+  };
+  walk("App");
+  const { links, errors } = helpLinksIn(sources);
+  assert.deepEqual(errors, []);
+  const pages = [...new Set(links.map((link) => link.url))].sort();
+  assert.deepEqual(pages, ["baidu-key.html", "cloud-recognition.html", "deepseek-key.html", "screen-recording.html"]
+    .map((page) => HELP_SITE_BASE + page));
+  const published = new Set(readdirSync(join(root, "site")));
+  for (const page of pages) assert.ok(published.has(page.slice(HELP_SITE_BASE.length)), page);
+});
+
+test("passes when every URL returns 200, with one GET per distinct URL and no automatic redirects", async () => {
+  const a = HELP_SITE_BASE + "a.html", b = HELP_SITE_BASE + "b.html";
+  const { fetch, calls } = fakeFetch({ [a]: 200, [b]: 200 });
+  const result = await checkHelpLinks([a, b, a], { fetch });
+  assert.deepEqual(result, { checked: [a, b], failures: [] });
+  assert.deepEqual(calls.map((call) => call.url), [a, b]);
+  for (const call of calls) {
+    assert.equal(call.init.method, "GET");
+    assert.equal(call.init.redirect, "manual");
+    assert.ok(call.init.signal instanceof AbortSignal, "every request has a timeout");
+  }
+});
+
+test("fails, naming the URL, for any status other than 200 and for a network error", async () => {
+  const ok = HELP_SITE_BASE + "ok.html";
+  for (const [route, reason] of [[404, /HTTP 404/], [500, /HTTP 500/], [204, /HTTP 204/], [new TypeError("fetch failed"), /fetch failed/]]) {
+    const bad = HELP_SITE_BASE + "bad.html";
+    const { fetch } = fakeFetch({ [ok]: 200, [bad]: route });
+    const result = await checkHelpLinks([ok, bad], { fetch });
+    assert.deepEqual(result.checked, [ok, bad]);
+    assert.equal(result.failures.length, 1);
+    assert.equal(result.failures[0].url, bad);
+    assert.match(result.failures[0].reason, reason);
+  }
+});
+
+test("follows a redirect on the same host, but a redirect to another host fails", async () => {
+  const moved = HELP_SITE_BASE + "moved.html", target = HELP_SITE_BASE + "target.html";
+  const away = HELP_SITE_BASE + "away.html";
+  const { fetch, calls } = fakeFetch({
+    [moved]: { status: 301, location: "/mado/target.html" }, [target]: 200,
+    [away]: { status: 302, location: "https://example.com/mado/away.html" },
+  });
+  const result = await checkHelpLinks([moved, away], { fetch });
+  assert.deepEqual(result.failures.map((failure) => failure.url), [away]);
+  assert.match(result.failures[0].reason, /example\.com/);
+  assert.ok(!calls.some((call) => call.url.startsWith("https://example.com")), "never requests the other host");
+
+  const loop = HELP_SITE_BASE + "loop.html";
+  const looping = fakeFetch({ [loop]: { status: 302, location: loop } });
+  const looped = await checkHelpLinks([loop], { fetch: looping.fetch });
+  assert.equal(looped.failures.length, 1);
+  assert.match(looped.failures[0].reason, /redirect/i);
+  assert.ok(looping.calls.length <= 6, "redirects are bounded");
+});
+
+test("main fails closed: no links found, or a link written another way, is a failure before any request", async () => {
+  for (const files of [{ "A.swift": "let x = 1\n" }, { "A.swift": 'let u = URL(string: base + "a.html")! // https://anzchy.github.io/mado/\n' }]) {
+    const dir = mkdtempSync(join(tmpdir(), "mado-help-links-"));
+    try {
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+      const { fetch, calls } = fakeFetch({});
+      const stdout = quiet(), stderr = quiet();
+      const code = await main(["--root", dir], { fetch, stdout, stderr });
+      assert.equal(code, 1, stderr.text());
+      assert.match(stderr.text(), /::error::/);
+      assert.equal(calls.length, 0);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+/** Runs the CLI as release.yml does, against a local server and a fixture source tree. */
+function runCli(args) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [script, ...args], { encoding: "utf8" });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+test("the command exits 0 when every linked page returns 200 and 1, naming the URL, when one does not (seam 3)", async () => {
+  const server = createServer((request, response) => {
+    response.statusCode = request.url === "/mado/missing.html" ? 404 : 200;
+    response.end("ok");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}/mado/`;
+  const dir = mkdtempSync(join(tmpdir(), "mado-help-links-"));
+  try {
+    mkdirSync(join(dir, "UI"));
+    writeFileSync(join(dir, "UI", "Settings.swift"), `let a = URL(string: "${base}a.html")!\nlet b = URL(string: "${base}b.html")!\n`);
+    const pass = await runCli(["--root", dir, "--base", base]);
+    assert.equal(pass.status, 0, pass.stderr);
+    assert.match(pass.stdout, new RegExp(`${base}a\\.html`));
+    assert.match(pass.stdout, new RegExp(`${base}b\\.html`));
+
+    writeFileSync(join(dir, "UI", "More.swift"), `let m = URL(string: "${base}missing.html")!\n`);
+    const fail = await runCli(["--root", dir, "--base", base]);
+    assert.equal(fail.status, 1, fail.stdout);
+    assert.match(fail.stderr, new RegExp(`::error::.*${base}missing\\.html.*HTTP 404`));
+    assert.match(fail.stderr, /UI\/More\.swift:1/);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
