@@ -32,6 +32,15 @@ import MadoMacUI
     let closeButton = NSButton()
     var onCopy: @MainActor () -> Void = {}
     var onClose: @MainActor () -> Void = {}
+    // Stub for #875 WI-3: signatures only, no behaviour.
+    let undoButton = NSButton()
+    let changedLabel = NSTextField(labelWithString: "")
+    let moreButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    private(set) var cells: [[TableCellEditor]] = []
+    var presentSheet: @MainActor (NSWindow, NSAlert, @escaping @MainActor (NSApplication.ModalResponse) -> Void) -> Void
+        = { _, _, _ in }
+    func commitEditing() {}
+    static func markdownEditor(of alert: NSAlert) -> NSTextView? { nil }
     private let hintBand = NSView()
     private var rules: [NSView] = []
     private var shownTable: RecognisedTable?
@@ -299,4 +308,10 @@ import MadoMacUI
         applyColours()
         needsDisplay = true
     }
+}
+
+/// Stub for #875 WI-3: one cell of the result table.
+@MainActor final class TableCellEditor: NSTextView {
+    var row = 0
+    var column = 0
 }
