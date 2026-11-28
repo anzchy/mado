@@ -43,6 +43,13 @@ import MadoInfrastructure
         guard let window, alert.window.sheetParent === window else { return }
         window.endSheet(alert.window, returnCode: .abort)
     }
+    /// Shows a first-use dialog (state 41 `setup`, `off`, or the same dialog waiting with Continue Recognition);
+    /// `answer` is true for its first button (Set Up, Open Settings, Continue Recognition), false for Cancel (#877).
+    var presentGuide: @MainActor (NSWindow?, NSAlert, @escaping @MainActor (Bool) -> Void) -> Void = { _, _, _ in }
+    /// Ends a first-use dialog whose run is abandoned (the viewer moved to another image, the window closed).
+    var dismissGuide: @MainActor (NSWindow?, NSAlert) -> Void = { _, _ in }
+    /// Set Up opens Settings › 截图 › 表格识别; Open Settings opens the 云识别 group (#877).
+    var openSettings: @MainActor (TableRecognitionSetupStep) -> Void = { _ in }
     var presentNotice: @MainActor (NSWindow?, NSAlert) -> Void = { window, alert in
         guard let window else { alert.runModal(); return }
         alert.beginSheetModal(for: window)
@@ -237,6 +244,14 @@ import MadoInfrastructure
         alert.addButton(withTitle: String(localized: "Agree and Recognise"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         return alert
+    }
+
+    /// State 41 `setup` (connectService) or `off` (turnOnCloudRecognition), in the words of the state page. While
+    /// the run waits for setup (`waiting`), the same dialog offers Continue Recognition in place of Set Up or Open
+    /// Settings. `localize` turns a catalogue key into the shown text; tests pass a language's catalogue.
+    static func setupAlert(_ step: TableRecognitionSetupStep, waiting: Bool,
+                           localize: (String) -> String = { String(localized: String.LocalizationValue($0)) }) -> NSAlert {
+        NSAlert()
     }
 
     static func showsWorkingSheet(_ state: RecogniseTableState) -> Bool {
