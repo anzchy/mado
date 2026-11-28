@@ -361,3 +361,64 @@ func issue877BothDialogsFitInBothLanguagesAndAppearances(_ locale: String) throw
         }
     }
 }
+
+// MARK: - Where Set Up and Open Settings go (the default openSettings)
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue877SetUpOpensTableRecognitionAndOpenSettingsOpensCloudRecognition() {
+    #expect(ViewerRecogniseTableAdapter.settingsGroup(for: .connectService) == .tableRecognition)
+    #expect(ViewerRecogniseTableAdapter.settingsGroup(for: .turnOnCloudRecognition) == .cloudRecognition)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue877ASwitchRefusalAtSendTimeBringsBackTheOffDialog() async throws {
+    // The checks pass and consent is asked; the switch goes off while the dialog is up. The service refuses before
+    // sending and the off dialog appears, with its image still waiting.
+    let rig = try Rig877App(key: "sk-test-0001", consent: false)
+    defer { rig.close() }
+    try rig.installPicture()
+    rig.adapter.start()
+    try await rig.waitUntil("the consent dialog") { rig.answerConsent != nil }
+    await rig.settings.set(TableRecognitionOptions(cloudEnabled: false, endpoint: .deepSeek, consent: nil))
+    let agree = try #require(rig.answerConsent)
+    agree(true)
+    try await rig.settle()
+    #expect(rig.guides.last?.messageText == text877(offTitle877))
+    #expect(rig.adapter.flow?.state == .cloudOff)
+    #expect(await rig.transport.count == 0)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["setup", "off"])
+func issue877MovingToAnotherImageAtTheFirstDialogEndsItAndALateSetUpOpensNothing(_ kind: String) async throws {
+    let rig = try Rig877App(enabled: kind == "setup", key: kind == "setup" ? nil : "sk-test-0001")
+    defer { rig.close() }
+    let a = Pipeline874F(image: try picture874F()), b = Pipeline874F(image: try picture874F(8, 5))
+    try await rig.open(URL(fileURLWithPath: "/tmp/877-A.png"), pipeline: a, item: a.item)
+    rig.adapter.start()
+    try await rig.settle()
+    let first = try #require(rig.guides.first)
+    let late = try #require(rig.answerGuide)
+    try await rig.open(URL(fileURLWithPath: "/tmp/877-B.png"), pipeline: b, item: b.item)
+    try await rig.waitUntil("the dialog ends") { rig.dismissedGuides.contains { $0 === first } }
+    late(true)
+    #expect(rig.opened.isEmpty, "\(kind): a late Set Up / Open Settings for A opens nothing")
+    #expect(rig.adapter.flow?.state == .idle)
+    #expect(rig.adapter.canStart)
+    #expect(await rig.transport.count == 0)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue877ClosingTheWindowWhileWaitingSendsNothing() async throws {
+    let rig = try Rig877App()
+    try rig.installPicture()
+    rig.adapter.start()
+    try await rig.settle()
+    try rig.answer(true)
+    let late = try #require(rig.answerGuide)
+    rig.close()
+    await rig.keys.set("sk-test-0001")
+    late(true)
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(rig.adapter.flow == nil, "the window's run is gone")
+    #expect(await rig.transport.count == 0)
+}
