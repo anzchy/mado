@@ -181,3 +181,22 @@ func issue875FlowAFailedTextWriteIsNotReportedAsCopied() async throws {
     #expect(!rig.flow.copyForSpreadsheet())
     #expect(rig.result?.copied == false)
 }
+
+/// A writer from before #875 that only knows Copy Table.
+@MainActor private final class TableOnlyClipboard875: TableClipboardWriting {
+    private(set) var tables = 0
+    func writeTable(html: String, tabSeparated: String) -> Bool { tables += 1; return true }
+}
+
+@MainActor @Test(.timeLimit(.minutes(2)))
+func issue875FlowAWriterWithoutPlainTextCopiesOnlyTheTable() async throws {
+    let clipboard = TableOnlyClipboard875()
+    let transport = RecordingTransport869(fallback: .response(HTTPResponse(statusCode: 200,
+                                                                         body: chatReply869(content: reply875))))
+    let flow = RecogniseTableFlow(settings: FakeTableSettings869(.default869), credentials: FakeTableKeys869(),
+                                  transport: transport, clipboard: clipboard, recordConsent: { _ in }, report: { _ in })
+    await flow.start(image: { makePNG869(4, 3) }).value
+    #expect(!flow.copyMarkdown() && !flow.copyForSpreadsheet(), "no plain-text write, so not reported as copied")
+    if case .result(let result) = flow.state { #expect(!result.copied) } else { Issue.record("no result") }
+    #expect(flow.copyTable() && clipboard.tables == 1)
+}

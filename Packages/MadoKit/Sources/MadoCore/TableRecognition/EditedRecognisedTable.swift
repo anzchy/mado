@@ -18,7 +18,10 @@ public struct EditedRecognisedTable: Equatable, Sendable {
     public var changedCellCount: Int {
         var count = 0
         for (row, cells) in table.rows.enumerated() {
-            for column in cells.indices where isChanged(row: row, column: column) { count += 1 }
+            for column in cells.indices {
+                guard isChanged(row: row, column: column) else { continue }
+                count += 1
+            }
         }
         return count
     }
