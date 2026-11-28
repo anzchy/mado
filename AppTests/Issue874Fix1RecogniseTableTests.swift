@@ -211,6 +211,8 @@ func options874F(consent: Bool) -> TableRecognitionOptions {
             sentLineWhenDismissed.append(ViewerRecogniseTableAdapter.sentLine(of: alert)?.stringValue ?? "<none>")
         }
         adapter.presentNotice = { [unowned self] _, alert in notices.append(alert) }
+        // #877: setup needed and Cloud Recognition off have their own first-use dialogs; they count as notices here.
+        adapter.presentGuide = { [unowned self] _, alert, _ in notices.append(alert) }
     }
 
     func installPicture() throws {
