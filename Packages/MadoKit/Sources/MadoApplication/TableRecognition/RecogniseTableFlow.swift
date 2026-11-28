@@ -33,9 +33,9 @@ public enum TableRecognitionSetupStep: Equatable, Sendable {
 /// failure, cancelled). Only `working` has sent, or may be sending, anything; `preparing` has sent nothing.
 public enum RecogniseTableState: Equatable, Sendable {
     case idle
-    /// No usable address or no access key: nothing was sent (state 41 `setup`, #877 draws the dialog).
+    /// No usable address or no access key: nothing was sent, the image waits (state 41 `setup`, #877).
     case setupNeeded
-    /// The global Allow Cloud Recognition switch is off: nothing was sent (state 41 `off`, #877).
+    /// The global Allow Cloud Recognition switch is off: nothing was sent, the image waits (state 41 `off`, #877).
     case cloudOff
     /// Set Up or Open Settings was clicked: the image waits in memory, nothing was sent, and only Continue
     /// Recognition goes on (#877).
@@ -92,11 +92,11 @@ public enum RecogniseTableState: Equatable, Sendable {
         self.onChange = onChange
     }
 
-    /// Consent, preparing or working: a new run cannot start.
+    /// A first-use dialog, consent, preparing or working: a new run cannot start.
     public var isBusy: Bool {
         if checking { return true }
         switch state {
-        case .consent, .preparing, .working: return true
+        case .setupNeeded, .cloudOff, .awaitingSetup, .consent, .preparing, .working: return true
         default: return false
         }
     }
@@ -112,20 +112,19 @@ public enum RecogniseTableState: Equatable, Sendable {
         state = .idle
         return Task { [weak self] in
             guard let self else { return }
-            let options = await settings.options()
-            let target = options.endpoint.flatMap { endpoint in
-                TableRecognitionGuards.validURL(for: endpoint).map { (endpoint, $0.host) }
-            }
-            var key: String?
-            if let target { key = await credentials.accessKey(for: target.0) }
+            let readiness = await Self.readiness(settings: settings, credentials: credentials)
             guard thisRun == run else { return }
             checking = false
-            guard options.cloudEnabled else { state = .cloudOff; return }
-            guard let target, !(key ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                state = .setupNeeded
+            let options: TableRecognitionOptions, endpoint: TableRecognitionEndpoint, rawHost: String
+            switch readiness {
+            case .needsSetup(let step):
+                // The image waits in memory for Continue Recognition; it is not read or sent (#877).
+                pendingImage = image
+                state = step == .connectService ? .setupNeeded : .cloudOff
                 return
+            case .ready(let ready, let readyEndpoint, let readyHost):
+                (options, endpoint, rawHost) = (ready, readyEndpoint, readyHost)
             }
-            let (endpoint, rawHost) = target
             let host = TableRecognitionGuards.normalisedHost(rawHost)
             let serviceName = endpoint.preset == .deepSeek ? "DeepSeek" : host
             if TableRecognitionGuards.consentBlock(options.consent, host: host) != nil {
@@ -143,16 +142,53 @@ public enum RecogniseTableState: Equatable, Sendable {
     /// this before its region selection).
     public static func setupStep(settings: any TableRecognitionSettings,
                                  credentials: any TableRecognitionCredentialStore) async -> TableRecognitionSetupStep? {
-        nil
+        if case .needsSetup(let step) = await readiness(settings: settings, credentials: credentials) { return step }
+        return nil
+    }
+
+    private enum Readiness {
+        case needsSetup(TableRecognitionSetupStep)
+        case ready(TableRecognitionOptions, TableRecognitionEndpoint, host: String)
+    }
+
+    /// The switch, then a usable address with a key that is not blank; each read fresh.
+    private static func readiness(settings: any TableRecognitionSettings,
+                                  credentials: any TableRecognitionCredentialStore) async -> Readiness {
+        let options = await settings.options()
+        let target = options.endpoint.flatMap { endpoint in
+            TableRecognitionGuards.validURL(for: endpoint).map { (endpoint, $0.host) }
+        }
+        var key: String?
+        if let target { key = await credentials.accessKey(for: target.0) }
+        guard options.cloudEnabled else { return .needsSetup(.turnOnCloudRecognition) }
+        guard let target, !(key ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .needsSetup(.connectService)
+        }
+        return .ready(options, target.0, host: target.1)
     }
 
     /// Set Up (state 41 `setup`) or Open Settings (`off`) was clicked: the run waits for Continue Recognition with
     /// its image in memory. Returns what the caller opens Settings for; nil in any other state.
-    @discardableResult public func beginSetup() -> TableRecognitionSetupStep? { nil }
+    @discardableResult public func beginSetup() -> TableRecognitionSetupStep? {
+        let step: TableRecognitionSetupStep
+        switch state {
+        case .setupNeeded: step = .connectService
+        case .cloudOff: step = .turnOnCloudRecognition
+        default: return nil
+        }
+        guard pendingImage != nil else { return nil }
+        state = .awaitingSetup(step)
+        return step
+    }
 
     /// Continue Recognition after setup: the checks run again on the waiting image, fresh, and consent is still asked
     /// for a host without it. Nothing is sent before this click. Nil unless the run is awaiting setup.
-    @discardableResult public func continueRecognition() -> Task<Void, Never>? { nil }
+    @discardableResult public func continueRecognition() -> Task<Void, Never>? {
+        guard case .awaitingSetup = state, let image = pendingImage else { return nil }
+        pendingImage = nil
+        state = .idle
+        return start(image: image)
+    }
 
     /// The consent dialog's answer. Agreeing records consent for that host, then sends; declining sends and records
     /// nothing (story 27).
@@ -196,8 +232,12 @@ public enum RecogniseTableState: Equatable, Sendable {
         switch result {
         case .table(let rows):
             state = .result(RecognisedTableResult(table: RecognisedTable(rows: rows), serviceName: serviceName))
-        case .notSent(.cloudOff): state = .cloudOff
-        case .notSent(.noAccessKey), .notSent(.invalidEndpoint): state = .setupNeeded
+        case .notSent(.cloudOff):
+            pendingImage = image
+            state = .cloudOff
+        case .notSent(.noAccessKey), .notSent(.invalidEndpoint):
+            pendingImage = image
+            state = .setupNeeded
         case .notSent(let block): state = .notSent(block)
         case .failed(let failure): state = .failed(failure)
         case .cancelled: state = .cancelled
@@ -212,10 +252,14 @@ public enum RecogniseTableState: Equatable, Sendable {
     }
 
     /// Cancel in the working sheet: the request is cancelled where it is (the image read, the checks or the
-    /// transport call) and its answer, whatever it is, is ignored. At the consent dialog it is the same as declining.
+    /// transport call) and its answer, whatever it is, is ignored. At the consent dialog it is the same as declining;
+    /// at a first-use dialog the waiting image is dropped.
     public func cancel() {
         switch state {
         case .consent: answerConsent(false)
+        case .setupNeeded, .cloudOff, .awaitingSetup:
+            pendingImage = nil
+            state = .idle
         case .preparing, .working:
             run = UUID()
             request?.cancel()
