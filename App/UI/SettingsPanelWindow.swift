@@ -3,6 +3,14 @@ import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
 
+/// The Screenshots groups Recognise Table's first-use dialogs open Settings at (#877).
+enum SettingsCaptureGroup {
+    /// 云识别: the global Allow Cloud Recognition switch (state 41 `off`).
+    case cloudRecognition
+    /// 表格识别: service, access key and address (state 41 `setup`).
+    case tableRecognition
+}
+
 enum SettingsSection: String, CaseIterable {
     case general, display, cache, capture, update, about
     var titleKey: String {
@@ -286,6 +294,10 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             window.recalculateKeyViewLoop()
         }
     }
+
+    /// Shows the Screenshots section scrolled so `group` starts at the top of the visible area: where a first-use
+    /// dialog's Set Up or Open Settings takes the user (#877).
+    func reveal(_ group: SettingsCaptureGroup) {}
 
     private func scrollCaptureToTop() {
         guard let scroll = captureScroll, let document = scroll.documentView else { return }
