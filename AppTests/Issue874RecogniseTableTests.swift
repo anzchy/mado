@@ -518,6 +518,59 @@ func issue876Fix1OfflineWordsMatchWhetherTheTransportStarted() async throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
+func issue876Fix1RetryStartsANewRequestAndChecksConsentAgain() async throws {
+    let transport = Transport874(content: "no table")
+    let rig = try Rig874App(options: options874(consent: true), transport: transport)
+    defer { rig.close() }
+    var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
+    rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+    try await rig.runToEnd()
+    #expect(rig.adapter.flow?.state == .failed(.noTable))
+    #expect(await transport.count == 1)
+    #expect(rig.consentAlerts.isEmpty)
+    await rig.settings.set(options874(consent: false))
+    let shown = try #require(failure)
+    let retryIndex = try #require(shown.0.buttons.firstIndex { $0.title == "Retry" })
+    shown.1(NSApplication.ModalResponse(rawValue:
+        NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + retryIndex))
+    var seen: Task<Void, Never>?
+    while let task = rig.adapter.runTask, task != seen {
+        seen = task
+        await task.value
+    }
+    #expect(rig.consentAlerts.count == 1, "Retry re-checks consent for the host")
+    #expect(await transport.count == 2, "Retry starts exactly one new request")
+    #expect(rig.adapter.flow?.state == .failed(.noTable))
+    #expect(rig.board.string(forType: .string) == "before")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876Fix1OpenSettingsFromKeyAndOfflineUsesTableGroup() async throws {
+    let cases: [(Transport874, RecogniseTableState)] = [
+        (Transport874(status: 401), .failed(.keyRejected)),
+        (Transport874(failure: URLError(.notConnectedToInternet)), .failed(.offline)),
+    ]
+    for (transport, expected) in cases {
+        let rig = try Rig874App(options: options874(consent: true), transport: transport)
+        defer { rig.close() }
+        var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
+        var opened: [TableRecognitionSetupStep] = []
+        rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+        rig.adapter.openSettings = { step in opened.append(step) }
+        try await rig.runToEnd()
+        #expect(rig.adapter.flow?.state == expected)
+        let shown = try #require(failure)
+        let index = try #require(shown.0.buttons.firstIndex { $0.title == "Open Settings" })
+        let calls = await transport.count
+        shown.1(NSApplication.ModalResponse(rawValue:
+            NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index))
+        #expect(opened == [.connectService])
+        #expect(await transport.count == calls)
+        #expect(rig.board.string(forType: .string) == "before")
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
 func issue876ComingSoonLabelFitsBothLanguagesAndAppearances() throws {
     _ = NSApplication.shared
     for language in ["en", "zh-Hans"] {
