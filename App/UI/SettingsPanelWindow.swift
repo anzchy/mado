@@ -297,7 +297,19 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
 
     /// Shows the Screenshots section scrolled so `group` starts at the top of the visible area: where a first-use
     /// dialog's Set Up or Open Settings takes the user (#877).
-    func reveal(_ group: SettingsCaptureGroup) {}
+    func reveal(_ group: SettingsCaptureGroup) {
+        if selectedSection != .capture { select(.capture) }
+        let target: NSView? = switch group {
+        case .cloudRecognition: cloudRecognitionGroup?.cloudGroup
+        case .tableRecognition: tableRecognitionGroup
+        }
+        guard let scroll = captureScroll, let document = scroll.documentView, let target else { return }
+        // The form is not flipped: the group's top is its maxY. Put it at the visible top, within the form.
+        let height = scroll.contentView.bounds.height
+        let y = min(max(0, target.frame.maxY - height), max(0, document.frame.height - height))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
 
     private func scrollCaptureToTop() {
         guard let scroll = captureScroll, let document = scroll.documentView else { return }

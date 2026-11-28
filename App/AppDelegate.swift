@@ -218,6 +218,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow?.show()
     }
 
+    /// Settings › 截图 at one group: where Recognise Table's first-use dialogs send the user (#877).
+    func showSettings(revealing group: SettingsCaptureGroup) {
+        showSettings()
+        settingsWindow?.reveal(group)
+    }
+
     private func showDiagnostics() {
         if diagnosticsWindow == nil {
             diagnosticsWindow = DiagnosticsWindow(source: imagePipeline, appearanceAdapter: appearanceAdapter)
