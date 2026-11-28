@@ -60,23 +60,22 @@ func issue876EveryFailureKeepsOriginalAndClipboardAndNeverClaimsSuccess() async 
     ]
     for (failure, reply) in cases {
         let image = makePNG869(4, 3)
-        let original = image
         let rig = Rig874(transport: RecordingTransport869([reply]))
         await rig.flow.start(image: { image }).value
         #expect(rig.flow.state == .failed(failure))
         #expect(!rig.flow.copyTable())
         #expect(rig.clipboard.writes.isEmpty)
-        #expect(image == original)
+        let request = await rig.transport.requests.first
+        #expect(request.flatMap(payload869).flatMap { Data(base64Encoded: $0.base64) } == image,
+                "the service received the source image bytes, not a changed preview")
     }
     let oversized = makePNG869(8193, 1)
-    let original = oversized
     let rig = Rig874()
     await rig.flow.start(image: { oversized }).value
     #expect(rig.flow.state == .notSent(.imageTooLarge))
     #expect(await rig.transport.callCount == 0)
     #expect(!rig.flow.copyTable())
     #expect(rig.clipboard.writes.isEmpty)
-    #expect(oversized == original)
 }
 
 private func waitUntil874(_ condition: @MainActor () async -> Bool) async {

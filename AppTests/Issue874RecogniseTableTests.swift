@@ -31,6 +31,7 @@ private actor Keys874: TableRecognitionCredentialStore {
 
 private actor Transport874: HTTPTransport {
     private(set) var count = 0
+    private(set) var requests: [URLRequest] = []
     private var gated: Bool
     private var gate: CheckedContinuation<Void, Never>?
     let reply: HTTPResponse
@@ -50,6 +51,7 @@ private actor Transport874: HTTPTransport {
     func open() { gated = false; gate?.resume(); gate = nil }
     func send(_ request: URLRequest, to destination: HTTPDestination) async throws -> HTTPResponse {
         count += 1
+        requests.append(request)
         if gated { await withCheckedContinuation { gate = $0 } }
         try Task.checkCancellation()
         if let failure { throw failure }
@@ -524,6 +526,7 @@ func issue876Fix1RetryStartsANewRequestAndChecksConsentAgain() async throws {
     defer { rig.close() }
     var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
     rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+    let originalImage = try #require(rig.controller.canvas.backdropFrame.image)
     try await rig.runToEnd()
     #expect(rig.adapter.flow?.state == .failed(.noTable))
     #expect(await transport.count == 1)
@@ -542,6 +545,22 @@ func issue876Fix1RetryStartsANewRequestAndChecksConsentAgain() async throws {
     #expect(await transport.count == 2, "Retry starts exactly one new request")
     #expect(rig.adapter.flow?.state == .failed(.noTable))
     #expect(rig.board.string(forType: .string) == "before")
+    #expect(rig.controller.canvas.backdropFrame.image === originalImage)
+    let requests = await transport.requests
+    try #require(requests.count == 2)
+    let first = try #require(imageBytes874(requests[0]))
+    let second = try #require(imageBytes874(requests[1]))
+    #expect(first == second, "Retry sends exactly the same source image bytes")
+}
+
+private func imageBytes874(_ request: URLRequest) -> Data? {
+    guard let body = request.httpBody,
+          let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+          let messages = object["messages"] as? [[String: Any]],
+          let content = messages.first?["content"] as? [[String: Any]],
+          let imageURL = content.first(where: { $0["type"] as? String == "image_url" })?["image_url"] as? [String: Any],
+          let url = imageURL["url"] as? String, let comma = url.firstIndex(of: ",") else { return nil }
+    return Data(base64Encoded: String(url[url.index(after: comma)...]))
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
