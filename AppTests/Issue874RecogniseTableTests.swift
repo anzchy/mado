@@ -34,11 +34,14 @@ private actor Transport874: HTTPTransport {
     private var gated: Bool
     private var gate: CheckedContinuation<Void, Never>?
     let reply: HTTPResponse
-    init(gated: Bool = false, content: String = "| 公司名称 | 主要产品 |\n|---|---|\n| Sensoror | MEMS <陀螺仪> |") {
+    let failure: URLError?
+    init(gated: Bool = false, content: String = "| 公司名称 | 主要产品 |\n|---|---|\n| Sensoror | MEMS <陀螺仪> |",
+         status: Int = 200, finish: String = "stop", failure: URLError? = nil) {
         self.gated = gated
+        self.failure = failure
         let body = try! JSONSerialization.data(withJSONObject: ["choices": [[
-            "index": 0, "message": ["role": "assistant", "content": content], "finish_reason": "stop"]]])
-        reply = HTTPResponse(statusCode: 200, body: body)
+            "index": 0, "message": ["role": "assistant", "content": content], "finish_reason": finish]]])
+        reply = HTTPResponse(statusCode: status, body: body)
     }
     var waiting: Bool { gate != nil }
     func open() { gated = false; gate?.resume(); gate = nil }
@@ -46,6 +49,7 @@ private actor Transport874: HTTPTransport {
         count += 1
         if gated { await withCheckedContinuation { gate = $0 } }
         try Task.checkCancellation()
+        if let failure { throw failure }
         return reply
     }
 }
@@ -415,7 +419,7 @@ func issue876TextOnlyRunsOnlyAfterItsOwnFailureButtonIsClicked() async throws {
     #expect(localRuns == 0)
     #expect(rig.board.string(forType: .string) == "before")
     let shown = try #require(failure)
-    #expect(shown.0.buttons.map(\.title) == ["Select Again", "Retry", "Recognise Text Only (On-device)"])
+    #expect(shown.0.buttons.map(\.title) == ["Select Again", "Retry", "Recognise Text Only (On-device)", "Cancel"])
     shown.1(.alertThirdButtonReturn)
     #expect(localRuns == 1)
     #expect(rig.board.string(forType: .string) == "before")
@@ -433,6 +437,50 @@ func issue876ViewerCannotOfferSelectAgainBeforeCaptureEntryExists() async throws
     #expect(button.title == "Select Again (Coming Soon)")
     #expect(!button.isEnabled)
     #expect(button.accessibilityLabel() == "Select Again, Coming Soon")
+    #expect(button.keyEquivalent == "")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876Fix1EveryFailureHasANeutralCancelThatDoesNothing() async throws {
+    let cases: [(RecogniseTableState, Transport874)] = [
+        (.failed(.keyRejected), Transport874(status: 401)),
+        (.failed(.noTable), Transport874(content: "no table")),
+        (.failed(.incomplete), Transport874(finish: "length")),
+        (.failed(.offline), Transport874(failure: URLError(.notConnectedToInternet))),
+        (.notSent(.imageTooLarge), Transport874()),
+    ]
+    for (expected, transport) in cases {
+        let rig = try Rig874App(options: options874(consent: true), transport: transport)
+        defer { rig.close() }
+        if expected == .notSent(.imageTooLarge) {
+            let context = try #require(CGContext(data: nil, width: 8193, height: 4, bitsPerComponent: 8,
+                bytesPerRow: 8193 * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let image = try #require(context.makeImage())
+            rig.controller.installImage(DecodedImage(image: image,
+                sourcePixelSize: CGSize(width: 8193, height: 4)),
+                fileURL: URL(fileURLWithPath: "/tmp/table-too-wide.png"))
+        }
+        var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
+        rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+        try await rig.runToEnd()
+        #expect(rig.adapter.flow?.state == expected)
+        let shown = try #require(failure)
+        let cancel = try #require(shown.0.buttons.last)
+        #expect(cancel.title == String(localized: "Cancel"))
+        #expect(cancel.isEnabled)
+        #expect(cancel.keyEquivalent == "\u{1b}")
+        let beforeCount = await transport.count
+        let beforeImage = try #require(rig.controller.canvas.backdropFrame.image)
+        let response = NSApplication.ModalResponse(rawValue:
+            NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + shown.0.buttons.count - 1)
+        shown.1(response)
+        #expect(await transport.count == beforeCount)
+        #expect(rig.board.string(forType: .string) == "before")
+        #expect(rig.controller.recogniseTextAdapter.model == nil)
+        #expect(rig.controller.canvas.backdropFrame.image === beforeImage)
+        #expect(rig.adapter.flow?.state == expected)
+    }
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))

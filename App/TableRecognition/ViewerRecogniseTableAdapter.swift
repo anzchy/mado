@@ -418,7 +418,7 @@ import MadoInfrastructure
     static func noticeAlert(for state: RecogniseTableState) -> NSAlert? {
         let message: String
         let detail: String
-        var actions: [String] = [String(localized: "OK")]
+        var actions: [String] = []
         switch state {
         case .notSent(.imageTooLarge):
             message = String(localized: "This image is too large")
@@ -453,11 +453,18 @@ import MadoInfrastructure
         case .idle, .setupNeeded, .cloudOff, .awaitingSetup, .consent, .preparing, .working, .result, .cancelled:
             return nil
         }
+        if actions.isEmpty {
+            actions = [String(localized: "OK")]
+        } else {
+            // The native sheet must always have a way out that neither sends nor copies anything.
+            actions.append(String(localized: "Cancel"))
+        }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = message
         alert.informativeText = detail
         for action in actions { alert.addButton(withTitle: action) }
+        if actions.last == String(localized: "Cancel") { alert.buttons.last?.keyEquivalent = "\u{1b}" }
         return alert
     }
 

@@ -15,7 +15,8 @@ func issue876EachFailureHasState41MessageAndExplicitNextSteps() throws {
     for (state, title, actions) in cases {
         let alert = try #require(ViewerRecogniseTableAdapter.noticeAlert(for: state))
         #expect(alert.messageText == title)
-        #expect(alert.buttons.map(\.title) == actions)
+        #expect(alert.buttons.map(\.title) == actions + ["Cancel"])
+        #expect(alert.buttons.last?.keyEquivalent == "\u{1b}")
         #expect(alert.informativeText.contains("table") || alert.informativeText.contains("image"))
         #expect(!alert.informativeText.contains("Table recognised"))
     }
