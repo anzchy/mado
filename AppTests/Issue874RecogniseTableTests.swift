@@ -105,6 +105,8 @@ private func options874(enabled: Bool = true, consent: Bool = false) -> TableRec
         }
         adapter.dismissWorking = { [unowned self] _, alert in dismissedWorking.append(alert) }
         adapter.presentNotice = { [unowned self] _, alert in notices.append(alert) }
+        // #877: setup needed and Cloud Recognition off have their own first-use dialogs; they count as notices here.
+        adapter.presentGuide = { [unowned self] _, alert, _ in notices.append(alert) }
         let context = try #require(CGContext(data: nil, width: 6, height: 4, bitsPerComponent: 8, bytesPerRow: 24,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(CGColor(red: 1, green: 0.5, blue: 0, alpha: 1))

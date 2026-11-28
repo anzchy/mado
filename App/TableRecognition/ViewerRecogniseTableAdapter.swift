@@ -6,8 +6,9 @@ import MadoInfrastructure
 /// View › 识别表格… on the viewer's image (#874): the consent sheet naming the real host, the working sheet with
 /// Cancel, and the result panel. One adapter per viewer window; the flow model owns the rules.
 ///
-/// Setup needed, Cloud Recognition off, and failures show one plain "nothing was sent / nothing was copied" alert
-/// for now; their own dialogs and next steps are #877 (T8) and #876 (T7).
+/// Setup needed and Cloud Recognition off show the first-use dialogs of state 41 (`setup`, `off`; #877): Set Up or
+/// Open Settings opens Settings at its group while the image waits, and the dialog then offers Continue Recognition.
+/// Failures show one plain "nothing was sent / nothing was copied" alert for now; their own dialogs are #876 (T7).
 @MainActor final class ViewerRecogniseTableAdapter {
     typealias FlowFactory = @MainActor (any TableClipboardWriting, @escaping @MainActor () -> Void) -> RecogniseTableFlow
     weak var controller: CanvasWindowController?
@@ -45,11 +46,24 @@ import MadoInfrastructure
     }
     /// Shows a first-use dialog (state 41 `setup`, `off`, or the same dialog waiting with Continue Recognition);
     /// `answer` is true for its first button (Set Up, Open Settings, Continue Recognition), false for Cancel (#877).
-    var presentGuide: @MainActor (NSWindow?, NSAlert, @escaping @MainActor (Bool) -> Void) -> Void = { _, _, _ in }
+    var presentGuide: @MainActor (NSWindow?, NSAlert, @escaping @MainActor (Bool) -> Void) -> Void = { window, alert, answer in
+        guard let window else { answer(alert.runModal() == .alertFirstButtonReturn); return }
+        alert.beginSheetModal(for: window) { response in
+            // An ended sheet (.abort) is not an answer: its run is already over.
+            guard response != .abort else { return }
+            MainActor.assumeIsolated { answer(response == .alertFirstButtonReturn) }
+        }
+    }
     /// Ends a first-use dialog whose run is abandoned (the viewer moved to another image, the window closed).
-    var dismissGuide: @MainActor (NSWindow?, NSAlert) -> Void = { _, _ in }
+    var dismissGuide: @MainActor (NSWindow?, NSAlert) -> Void = { window, alert in
+        guard let window, alert.window.sheetParent === window else { return }
+        window.endSheet(alert.window, returnCode: .abort)
+    }
     /// Set Up opens Settings › 截图 › 表格识别; Open Settings opens the 云识别 group (#877).
-    var openSettings: @MainActor (TableRecognitionSetupStep) -> Void = { _ in }
+    var openSettings: @MainActor (TableRecognitionSetupStep) -> Void = { step in
+        (NSApp.delegate as? AppDelegate)?.showSettings(revealing: step == .connectService
+            ? .tableRecognition : .cloudRecognition)
+    }
     var presentNotice: @MainActor (NSWindow?, NSAlert) -> Void = { window, alert in
         guard let window else { alert.runModal(); return }
         alert.beginSheetModal(for: window)
@@ -60,6 +74,8 @@ import MadoInfrastructure
     private(set) var runTask: Task<Void, Never>?
     private var workingAlert: NSAlert?
     private var consentSheet: NSAlert?
+    /// The first-use dialog on screen and the state it was drawn for.
+    private var guideSheet: (alert: NSAlert, state: RecogniseTableState)?
     private var sourceImage: CGImage?
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
@@ -134,6 +150,10 @@ import MadoInfrastructure
             consentSheet = nil
             dismissConsent(window, alert)
         }
+        if let guide = guideSheet, guide.state != flow.state {
+            guideSheet = nil
+            dismissGuide(window, guide.alert)
+        }
         switch flow.state {
         case .idle, .cancelled:
             break
@@ -162,10 +182,36 @@ import MadoInfrastructure
         case .result(let result):
             // A result for an image the viewer has left was dropped above; one already in its panel stays there.
             showPanel(result)
-        case .awaitingSetup:
-            break
-        case .setupNeeded, .cloudOff, .notSent, .failed:
+        case .setupNeeded, .cloudOff, .awaitingSetup:
+            showGuide(for: flow, in: window)
+        case .notSent, .failed:
             if let alert = Self.noticeAlert(for: flow.state) { presentNotice(window, alert) }
+        }
+    }
+
+    /// State 41 `setup` or `off`; once Set Up or Open Settings was clicked, the same dialog with Continue Recognition.
+    private func showGuide(for flow: RecogniseTableFlow, in window: NSWindow?) {
+        let state = flow.state
+        guard guideSheet?.state != state else { return }
+        let step: TableRecognitionSetupStep, waiting: Bool
+        switch state {
+        case .setupNeeded: (step, waiting) = (.connectService, false)
+        case .cloudOff: (step, waiting) = (.turnOnCloudRecognition, false)
+        case .awaitingSetup(let awaited): (step, waiting) = (awaited, true)
+        default: return
+        }
+        let alert = Self.setupAlert(step, waiting: waiting)
+        guideSheet = (alert, state)
+        presentGuide(window, alert) { [weak self, weak flow] first in
+            guard let self, let flow, self.flow === flow, self.guideSheet?.alert === alert else { return }
+            // The click ended the sheet: forget it before the flow moves on and draws the next one.
+            self.guideSheet = nil
+            guard first else { flow.cancel(); return }
+            if waiting {
+                if let task = flow.continueRecognition() { self.runTask = task }
+            } else if let opened = flow.beginSetup() {
+                self.openSettings(opened)
+            }
         }
     }
 
@@ -205,6 +251,7 @@ import MadoInfrastructure
         flow?.close()
         if let alert = workingAlert { workingAlert = nil; dismissWorking(controller?.window, alert) }
         consentSheet = nil
+        guideSheet = nil
         closePanel(returnFocus: false)
         flow = nil
         sourceImage = nil
@@ -251,7 +298,22 @@ import MadoInfrastructure
     /// Settings. `localize` turns a catalogue key into the shown text; tests pass a language's catalogue.
     static func setupAlert(_ step: TableRecognitionSetupStep, waiting: Bool,
                            localize: (String) -> String = { String(localized: String.LocalizationValue($0)) }) -> NSAlert {
-        NSAlert()
+        let alert = NSAlert()
+        switch step {
+        case .connectService:
+            alert.alertStyle = .informational
+            alert.messageText = localize("Connect a recognition service first")
+            alert.informativeText = localize("You can continue once setup is done. No image has been sent yet.")
+                + "\n\n" + localize("Settings needs an access key for a recognition service. If you don't have one, Settings shows how to get it.")
+            alert.addButton(withTitle: localize(waiting ? "Continue Recognition" : "Set Up"))
+        case .turnOnCloudRecognition:
+            alert.alertStyle = .warning
+            alert.messageText = localize("Cloud Recognition is off")
+            alert.informativeText = localize("Turn on Allow Cloud Recognition in Settings to recognise tables. No image has been sent.")
+            alert.addButton(withTitle: localize(waiting ? "Continue Recognition" : "Open Settings"))
+        }
+        alert.addButton(withTitle: localize("Cancel"))
+        return alert
     }
 
     static func showsWorkingSheet(_ state: RecogniseTableState) -> Bool {
@@ -313,18 +375,12 @@ import MadoInfrastructure
         return alert
     }
 
-    /// Interim plain notices until #877 (setup, off) and #876 (failures) draw their own: each says what was not
-    /// sent or not copied, and nothing more.
+    /// Interim plain notices until #876 draws the failures: each says what was not sent or not copied, and nothing
+    /// more. Setup and Cloud Recognition off have their own dialogs (`setupAlert`, #877).
     static func noticeAlert(for state: RecogniseTableState) -> NSAlert? {
         let message: String
         let detail: String
         switch state {
-        case .setupNeeded:
-            message = String(localized: "Connect a recognition service first")
-            detail = String(localized: "Set up Table Recognition in Settings. No image has been sent.")
-        case .cloudOff:
-            message = String(localized: "Cloud Recognition is off")
-            detail = String(localized: "Turn on Allow Cloud Recognition in Settings to recognise tables. No image has been sent.")
         case .notSent(.imageTooLarge):
             message = String(localized: "This image is too large")
             detail = String(localized: "It is larger than the service allows and was not sent.")
@@ -334,7 +390,7 @@ import MadoInfrastructure
         case .failed:
             message = String(localized: "Couldn't recognise the table")
             detail = String(localized: "Nothing was copied. The original image and the clipboard are unchanged.")
-        case .idle, .consent, .preparing, .working, .result, .cancelled, .awaitingSetup:
+        case .idle, .setupNeeded, .cloudOff, .awaitingSetup, .consent, .preparing, .working, .result, .cancelled:
             return nil
         }
         let alert = NSAlert()
