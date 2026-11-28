@@ -142,9 +142,18 @@ import MadoInfrastructure
                 return payload
             }
             let reduced = image.width != Int(sourceSize.width) || image.height != Int(sourceSize.height)
-            let full = reduced
-                ? try await imageLoader.recognitionImage(maximumPixelSize: max(Int(sourceSize.width), Int(sourceSize.height)))
-                : nil
+            // A preview is not a substitute for the original. If full-resolution pixels cannot be read, refuse
+            // this run before the transport; sending the smaller preview would silently lose small table text.
+            let full: CGImage?
+            if reduced {
+                guard let original = try await imageLoader.recognitionImage(
+                    maximumPixelSize: max(Int(sourceSize.width), Int(sourceSize.height))) else {
+                    throw TableRecognitionBlock.unsupportedImage
+                }
+                full = original
+            } else {
+                full = nil
+            }
             return try await ViewerRecogniseTextAdapter.sourceData(image: full ?? image)
         }
         retryImage = source

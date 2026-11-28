@@ -455,6 +455,22 @@ func issue876ComingSoonLabelFitsBothLanguagesAndAppearances() throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
+func issue876ReducedPreviewWithoutOriginalIsRefusedBeforeSending() async throws {
+    let rig = try Rig874App(options: options874(consent: true))
+    defer { rig.close() }
+    rig.adapter.presentFailure = { _, _, _ in }
+    let preview = try #require(rig.controller.canvas.backdropFrame.image)
+    rig.controller.installImage(DecodedImage(image: preview,
+        sourcePixelSize: CGSize(width: 8193, height: 4)),
+        fileURL: URL(fileURLWithPath: "/tmp/table-preview-only.png"))
+    try await rig.runToEnd()
+    #expect(rig.adapter.flow?.state == .notSent(.unsupportedImage))
+    #expect(await rig.transport.count == 0)
+    #expect(rig.board.string(forType: .string) == "before")
+    #expect(rig.controller.canvas.backdropFrame.image?.width == preview.width)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
 func issue876FailureWordsFitBothLanguagesAndAppearancesAtMinimumContentWidth() throws {
     _ = NSApplication.shared
     let keys = [
