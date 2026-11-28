@@ -155,6 +155,8 @@ import MadoInfrastructure
         case .result(let result):
             // A result for an image the viewer has left was dropped above; one already in its panel stays there.
             showPanel(result)
+        case .awaitingSetup:
+            break
         case .setupNeeded, .cloudOff, .notSent, .failed:
             if let alert = Self.noticeAlert(for: flow.state) { presentNotice(window, alert) }
         }
@@ -317,7 +319,7 @@ import MadoInfrastructure
         case .failed:
             message = String(localized: "Couldn't recognise the table")
             detail = String(localized: "Nothing was copied. The original image and the clipboard are unchanged.")
-        case .idle, .consent, .preparing, .working, .result, .cancelled:
+        case .idle, .consent, .preparing, .working, .result, .cancelled, .awaitingSetup:
             return nil
         }
         let alert = NSAlert()

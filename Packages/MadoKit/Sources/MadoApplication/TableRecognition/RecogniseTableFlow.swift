@@ -20,6 +20,15 @@ public struct RecognisedTableResult: Equatable, Sendable {
     }
 }
 
+/// What has to be set up before Recognise Table can send anything (state 41 `setup`, `off`; #877). The capture
+/// shortcut path asks the same question before its region selection (#878).
+public enum TableRecognitionSetupStep: Equatable, Sendable {
+    /// No usable address or no access key (state 41 `setup`): Set Up opens Settings › 截图 › 表格识别.
+    case connectService
+    /// The global Allow Cloud Recognition switch is off (state 41 `off`): Open Settings opens the 云识别 group.
+    case turnOnCloudRecognition
+}
+
 /// Where one Recognise Table run is (spec #866 testing decisions: setup needed, consent needed, working, result,
 /// failure, cancelled). Only `working` has sent, or may be sending, anything; `preparing` has sent nothing.
 public enum RecogniseTableState: Equatable, Sendable {
@@ -28,6 +37,9 @@ public enum RecogniseTableState: Equatable, Sendable {
     case setupNeeded
     /// The global Allow Cloud Recognition switch is off: nothing was sent (state 41 `off`, #877).
     case cloudOff
+    /// Set Up or Open Settings was clicked: the image waits in memory, nothing was sent, and only Continue
+    /// Recognition goes on (#877).
+    case awaitingSetup(TableRecognitionSetupStep)
     /// Waiting for the answer to the consent dialog that names `host` (state 41 `consent`).
     case consent(host: String)
     /// The run is reading the image and checking again before it sends to `host`: nothing has been sent yet. The
@@ -125,6 +137,22 @@ public enum RecogniseTableState: Equatable, Sendable {
             await send(image, host: host, serviceName: serviceName, run: thisRun)
         }
     }
+
+    /// What has to be set up before anything can be sent, read fresh; nil when the switch is on and the service has
+    /// an address and a key. Consent is not part of setup: it is asked when the image is about to go (#878 reuses
+    /// this before its region selection).
+    public static func setupStep(settings: any TableRecognitionSettings,
+                                 credentials: any TableRecognitionCredentialStore) async -> TableRecognitionSetupStep? {
+        nil
+    }
+
+    /// Set Up (state 41 `setup`) or Open Settings (`off`) was clicked: the run waits for Continue Recognition with
+    /// its image in memory. Returns what the caller opens Settings for; nil in any other state.
+    @discardableResult public func beginSetup() -> TableRecognitionSetupStep? { nil }
+
+    /// Continue Recognition after setup: the checks run again on the waiting image, fresh, and consent is still asked
+    /// for a host without it. Nothing is sent before this click. Nil unless the run is awaiting setup.
+    @discardableResult public func continueRecognition() -> Task<Void, Never>? { nil }
 
     /// The consent dialog's answer. Agreeing records consent for that host, then sends; declining sends and records
     /// nothing (story 27).
