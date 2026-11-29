@@ -71,10 +71,6 @@ import MadoInfrastructure
         case .turnOnCloudRecognition: .cloudRecognition
         }
     }
-    var presentNotice: @MainActor (NSWindow?, NSAlert) -> Void = { window, alert in
-        guard let window else { alert.runModal(); return }
-        alert.beginSheetModal(for: window)
-    }
     var presentFailure: @MainActor (NSWindow?, NSAlert, @escaping @MainActor (NSApplication.ModalResponse) -> Void) -> Void = { window, alert, answer in
         guard let window else { answer(alert.runModal()); return }
         alert.beginSheetModal(for: window) { response in MainActor.assumeIsolated { answer(response) } }
