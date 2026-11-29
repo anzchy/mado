@@ -15,7 +15,8 @@
 # #930 item 4 (from #941): each report path is resolved to its real path (~/.mado is a symlink to ~/.picsee/; the
 # Codex sandbox's writable roots list only the real path) and must lie in a writable root of the Codex config
 # (MADO_CODEX_CONFIG, default ~/.codex/config.toml; a missing config or one without roots refuses). A report under /tmp,
-# in a missing directory, or already present (for an auditor being dispatched) is refused: there is no /tmp fallback.
+# in a missing or unwritable directory (fix1: access check plus a probe file created and removed), or already present
+# (for an auditor being dispatched) is refused: there is no /tmp fallback.
 # The real path is what the prompt, the record and the printed `report: <auditor> <path>` lines (for the listener) name.
 MADO_DISPATCH_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 - "$@" <<'PY'
 import json
@@ -193,7 +194,21 @@ def real_report(name, report, roots):
         raise Refused(f"{name} report {real} is under /tmp; no /tmp fallback (#941), use the auditor's folder under a writable root")
     if not any(real.startswith(root.rstrip(os.sep) + os.sep) for root in roots):
         raise Refused(f"{name} report {real} is outside the Codex writable roots ({', '.join(roots)})")
+    writable(name, os.path.dirname(real))
     return real
+
+
+def writable(name, directory):
+    """#930 fix1 (gpt H2): a root prefix is not write access. Check it, then create and remove a probe file: O_EXCL
+    with a per-process name never touches an existing file."""
+    if not os.access(directory, os.W_OK | os.X_OK):
+        raise Refused(f"{name} report directory {directory} is not writable")
+    probe = os.path.join(directory, f".dispatch-audit-probe.{os.getpid()}")
+    try:
+        os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        os.unlink(probe)
+    except OSError as exc:
+        raise Refused(f"{name} report directory {directory} is not writable ({type(exc).__name__})") from exc
 
 
 def write_record(path, record):
