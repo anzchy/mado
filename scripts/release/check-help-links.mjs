@@ -15,6 +15,8 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const HELP_SITE_BASE = "https://anzchy.github.io/mado/";
+export const SCAN_ROOTS = [];
+export const SKIPPED_EXTENSIONS = [];
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 20000;
 
@@ -117,6 +119,11 @@ function swiftSources(dir) {
   };
   walk(dir);
   return sources.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** The scanned files of SCAN_ROOTS in the repository at `repo` (stub for i889-WI-4). */
+export function shippedSources(repo) {
+  return [];
 }
 
 /** CLI: `check-help-links.mjs [--root <App sources>] [--base <help-site base URL>]`. Returns the exit code. */
