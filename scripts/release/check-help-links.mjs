@@ -2,6 +2,14 @@
 // Release gate for #889: every help-site page the app links to must answer 200 before a release is signed.
 // The list comes from the app sources, not a hand-kept copy: each `URL(string: "<base>page")` literal under App/
 // is one link. A help-site address written any other way is an error, so a new link cannot slip past the check.
+//
+// Fail closed against computed addresses (#889 fix 1). On every line, after joining adjacent `"a" + "b"` literals:
+// - a piece of the help-site host (the host, or two adjacent labels such as `anzchy.github` or `github.io`, in any
+//   letter case) outside a link literal is an error;
+// - a web-address literal whose host is computed or incomplete is an error: an interpolated or empty host
+//   (`"https://\(host)/..."`, `"https://" + host`), a host without a dot or ending in one (`"https://anzchy"`), or
+//   a bare host continued by `+` (`"https://anzchy.git" + ...`).
+// No static scan proves a runtime-built string; these rules reject the ways a help link can be split in source.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,26 +19,54 @@ const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 20000;
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const stringLiteral = /"((?:[^"\\]|\\.)*)"/g;
+
+/** The host pieces a split address would still contain: the host and each pair of adjacent labels. */
+function hostPieces(base) {
+  const labels = new URL(base).hostname.split(".");
+  const pairs = labels.slice(1).map((label, index) => `${labels[index]}.${label}`);
+  return new RegExp([labels.join("."), ...pairs].map(escape).join("|"), "i");
+}
+
+/** Why a web-address literal on `line` has a computed or incomplete host, or null. */
+function computedHost(line) {
+  for (const match of line.matchAll(stringLiteral)) {
+    const rest = /^https?:\/\/(.*)$/is.exec(match[1])?.[1];
+    if (rest === undefined) continue;
+    const host = /^[^/?#:\\]*/.exec(rest)[0];
+    const after = rest.slice(host.length);
+    if (host === "" || after.startsWith("\\")) return `"${match[1]}" has a computed host`;
+    if (/^[A-Za-z0-9.-]+$/.test(host) && (!host.includes(".") || host.endsWith("."))) {
+      return `"${match[1]}" has an incomplete host`;
+    }
+    if (after === "" && /^\s*\+/.test(line.slice(match.index + match[0].length))) {
+      return `"${match[1]}" is continued by +`;
+    }
+  }
+  return null;
+}
 
 /**
  * The help-site links in `sources` ({path, text}[]), in source order, and an error for every other mention of the
- * help site's host (another scheme, letter case, a computed path, interpolation, or a bare string).
+ * help site's host or of a piece of it (another scheme, letter case, a computed path, a split host, interpolation,
+ * or a bare string).
  */
 export function helpLinksIn(sources, base = HELP_SITE_BASE) {
   const host = new URL(base).host;
   const literal = new RegExp(`URL\\(string: "(${escape(base)}[A-Za-z0-9._~/-]+)"\\)`, "g");
-  const mention = new RegExp(escape(host), "gi");
+  const pieces = hostPieces(base);
   const links = [], errors = [];
   for (const { path, text } of sources) {
     text.split("\n").forEach((line, index) => {
       const at = `${path}:${index + 1}`;
-      const found = [...line.matchAll(literal)];
-      for (const match of found) links.push({ url: match[1], path, line: index + 1 });
-      const covered = found.length;
-      const mentions = (line.match(mention) ?? []).length;
-      if (mentions > covered) {
-        errors.push(`${at}: ${host} appears outside a URL(string: "${base}<page>") literal; write each help link as one`);
+      for (const match of line.matchAll(literal)) links.push({ url: match[1], path, line: index + 1 });
+      const rest = line.replace(literal, "").replace(/"\s*\+\s*"/g, "");
+      if (pieces.test(rest)) {
+        errors.push(`${at}: ${host} (or a piece of it) appears outside a URL(string: "${base}<page>") literal; write each help link as one`);
+        return;
       }
+      const computed = computedHost(rest);
+      if (computed) errors.push(`${at}: ${computed}; write every web address as one complete literal`);
     });
   }
   return { links, errors };

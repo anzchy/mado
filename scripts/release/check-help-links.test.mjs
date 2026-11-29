@@ -176,3 +176,37 @@ test("the command exits 0 when every linked page returns 200 and 1, naming the U
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a help-site address split into pieces or with a computed host is an error naming its file and line (fix 1)", () => {
+  for (const text of [
+    'let u = URL(string: "https://anzchy.github" + ".io/mado/missing.html")!\n',
+    'let u = URL(string: "https://anzchy." + "github.io/mado/missing.html")!\n',
+    'let u = URL(string: "https://anzchy" + "." + "github" + ".io/mado/missing.html")!\n',
+    'let u = URL(string: "https://anzchy.github"\n    + ".io/mado/missing.html")!\n',
+    'let host = "ANZCHY.GitHub"\n',
+    'let u = URL(string: "https://anzchy.github.io/mado/" + page)!\n',
+    'let u = URL(string: "https://\\(host)/mado/missing.html")!\n',
+    'let u = URL(string: "https://anzchy.\\(tld)/mado/missing.html")!\n',
+    'let u = URL(string: "https://" + host + "/mado/missing.html")!\n',
+    'let scheme = "https://anzchy"\n',
+    'let u = URL(string: "https://anzchy.git" + rest)!\n',
+  ]) {
+    const { links, errors } = helpLinksIn([{ path: "App/UI/D.swift", text }]);
+    assert.deepEqual(links, [], text);
+    assert.ok(errors.length >= 1, text);
+    assert.ok(errors.every((error) => /^App\/UI\/D\.swift:\d+: /.test(error)), errors.join("\n"));
+  }
+});
+
+test("ordinary web addresses, bundle identifiers and placeholders are not errors", () => {
+  const { links, errors } = helpLinksIn([{ path: "App/UI/E.swift", text: [
+    'let a = Logger(subsystem: "io.github.anzchy.mado", category: "render")',
+    'static let deepSeekBaseURL = "https://api.deepseek.com"',
+    'var request = URLRequest(url: URL(string: Self.tokenEndpoint)!)',
+    'address.placeholderString = localize("https://… (required, OpenAI-compatible)")',
+    'static let sourceURL = URL(string: "https://github.com/anzchy/mado")!',
+    'static let helpURL = URL(string: "https://anzchy.github.io/mado/a.html")!',
+  ].join("\n") }]);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(links.map((link) => link.line), [6]);
+});
