@@ -1,6 +1,11 @@
 import Foundation
 import MadoApplication
 
+#if DEBUG
+/// Compile-only marker for a local HTTPS transport test; it has no behavior until the test's RED is recorded.
+protocol LoopbackTrustTestMarker937 {}
+#endif
+
 /// The network side of Cloud Recognition (ADR-0019, #890): an ephemeral session with no cookies, credential storage or
 /// cache. Each request names its destination: Baidu's two OCR endpoints, or the one table-recognition host the user
 /// configured and consented to, passed in by the caller with that request. A request to anything else is refused
