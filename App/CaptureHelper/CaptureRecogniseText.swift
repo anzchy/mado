@@ -134,6 +134,11 @@ struct CaptureRecogniseTextStrings {
     private var generation: UInt64 = 0
     private var announcedRun: UUID?
     private var visibleFrame: NSRect = .zero
+    /// #879: the panel's 按表格重新识别 hands the run's original image and its display's visible frame to the helper's
+    /// table request; nil offers no such button.
+    var recogniseTable: ((Data, NSRect) -> Void)?
+    /// The image of the run on screen, kept only while its result can still open the panel.
+    private(set) var tableImage: Data?
 
     init(recognise: @escaping Recognise = CaptureRecogniseTextPresenter.onDevice,
          pasteboard: any TextPasteboardWriting = NativeTextPasteboard(.general),

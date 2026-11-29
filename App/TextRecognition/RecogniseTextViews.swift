@@ -236,12 +236,16 @@ enum RecogniseTextNoticeKind { case success, warning }
     let textView = RecogniseTextEditor(frame: .zero)
     let footerLabel = NSTextField(labelWithString: String(localized: "You can edit before copying again"))
     let copyButton = RecogniseTextKeyButton(frame: .zero)
+    /// #879: 按表格重新识别 (states 38, 40), shown only when the panel's owner can run Recognise Table on the original.
+    let recogniseTableButton = RecogniseTextKeyButton(frame: .zero)
     var onEdit: ((String) -> Void)?
     var onCopy: (() -> Void)?
     var onClose: (() -> Void)?
+    var onRecogniseTable: (() -> Void)?
 
-    init(text: String, engine: String, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?) {
-        self.onEdit = onEdit; self.onCopy = onCopy; self.onClose = onClose
+    init(text: String, engine: String, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?,
+         onRecogniseTable: (() -> Void)? = nil) {
+        self.onEdit = onEdit; self.onCopy = onCopy; self.onClose = onClose; self.onRecogniseTable = onRecogniseTable
         super.init(frame: NSRect(x: 0, y: 0, width: 380, height: 242))
         floatSurface(self, radius: 10)
         setAccessibilityIdentifier("recognise-text.panel")
@@ -458,7 +462,8 @@ struct RecogniseTextPlacement {
         onNoticeChange?()
         armDismissal()
     }
-    func showPanel(text: String, engine: String, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?) {
+    func showPanel(text: String, engine: String, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?,
+                   onRecogniseTable: (() -> Void)? = nil) {
         // Notice → panel: the editor takes focus next, so there is no handoff to the canvas in between.
         clear(handingOffFocus: false)
         let view = RecogniseTextPanelView(text: text, engine: engine, onEdit: onEdit, onCopy: onCopy, onClose: onClose)
