@@ -37,9 +37,10 @@ import MadoApplication
 @MainActor @Test(.timeLimit(.minutes(3))) func captureHelperCommandMapsEveryShortcutAction() {
     let expected: [CaptureShortcutAction: CaptureHelperCommand] = [
         .region: .selectRegion(.capture), .window: .selectWindow, .fullScreen: .captureFullScreen,
-        .recognizeText: .selectRegion(.recogniseText), .toggleBar: .toggleBar
+        .recognizeText: .selectRegion(.recogniseText), .toggleBar: .toggleBar,
+        .recognizeTable: .requestTable  // #878: Mado checks setup before the selection
     ]
-    #expect(CaptureShortcutAction.allCases.count == 5)
+    #expect(CaptureShortcutAction.allCases.count == 6)  // #878: was 5
     for action in CaptureShortcutAction.allCases {
         #expect(CaptureHelperCommand.command(for: action) == expected[action])
     }

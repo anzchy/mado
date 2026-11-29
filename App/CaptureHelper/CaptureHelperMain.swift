@@ -189,7 +189,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
             await hotKeys.apply()
             let bindings = await shortcuts.bindings()
             let ids: [(String, CaptureShortcutAction)] = [("capture.region", .region), ("capture.window", .window),
-                                                          ("capture.screen", .fullScreen), ("capture.text", .recognizeText)]
+                                                          ("capture.screen", .fullScreen), ("capture.text", .recognizeText),
+                                                          ("capture.table", .recognizeTable)]
             var labels: [String: String] = [:]
             for (id, action) in ids { labels[id] = bindings[action]?.display }
             bar?.setShortcuts(labels)

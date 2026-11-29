@@ -71,7 +71,8 @@ private let keys: [(CaptureShortcutAction, UInt32, String)] = [
 @Test(.timeLimit(.minutes(2))) func issue717SwappedOldCombosAreTheUsersChoice() {
     let swapped = CaptureShortcutBindings([.region: combo(19, "2", ctrlShiftCmd), .window: combo(18, "1", ctrlShiftCmd)])
     let moved = swapped.replacingLegacyDefaults()
-    #expect(moved == swapped)
+    #expect(moved == swapped.addingNewActionDefaults())  // #878: plus the free ⌃⌥5 table default; was `== swapped`
+    #expect(moved[.region] == swapped[.region] && moved[.window] == swapped[.window])
     // The label does not decide: an old default stored with another label still moves.
     let relabelled = CaptureShortcutBindings([.region: combo(18, "!", ctrlShiftCmd)])
     #expect(relabelled.replacingLegacyDefaults()[.region] == combo(18, "1", ctrlOpt))

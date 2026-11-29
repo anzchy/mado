@@ -549,19 +549,22 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         captureAfterCopy = outputSwitch(captureLocalize("Copy captures to the Clipboard"), top: 453,
                                         id: "settings.capture.after-copy", action: #selector(changeAfterCopy(_:)))
         heading(captureLocalize("Global Shortcuts"), top: 505, id: "settings.capture.heading-shortcuts", divider: true)
-        let shortcutRows: [(CaptureShortcutAction, String)] = [
-            (.region, "Region Capture"), (.window, "Window Capture"), (.fullScreen, "Full Screen Capture"),
-            (.recognizeText, "Capture and Recognise Text"), (.toggleBar, "Show / Hide Capture Bar")
+        // settings.html:183: 截图并识别表格 (#878) sits between 截图并识别文字 and 显示 / 收起工具条; the other rows keep
+        // their ids.
+        let shortcutRows: [(CaptureShortcutAction, String, String)] = [
+            (.region, "Region Capture", "0"), (.window, "Window Capture", "1"), (.fullScreen, "Full Screen Capture", "2"),
+            (.recognizeText, "Capture and Recognise Text", "3"), (.recognizeTable, "Capture and Recognise Table", "table"),
+            (.toggleBar, "Show / Hide Capture Bar", "4")
         ]
-        for (index, (action, key)) in shortcutRows.enumerated() {
+        for (index, (action, key, id)) in shortcutRows.enumerated() {
             let top = CGFloat(540 + index * 38)
             let name = captureLocalize(key)
             captureShortcutNames[action] = name
-            field(name, top: top, id: "settings.capture.shortcut-label-\(index)", labelColumn: true)
+            field(name, top: top, id: "settings.capture.shortcut-label-\(id)", labelColumn: true)
             let shortcut = CaptureShortcutField(frame: NSRect(x: valueX, y: formHeight - top - afterCaptureShift - 24,
                                                               width: 96, height: 24),
                                                 name: name, localize: captureLocalize)
-            shortcut.setAccessibilityIdentifier(index == 0 ? "settings.capture.shortcut-region" : "settings.capture.shortcut-\(index)")
+            shortcut.setAccessibilityIdentifier(id == "0" ? "settings.capture.shortcut-region" : "settings.capture.shortcut-\(id)")
             shortcut.isEnabled = false
             shortcut.alphaValue = 0.45
             shortcut.began = { [weak self] in self?.captureSignal(CaptureBarIdentity.recordingBeganNotification) }
@@ -569,14 +572,14 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             form.addSubview(shortcut)
             captureDetails.append(shortcut)
             captureShortcutFields[action] = shortcut
-            let message = field("", top: top - 4, height: 32, id: "settings.capture.shortcut-message-\(index)")
+            let message = field("", top: top - 4, height: 32, id: "settings.capture.shortcut-message-\(id)")
             message.frame.origin.x = valueX + 104
             message.frame.size.width = 554 - valueX - 104
             message.textColor = DesignColor.errorText.nsColor
             captureShortcutMessages[action] = message
         }
         let systemHintText = captureLocalize("macOS ⌘⇧3 / ⌘⇧4 / ⌘⇧5 still work.")
-        let systemHint = field(systemHintText, top: 734, height: 18, id: "settings.capture.system-shortcuts-hint", muted: true)
+        let systemHint = field(systemHintText, top: 772, height: 18, id: "settings.capture.system-shortcuts-hint", muted: true)
         // settings.html:166 恢复默认 is a link at the end of the hint; it moves under the hint when both do not fit.
         let restoreTitle = captureLocalize("Restore Defaults")
         let restore = NSButton(title: restoreTitle, target: self, action: #selector(restoreShortcuts(_:)))
@@ -589,7 +592,7 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         let hintWidth = (systemHintText as NSString).size(withAttributes: [.font: DesignMetrics.font("uiSmall")]).width.rounded(.up)
         let inline = valueX + hintWidth + 6 + restoreWidth <= 554
         restore.frame = NSRect(x: inline ? valueX + hintWidth + 6 : valueX,
-                               y: formHeight - (inline ? 734 : 752) - afterCaptureShift - 16,
+                               y: formHeight - (inline ? 772 : 790) - afterCaptureShift - 16,
                                width: restoreWidth, height: 16)
         if inline { systemHint.frame.size.width = hintWidth + 2 }
         restore.isEnabled = false
@@ -608,12 +611,12 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
                                                   environment: tableRecognition, localize: captureLocalize,
                                                   openURL: openURL)
         let cloud = ocr.cloudGroup!
-        let growth = max(0, 770 + afterCaptureShift + cloud.frame.height + ocr.frame.height + table.frame.height - form.frame.height)
+        let growth = max(0, 808 + afterCaptureShift + cloud.frame.height + ocr.frame.height + table.frame.height - form.frame.height)
         if growth > 0 {
             form.frame.size.height += growth
             for view in form.subviews { view.frame.origin.y += growth }
         }
-        cloud.frame.origin = NSPoint(x: 26, y: form.frame.height - 770 - afterCaptureShift - cloud.frame.height)
+        cloud.frame.origin = NSPoint(x: 26, y: form.frame.height - 808 - afterCaptureShift - cloud.frame.height)
         form.addSubview(cloud)
         ocr.frame.origin = NSPoint(x: 26, y: cloud.frame.minY - ocr.frame.height)
         form.addSubview(ocr)

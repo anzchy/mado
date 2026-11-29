@@ -20,7 +20,7 @@ private let ctrlOpt: CaptureKeyModifiers = [.control, .option]
     #expect(defaults[.recognizeText] == combo(21, "4", ctrlOpt))
     #expect(defaults[.toggleBar] == combo(29, "0", ctrlOpt))
     #expect(CaptureShortcutAction.allCases.map(\.rawValue)
-            == ["region", "window", "fullScreen", "recognizeText", "toggleBar"])
+            == ["region", "window", "fullScreen", "recognizeText", "recognizeTable", "toggleBar"])  // #878
 }
 
 @Test(.timeLimit(.minutes(2))) func issue685ComboDisplayUsesMenuOrder() {

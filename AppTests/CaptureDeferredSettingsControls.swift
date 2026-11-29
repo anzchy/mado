@@ -10,7 +10,7 @@ import AppKit
         "settings.capture.after-save", "settings.capture.after-copy", "settings.capture.login",
         "settings.capture.folder-change", "settings.capture.shortcut-region", "settings.capture.shortcut-1",
         "settings.capture.shortcut-2", "settings.capture.shortcut-3", "settings.capture.shortcut-4",
-        "settings.capture.shortcut-restore",
+        "settings.capture.shortcut-table", "settings.capture.shortcut-restore",
     ]
 
     static func unexpectedDisabledIDs(_ controls: [NSControl]) -> [String] {
