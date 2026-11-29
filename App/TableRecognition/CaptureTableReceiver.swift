@@ -80,8 +80,12 @@ final class CaptureTableHostWindow: NSPanel {
         switch received {
         case .checkSetup: checkSetup()
         case .recognise(let png, let nonce):
-            // A busy run ignores the image (startCaptured); its Recognise Text Only stays with its own request.
-            guard adapter.flow?.isBusy != true else { return }
+            // A busy run ignores the image (startCaptured); its Recognise Text Only stays with its own request. The
+            // drop is logged as the setup path's is (#879 fix1 WI-4): kind and reason only.
+            guard adapter.flow?.isBusy != true else {
+                log("capture table image outcome=dropped reason=busy")
+                return
+            }
             claimTextOnly(nonce)
             adapter.startCaptured(png: png)
         }
