@@ -31,6 +31,8 @@ function repo(t) {
   fs.writeFileSync(path.join(home, 'tracked.txt'), 'base\n');
   git(home, 'add', 'tracked.txt');
   git(home, '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'base');
+  // The pane home leaves main free, so a task worktree can be switched onto it (the retro's failure).
+  git(home, 'switch', '-q', '--detach');
   const wt = path.join(root, '930-demo');
   git(home, 'worktree', 'add', '-q', '-b', 'task/930-demo', wt, 'main');
   fs.writeFileSync(path.join(wt, 'tracked.txt'), 'task\n');
@@ -87,6 +89,7 @@ test('#930 a rebase, merge, cherry-pick or revert in progress is refused before 
   }
   // A real stopped rebase: HEAD is detached mid-rebase, and the rebase is what the refusal names.
   const r0 = repo(t);
+  git(r0.home, 'switch', '-q', 'main');
   fs.writeFileSync(path.join(r0.home, 'tracked.txt'), 'main moved\n');
   git(r0.home, '-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'main moves');
   const stopped = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', 'rebase', 'main'], { cwd: r0.wt, env, encoding: 'utf8' });
