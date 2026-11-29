@@ -145,6 +145,7 @@ def main(argv):
     t.add_argument("branches", nargs="*")
     c = sub.add_parser("claim")
     c.add_argument("--branches", nargs="*")
+    c.add_argument("--record", metavar="ISSUE")  # #930 stub: accepted, not yet used
     c.add_argument("paths", nargs="+")
     args = parser.parse_args(argv)
     try:
