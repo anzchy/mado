@@ -257,8 +257,9 @@ func issue874ConsentNamesTheHostThenTheResultPanelOpensWithoutCopying() async th
     #expect(panel.isVisible)
     #expect(panel.statusLabel.stringValue
         == "Table recognised · 2 rows, 2 columns (including header) · DeepSeek")
-    #expect(panel.tableText.string.contains("Sensoror"))
-    #expect(panel.tableText.string.contains("MEMS <陀螺仪>"), "cell text is shown as text, never as markup")
+    let shown = panel.cells.joined().map(\.string)
+    #expect(shown.contains("Sensoror"))
+    #expect(shown.contains("MEMS <陀螺仪>"), "cell text is shown as text, never as markup")
     #expect(panel.sourceImageView.image != nil, "the original image is beside the table")
     #expect(rig.board.string(forType: .string) == "before", "no auto-copy")
     #expect(panel.copiedLabel.isHidden, "「表格已拷贝」 only after Copy Table")
@@ -409,9 +410,9 @@ func issue874PanelIsKeyboardOperableAndReturnsFocusOnClose() async throws {
     let panel = try #require(rig.adapter.panel)
     #expect(panel.initialFirstResponder === panel.copyButton)
     #expect(panel.copyButton.nextKeyView === panel.closeButton)
-    #expect(panel.closeButton.nextKeyView === panel.tableText)
-    #expect(panel.tableText.nextKeyView === panel.copyButton)
-    #expect(panel.tableText.isSelectable && !panel.tableText.isEditable, "read-only until T6 adds cell editing")
+    // #875: Close is followed by More, Undo and the editable cells; the last cell goes back to Copy Table.
+    #expect(panel.closeButton.nextKeyView === panel.moreButton)
+    #expect(panel.cells.last?.last?.nextKeyView === panel.copyButton)
     #expect(panel.closeButton.title == String(localized: "Close"))
     #expect(panel.closeButton.keyEquivalent == "\u{1b}", "Esc closes the panel")
     panel.closeButton.performClick(nil)
@@ -713,7 +714,8 @@ func issue874EveryStringIsLocalisedAndTheChineseMatchesState41() throws {
         ("Table recognised · %@, %@ · %@", "表格已识别 · 共 %@、%@ · %@", nil),
         ("%lld rows", "%lld 行", nil),
         ("%lld columns", "%lld 列", nil),
-        ("Check the text and the rows and columns.", "请核对文字与行列。", "请核对文字与行列"),
+        ("Check the text and the rows and columns: click a cell to edit it.", "请核对文字与行列：点一个单元格可以直接修改。",
+         "请核对文字与行列"),
         ("Original", "原图", "<small>原图</small>"),
         ("Pasted into Word it is a complete table; pasted as plain text it is tab-separated text.",
          "粘贴到 Word 是完整的表格；粘贴到纯文本是用制表符分隔的文字", "粘贴到 Word 是完整的表格；粘贴到纯文本是用制表符分隔的文字"),

@@ -254,6 +254,17 @@ import MadoInfrastructure
         let panel = RecognisedTablePanel(result: result, sourceImage: sourceImage)
         panel.onCopy = { [weak self] in self?.flow?.copyTable() }
         panel.onClose = { [weak self] in self?.closePanel(returnFocus: true) }
+        panel.onEditCell = { [weak self] row, column, text in self?.flow?.editCell(row: row, column: column, to: text) }
+        panel.onUndo = { [weak self] in self?.flow?.undoEdit() }
+        panel.onCopyMarkdown = { [weak self] in self?.flow?.copyMarkdown() }
+        panel.onCopyForSpreadsheet = { [weak self] in self?.flow?.copyForSpreadsheet() }
+        panel.markdownForEditing = { [weak self] in self?.flow?.markdownForEditing }
+        panel.onReplaceMarkdown = { [weak self] text in self?.flow?.replaceCells(fromMarkdown: text) ?? .notTheSameShape }
+        panel.canRecogniseTextOnly = { [weak self] in
+            guard let self, let controller = self.controller else { return false }
+            return self.isCurrent && controller.recogniseTextAdapter.canStart
+        }
+        panel.onRecogniseTextOnly = { [weak self] in self?.recogniseTextOnlyFromPanel() }
         self.panel = panel
         if let frame = controller?.window?.frame {
             let size = panel.frame.size
@@ -265,6 +276,14 @@ import MadoInfrastructure
         _ = panel.makeFirstResponder(panel.copyButton)
     }
 
+    /// More › Recognise Text Only (On-device), only on its own click: the table panel gives way to the viewer's
+    /// on-device text recognition of the same image. Nothing is sent.
+    private func recogniseTextOnlyFromPanel() {
+        guard let controller, isCurrent, controller.recogniseTextAdapter.canStart else { return }
+        closePanel(returnFocus: true)
+        recogniseTextOnly(controller)
+    }
+
     /// Closing the panel ends the run; focus goes back to the image (story 52).
     private func closePanel(returnFocus: Bool) {
         guard let panel else { return }
@@ -273,6 +292,9 @@ import MadoInfrastructure
         retryImage = nil
         panel.onCopy = {}
         panel.onClose = {}
+        panel.onEditCell = { _, _, _ in }
+        panel.onUndo = {}
+        panel.onRecogniseTextOnly = {}
         panel.orderOut(nil)
         panel.close()
         flow?.close()

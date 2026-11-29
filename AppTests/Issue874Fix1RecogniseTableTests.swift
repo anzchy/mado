@@ -386,9 +386,12 @@ func issue874Fix1PanelWordsFitAtTheMinimumSizeInBothLanguages(_ locale: String) 
     panel.footerNote.stringValue = try catalogue874F(
         "Pasted into Word it is a complete table; pasted as plain text it is tab-separated text.", locale)
     panel.copiedLabel.stringValue = try catalogue874F("Table copied", locale)
-    panel.hintLabel.stringValue = try catalogue874F("Check the text and the rows and columns.", locale)
+    panel.hintLabel.stringValue = try catalogue874F("Check the text and the rows and columns: click a cell to edit it.", locale)
     panel.copyButton.title = try catalogue874F("Copy Table", locale)
     panel.closeButton.title = try catalogue874F("Close", locale)
+    // #875: More and Undo are in the footer and header too.
+    panel.moreButton.menu?.items.first?.title = try catalogue874F("More", locale)
+    panel.undoButton.title = try catalogue874F("Undo", locale)
     panel.copiedLabel.isHidden = false
     panel.setContentSize(RecognisedTablePanel.minimumContentSize)
     let content = try #require(panel.contentView)
@@ -409,7 +412,7 @@ func issue874Fix1PanelWordsFitAtTheMinimumSizeInBothLanguages(_ locale: String) 
     expectLayoutFits(layoutButtonMeasure(intrinsicWidth: panel.copiedLabel.intrinsicContentSize.width,
                                          textWidth: copiedWidth, frame: panel.copiedLabel.frame.size),
                      view: panel.copiedLabel, shown: panel.copiedLabel.stringValue, locale: locale, test: test)
-    for button in [panel.copyButton, panel.closeButton] {
+    for button in [panel.copyButton, panel.closeButton, panel.moreButton, panel.undoButton] {
         let font = try #require(button.font)
         let textWidth = (button.title as NSString).size(withAttributes: [.font: font]).width
         expectLayoutFits(layoutButtonMeasure(intrinsicWidth: button.intrinsicContentSize.width, textWidth: textWidth,
