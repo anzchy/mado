@@ -39,7 +39,7 @@ with `/clear`), so the request file is your only memory: it names everything you
   (pane, `claude --agent mado-opus-auditor --model opus`) writes only its report,
   `~/.mado/herdr/opus-auditor/<item>-r<round>.md` (or the path the request names), and ends with the VERDICT block.
 - **Report path (#930, from #941):** write the report exactly at the path your dispatch prompt names. The delegator's
-  `dispatch-audit.sh` gives the real path, `/Users/jack/.picsee/herdr/<auditor>/…` (`~/.mado` is a symlink to
+  `dispatch-audit.sh` gives the real path, `~/.picsee/herdr/<auditor>/…` (expanded to your home) (`~/.mado` is a symlink to
   `~/.picsee`, and the Codex sandbox may write only under the real `~/.picsee`). Never write it to `/tmp` or any other
   fallback: if the named path cannot be written, stop and say so in your reply, without a report elsewhere.
 - Never paste certificate e-mail lines or personal paths beyond the repo into the report summary.
