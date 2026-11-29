@@ -559,6 +559,17 @@
       ],
       "coverage": "none",
       "timeoutMs": 180000
+    },
+    {
+      "name": "gates-background-docs-node",
+      "description": "#930 WI-6: one supported unattended owner-gates invocation; docs agree with the foreground heavy-lane rule",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/gates-background-docs.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
     }
   ],
   "coverageThresholds": {
