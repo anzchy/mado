@@ -272,3 +272,17 @@ test("a redirect to an invalid Location fails with a reason, naming the URL and 
     assert.match(stderr.text(), new RegExp(`::error::${bad.replace(/\./g, "\\.")} \\(linked from A\\.swift:1\\) failed: HTTP 302 .*invalid location`));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("an option name that is not one of the command's own is a usage error, prototype keys included", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mado-help-links-"));
+  try {
+    writeFileSync(join(dir, "A.swift"), `let a = URL(string: "${HELP_SITE_BASE}a.html")!\n`);
+    for (const extra of [["--constructor", "x"], ["--toString", "x"], ["--nope", "x"], ["--base"]]) {
+      const { fetch, calls } = fakeFetch({ [HELP_SITE_BASE + "a.html"]: 200 });
+      const stderr = quiet();
+      assert.equal(await main(["--root", dir, ...extra], { fetch, stdout: quiet(), stderr }), 2, extra.join(" "));
+      assert.match(stderr.text(), /::error::usage: /);
+      assert.equal(calls.length, 0);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

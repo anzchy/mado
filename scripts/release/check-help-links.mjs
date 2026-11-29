@@ -15,6 +15,8 @@
 //   (`"https://\(host)/..."`, `"https://" + host`), a host without a dot or ending in one (`"https://anzchy"`), or
 //   a bare host continued by `+` (`"https://anzchy.git" + ...`).
 // No static scan proves a runtime-built string; these rules reject the ways a help link can be split in source.
+//
+// The check sends one GET per page with no retry: a transient Pages or network error fails the run; re-run it.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -164,7 +166,7 @@ export async function main(argv = process.argv.slice(2), { fetch = globalThis.fe
   const options = { repo: fileURLToPath(new URL("../../", import.meta.url)), root: undefined, base: HELP_SITE_BASE };
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i]?.replace(/^--/, "");
-    if (!(key in options) || argv[i + 1] === undefined) {
+    if (!Object.hasOwn(options, key) || argv[i + 1] === undefined) {
       stderr.write(`::error::usage: check-help-links.mjs [--repo <dir>] [--root <dir>] [--base <url>]\n`);
       return 2;
     }
