@@ -60,8 +60,8 @@ public final class URLSessionHTTPTransport: HTTPTransport {
     }
 
     /// Reports the start (`onStart`) only after the destination check and the cancellation check, and checks for
-    /// cancellation again before the load (#874 fix2). `onLoad` keeps the load-start boundary used by #876;
-    /// `onBodySent` reports the first request-body bytes sent by URLSession (#937).
+    /// cancellation again before the load (#874 fix2). `onBodySent` reports the first request-body bytes sent by
+    /// URLSession (#937); `onLoad` alone cannot establish that bytes left (#946).
     public func send(_ request: URLRequest, to destination: HTTPDestination,
                      onStart: @escaping @Sendable () async -> Void,
                      onLoad: @escaping @Sendable () -> Void) async throws -> HTTPResponse {

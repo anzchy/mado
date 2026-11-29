@@ -45,7 +45,7 @@ public struct TableRecognitionService: Sendable {
     }
 
     /// As `recognise(_:willSend:)`; `loading` is the UI's sent signal. The production transport runs it when
-    /// request-body bytes begin to leave (#937), after its load-start callback used for failure classification.
+    /// request-body bytes begin to leave (#937); that same observation classifies offline failures (#946).
     public func recognise(_ image: Data, willSend: @escaping @Sendable () async -> Void,
                           loading: @escaping @Sendable () -> Void) async -> TableRecognitionResult {
         switch await prepare(image) {
@@ -77,21 +77,20 @@ public struct TableRecognitionService: Sendable {
         let start = ContinuousClock.now
         let result: TableRecognitionResult
         let response: HTTPResponse?
-        let loadStarted = OSAllocatedUnfairLock(initialState: false)
+        let bodySent = OSAllocatedUnfairLock(initialState: false)
         do {
             let received = try await transport.send(request, to: destination, onStart: willSend,
-                onLoad: { loadStarted.withLock { $0 = true } }, onBodySent: loading)
+                onLoad: {}, onBodySent: {
+                    bodySent.withLock { $0 = true }
+                    loading()
+                })
             response = received
             result = TableRecognitionReply.classify(received)
         } catch {
             response = nil
             let classified = TableRecognitionReply.classify(error)
-            // URLSession reports the load before it attempts a connection. These errors establish that no image
-            // body could have left, even though onLoad already ran; a dropped connection remains uncertain.
-            let beforeConnection = (error as? URLError).map {
-                [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff].contains($0.code)
-            } ?? false
-            if case .failed(.offline) = classified, !beforeConnection, loadStarted.withLock({ $0 }) {
+            let possiblySent = bodySent.withLock { $0 } || (error as? URLError)?.code == .networkConnectionLost
+            if case .failed(.offline) = classified, possiblySent {
                 result = .failed(.offlineAfterStart)
             } else {
                 result = classified

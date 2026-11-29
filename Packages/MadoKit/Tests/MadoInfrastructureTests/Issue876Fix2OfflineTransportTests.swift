@@ -3,8 +3,8 @@ import Testing
 import MadoApplication
 @testable import MadoInfrastructure
 
-/// A URLProtocol failure on the real transport. The first mode fails without reading the body;
-/// the second consumes the body before reporting a dropped connection.
+/// A URLProtocol failure on the real transport. Reading the request body in the handler is not
+/// evidence that URLSession sent it over a connection.
 private final class OfflineProtocol876: URLProtocol, @unchecked Sendable {
     enum Mode { case beforeBody(URLError.Code), afterBody }
     private static let lock = NSLock()
@@ -47,8 +47,28 @@ private final class OfflineProtocol876: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+private final class ProgressCount946: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func record() { lock.lock(); count += 1; lock.unlock() }
+    var total: Int { lock.lock(); defer { lock.unlock() }; return count }
+}
+
 @Suite(.serialized)
 struct Issue876Fix2OfflineTransportTests {
+    @Test(.timeLimit(.minutes(2)))
+    func issue946Fix1ConnectionLostBeforeProgressIsPossiblyPartlySent() async throws {
+        let transport = URLSessionHTTPTransport(timeout: 20, protocolClasses: [OfflineProtocol876.self])
+        let service = TableRecognitionService(settings: Settings890(), credentials: Keys890(), transport: transport)
+        let progress = ProgressCount946()
+        OfflineProtocol876.prepare(.beforeBody(.networkConnectionLost))
+        let image = try png890(width: 3, height: 2)
+        #expect(await service.recognise(image, willSend: {}, loading: { progress.record() })
+                == .failed(.offlineAfterStart))
+        #expect(progress.total == 0)
+        #expect(OfflineProtocol876.bodyBytes == 0)
+    }
+
     @Test(.timeLimit(.minutes(2)))
     func issue876Fix2ProductionOfflineClassifiesBeforeAndAfterBody() async throws {
         let transport = URLSessionHTTPTransport(timeout: 20, protocolClasses: [OfflineProtocol876.self])
