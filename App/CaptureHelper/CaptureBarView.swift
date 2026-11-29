@@ -7,7 +7,7 @@ import MadoMacUI
     init(localize: @escaping (String) -> String = { String(localized: String.LocalizationValue($0)) },
          captureAction: @escaping () -> Void,
          regionAction: @escaping () -> Void = {}, windowAction: @escaping () -> Void = {},
-         recognizeAction: (() -> Void)? = nil,
+         recognizeAction: (() -> Void)? = nil, tableAction: (() -> Void)? = nil,
          collapseAction: (() -> Void)? = nil, madoAction: (() -> Void)? = nil, shortcuts: [String: String] = [:]) {
         self.captureAction = captureAction
         self.regionAction = regionAction
