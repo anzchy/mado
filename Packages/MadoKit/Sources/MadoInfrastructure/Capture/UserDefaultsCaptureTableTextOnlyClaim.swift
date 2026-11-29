@@ -16,6 +16,9 @@ public final class UserDefaultsCaptureTableTextOnlyClaim: @unchecked Sendable {
 
     public func write(_ nonce: UUID) {}
 
+    /// Reads the claim and leaves it.
+    public func current() -> UUID? { nil }
+
     /// Reads and removes the claim.
     public func take() -> UUID? { nil }
 }

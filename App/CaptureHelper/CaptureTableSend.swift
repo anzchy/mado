@@ -36,6 +36,8 @@ import MadoInfrastructure
 
     /// The image last sent for a table, with its request's nonce, for Recognise Text Only (#879 fix1 WI-1).
     private(set) var heldImage: (nonce: UUID, png: Data, visibleFrame: NSRect)?
+    /// The request Mado's capture run is on (Mado names it when the run starts); nil when there is none.
+    var currentRun: () -> UUID? = { nil }
 
     /// Sends an image request and holds the image for Recognise Text Only on that request's result.
     func sendImage(_ png: Data, visibleFrame: NSRect) async -> Failure? {
