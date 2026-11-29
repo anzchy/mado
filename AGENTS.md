@@ -58,7 +58,7 @@ open -n .build/dd-signed/Build/Products/Debug/Mado.app
 
 `*.xcodeproj` 由 `project.yml` 生成，不入库。账簿 HTML 用 `npm run ledger:build` 生成、用 `npm run ledger:html-check` 检查；五条规则门禁 `ledger:check` 仍按迁移计划 A12 待建。
 
-重任务走锁：`swift test`、`xcodebuild`、`xcodegen` 和其他重任务一律 `scripts/heavy-lock.sh <命令>`，前台，一次一个；`scripts/tdd/*-lane.mjs` 和 receipt lane 自己取锁，直接运行，不要再包一层。卡锁、超时或要动锁目录前先读 [`docs/agents/heavy-lock.md`](docs/agents/heavy-lock.md)；不删 heavy.lock。
+重任务走锁：`swift test`、`xcodebuild`、`xcodegen` 和其他重任务一律 `scripts/heavy-lock.sh <命令>`，前台，一次一个；唯一例外是无人值守地跑整套 `owner-gates.sh`：由 harness 把这条命令本身作为后台任务启动（Bash `run_in_background`，不加 `&`、`nohup` 或 `setsid`，加 `&` 的会随调用它的 shell 一起结束，#930），其中每个重任务仍各自前台取锁、一次一个；完成通知前不另起重任务，之后读 summary，以 `DONE` 结尾才算数；`scripts/tdd/*-lane.mjs` 和 receipt lane 自己取锁，直接运行，不要再包一层。卡锁、超时或要动锁目录前先读 [`docs/agents/heavy-lock.md`](docs/agents/heavy-lock.md)；不删 heavy.lock。
 
 ## 必须遵守的规则
 

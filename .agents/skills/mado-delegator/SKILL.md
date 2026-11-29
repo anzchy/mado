@@ -162,7 +162,7 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    Each report path must be writable by the Codex sandbox: the helper resolves it to its real path under `~/.picsee`,
    refuses one outside the writable roots or under `/tmp` (#941), and prints `report: <auditor> <real path>`; attach
    the listeners to those real paths. Neither runs Swift tests, so the delegator
-   supplies and reruns owner gate evidence: `$SK/scripts/owner-gates.sh <worktree> <sha> <prefix>` in the background;
+   supplies and reruns owner gate evidence with `$SK/scripts/owner-gates.sh <worktree> <sha> <prefix>`: run it as the harness's background job itself (#930): the Bash tool with `run_in_background: true` and the bare command, no `&`, `nohup` or `setsid` (a trailing `&` died with the calling shell); each heavy lane still takes `scripts/heavy-lock.sh` in the foreground, one at a time; start no other heavy job until the harness reports it finished, then read the summary, which must end with `DONE`;
    `design:check` needs `npm ci --ignore-scripts` and Playwright Chromium in the gated worktree; without them it
    fails closed (`design≠0`). A summary without `DONE` is no evidence. Exit 1 means a lane failed even with `DONE`;
    inspect the lane exit codes printed to stdout and the summary file, fix failures and rerun before pushing.
@@ -282,7 +282,8 @@ Measured 2026-10-27: about 85% of all Claude tokens went to delegator turns re-r
   format). You read its verdict table and evidence paths, never the PNGs.
 - **Read summaries, not dumps.** Reports: the VERDICT/COUNT lines first, the full file only for a finding you act on.
   Logs: `grep` the result line. Panes: `herdr pane read <p> | tail -30` only when an event or a stall calls for it;
-  never poll panes in a loop. Long-running gates and CI run in the background and write a summary file.
+  never poll panes in a loop. CI waits run in the background; owner-gates runs as a `run_in_background` job (step 4)
+  and writes a summary file.
 - **Keep the handoff log current at every item boundary** (merge, pause, decision), so a compaction loses nothing.
   When the context is large at such a boundary, tell the user it is a good moment for `/compact`.
 
