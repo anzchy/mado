@@ -89,7 +89,8 @@ public struct TableRecognitionService: Sendable {
         } catch {
             response = nil
             let classified = TableRecognitionReply.classify(error)
-            if case .failed(.offline) = classified, bodySent.withLock({ $0 }) {
+            let possiblySent = bodySent.withLock { $0 } || (error as? URLError)?.code == .networkConnectionLost
+            if case .failed(.offline) = classified, possiblySent {
                 result = .failed(.offlineAfterStart)
             } else {
                 result = classified
