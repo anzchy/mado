@@ -194,6 +194,7 @@ func issue878ReadyGoesStraightToTheRegionSelectionAndStaleRequestsAreDropped() a
     try await rig.send(.setup)
     #expect(rig.guides.isEmpty)
     #expect(rig.posted == [CaptureBarIdentity.tableSelectNotification])
+    #expect(rig.hostShown == 0, "ready: Mado neither shows nor activates anything before the selection (fix1 WI-3)")
     try await rig.send(.image, image: nil)
     #expect(rig.adapter.flow == nil, "an image request without its image starts nothing")
 }

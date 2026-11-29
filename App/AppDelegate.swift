@@ -117,14 +117,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   openSettings: { [weak self] in self?.showSettings() },
                                   openDiagnostics: { [weak self] in self?.showDiagnostics() },
                                   openShortcuts: { [weak self] in self?.showShortcuts() })
-        viewer().showWindow(nil)
+        // #878 fix1 WI-3: launched for a table hand-off, Mado stays behind the content the user will select.
+        deferredViewer = CaptureTableHandoff.isHandoffLaunch(launchArguments)
+        if !deferredViewer { viewer().showWindow(nil) }
         viewer().refreshRecents()
         #if DEBUG && PICSEE_UI_TEST_FIXTURE
         if let uiTestFixtureRoot { viewer().openGrantedFolder(uiTestFixtureRoot) }
         #endif
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        if !deferredViewer { NSApplication.shared.activate(ignoringOtherApps: true) }
         // 截图并识别表格 (#878): the helper's requests, including one left before Mado was running.
         CaptureTableReceiver.start()
+        if !deferredViewer { startUpdatesOnce() }
+    }
+
+    /// A hand-off launch kept the viewer back (#878 fix1 WI-3); the user opening Mado shows it, as a normal launch
+    /// would have, and starts updates.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if deferredViewer { showDeferredViewer() }
+        return true
+    }
+
+    private func showDeferredViewer() {
+        guard deferredViewer else { return }
+        deferredViewer = false
+        viewer().showWindow(nil)
         startUpdatesOnce()
     }
 
@@ -176,6 +192,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         logger.notice("capture annotate handoff outcome=\(handoff.outcome.rawValue, privacy: .public) age=\(handoff.ageBucket, privacy: .public)")
         viewer().openInput(urls, annotate: handoff.url)
         application.activate(ignoringOtherApps: true)
+        if deferredViewer {
+            deferredViewer = false
+            startUpdatesOnce()
+        }
     }
 
     private func viewer() -> CanvasWindowController {
@@ -203,6 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set before the app runs; started once at the end of launch and read once when the Settings window is first built.
     var updates: (any AppUpdatePort)?
     private var updatesStarted = false
+    /// Launched for a table hand-off and not yet opened by the user (#878 fix1 WI-3).
+    private var deferredViewer = false
 
     func makeSettingsWindow(defaults: UserDefaults = .standard,
                             cloudRecognition: CloudRecognitionSettingsEnvironment? = nil,

@@ -58,7 +58,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private let mado = CaptureMadoLauncher()
     /// 截图并识别表格's requests to Mado (#878); its store is nil without the App Group container.
     private lazy var tableSender = CaptureTableSender(store: FileCaptureTableHandoff.shared(),
-                                                      wake: { [mado] _ in try await mado.bringMadoForward() })
+                                                      wake: { [mado] in try await mado.deliverTableRequest($0) })
     /// The last region sent to Mado for a table, for its Recognise Text Only (#878).
     private var lastTableRegion: (png: Data, visibleFrame: NSRect)?
 

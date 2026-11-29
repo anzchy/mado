@@ -44,8 +44,9 @@ public enum CaptureTableHandoff {
     /// The argument the helper launches Mado with for a hand-off (#878 fix1 WI-3).
     public static let launchArgument = "--mado-capture-table"
 
-    /// Stub (#878 fix1 WI-3).
-    public static func isHandoffLaunch(_ arguments: [String]) -> Bool { false }
+    /// Mado was launched for a hand-off: it shows no viewer and does not activate until it has a sheet to show or
+    /// the user opens it.
+    public static func isHandoffLaunch(_ arguments: [String]) -> Bool { arguments.dropFirst().contains(launchArgument) }
 
     /// Mado's side: the request, used up. A stale one, one from the future, and an image request without its image
     /// are dropped.

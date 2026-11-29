@@ -215,7 +215,9 @@ struct CaptureMadoLauncher: CaptureOpenPort {
              _ = try await NSWorkspace.shared.openApplication(at: app,
                                                               configuration: CaptureMadoLauncher.backgroundConfiguration())
          },
-         isRunning: @escaping @Sendable (URL) -> Bool = { _ in false },
+         isRunning: @escaping @Sendable (URL) -> Bool = { app in
+             NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == app.standardizedFileURL }
+         },
          log: @escaping @Sendable (String) -> Void = CaptureMadoLauncher.systemLog) {
         mado = CaptureMadoLocation.madoApp(containingHelper: helperBundle)
         self.openFile = openFile
@@ -232,11 +234,27 @@ struct CaptureMadoLauncher: CaptureOpenPort {
         return configuration
     }
 
-    /// Stub (#878 fix1 WI-3).
-    static func backgroundConfiguration() -> NSWorkspace.OpenConfiguration { configuration() }
+    /// A table hand-off's launch (#878 fix1 WI-3): Mado stays behind the user's content, and the argument tells it
+    /// to show no viewer and not to activate.
+    static func backgroundConfiguration() -> NSWorkspace.OpenConfiguration {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.arguments = [CaptureTableHandoff.launchArgument]
+        return configuration
+    }
 
-    /// Stub (#878 fix1 WI-3): nothing is opened.
-    func deliverTableRequest(_ kind: CaptureTableRequest.Kind) async throws {}
+    /// Gets Mado to take a table request the helper has written and announced. A `setup` request comes before the
+    /// region selection, so nothing comes forward: a running Mado has the notification, one that is not running is
+    /// launched in the background. An `image` request comes after it: Mado comes forward for its sheets.
+    func deliverTableRequest(_ kind: CaptureTableRequest.Kind) async throws {
+        try await logged("table") {
+            guard let mado else { throw Failure.madoNotFound }
+            switch kind {
+            case .setup: if !isRunning(mado) { try await openInBackground(mado) }
+            case .image: try await openApp(mado)
+            }
+        }
+    }
 
     func openInMado(_ url: URL) async throws {
         try await logged("file") {
