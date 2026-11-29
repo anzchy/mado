@@ -44,3 +44,11 @@ private func folder878() throws -> URL {
     #expect(store.take() == nil)
     #expect((try? Data(contentsOf: store.requestURL)) == Data(), "an unreadable request is emptied")
 }
+
+@Test(.timeLimit(.minutes(2))) func issue878FileHandoffDefaultsToTheAppGroupContainer() throws {
+    let shared = try #require(FileCaptureTableHandoff.shared())
+    #expect(shared.directory.path.contains(CaptureBarIdentity.appGroupID))
+    #expect(shared.requestURL.lastPathComponent == "captureTableRequest.json")
+    #expect(shared.imageURL.lastPathComponent == "captureTableImage.png")
+    #expect(shared.requestURL.deletingLastPathComponent() == shared.directory)
+}
