@@ -273,6 +273,7 @@ import MadoInfrastructure
         guard let panel else { return }
         self.panel = nil
         sourceImage = nil
+        retryImage = nil
         panel.onCopy = {}
         panel.onClose = {}
         panel.orderOut(nil)
