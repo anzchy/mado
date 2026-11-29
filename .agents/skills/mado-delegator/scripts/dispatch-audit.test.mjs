@@ -289,3 +289,28 @@ test('#930 fix1 (gpt H2) a report directory under a writable root that this user
   assert.equal(ok.status, 0, ok.stderr + ok.stdout);
   assert.deepEqual(fs.readdirSync(path.join(s.herdrDir, 'gpt-auditor')).sort(), ['locked']);
 });
+
+test('#930 fix1 (gpt M1) a MADO_CODEX_CONFIG override prints a warning line; the real ~/.codex/config.toml prints none', t => {
+  const s = scenario(t);
+  const r = s.run();
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const config = s.env.MADO_CODEX_CONFIG;
+  const warning = `dispatch-audit: warning: MADO_CODEX_CONFIG=${config} replaces ~/.codex/config.toml for the report-root check; unset it outside tests`;
+  assert.deepEqual(r.stderr.split('\n').filter(line => line.includes('MADO_CODEX_CONFIG')), [warning]);
+  // A refused round warns too: the override decides which roots the refusal names.
+  const refused = s.runArgs(s.base().map(a => a === s.head ? 'not-a-sha' : a));
+  assert.equal(refused.status, 2);
+  assert.ok(refused.stderr.includes(warning), refused.stderr);
+  // Without the override the roots come from ~/.codex/config.toml, with no warning.
+  const home = path.join(s.dir, 'home');
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  fs.copyFileSync(config, path.join(home, '.codex', 'config.toml'));
+  delete s.env.MADO_CODEX_CONFIG;
+  s.env.HOME = home;
+  for (const name of ['gpt-auditor', 'opus-auditor']) fs.rmSync(path.join(s.herdrDir, name, 'i930-r1.md'), { force: true });
+  s.setGpt({ dialog: true });
+  s.setOpus({});
+  const plain = s.runArgs([...s.base().map(a => a === 'i930-r1' ? 'i930-r2' : a)]);
+  assert.doesNotMatch(plain.stderr, /MADO_CODEX_CONFIG/);
+  assert.equal(plain.status, 0, plain.stderr + plain.stdout);
+});
