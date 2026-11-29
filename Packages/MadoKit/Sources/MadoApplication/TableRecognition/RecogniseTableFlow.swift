@@ -330,14 +330,36 @@ public enum RecogniseTableState: Equatable, Sendable {
     }
 
     /// Edit Markdown…'s confirmed text replaces the cells only when it reads back as a table with the same rows and
-    /// columns (and the same header row); anything else keeps the table as it is.
+    /// columns (and the same header row) and keeps the header separator the sheet was given; anything else keeps the
+    /// table as it is.
+    ///
+    /// The separator is unchanged (#875 fix1, the sheet asks for it to be left as it is) when the separator row of
+    /// the text — its second non-blank line, outer `|` dropped, split on `|` — has the same cells as the one
+    /// `markdownForEditing` supplies, each cell compared as exact text with the spaces around it trimmed. So
+    /// `|---|---|` is the same as `| --- | --- |`, but an alignment colon (`| :--- |`) or another dash count is a
+    /// change and is refused, though it is still a valid Markdown delimiter.
     public func replaceCells(fromMarkdown text: String) -> TableMarkdownEdit {
         guard case .result(let result) = state,
               let parsed = try? RecognisedTable.parseMarkdown(text),
+              let supplied = markdownForEditing,
+              Self.separatorCells(text) == Self.separatorCells(supplied),
               parsed.firstRowIsHeader == result.table.firstRowIsHeader,
               parsed.rowCount == result.table.rowCount,
               parsed.rows.allSatisfy({ $0.count == result.table.columnCount }) else { return .notTheSameShape }
         return changeResult { $0.replaceCells(with: parsed.rows) } ? .replaced : .unchanged
+    }
+
+    /// The trimmed cells of a Markdown table's separator row (its second non-blank line), as `replaceCells` compares
+    /// them; nil without one.
+    private static func separatorCells(_ markdown: String) -> [String]? {
+        let lines = markdown.components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard lines.count >= 2 else { return nil }
+        var row = Substring(lines[1].trimmingCharacters(in: .whitespaces))
+        if row.first == "|" { row.removeFirst() }
+        if row.last == "|" { row.removeLast() }
+        return row.split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
     private func changeResult(_ change: (inout EditedRecognisedTable) -> Bool) -> Bool {
