@@ -133,3 +133,91 @@ test('#930 new-task-worktree.sh accepts an issue with a recorded claim and print
   assert.match(r.stdout, new RegExp(`^claim: ${f.record(651).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} paths=App/Other\\.swift$`, 'm'));
   assert.ok(fs.existsSync(path.join(f.root, '651-demo')));
 });
+
+// #930 fix1 F3 (gpt H3, opus M1/L6): a recorded claim must prove "no parallel same-hotspot work".
+const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+test('#930 fix1 two issues claimed in one wave: the second is refused on a shared hotspot or path, before any worktree exists', t => {
+  const f = fixture(t);
+  assert.equal(f.claim('claim', '--record', '881', '--', HOT[0], 'tracked.txt').status, 0);
+  const hot = f.claim('claim', '--record', '882', '--', HOT[0], 'App/Other.swift');
+  assert.equal(hot.status, 1, hot.stdout + hot.stderr);
+  assert.match(hot.stdout, new RegExp(`^HOTSPOT  claim #881  ${esc(HOT[0])}; sequence the items$`, 'm'));
+  assert.equal(fs.existsSync(f.record(882)), false);
+  const shared = f.claim('claim', '--record', '883', '--', 'tracked.txt');
+  assert.equal(shared.status, 1);
+  assert.match(shared.stdout, /^SHARED   claim #881  tracked\.txt$/m);
+  // A directory claim meets a recorded hotspot file inside it.
+  assert.equal(f.claim('claim', '--record', '884', '--', HOT[1]).status, 0);
+  const dir = f.claim('claim', '--record', '885', '--', 'App/TableRecognition/');
+  assert.equal(dir.status, 1);
+  assert.match(dir.stdout, new RegExp(`^HOTSPOT  claim #884  ${esc(HOT[1])}; sequence the items$`, 'm'));
+  // An issue's own record is no conflict for its re-check; an unrelated path stays clear.
+  assert.equal(f.claim('claim', '--record', '881', '--', HOT[0], 'tracked.txt').status, 0);
+  assert.equal(f.claim('claim', '--record', '886', '--', 'App/Other.swift').status, 0);
+  assert.deepEqual(fs.readdirSync(f.claims).sort(), ['881.json', '884.json', '886.json']);
+});
+
+test('#930 fix1 a dispatched claim counts while its branch is in flight, even with no commit yet; not once the branch is gone', t => {
+  const f = fixture(t);
+  assert.equal(f.claim('claim', '--record', '651', '--', 'App/Other.swift').status, 0);
+  const r = f.newTask('651', 'demo');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(f.record(651), 'utf8')).branch, 'task/651-demo');
+  const second = f.claim('claim', '--record', '652', '--', 'App/Other.swift');
+  assert.equal(second.status, 1, second.stdout);
+  assert.match(second.stdout, /^SHARED   claim #651  App\/Other\.swift$/m);
+  git(f.home, 'worktree', 'remove', '--force', path.join(f.root, '651-demo'));
+  git(f.home, 'branch', '-D', 'task/651-demo');
+  assert.equal(f.claim('claim', '--record', '652', '--', 'App/Other.swift').status, 0);
+});
+
+test('#930 fix1 new-task-worktree.sh re-checks a recorded claim against current branches: a later overlapping branch refuses', t => {
+  const f = fixture(t);
+  assert.equal(f.claim('claim', '--record', '651', '--', 'App/Other.swift').status, 0);
+  const before = JSON.parse(fs.readFileSync(f.record(651), 'utf8'));
+  // After the record: another task starts on the same file and main moves on.
+  f.inFlight('870-late', 'App/Other.swift');
+  fs.writeFileSync(path.join(f.home, 'tracked.txt'), 'main moved\n');
+  git(f.home, 'commit', '-qam', 'main moves');
+  git(f.home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  assert.notEqual(before.upstream_sha, git(f.home, 'rev-parse', 'origin/main'));
+  const r = f.newTask('651', 'demo');
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.match(r.stderr, /claim for #651 no longer clear against current branches/);
+  assert.match(r.stderr, /SHARED   task\/870-late  App\/Other\.swift/);
+  assert.equal(fs.existsSync(path.join(f.root, '651-demo')), false);
+  assert.equal(fs.existsSync(f.record(651)), false, 'the stale record is removed');
+});
+
+test('#930 fix1 a stale but still clear record is re-recorded at the base new-task-worktree.sh branches from', t => {
+  const f = fixture(t);
+  assert.equal(f.claim('claim', '--record', '651', '--', 'App/Other.swift').status, 0);
+  const old = JSON.parse(fs.readFileSync(f.record(651), 'utf8'));
+  fs.writeFileSync(f.record(651), JSON.stringify({ ...old, recorded_at: '2026-01-01T00:00:00Z' }));
+  fs.writeFileSync(path.join(f.home, 'tracked.txt'), 'main moved\n');
+  git(f.home, 'commit', '-qam', 'main moves');
+  git(f.home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const r = f.newTask('651', 'demo');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /^claim: .*651\.json paths=App\/Other\.swift$/m);
+  assert.match(r.stdout, /^claim re-checked: clear against current branches at origin\/main /m);
+  const rec = JSON.parse(fs.readFileSync(f.record(651), 'utf8'));
+  assert.equal(rec.upstream_sha, git(f.home, 'rev-parse', 'origin/main'));
+  assert.notEqual(rec.recorded_at, '2026-01-01T00:00:00Z');
+  assert.equal(rec.branch, 'task/651-demo');
+});
+
+test('#930 fix1 a claim that errors (exit 3) removes the older record for that issue', t => {
+  const f = fixture(t);
+  assert.equal(f.claim('claim', '--record', '880', '--', 'App/Other.swift').status, 0);
+  const r = f.claim('--upstream', 'no-such-ref', 'claim', '--record', '880', '--', 'App/Other.swift');
+  assert.equal(r.status, 3);
+  assert.match(r.stderr, /unknown branch or commit: no-such-ref/);
+  assert.match(r.stderr, /claim not recorded for #880; removed the older record .*880\.json/);
+  assert.equal(fs.existsSync(f.record(880)), false);
+  // A usage error in the issue itself touches no record.
+  assert.equal(f.claim('claim', '--record', '881', '--', 'App/Other.swift').status, 0);
+  assert.equal(f.claim('claim', '--record', '0881', '--', 'App/Other.swift').status, 3);
+  assert.ok(fs.existsSync(f.record(881)));
+});
