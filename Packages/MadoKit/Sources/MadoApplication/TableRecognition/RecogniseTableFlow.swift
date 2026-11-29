@@ -70,8 +70,8 @@ public enum RecogniseTableState: Equatable, Sendable {
     /// The run is reading the image and checking again before it sends to `host`: nothing has been sent yet. The
     /// working sheet shows without its "was sent" line; Cancel stops it (#874 fix1 WI-2).
     case preparing(host: String)
-    /// The transport passed its last cancellation check and started the load for `host`: from here the image is with
-    /// it; Cancel stops it (state 41 `working`, #874 fix3).
+    /// The transport reported the first positive request-body progress for `host`: from here the image is with it;
+    /// Cancel stops it (state 41 `working`, #937).
     case working(host: String)
     case result(RecognisedTableResult)
     /// Refused before sending (format, size, settings changed meanwhile); #876 draws these.
@@ -234,8 +234,8 @@ public enum RecogniseTableState: Equatable, Sendable {
         }
     }
 
-    /// One request, never retried. The service checks the switch, consent and key again before it sends, and says
-    /// when it calls the transport; only then is the run `working`.
+    /// One request, never retried. The service checks the switch, consent and key again before it sends; only the
+    /// first positive request-body progress makes the run `working`.
     private func send(_ image: @escaping @Sendable () async throws -> Data, host: String, serviceName: String,
                       run thisRun: UUID) async {
         state = .preparing(host: host)
