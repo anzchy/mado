@@ -59,7 +59,9 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
 2. **Brief** — **One task, one worktree** (#901, owner 2026-11-25: 「同意，下一个 dispatch 起每个任务用独立 worktree，而且这个看看写入
    /mado-delegator 相关skill中，强制执行」). Every new task gets its own worktree `~/Documents/mac-app/picsee-wt/<issue>-<slug>`
    from `origin/main`, made with `$SK/scripts/new-task-worktree.sh <issue> <slug> [<base>] --pane-home <pane-home> --task <Report-Task>
-   --handoff <absolute-handoff-path> [--branch <name>] [--codex] [--pane <id>] [--brief <path>]` after `git fetch origin`. Never a pane home
+   --handoff <absolute-handoff-path> [--branch <name>] [--codex] [--pane <id>] [--brief <path>]` after `git fetch origin`; it also runs `npm ci
+   --ignore-scripts` and `xcodegen generate` there under the worktree's heavy lock (#930 from #942; on failure no marker, and
+   it prints the two commands to run). Never a pane home
    (`picsee-wt/<pane-name>`: the pane's identity and dispatch marker only) and never another task's worktree. A fix round continues
    in the same task worktree (run `mark-target.mjs` again with the new Report-Task); the PR rebase, owner-gates, mado-verify and the
    device smoke run there too; after merge the worktree cleanup job removes it. Why: reused pane worktrees caused a delegator
@@ -95,9 +97,15 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    fixed the same clipped or wrapped zh-Hans/English label one instance at a time. Every fix brief keeps the fix
    template's **pattern sweep** line (grep the whole change for each finding's pattern, list the greps in the
    handoff). Why: #909's fix-round briefs fixed one instance, not the pattern.
-   Before dispatch run `$SK/scripts/overlap-check.py claim -- <the brief's "You own" paths>`: a
+   Before dispatch run `$SK/scripts/overlap-check.py claim --record <issue> -- <the brief's "You own" paths>`: a
    `SHARED` code file with an in-flight branch means sequence the two items, or base the new branch on the other one
    (only when that one is close to merge, or is groundwork for the new one); never two parallel branches on one core file.
+   `HOTSPOT` (the files in `$SK/scripts/hotspots.txt`, among them `App/Resources/Localizable.xcstrings` and the Table
+   Recognition adapter and flow) means same-feature tickets on that file are sequenced, never parallel (#930, from #927:
+   #876 and #877 ran in parallel on one adapter and the catalog). `new-task-worktree.sh` refuses an issue without the
+   recorded clear claim (`~/.mado/herdr/claims/<issue>.json`, real path under `~/.picsee`), re-checks it against the
+   current branches and the other claims right before it creates the worktree, and binds it to the task branch; a
+   claim also refuses on another issue's live record (`claim #<n>`), so one wave never holds two claims on one hotspot.
    Before dispatch, `new-task-worktree.sh` runs (for a fix round, run it yourself) `node .agents/skills/mado-verify/scripts/mark-target.mjs <pane-home> <briefed-worktree> <issue-number> <Report-Task> <absolute-handoff-path> [<task-branch>]` (the task branch when the worktree is detached) to write dispatch-owned JSON `{worktree, branch, issue, task, handoff}` in the pane home's `.build/mado-verify/target-worktree` and the task identity in the worktree's `.build/mado-verify/task-identity.json`. Codex uses `$tdd-guardian-workflow`;
    Kimi needs the hand-written test-first steps. For a fresh Codex implementer or gpt-auditor session, dispatch only through
    `$SK/scripts/start-fresh-codex.sh <pane> <agent-name> --cwd <pane-home> --task-worktree <briefed-worktree> --prompt 'New task: … Worktree: <briefed-worktree> … Read and follow <brief>…'`.
@@ -147,9 +155,16 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    diff a `retried=yes` GREEN may start the audits; name the retry in the audit request. A focused `--filter` run
    (`--filter … --repeat 2`) may diagnose it but never counts: it prints `NOT COUNTED (filtered run)` even when it passed. Any head change invalidates the line. Put the line in
    the audit request. It is diagnostic: PR merge evidence stays the regular PR CI (`gates-rows.mjs`, step 8).
-   Every tier: `gpt-auditor` and `opus-auditor` blind and in parallel, neither sees the other's report. Reset
-   `gpt-auditor` through `start-fresh-codex.sh <pane> gpt-auditor --cwd <auditor-worktree> --screen-cwd <Codex-screen-worktree> --prompt '<audit request>'` when its screen is in a separate Codex worktree, and `/clear` `opus-auditor` before every audit or confirm; neither runs Swift tests, so the delegator
-   supplies and reruns owner gate evidence: `$SK/scripts/owner-gates.sh <worktree> <sha> <prefix>` in the background;
+   Every tier: `gpt-auditor` and `opus-auditor` blind and in parallel, neither sees the other's report. Send every
+   audit or confirm round with `$SK/scripts/dispatch-audit.sh <round-id> --worktree <wt> --branch <task-branch> --head <sha> --gpt-pane <p> --gpt-cwd <auditor-worktree> [--gpt-screen-cwd <Codex-screen-worktree>] --gpt-request <file> --gpt-report <file> --opus-pane <p> --opus-request <file> --opus-report <file>` (#930):
+   it refuses a worktree off its branch or head, or mid-rebase, and a request that does not name the head; it starts
+   gpt-auditor through `start-fresh-codex.sh` and `/clear`s opus-auditor, and it reports done (exit 0, `dispatched …
+   gpt-auditor acknowledged, opus-auditor acknowledged`) only when both agents reached `working`, recorded bound to the
+   head. Exit 1 `NOT DONE <round>: <auditor> …`: the round is not out; fix it and rerun with `--only gpt|opus`.
+   Each report path must be writable by the Codex sandbox: the helper resolves it to its real path under `~/.picsee`,
+   refuses one outside the writable roots or under `/tmp` (#941), and prints `report: <auditor> <real path>`; attach
+   the listeners to those real paths. Neither runs Swift tests, so the delegator
+   supplies and reruns owner gate evidence with `$SK/scripts/owner-gates.sh <worktree> <sha> <prefix>`: run it as the harness's background job itself (#930): the Bash tool with `run_in_background: true` and the bare command, no `&`, `nohup` or `setsid` (a trailing `&` died with the calling shell); each heavy lane still takes `scripts/heavy-lock.sh` in the foreground, one at a time; start no other heavy job until the harness reports it finished, then read the summary, which must end with `DONE`;
    `design:check` needs `npm ci --ignore-scripts` and Playwright Chromium in the gated worktree; without them it
    fails closed (`design≠0`). A summary without `DONE` is no evidence. Exit 1 means a lane failed even with `DONE`;
    inspect the lane exit codes printed to stdout and the summary file, fix failures and rerun before pushing.
@@ -269,7 +284,8 @@ Measured 2026-10-27: about 85% of all Claude tokens went to delegator turns re-r
   format). You read its verdict table and evidence paths, never the PNGs.
 - **Read summaries, not dumps.** Reports: the VERDICT/COUNT lines first, the full file only for a finding you act on.
   Logs: `grep` the result line. Panes: `herdr pane read <p> | tail -30` only when an event or a stall calls for it;
-  never poll panes in a loop. Long-running gates and CI run in the background and write a summary file.
+  never poll panes in a loop. CI waits run in the background; owner-gates runs as a `run_in_background` job (step 4)
+  and writes a summary file.
 - **Keep the handoff log current at every item boundary** (merge, pause, decision), so a compaction loses nothing.
   When the context is large at such a boundary, tell the user it is a good moment for `/compact`.
 

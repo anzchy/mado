@@ -1,0 +1,307 @@
+#!/bin/bash
+# dispatch-audit.sh <task> --worktree <wt> --branch <b> --head <sha> --gpt-pane <p> --gpt-cwd <auditor-worktree>
+#   [--gpt-screen-cwd <path>] --gpt-request <file> --gpt-report <file> --opus-pane <p> --opus-request <file>
+#   --opus-report <file> [--only gpt|opus] [--record-dir <dir>]
+# #930 item 3: the one way to send an audit or confirm round. Both auditors get the round (dual audit); each one's
+# acknowledgment (its agent reached `working` on a prompt that names the head, the request and the report) is recorded,
+# bound to the head, in <record-dir>/<task>-dispatch.json (default ~/.mado/herdr/delegator/dispatch, real path).
+# gpt-auditor starts through start-fresh-codex.sh (/new, #804); opus-auditor is cleared with /clear and must show
+# Context 0% before its prompt, which is retried once only while the screen is still fresh.
+# Exit 0 prints `dispatched <task> @ <head>: gpt-auditor acknowledged, opus-auditor acknowledged` only when both
+# acknowledged this head; exit 1 prints `NOT DONE <task>: <auditor> not acknowledged (<reason>)` for each missing one
+# (redispatch it with --only); exit 2 refuses before any pane is touched (arguments, worktree-preconditions.sh, a
+# request that does not name the head, an auditor already acknowledged for this head). A record for another head is
+# replaced: acknowledgments never carry over to a new head.
+# #930 item 4 (from #941): each report path is resolved to its real path (~/.mado is a symlink to ~/.picsee/; the
+# Codex sandbox's writable roots list only the real path) and must lie in a writable root of the Codex config
+# (MADO_CODEX_CONFIG, default ~/.codex/config.toml; a missing config or one without roots refuses; fix1: the override
+# prints a warning line on stderr, for tests only). A report under /tmp,
+# in a missing or unwritable directory (fix1: access check plus a probe file created and removed), or already present
+# (for an auditor being dispatched) is refused: there is no /tmp fallback.
+# The real path is what the prompt, the record and the printed `report: <auditor> <path>` lines (for the listener) name.
+MADO_DISPATCH_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 - "$@" <<'PY'
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.environ["MADO_DISPATCH_DIR"]
+USAGE = ("usage: dispatch-audit.sh <task> --worktree <wt> --branch <b> --head <sha> --gpt-pane <p> --gpt-cwd <dir> "
+         "[--gpt-screen-cwd <path>] --gpt-request <file> --gpt-report <file> --opus-pane <p> --opus-request <file> "
+         "--opus-report <file> [--only gpt|opus] [--record-dir <dir>]")
+REQUIRED = ["--worktree", "--branch", "--head", "--gpt-pane", "--gpt-cwd", "--gpt-request", "--gpt-report",
+            "--opus-pane", "--opus-request", "--opus-report"]
+OPTIONAL = ["--gpt-screen-cwd", "--only", "--record-dir"]
+SAFE_TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+PANE = re.compile(r"w[0-9]+:p[A-Za-z0-9]+")
+
+
+class Refused(Exception):
+    pass
+
+
+class NotAcked(Exception):
+    pass
+
+
+def usage(message=USAGE):
+    print(message, file=sys.stderr)
+    sys.exit(2)
+
+
+def timer(name, default):
+    raw = os.environ.get(name, default)
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw) or not 0 < float(raw) <= 300:
+        usage(f"dispatch-audit: invalid {name}")
+    return float(raw)
+
+
+def parse(argv):
+    if not argv or argv[0].startswith("-"):
+        usage()
+    task, rest, opts = argv[0], argv[1:], {}
+    if not SAFE_TASK.fullmatch(task):
+        usage(f"dispatch-audit: invalid task {task!r}; {USAGE}")
+    while rest:
+        key = rest[0]
+        if key not in REQUIRED + OPTIONAL or key in opts or len(rest) < 2 or not rest[1]:
+            usage()
+        opts[key], rest = rest[1], rest[2:]
+    if any(key not in opts for key in REQUIRED) or opts.get("--only", "gpt") not in ("gpt", "opus"):
+        usage()
+    if not PANE.fullmatch(opts["--gpt-pane"]) or not PANE.fullmatch(opts["--opus-pane"]):
+        usage()
+    return task, opts
+
+
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def herdr(*args):
+    try:
+        result = subprocess.run(["herdr", *args], text=True, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
+        raise NotAcked(f"herdr {' '.join(args[:2])} unavailable: {type(exc).__name__}") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().replace("\n", " ")[:120]
+        raise NotAcked(f"herdr {' '.join(args[:2])} failed: {detail or result.returncode}")
+    return result.stdout
+
+
+def claude_entry(pane):
+    try:
+        agents = json.loads(herdr("agent", "list"))["result"]["agents"]
+        matches = [a for a in agents if a.get("pane_id") == pane]
+        if len(matches) != 1 or matches[0].get("agent") != "claude":
+            raise ValueError
+        return matches[0], agents
+    except (KeyError, TypeError, ValueError) as exc:
+        raise NotAcked(f"agent list has no unambiguous Claude entry for {pane}") from exc
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def context_percent(pane):
+    screen = ANSI.sub("", herdr("pane", "read", pane, "--source", "recent-unwrapped", "--lines", "200"))
+    found = re.findall(r"Context\s+[^\d\n]*?(\d+)%", screen)
+    return int(found[-1]) if found else None
+
+
+def wait_status(pane, name, deadline):
+    while time.monotonic() < deadline:
+        entry, _ = claude_entry(pane)
+        if entry.get("name") != name:
+            raise NotAcked(f"agent name was lost on {pane}")
+        if entry.get("agent_status") == "working":
+            return True
+        time.sleep(POLL)
+    return False
+
+
+def dispatch_opus(pane, prompt):
+    name = "opus-auditor"
+    entry, _ = claude_entry(pane)
+    if entry.get("agent_status") not in ("idle", "done"):
+        raise NotAcked(f"{pane} is {entry.get('agent_status')}, not idle; not cleared")
+    herdr("pane", "send-keys", pane, "Escape")
+    herdr("pane", "send-text", pane, "/clear")
+    herdr("pane", "send-keys", pane, "Enter")
+    deadline = time.monotonic() + START
+    while context_percent(pane) != 0:
+        if time.monotonic() >= deadline:
+            raise NotAcked(f"/clear did not reach Context 0% on {pane}; no prompt sent")
+        time.sleep(POLL)
+    herdr("agent", "rename", pane, name)
+    herdr("pane", "rename", pane, name)
+    entry, agents = claude_entry(pane)
+    if entry.get("name") != name or sum(a.get("name") == name for a in agents) != 1:
+        raise NotAcked(f"agent name {name} was not restored uniquely for {pane}")
+    for attempt in (1, 2):
+        herdr("agent", "prompt", name, prompt)
+        if wait_status(pane, name, time.monotonic() + CONFIRM):
+            return
+        if attempt == 2 or context_percent(pane) != 0:
+            break
+    raise NotAcked("prompt sent but the agent never reached working")
+
+
+def dispatch_gpt(opts, prompt):
+    args = ["bash", os.path.join(HERE, "start-fresh-codex.sh"), opts["--gpt-pane"], "gpt-auditor", "--cwd", opts["--gpt-cwd"]]
+    if "--gpt-screen-cwd" in opts:
+        args += ["--screen-cwd", opts["--gpt-screen-cwd"]]
+    args += ["--prompt", prompt]
+    try:
+        result = subprocess.run(args, text=True, capture_output=True, timeout=START + 2 * CONFIRM + 120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise NotAcked(f"start-fresh-codex.sh did not finish: {type(exc).__name__}") from exc
+    if result.returncode != 0:
+        detail = (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1]
+        raise NotAcked(f"start-fresh-codex.sh: {detail}")
+
+
+def prompt_for(task, head, request, report):
+    return (f"Audit round {task} at head {head}: read and follow {request}. Write your report only to {report} "
+            f"(no other path, never /tmp), with exactly one line `Report-Task: {task}`.")
+
+
+def writable_roots():
+    config = os.environ.get("MADO_CODEX_CONFIG") or os.path.expanduser("~/.codex/config.toml")
+    try:
+        with open(config, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError as exc:
+        raise Refused(f"Codex config {config} is not readable ({type(exc).__name__}); cannot check the report paths") from exc
+    section = re.search(r"^\[sandbox_workspace_write\][ \t]*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    array = re.search(r"^[ \t]*writable_roots[ \t]*=[ \t]*\[(.*?)\]", section.group(1), re.M | re.S) if section else None
+    roots = [a or b for a, b in re.findall(r'"([^"]*)"|\'([^\']*)\'', array.group(1))] if array else []
+    roots = [os.path.realpath(os.path.expanduser(r)) for r in roots if r.strip()]
+    if not roots:
+        raise Refused(f"no [sandbox_workspace_write] writable_roots in {config}; cannot check the report paths")
+    return roots
+
+
+def real_report(name, report, roots):
+    if not os.path.isabs(report):
+        raise Refused(f"{name} report {report} is not an absolute path")
+    directory = os.path.dirname(report)
+    if not os.path.isdir(directory):
+        raise Refused(f"{name} report directory {directory} is not a directory")
+    real = os.path.join(os.path.realpath(directory), os.path.basename(report))
+    if any(real == t or real.startswith(t + os.sep) for t in ("/tmp", "/private/tmp")):
+        raise Refused(f"{name} report {real} is under /tmp; no /tmp fallback (#941), use the auditor's folder under a writable root")
+    if not any(real.startswith(root.rstrip(os.sep) + os.sep) for root in roots):
+        raise Refused(f"{name} report {real} is outside the Codex writable roots ({', '.join(roots)})")
+    writable(name, os.path.dirname(real))
+    return real
+
+
+def writable(name, directory):
+    """#930 fix1 (gpt H2): a root prefix is not write access. Check it, then create and remove a probe file: O_EXCL
+    with a per-process name never touches an existing file."""
+    if not os.access(directory, os.W_OK | os.X_OK):
+        raise Refused(f"{name} report directory {directory} is not writable")
+    probe = os.path.join(directory, f".dispatch-audit-probe.{os.getpid()}")
+    try:
+        os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        os.unlink(probe)
+    except OSError as exc:
+        raise Refused(f"{name} report directory {directory} is not writable ({type(exc).__name__})") from exc
+
+
+def write_record(path, record):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(record, handle, indent=2)
+        handle.write("\n")
+    os.replace(tmp, path)
+
+
+def main():
+    task, opts = parse(sys.argv[1:])
+    if os.environ.get("MADO_CODEX_CONFIG"):  # #930 fix1 (gpt M1): a test override must never pass unnoticed.
+        print(f"dispatch-audit: warning: MADO_CODEX_CONFIG={os.environ['MADO_CODEX_CONFIG']} replaces ~/.codex/config.toml "
+              "for the report-root check; unset it outside tests", file=sys.stderr)
+    wt = opts["--worktree"]
+    pre = subprocess.run(["bash", os.path.join(HERE, "worktree-preconditions.sh"), wt, "--branch", opts["--branch"],
+                          "--head", opts["--head"]], text=True, capture_output=True)
+    if pre.returncode != 0:
+        raise Refused((pre.stderr.strip().splitlines() or ["worktree preconditions failed"])[-1])
+    head = pre.stdout.split("head=")[-1].strip()
+    auditors = {"gpt-auditor": ("--gpt-request", "--gpt-report", "--gpt-pane"),
+                "opus-auditor": ("--opus-request", "--opus-report", "--opus-pane")}
+    roots = writable_roots()
+    reports = {}
+    for name, (req_key, rep_key, _) in auditors.items():
+        request = opts[req_key]
+        if not os.path.isabs(request) or not os.path.isfile(request):
+            raise Refused(f"{name} request {request} is not a file (absolute path)")
+        with open(request, encoding="utf-8", errors="replace") as handle:
+            if head not in handle.read():
+                raise Refused(f"{name} request {request} does not name the head {head}")
+        reports[name] = real_report(name, opts[rep_key], roots)
+    record_dir = opts.get("--record-dir") or os.path.join(os.path.realpath(os.path.expanduser("~/.mado")), "herdr", "delegator", "dispatch")
+    record_path = os.path.join(record_dir, f"{task}-dispatch.json")
+    record = None
+    if os.path.exists(record_path):
+        try:
+            with open(record_path, encoding="utf-8") as handle:
+                record = json.load(handle)
+        except (OSError, ValueError):
+            record = None
+    if not isinstance(record, dict) or record.get("head") != head or record.get("task") != task:
+        record = {"task": task, "worktree": os.path.realpath(wt), "branch": opts["--branch"], "head": head, "auditors": {}}
+    record["auditors"] = {k: v for k, v in record.get("auditors", {}).items() if isinstance(v, dict) and v.get("head") == head}
+    only = opts.get("--only")
+    targets = [n for n in auditors if only is None or n.startswith(only)]
+    for name in targets:
+        if record["auditors"].get(name, {}).get("acked"):
+            raise Refused(f"{name} already acknowledged {task} at {head}; nothing to redispatch")
+        if os.path.lexists(reports[name]):
+            raise Refused(f"{name} report {reports[name]} already exists; a round writes a new report (new round ID)")
+    for name in targets:
+        req_key, rep_key, pane_key = auditors[name]
+        prompt = prompt_for(task, head, opts[req_key], reports[name])
+        entry = {"pane": opts[pane_key], "request": opts[req_key], "report": reports[name], "head": head,
+                 "dispatched_at": now(), "acked": False}
+        try:
+            if name == "gpt-auditor":
+                dispatch_gpt(opts, prompt)
+            else:
+                dispatch_opus(opts[pane_key], prompt)
+            entry.update(acked=True, acked_at=now())
+        except NotAcked as exc:
+            entry["reason"] = str(exc).replace("\n", " ")
+        record["auditors"][name] = entry
+        record["done"] = all(record["auditors"].get(n, {}).get("acked") for n in auditors)
+        write_record(record_path, record)
+    for name in auditors:
+        record["auditors"].setdefault(name, {"head": head, "acked": False, "reason": "not dispatched for this head"})
+    record["done"] = all(record["auditors"][n].get("acked") for n in auditors)
+    write_record(record_path, record)
+    missing = [n for n in auditors if not record["auditors"][n].get("acked")]
+    print(f"record: {record_path}")
+    for name in auditors:
+        print(f"report: {name} {reports[name]}")
+    if missing:
+        for name in missing:
+            reason = record["auditors"][name].get("reason", "not acknowledged")
+            print(f"NOT DONE {task}: {name} not acknowledged ({reason})", file=sys.stderr)
+        return 1
+    print(f"dispatched {task} @ {head}: gpt-auditor acknowledged, opus-auditor acknowledged")
+    return 0
+
+
+START = timer("MADO_DISPATCH_START_SECS", "45")
+CONFIRM = timer("MADO_DISPATCH_CONFIRM_SECS", "20")
+POLL = timer("MADO_DISPATCH_POLL_SECS", "0.25")
+try:
+    sys.exit(main())
+except Refused as exc:
+    print(f"dispatch-audit: refused: {str(exc).replace(chr(10), ' ')}", file=sys.stderr)
+    sys.exit(2)
+PY

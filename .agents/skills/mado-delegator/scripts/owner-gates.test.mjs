@@ -15,6 +15,10 @@ function fixture(t, mode = 'pass', covered = 2, npmInstalled = true, options = {
   for (const rel of ['.agents/skills/mado-delegator/scripts/owner-gates.sh', '.agents/skills/mado-delegator/scripts/owner-gates-tools.mjs', 'scripts/ci/native-inputs.mjs', '.agents/skills/mado-verify/scripts/gate-policy.mjs', 'scripts/heavy-lock.sh', 'scripts/tdd/heavy-lock.py', 'scripts/ci/test-watchdog.mjs', 'scripts/ci/coverage-atomic.mjs', 'scripts/tdd/unit-lane.mjs', 'scripts/tdd/status-channel.mjs', 'scripts/tdd/unit-locked.mjs', 'scripts/tdd/swift-lcov.sh']) {
     const dest = path.join(dir, rel); fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.copyFileSync(path.join(root, rel), dest);
   }
+  // #930: owner-gates.sh runs the preconditions checker beside it in the gated worktree; the checker is a separate
+  // process that reads the real git (the fixture's git is a shell function), so the fixture is an empty repository.
+  spawnSync('git', ['init', '-q', '-b', 'main', dir]);
+  fs.copyFileSync(path.join(root, '.agents/skills/mado-delegator/scripts/worktree-preconditions.sh'), path.join(dir, '.agents/skills/mado-delegator/scripts/worktree-preconditions.sh'));
   if (process.env.OWNER_GATES_SCRIPT_OVERRIDE)
     fs.copyFileSync(process.env.OWNER_GATES_SCRIPT_OVERRIDE, path.join(dir, '.agents/skills/mado-delegator/scripts/owner-gates.sh'));
   fs.writeFileSync(path.join(dir, '.agents/skills/mado-delegator/scripts/fixture.test.mjs'), '');

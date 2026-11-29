@@ -7,7 +7,7 @@
 # suite skips, node, ledger, diffcheck, design, failure facts, and DONE after every selected lane finishes.
 # Exit 1: one or more lanes failed; every lane still runs and the completed summary prints to stdout.
 # A summary without DONE means the run died; treat it as no evidence. Exit 2: bad worktree, head mismatch, tracked
-# changes, or a rebase/merge/cherry-pick/revert in progress (summary says "refused: …" and has no DONE).
+# changes, a rebase/merge/cherry-pick/revert in progress, or (with --branch) another branch (summary says "refused: …" and has no DONE).
 # The Swift, xcodegen, Xcode build, App test, node test and browser design jobs go through the worktree's
 # scripts/heavy-lock.sh; the node lane runs one file at a time (--test-concurrency=1).
 # Preflight checks npm and Playwright prerequisites, then load, memory and competing heavy process names/PIDs
@@ -23,12 +23,13 @@
 # #898: a tdd-separation= line (report-only today) and <prefix>-tdd-separation.json follow the node lane.
 set -u
 here=${0:A:h}
-role=delegator role_source='default (not passed)'
-if [[ ${1:-} == --role ]]; then
-  role=${2:-} role_source=--role
+role=delegator role_source='default (not passed)' expected_branch='' have_branch=0
+# #930: --branch <name> (before <worktree>, with or after --role) refuses a worktree that is not on that branch.
+while [[ ${1:-} == --role || ${1:-} == --branch ]]; do
+  if [[ $1 == --role ]]; then role=${2:-} role_source=--role; else expected_branch=${2:-} have_branch=1; fi
   (( $# >= 2 )) && shift 2 || shift 1
-fi
-(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]"; exit 2; }
+done
+(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --branch <name> (before <worktree>) refuses another branch"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
 s=$o/$p-summary.txt
 summary_error() { echo "owner-gates: cannot write summary $s" >&2; exit 1; }
@@ -42,9 +43,11 @@ cd $wt 2>/dev/null || { echo "no worktree $wt" > $s || summary_error; exit 2; }
 # Gates read the working tree, so refuse anything that is not exactly the committed head (#687a run i687b
 # gated a conflict marker mid-rebase). Untracked files (.build, node_modules) are allowed.
 refuse() { echo "owner-gates: refused: $1" > $s || summary_error; echo "owner-gates: refused: $1" >&2; exit 2; }
-for op in rebase-merge:rebase rebase-apply:rebase MERGE_HEAD:merge CHERRY_PICK_HEAD:cherry-pick REVERT_HEAD:revert; do
-  [[ -e "$(git rev-parse --git-path ${op%%:*} 2>/dev/null)" ]] && refuse "${op#*:} in progress in $wt; finish or abort it and rerun on the committed head"
-done
+# #930: the shared preconditions check (worktree-preconditions.sh): a rebase, merge, cherry-pick or revert in progress,
+# and with --branch a worktree on another branch or a detached HEAD, are refused before any lane.
+pre_args=()
+(( have_branch )) && pre_args=(--branch "$expected_branch")
+pre=$(bash "$here/worktree-preconditions.sh" "$PWD" "${pre_args[@]}" 2>&1 >/dev/null) || refuse "${pre#preconditions: refused: }"
 [[ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]] || refuse "tracked changes in $wt; commit or stash them and rerun in a clean worktree at the head"
 [[ $role == delegator || $role == implementer ]] || refuse "--role $role is not implementer or delegator"
 role_env=${OWNER_GATES_ROLE:-}

@@ -3,3 +3,5 @@ App/Resources/Localizable.xcstrings
 design/prototypes/picsee-browser/states/README.md
 docs/feature-ledger.md
 docs/feature-ledger.html
+App/TableRecognition/ViewerRecogniseTableAdapter.swift
+Packages/MadoKit/Sources/MadoApplication/TableRecognition/RecogniseTableFlow.swift

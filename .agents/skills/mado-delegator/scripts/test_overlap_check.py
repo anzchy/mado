@@ -21,6 +21,9 @@ class OverlapCheckTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
+        # #930 fix2 (opus N2): every claim reads the claims directory; point it at this test's own empty one so a
+        # host's live records in ~/.mado/herdr/claims cannot change a result.
+        ENV["MADO_CLAIMS_DIR"] = str(root / "claims")
         self.origin, self.repo = root / "origin", root / "work"
         self.origin.mkdir()
         git(self.origin, "init", "-q", "-b", "main")

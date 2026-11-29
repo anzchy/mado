@@ -504,6 +504,72 @@
       ],
       "coverage": "none",
       "timeoutMs": 120000
+    },
+    {
+      "name": "dispatch-preconditions-node",
+      "description": "Manual #930 item 1 RED receipts: worktree-preconditions.sh (expected branch and head, no rebase/merge/cherry-pick/revert in progress) and its use by owner-gates --branch and start-fresh-codex --task-worktree.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/worktree-preconditions.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
+    },
+    {
+      "name": "dispatch-claim-node",
+      "description": "Manual #930 item 2 (from #927) RED receipts: overlap-check.py claim --record, new-task-worktree.sh refusing an issue without a recorded claim, and the string catalog and Table Recognition adapter/flow hotspots.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/dispatch-claim.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
+    },
+    {
+      "name": "dispatch-preconditions-gates-node",
+      "description": "Manual #930 WI-1 fix RED receipts: owner-gates.sh's own fixture with the preconditions checker beside it (owner-gates.test.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 900000
+    },
+    {
+      "name": "audit-dispatch-node",
+      "description": "Manual #930 items 3 and 4 (from #941) RED receipts: dispatch-audit.sh sends a round to both auditors, records each acknowledgment bound to the head, reports done only when both acknowledged, and refuses a report path outside the Codex writable roots.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/dispatch-audit.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
+    },
+    {
+      "name": "dispatch-provision-node",
+      "description": "#930 WI-5: new-task-worktree.sh provisions node_modules and the Xcode project under the heavy lock",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/new-task-provision.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
+    },
+    {
+      "name": "gates-background-docs-node",
+      "description": "#930 WI-6: one supported unattended owner-gates invocation; docs agree with the foreground heavy-lane rule",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/gates-background-docs.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
     }
   ],
   "coverageThresholds": {

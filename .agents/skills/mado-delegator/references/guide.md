@@ -107,7 +107,7 @@ base64 screenshots of 230–630k characters each) stayed in context after they w
 |---|---|
 | Driving a device run and reading screenshots yourself | Brief a fresh subagent (not a fork, which inherits your whole context): run ID, build SHA, recipe, GUI-lock and cleanup rules, verdict format. It returns the verdict table and evidence paths under `~/.mado/device-runs/`. Open a PNG only to settle a disputed finding. |
 | `cat` of a report, handoff or log | `grep -n 'VERDICT\|COUNT\|^  [CHML][0-9]'` for reports, the result line for logs; read the full file only for a finding you act on |
-| Polling panes or `gh pr checks` in your turn | listener events; `gh pr checks --watch` and `scripts/owner-gates.sh` in the background with a summary file |
+| Polling panes or `gh pr checks` in your turn | listener events; `gh pr checks --watch` in the background; `scripts/owner-gates.sh` as a `run_in_background` job with a summary file (see the rerun rule below) |
 | Re-reading the same brief or handoff after each event | note the facts you need in the handoff log once; read the diff of a file, not the file |
 | Carrying a finished item's detail forward | at each item boundary (merge, pause, user decision) update the handoff log, then tell the user if it is a good moment for `/compact` |
 
@@ -431,7 +431,10 @@ signed-device comparison and independent review **before merging the UI PR**. Un
 **One task, one worktree (#901, owner 2026-11-25).** Create the task worktree first:
 `git fetch origin && $SK/scripts/new-task-worktree.sh <issue> <slug> --pane-home ~/Documents/mac-app/picsee-wt/<pane> --task <Report-Task> --handoff <absolute-handoff-path> [--branch <type>/<issue>-<slug>] [--codex] --pane <id> --brief <brief>`.
 It creates `~/Documents/mac-app/picsee-wt/<issue>-<slug>` and the branch (default `task/<issue>-<slug>`) from `origin/main` (or
-`<base>`), installs the implementor role overlay with `--codex`, runs `mark-target.mjs` and prints the worktree, branch, marker
+`<base>`), installs the implementor role overlay with `--codex`, provisions it (#930 from #942: `npm ci --ignore-scripts`, then
+`xcodegen generate`, each under the new worktree's `scripts/heavy-lock.sh` in the foreground, log `.build/provision.log`, so the
+first receipt and the first owner-gates preflight find `Mado.xcodeproj` and `node_modules`; when a step fails it writes no
+marker and prints the exact two commands), runs `mark-target.mjs` and prints the worktree, branch, marker
 and the dispatch line. It refuses an existing path, an existing branch (unless `--existing-branch`, to move a pre-#901 task's
 fix round), a base branch with uncommitted changes, a bad issue or slug, and the pane home as the target. A fix round stays in
 its task worktree: run `mark-target.mjs` with the new Report-Task (it accepts the same issue and branch, untracked tool files
@@ -461,8 +464,17 @@ in [Durable listener notification](#durable-listener-notification).
 Put each request at `~/.mado/herdr/delegator/opus-<item>-audit-r<round>.md` and its report at
 `~/.mado/herdr/opus-auditor/opus-<item>-audit-r<round>.md` (exactly one `Report-Task:` line), ending with the VERDICT
 block; gpt-auditor's go to `~/.mado/herdr/gpt-auditor/gpt-<item>-…` the same way. Since 2026-10-25 every tier gets
-both auditors, blind and in parallel (SKILL.md step 4): `/clear` opus-auditor and start gpt-auditor through `start-fresh-codex.sh <pane> <name> --cwd <auditor-worktree> --prompt <request>` before every
-audit and confirm.
+both auditors, blind and in parallel (SKILL.md step 4). Every audit and confirm round goes through
+`$SK/scripts/dispatch-audit.sh <round-id> --worktree <wt> --branch <task-branch> --head <sha> --gpt-pane <p> --gpt-cwd <auditor-worktree> [--gpt-screen-cwd <path>] --gpt-request <file> --gpt-report <file> --opus-pane <p> --opus-request <file> --opus-report <file>` (#930): it checks the worktree (`worktree-preconditions.sh`) and that each request names the full head, starts
+gpt-auditor through `start-fresh-codex.sh` (/new) and `/clear`s opus-auditor (Context 0% before the prompt), and
+records each auditor's acknowledgment (its agent reached `working`) bound to the head in
+`~/.mado/herdr/delegator/dispatch/<round-id>-dispatch.json`. Only `dispatched <round-id> @ <head>: gpt-auditor
+acknowledged, opus-auditor acknowledged` (exit 0) means the round is out; exit 1 prints one `NOT DONE` line per missing
+auditor: fix the cause and rerun with `--only gpt|opus`. A new head starts a new record; acknowledgments never carry over.
+Report paths (#930, from #941): the helper resolves each report to its real path (`~/.mado` → `~/.picsee`, the Codex
+sandbox's only writable root here) and refuses a report outside the writable roots of `~/.codex/config.toml`, under
+`/tmp`, in a missing folder or already present. Give the listener the `report: <auditor> <path>` line it prints, not
+the `~/.mado` spelling; six reports went to `/tmp` before this rule.
 
 **opus-auditor runs no builds or tests unless the request asks for a lane re-run** (its agent file). Tell it which owner
 gate logs to judge. Neither auditor runs Swift tests; the delegator reruns the gates with `scripts/owner-gates.sh` and
@@ -588,8 +600,7 @@ Never pipe `git rebase`; check its exit status. Write logs to `$(git rev-parse -
     and rerun gates including the ledger check before pushing; document any lane that is N/A with its reason.
 - To reuse only the old local Swift/lcov results, run `node .agents/skills/mado-verify/scripts/reuse-check.mjs <old-base> <new-base> <old-head> <new-head>`. `RERUN <first path/reason>` requires the full ladder. `REUSE` requires `CODE same`, an allowlisted main movement, unchanged tested-input tree, toolchain and gate policy fingerprints, a green direct old record, and an unchanged allow-list version. Execute the new head's xcodegen, Xcode build, retained App, Node, ledger, diffcheck and design lanes; ledger/design/diffcheck never reuse. Create a new-head linked record and issue comment as described in the mado-verify skill, with Swift/lcov marked `reused from <old head>`. `evidence.mjs check` validates the link. Required GitHub CI on the new head remains binding. Audit carry-over still follows `rebase-verify.sh`; device-smoke carry-over follows the App-inputs hash. #771/merge queue remains open.
   The policy/allow-list comes from **new-base on main**, and the checker requires the same blobs on old-base and both heads. The old Swift/lcov gates must be executed passes; copy their full gate entries and measured key lines into the link. A scope skip or NOT VERIFIED old lane cannot be reused, and ledger/design/diffcheck on the new head cannot be marked skipped. See the mado-verify skill for the record format.
-- Otherwise rerun all gates yourself: `scripts/owner-gates.sh <worktree> <sha> <prefix>` (run it in the background; the
-  summary must end with `DONE`). The completed summary prints each lane’s exit code to stdout and the summary file;
+- Otherwise rerun all gates yourself: `scripts/owner-gates.sh <worktree> <sha> <prefix>`; run it as the harness's background job itself (#930): the Bash tool with `run_in_background: true` and the bare command, no `&`, `nohup` or `setsid` (a trailing `&` died with the calling shell); each heavy lane still takes `scripts/heavy-lock.sh` in the foreground, one at a time; start no other heavy job until the harness reports it finished, then read the summary, which must end with `DONE`. The completed summary prints each lane’s exit code to stdout and the summary file;
   exit 1 means at least one lane failed. Inspect the failed lane logs, fix the failure and rerun before pushing;
   `DONE` alone does not mean PASS. Its `design:check` needs `npm ci --ignore-scripts` and Playwright Chromium in the
   gated worktree; without them it fails closed (`design≠0`).
@@ -600,10 +611,22 @@ The 2026-10-26 combination bugs (#134 × #108, P3-10 × #134, #136 × #134) came
 files in parallel for one or two days, with the clash found only at the PR rebase. The fix is the trunk-based rule:
 keep branches short, integrate often, and never let two branches own one core module at once.
 
-- **Before dispatch:** `scripts/overlap-check.py claim -- <paths from the brief's "You own" line>` (a trailing `/`
+- **Before dispatch:** `scripts/overlap-check.py claim --record <issue> -- <paths from the brief's "You own" line>` (a trailing `/`
   matches a directory). It lists in-flight branches that already change those files since they left main.
   `SHARED` code file → sequence the items, or branch the new one from the other branch when that one is close to merge
   or is groundwork for it. Ledger rows are not core files; `resolve_rows.py` merges them.
+  `HOTSPOT` (a file in `scripts/hotspots.txt`: the string catalog `App/Resources/Localizable.xcstrings`, the Table
+  Recognition adapter and flow, the canvas controller) → **same-feature tickets on one hotspot are sequenced**: the
+  second starts after the first merges, or stacks on it; never two parallel branches (#930, from #927). A clear claim
+  writes `~/.mado/herdr/claims/<issue>.json` (`--record`; a refused or failed one removes an older record), and
+  `new-task-worktree.sh` refuses an issue without it. A claim also meets the other issues' records (`claim #<n>`), so
+  two items claimed in one wave on one hotspot are sequenced before either has a worktree; a record counts until its
+  task branch (bound at dispatch) is gone or has landed on main (rebase, squash or merge commit, judged by content even
+  when the branch is kept; a branch main has since changed again on the same lines still counts: delete it), and an
+  unbound record of an item you dropped is removed by hand. Claims are checked and written without a lock, so claim
+  and dispatch one item at a time. `new-task-worktree.sh` runs the claim again right before it creates the worktree,
+  against the base it branches from, not the record's upstream (a stale record: main moved, or a later branch or claim
+  took a path) and refuses on any overlap. Key-level reuse of catalog strings (#929) is separate.
 - **After every merge to main:** `git fetch`, then `scripts/overlap-check.py trial` (information, not an order to rebase
   everything; see **One landing slot** below). For every branch in a worktree it
   runs an in-memory `git merge-tree` (no worktree is touched) and intersects the files each side changed:
@@ -979,7 +1002,8 @@ Codex delegator doesn't see it, which is one reason this guide and the handoff l
 - **Implementers:** Codex implementers run with `-s danger-full-access` and use `$tdd-guardian-workflow` (from P1
   wave 3). Kimi is admitted; it always runs K3.1 Pro at effort high (2026-10-24).
 - **Auditors:** every tier gets gpt-auditor and opus-auditor, blind and in parallel, at most 2 rounds per item;
-  `/clear` opus-auditor and start gpt-auditor through `start-fresh-codex.sh <pane> <name> --cwd <auditor-worktree> --prompt <request>` before every audit and C/H confirm. History: the 2026-10-25 morning
+  send every audit and C/H confirm through `dispatch-audit.sh` (it `/clear`s opus-auditor, starts gpt-auditor through
+  `start-fresh-codex.sh` and is done only when both acknowledged the head, #930). History: the 2026-10-25 morning
   decision 「Opus单审，gpt暂停」 (replacing the 2026-10-24 GPT-only override) was lifted the same afternoon ("audit now
   has gpt-auditor + opus-auditor at the same time, audit cap is two").
 - **Ledger:** feature-ledger md and html are committed together.

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Start a fresh Codex pane and confirm that its first task actually starts (#804).
-exec python3 - "$@" <<'PY'
+# #930: the helper's own directory, for worktree-preconditions.sh beside it.
+MADO_FRESH_CODEX_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 - "$@" <<'PY'
 import json
 import os
 import re
@@ -263,11 +264,36 @@ def check_task_worktree(name, cwd, task_worktree, prompt):
         raise Refused(f"task worktree {path} is not under the picsee-wt root {root} of the pane home")
     if git_common_dir(path) != git_common_dir(cwd):
         raise Refused(f"task worktree {path} is not a worktree of the pane home's repository ({cwd})")
+    check_preconditions(path)
     home = os.path.expanduser("~")
     named = {path, os.path.expanduser(task_worktree)}
     named |= {"~" + p[len(home):] for p in list(named) if p.startswith(home + os.sep)}
     if prompt is not None and not any(names_path(live_prompt(prompt), p) for p in named):
         raise Refused(f"prompt does not name the task worktree {path} as a whole path in live text (not in a comment); the session starts in the pane home and works only there")
+
+
+def check_preconditions(path):
+    """#930: no rebase, merge, cherry-pick or revert in progress, and on the branch the task identity records."""
+    args = [os.path.join(os.environ.get("MADO_FRESH_CODEX_DIR", ""), "worktree-preconditions.sh"), path]
+    # fix1 (opus L4): fail closed. mark-target.mjs always records the branch, so a task worktree without it is refused.
+    identity = os.path.join(path, ".build/mado-verify/task-identity.json")
+    if not os.path.lexists(identity):
+        raise Refused(f"task identity {identity} is missing; the branch cannot be checked (write it with new-task-worktree.sh or mark-target.mjs)")
+    try:
+        with open(identity, encoding="utf-8") as handle:
+            branch = json.load(handle).get("branch")
+    except (OSError, ValueError, AttributeError) as exc:
+        raise Refused(f"task identity {identity} is unreadable: {type(exc).__name__}") from exc
+    if not isinstance(branch, str) or not branch:
+        raise Refused(f"task identity {identity} has no valid branch")
+    args += ["--branch", branch]
+    try:
+        result = subprocess.run(["bash", *args], text=True, capture_output=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Refused(f"worktree preconditions unavailable: {type(exc).__name__}") from exc
+    if result.returncode != 0:
+        reason = (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1]
+        raise Refused(reason.removeprefix("preconditions: refused: "))
 
 
 def git_common_dir(at):

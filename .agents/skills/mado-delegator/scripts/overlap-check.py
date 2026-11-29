@@ -13,18 +13,31 @@
       OVERLAP or CODE: rebase that branch now, while it is small, then a quick combination check (guide 5.6).
       Exit 0 clean or ledger only, 1 overlap, 2 code conflict, 3 usage.
 
-  overlap-check.py [--json] [--upstream origin/main] claim [--branches <b>…] -- <path>…
+  overlap-check.py [--json] [--upstream origin/main] claim [--branches <b>…] [--exclude-branch <b>]… [--record <issue>] -- <path>…
       Before dispatch: which in-flight branches already change the files a new brief's "You own" line names
       (a path ending in / matches a directory). A shared hotspot prints HOTSPOT and refuses: sequence the items.
       Ledger paths print HOTSPOT-LEDGER as a warning and do not refuse, because the row-level ledger merge
       handles them. Other shared paths retain the SHARED refusal. Exit 0 clear or ledger-only, 1 refused, 3 usage.
+      #930 (from #927): --record <issue> writes <claims>/<issue>.json (issue, paths, upstream and its commit, the
+      branches checked, recorded_at) when the claim exits 0, and removes an older record for that issue when it is
+      refused. new-task-worktree.sh refuses an issue without one. <claims> is $MADO_CLAIMS_DIR, by default
+      ~/.mado/herdr/claims resolved to its real path. The record line goes to stdout, or to stderr with --json.
+      #930 fix1 (gpt H3, opus M1/L6): a claim also meets the other issues' records in <claims>, so two issues claimed
+      in one wave refuse on a shared hotspot (HOTSPOT  claim #<n>) or path (SHARED   claim #<n>) before either has a
+      worktree. A record counts until it is bound to a branch (new-task-worktree.sh adds "branch") and that branch is
+      gone or has landed on upstream (rebase, squash or merge commit; #930 fix2); a finished issue's unbound record is
+      removed by hand. A claim that
+      errors (exit 3) also removes the older record. --exclude-branch leaves the issue's own branch out (a fix round).
 
 Without branch names it checks every branch checked out in a worktree, except main.
 """
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 LEDGER = {"docs/feature-ledger.md", "docs/feature-ledger.html"}
@@ -104,6 +117,67 @@ def trial(upstream, branch, path=None):
     return {**report, "status": status, "conflicts": conflicts, "overlap": overlap}
 
 
+def spec_overlap(a, b):
+    """The more specific of two claimed paths when they meet (a path ending in / is a directory), else None."""
+    if a == b or (a.endswith("/") and b.startswith(a)):
+        return b
+    if b.endswith("/") and a.startswith(b):
+        return a
+    return None
+
+
+def landed(upstream, branch):
+    """#930 fix2: upstream already holds everything the branch changes (a squash merge): a trial merge of the two
+    leaves upstream's own tree."""
+    result = git("merge-tree", "--write-tree", "--no-messages", upstream, branch, ok=(0, 1))
+    return result.returncode == 0 and result.stdout.split()[:1] == [git("rev-parse", f"{upstream}^{{tree}}").stdout.strip()]
+
+
+def live(record, upstream):
+    """An unbound record is a claim not yet dispatched; a bound one lasts while its branch is in flight.
+    #930 fix2 (opus N1): it ends when the branch is gone or has landed on upstream: by rebase (git cherry), by squash
+    merge (landed) or by a merge commit (0 ahead, with commits since the recorded upstream_sha). A branch with no
+    commit since the claim still counts."""
+    branch = record.get("branch")
+    if not branch:
+        return True
+    ref = f"refs/heads/{branch}"
+    if git("rev-parse", "-q", "--verify", f"{ref}^{{commit}}", ok=(0, 1)).returncode:
+        return False
+    if git("rev-list", "--count", f"{upstream}..{ref}").stdout.strip() == "0":
+        since = record.get("upstream_sha")
+        if not isinstance(since, str) or git("rev-parse", "-q", "--verify", f"{since}^{{commit}}", ok=(0, 1)).returncode:
+            return True  # no usable claim commit: cannot tell a fresh branch from a merged one, so it still counts
+        return git("rev-list", "--count", f"{since}..{ref}").stdout.strip() == "0"
+    return not (merged(upstream, ref) or landed(upstream, ref))
+
+
+def claimed_elsewhere(upstream, paths, own):
+    """#930 fix1: the other issues' live records in <claims> that claim one of these paths."""
+    found = []
+    directory = claims_dir()
+    for file in sorted(directory.glob("*.json")) if directory.is_dir() else []:
+        try:
+            record = json.loads(file.read_text(encoding="utf-8"))
+            issue, theirs = record["issue"], record["paths"]
+            if not isinstance(issue, int) or not isinstance(theirs, list) or not all(isinstance(p, str) for p in theirs):
+                raise ValueError("bad fields")
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise UsageError(f"unreadable claim record {file} ({e}); record that issue's claim again or remove the file") from e
+        if issue == own or not live(record, upstream):
+            continue
+        shared = sorted({s for p in paths for q in theirs if (s := spec_overlap(p, q))})
+        if shared:
+            report = {"branch": f"claim #{issue}", "shared": shared, "record": str(file)}
+            hotspots = sorted(h for h in HOTSPOTS - LEDGER if any(h == s or (s.endswith("/") and h.startswith(s)) for s in shared))
+            if hotspots:
+                report["hotspots"] = hotspots
+            if set(shared) & LEDGER:
+                report["ledger"] = sorted(set(shared) & LEDGER)
+            found.append(report)
+    return found
+
+
 def claim(upstream, branches, paths):
     def wanted(f):
         return any(f == p or (p.endswith("/") and f.startswith(p)) for p in paths)
@@ -136,6 +210,33 @@ def claim(upstream, branches, paths):
     return found
 
 
+def claims_dir():
+    configured = os.environ.get("MADO_CLAIMS_DIR")
+    return Path(configured) if configured else Path(os.path.realpath(os.path.expanduser("~/.mado"))) / "herdr" / "claims"
+
+
+def record_claim(issue, paths, upstream, branches):
+    """#930: the dispatch evidence that this issue's claim was clear. Written atomically; returns its path."""
+    directory = claims_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"{issue}.json"
+    record = {"issue": int(issue), "paths": list(paths), "upstream": upstream,
+              "upstream_sha": git("rev-parse", f"{upstream}^{{commit}}").stdout.strip(),
+              "branches": sorted(branches), "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    temporary = directory / f".{issue}.json.{os.getpid()}.tmp"
+    temporary.write_text(json.dumps(record, indent=2) + "\n")
+    os.replace(temporary, target)
+    return target
+
+
+def drop_claim(issue):
+    target = claims_dir() / f"{issue}.json"
+    if target.exists() or target.is_symlink():
+        target.unlink()
+        return target
+    return None
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--json", action="store_true")
@@ -145,9 +246,15 @@ def main(argv):
     t.add_argument("branches", nargs="*")
     c = sub.add_parser("claim")
     c.add_argument("--branches", nargs="*")
+    c.add_argument("--exclude-branch", action="append", default=[])
+    c.add_argument("--record", metavar="ISSUE")
     c.add_argument("paths", nargs="+")
     args = parser.parse_args(argv)
+    droppable = False
     try:
+        if args.mode == "claim" and args.record is not None and not re.fullmatch(r"[1-9][0-9]*", args.record):
+            raise UsageError(f"--record needs a positive issue number, got {args.record!r}")
+        droppable = args.mode == "claim" and args.record is not None
         resolve(args.upstream)
         if args.mode == "trial":
             trees = worktree_branches()
@@ -158,8 +265,9 @@ def main(argv):
                      + (f"  overlap={','.join(r['overlap'])}" if r["overlap"] else "")
                      + ("  UNCOMMITTED work not checked" if r.get("uncommitted") else "") for r in report]
         else:
-            report = claim(args.upstream, args.branches or list(worktree_branches()),
-                           args.paths)
+            branches = [b for b in (args.branches or list(worktree_branches())) if b not in args.exclude_branch]
+            report = claim(args.upstream, branches, args.paths)
+            report += claimed_elsewhere(args.upstream, args.paths, int(args.record) if args.record else None)
             rc = 1 if any(set(r["shared"]) - LEDGER for r in report) else 0
             lines = []
             for r in report:
@@ -171,8 +279,29 @@ def main(argv):
                 if ordinary:
                     lines.append(f"SHARED   {r['branch']}  {','.join(ordinary)}")
             lines = lines or ["NONE SHARED"]
+            if args.record is not None:
+                try:
+                    if rc == 0:
+                        note = f"claim recorded: {record_claim(args.record, args.paths, args.upstream, branches)}"
+                    else:
+                        dropped = drop_claim(args.record)
+                except OSError as e:
+                    raise UsageError(f"cannot write the claim record in {claims_dir()}: {e}") from e
+                if rc != 0:
+                    note = f"claim not recorded for #{args.record}" + (f"; removed the older record {dropped}" if dropped else "")
+                if args.json:
+                    print(note, file=sys.stderr)
+                else:
+                    lines.append(note)
     except UsageError as e:
         print(e, file=sys.stderr)
+        if droppable:  # #930 fix1 (opus L6): a claim that could not be checked leaves no clear record behind.
+            try:
+                dropped = drop_claim(args.record)
+            except OSError as drop_error:
+                print(f"cannot remove the older record for #{args.record}: {drop_error}", file=sys.stderr)
+            else:
+                print(f"claim not recorded for #{args.record}" + (f"; removed the older record {dropped}" if dropped else ""), file=sys.stderr)
         return 3
     print(json.dumps(report) if args.json else "\n".join(lines))
     return rc
