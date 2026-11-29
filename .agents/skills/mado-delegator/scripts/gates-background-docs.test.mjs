@@ -71,9 +71,9 @@ test('#930 fix1 no file #930 adds or changes names a personal absolute home path
     for (const [i, line] of read(rel).split('\n').entries()) if (personal.test(line)) found.push(`${rel}:${i + 1}: ${line.trim()}`);
   }
   assert.deepEqual(found, [], 'write ~/… or a placeholder such as /Users/<name>/ instead');
-  // The check itself: a real name is caught, a placeholder is not.
-  assert.match('`/Users/someone/.picsee/herdr`', personal);
-  assert.match('/home/someone/x', personal);
+  // The check itself: a real name is caught, a placeholder is not (samples built so this file passes its own scan).
+  assert.match(`\`/${'Users'}/someone/.picsee/herdr\``, personal);
+  assert.match(`/${'home'}/someone/x`, personal);
   assert.doesNotMatch('`/Users/<name>/.picsee/herdr`', personal);
   assert.doesNotMatch('~/.picsee/herdr/<auditor>/', personal);
 });
