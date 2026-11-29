@@ -40,8 +40,9 @@ final class CaptureTableHostWindow: NSPanel {
     private static let logger = Logger(subsystem: "io.github.anzchy.mado", category: "capture")
     /// Tells the helper (a Darwin notification name).
     var post: @MainActor (String) -> Void = { SettingsPanelWindow.postCaptureSignal($0) }
-    /// Names the request whose image Recognise Text Only is for, before the helper is told (#879 fix1 WI-1).
-    var claimTextOnly: @MainActor (UUID) -> Void = { _ in }
+    /// Names the request a capture run starts on (#879 fix1 WI-1): the helper keeps that image for the run's
+    /// Recognise Text Only and recognises it, never a later request's image the busy run dropped.
+    var claimTextOnly: @MainActor (UUID) -> Void = { UserDefaultsCaptureTableTextOnlyClaim.shared()?.write($0) }
     /// The task checking setup now; tests await it.
     private(set) var setupTask: Task<Void, Never>?
     private var setupSheet: NSAlert?
@@ -78,7 +79,11 @@ final class CaptureTableHostWindow: NSPanel {
         guard let received else { return }
         switch received {
         case .checkSetup: checkSetup()
-        case .recognise(let png, _): adapter.startCaptured(png: png)
+        case .recognise(let png, let nonce):
+            // A busy run ignores the image (startCaptured); its Recognise Text Only stays with its own request.
+            guard adapter.flow?.isBusy != true else { return }
+            claimTextOnly(nonce)
+            adapter.startCaptured(png: png)
         }
     }
 

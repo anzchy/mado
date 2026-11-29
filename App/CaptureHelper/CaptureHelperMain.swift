@@ -57,10 +57,14 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     /// The Mado that embeds this helper (#686).
     private let mado = CaptureMadoLauncher()
     /// 截图并识别表格's requests to Mado (#878); its store is nil without the App Group container.
-    private lazy var tableSender = CaptureTableSender(store: FileCaptureTableHandoff.shared(),
-                                                      wake: { [mado] in try await mado.deliverTableRequest($0) })
-    /// The last region sent to Mado for a table, for its Recognise Text Only (#878).
-    private var lastTableRegion: (png: Data, visibleFrame: NSRect)?
+    private lazy var tableSender: CaptureTableSender = {
+        let sender = CaptureTableSender(store: FileCaptureTableHandoff.shared(),
+                                        wake: { [mado] in try await mado.deliverTableRequest($0) })
+        sender.currentRun = { [tableTextOnlyClaim] in tableTextOnlyClaim?.current() }
+        return sender
+    }()
+    /// Which request Mado's Recognise Text Only is for (#879 fix1 WI-1); the image is held by `tableSender`.
+    private let tableTextOnlyClaim = UserDefaultsCaptureTableTextOnlyClaim.shared()
 
     override init() {
         // The real home folder: in the sandbox NSHomeDirectory() is the container. ~/Downloads is open to the helper
@@ -393,7 +397,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     /// 截图并识别表格 (#878): Mado checks setup first and, when ready, asks for the region selection.
     private func requestTable() {
         guard selectionPanels.isEmpty else { return }
-        sendToMado(.setup, image: nil)
+        sendToMado { await $0.send(.setup, image: nil) }
     }
 
     /// The selected region is read into memory, as for 截图并识别文字 (never saved, no thumbnail), and goes to Mado,
@@ -417,15 +421,15 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     }
 
     /// An image for Recognise Table goes to Mado: a selected region (#878), the Capture Thumbnail's image or the
-    /// recognised-text panel's original (#879). It is kept for Recognise Text Only.
+    /// recognised-text panel's original (#879). The sender holds it, tied to its request, for Recognise Text Only.
     private func sendTableImage(_ png: Data, visibleFrame: NSRect) {
-        lastTableRegion = (png, visibleFrame)
-        sendToMado(.image, image: png)
+        sendToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
     }
 
-    /// Recognise Text Only from Mado's table result or failure: the same region, on this Mac (#878).
+    /// Recognise Text Only from Mado's table result or failure: the image of the request Mado names, on this Mac
+    /// (#878, #879 fix1 WI-1); a claim for an earlier request than the held image's gets nothing.
     private func recogniseTableRegionText() {
-        guard let region = lastTableRegion else { return }
+        guard let region = tableSender.takeForTextOnly(claim: tableTextOnlyClaim?.current()) else { return }
         let ticket = textPresenter.ticket()
         Task { [weak self] in
             guard let self else { return }
@@ -435,9 +439,9 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     }
 
     /// The request goes to Mado (CaptureTableSender); any failure leaves no region behind and shows the status line.
-    private func sendToMado(_ kind: CaptureTableRequest.Kind, image: Data?) {
+    private func sendToMado(_ send: @escaping @MainActor (CaptureTableSender) async -> CaptureTableSender.Failure?) {
         Task { [weak self] in
-            guard let self, await tableSender.send(kind, image: image) != nil else { return }
+            guard let self, await send(tableSender) != nil else { return }
             status?.stringValue = String(localized: "Couldn't open Mado")
             showStatus()
         }
