@@ -515,6 +515,17 @@
       ],
       "coverage": "none",
       "timeoutMs": 180000
+    },
+    {
+      "name": "dispatch-claim-node",
+      "description": "Manual #930 item 2 (from #927) RED receipts: overlap-check.py claim --record, new-task-worktree.sh refusing an issue without a recorded claim, and the string catalog and Table Recognition adapter/flow hotspots.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/dispatch-claim.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
     }
   ],
   "coverageThresholds": {
