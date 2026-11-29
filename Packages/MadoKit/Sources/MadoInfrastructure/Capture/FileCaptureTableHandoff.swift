@@ -1,11 +1,15 @@
+import Darwin
 import Foundation
 import MadoApplication
 
-/// #878: the 截图并识别表格 request and its PNG as two files in the App Group container the capture helper and Mado
-/// share (ADR-0022's group; no new entitlement). The image stays there only until Mado takes it.
+/// #878: the 截图并识别表格 request in the App Group container the capture helper and Mado share (ADR-0022's group;
+/// no new entitlement). One file holds the request with its PNG inside, so an image can never pair with another
+/// request (fix1 WI-1). Every write and take holds an exclusive `flock` on a lock file next to it, so one request
+/// is taken once even by two Mado copies (a dev and a release build share the group). The image stays there only
+/// until Mado takes it (ADR-0022 amendment, 2026-11-29).
 public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked Sendable {
     public static let requestFileName = "captureTableRequest.json"
-    public static let imageFileName = "captureTableImage.png"
+    public static let lockFileName = "captureTableRequest.lock"
     public let directory: URL
 
     public init(directory: URL) { self.directory = directory }
@@ -17,30 +21,42 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
     }
 
     public var requestURL: URL { directory.appendingPathComponent(Self.requestFileName) }
-    public var imageURL: URL { directory.appendingPathComponent(Self.imageFileName) }
-    /// The claim every writer and taker holds (#878 fix1); stub.
+    /// The claim every writer and taker holds while it touches the request.
     public var lockURL: URL { directory.appendingPathComponent(Self.lockFileName) }
-    public static let lockFileName = "captureTableRequest.lock"
 
-    /// The image first, then the request, so a request never names an image not yet written. Failures (no container,
-    /// no space) leave no request and are not reported.
-    public func write(_ request: CaptureTableRequest, image: Data?) {
-        guard let data = try? JSONEncoder().encode(request) else { return }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        guard (try? (image ?? Data()).write(to: imageURL, options: .atomic)) != nil else { return }
-        try? data.write(to: requestURL, options: .atomic)
+    /// The file's record: the request and, for an `image` request, its PNG.
+    private struct Record: Codable {
+        let request: CaptureTableRequest
+        let image: Data?
     }
 
-    /// Reads and empties both files in place (Capture modules never delete files, #684); a request that does not
-    /// decode is emptied and ignored.
+    /// Replaces any earlier request in one atomic write, under the claim. Failures (no container, no space) leave
+    /// the earlier file as it was and are not reported.
+    public func write(_ request: CaptureTableRequest, image: Data?) {
+        guard let data = try? JSONEncoder().encode(Record(request: request, image: image)) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        _ = claimed { () -> Bool? in (try? data.write(to: requestURL, options: .atomic)) != nil }
+    }
+
+    /// Reads and empties the request in place under the claim (Capture modules never delete files, #684); a request
+    /// that does not decode is emptied and ignored.
     public func take() -> (request: CaptureTableRequest, image: Data?)? {
-        guard let data = try? Data(contentsOf: requestURL), !data.isEmpty else { return nil }
-        let image = try? Data(contentsOf: imageURL)
-        for url in [requestURL, imageURL] {
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            try? Data().write(to: url, options: .atomic)
+        let data: Data? = claimed {
+            guard let data = try? Data(contentsOf: requestURL), !data.isEmpty else { return nil }
+            try? Data().write(to: requestURL, options: .atomic)
+            return data
         }
-        guard let request = try? JSONDecoder().decode(CaptureTableRequest.self, from: data) else { return nil }
-        return (request, image?.isEmpty == false ? image : nil)
+        guard let data, let record = try? JSONDecoder().decode(Record.self, from: data) else { return nil }
+        return (record.request, record.image?.isEmpty == false ? record.image : nil)
+    }
+
+    /// Runs `body` holding the exclusive claim; nil, touching nothing, when the lock file cannot be opened or locked.
+    private func claimed<T>(_ body: () -> T?) -> T? {
+        let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        while flock(fd, LOCK_EX) != 0 { guard errno == EINTR else { return nil } }
+        defer { flock(fd, LOCK_UN) }
+        return body()
     }
 }
