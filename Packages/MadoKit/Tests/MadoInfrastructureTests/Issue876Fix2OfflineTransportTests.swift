@@ -80,7 +80,7 @@ struct Issue876Fix2OfflineTransportTests {
             #expect(OfflineProtocol876.bodyBytes == 0)
         }
         OfflineProtocol876.prepare(.afterBody)
-        #expect(await service.recognise(image) == .failed(.offline))
+        #expect(await service.recognise(image) == .failed(.offlineAfterStart))
         #expect(OfflineProtocol876.bodyBytes > 0)
     }
 }
