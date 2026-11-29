@@ -276,7 +276,7 @@ test('#930 fix1 (gpt H2) a report directory under a writable root that this user
   const locked = path.join(s.herdrDir, 'gpt-auditor', 'locked');
   fs.mkdirSync(locked);
   fs.chmodSync(locked, 0o555);
-  t.after(() => fs.chmodSync(locked, 0o755));
+  t.after(() => { if (fs.existsSync(locked)) fs.chmodSync(locked, 0o755); }); // runs after the fixture is removed
   const args = s.base();
   const at = args.indexOf('--gpt-report') + 1;
   const r = s.runArgs(args.map((a, i) => i === at ? path.join(locked, 'i930-r1.md') : a));
