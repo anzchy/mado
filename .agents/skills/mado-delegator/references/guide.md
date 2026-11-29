@@ -468,6 +468,10 @@ records each auditor's acknowledgment (its agent reached `working`) bound to the
 `~/.mado/herdr/delegator/dispatch/<round-id>-dispatch.json`. Only `dispatched <round-id> @ <head>: gpt-auditor
 acknowledged, opus-auditor acknowledged` (exit 0) means the round is out; exit 1 prints one `NOT DONE` line per missing
 auditor: fix the cause and rerun with `--only gpt|opus`. A new head starts a new record; acknowledgments never carry over.
+Report paths (#930, from #941): the helper resolves each report to its real path (`~/.mado` → `~/.picsee`, the Codex
+sandbox's only writable root here) and refuses a report outside the writable roots of `~/.codex/config.toml`, under
+`/tmp`, in a missing folder or already present. Give the listener the `report: <auditor> <path>` line it prints, not
+the `~/.mado` spelling; six reports went to `/tmp` before this rule.
 
 **opus-auditor runs no builds or tests unless the request asks for a lane re-run** (its agent file). Tell it which owner
 gate logs to judge. Neither auditor runs Swift tests; the delegator reruns the gates with `scripts/owner-gates.sh` and

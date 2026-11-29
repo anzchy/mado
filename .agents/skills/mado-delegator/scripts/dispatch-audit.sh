@@ -12,6 +12,11 @@
 # (redispatch it with --only); exit 2 refuses before any pane is touched (arguments, worktree-preconditions.sh, a
 # request that does not name the head, an auditor already acknowledged for this head). A record for another head is
 # replaced: acknowledgments never carry over to a new head.
+# #930 item 4 (from #941): each report path is resolved to its real path (~/.mado is a symlink to ~/.picsee, and the
+# Codex sandbox's writable roots list only the real path) and must lie in a writable root of the Codex config
+# (MADO_CODEX_CONFIG, default ~/.codex/config.toml; a missing config or one without roots refuses). A report under /tmp,
+# in a missing directory, or already present (for an auditor being dispatched) is refused: there is no /tmp fallback.
+# The real path is what the prompt, the record and the printed `report: <auditor> <path>` lines (for the listener) name.
 MADO_DISPATCH_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 - "$@" <<'PY'
 import json
 import os
@@ -161,6 +166,36 @@ def prompt_for(task, head, request, report):
             f"(no other path, never /tmp), with exactly one line `Report-Task: {task}`.")
 
 
+def writable_roots():
+    config = os.environ.get("MADO_CODEX_CONFIG") or os.path.expanduser("~/.codex/config.toml")
+    try:
+        with open(config, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError as exc:
+        raise Refused(f"Codex config {config} is not readable ({type(exc).__name__}); cannot check the report paths") from exc
+    section = re.search(r"^\[sandbox_workspace_write\][ \t]*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    array = re.search(r"^[ \t]*writable_roots[ \t]*=[ \t]*\[(.*?)\]", section.group(1), re.M | re.S) if section else None
+    roots = [a or b for a, b in re.findall(r'"([^"]*)"|\'([^\']*)\'', array.group(1))] if array else []
+    roots = [os.path.realpath(os.path.expanduser(r)) for r in roots if r.strip()]
+    if not roots:
+        raise Refused(f"no [sandbox_workspace_write] writable_roots in {config}; cannot check the report paths")
+    return roots
+
+
+def real_report(name, report, roots):
+    if not os.path.isabs(report):
+        raise Refused(f"{name} report {report} is not an absolute path")
+    directory = os.path.dirname(report)
+    if not os.path.isdir(directory):
+        raise Refused(f"{name} report directory {directory} is not a directory")
+    real = os.path.join(os.path.realpath(directory), os.path.basename(report))
+    if any(real == t or real.startswith(t + os.sep) for t in ("/tmp", "/private/tmp")):
+        raise Refused(f"{name} report {real} is under /tmp; no /tmp fallback (#941), use the auditor's folder under a writable root")
+    if not any(real.startswith(root.rstrip(os.sep) + os.sep) for root in roots):
+        raise Refused(f"{name} report {real} is outside the Codex writable roots ({', '.join(roots)})")
+    return real
+
+
 def write_record(path, record):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
@@ -180,15 +215,16 @@ def main():
     head = pre.stdout.split("head=")[-1].strip()
     auditors = {"gpt-auditor": ("--gpt-request", "--gpt-report", "--gpt-pane"),
                 "opus-auditor": ("--opus-request", "--opus-report", "--opus-pane")}
+    roots = writable_roots()
+    reports = {}
     for name, (req_key, rep_key, _) in auditors.items():
-        request, report = opts[req_key], opts[rep_key]
+        request = opts[req_key]
         if not os.path.isabs(request) or not os.path.isfile(request):
             raise Refused(f"{name} request {request} is not a file (absolute path)")
         with open(request, encoding="utf-8", errors="replace") as handle:
             if head not in handle.read():
                 raise Refused(f"{name} request {request} does not name the head {head}")
-        if not os.path.isabs(report):
-            raise Refused(f"{name} report {report} is not an absolute path")
+        reports[name] = real_report(name, opts[rep_key], roots)
     record_dir = opts.get("--record-dir") or os.path.join(os.path.realpath(os.path.expanduser("~/.mado")), "herdr", "delegator", "dispatch")
     record_path = os.path.join(record_dir, f"{task}-dispatch.json")
     record = None
@@ -206,10 +242,12 @@ def main():
     for name in targets:
         if record["auditors"].get(name, {}).get("acked"):
             raise Refused(f"{name} already acknowledged {task} at {head}; nothing to redispatch")
+        if os.path.lexists(reports[name]):
+            raise Refused(f"{name} report {reports[name]} already exists; a round writes a new report (new round ID)")
     for name in targets:
         req_key, rep_key, pane_key = auditors[name]
-        prompt = prompt_for(task, head, opts[req_key], opts[rep_key])
-        entry = {"pane": opts[pane_key], "request": opts[req_key], "report": opts[rep_key], "head": head,
+        prompt = prompt_for(task, head, opts[req_key], reports[name])
+        entry = {"pane": opts[pane_key], "request": opts[req_key], "report": reports[name], "head": head,
                  "dispatched_at": now(), "acked": False}
         try:
             if name == "gpt-auditor":
@@ -228,6 +266,8 @@ def main():
     write_record(record_path, record)
     missing = [n for n in auditors if not record["auditors"][n].get("acked")]
     print(f"record: {record_path}")
+    for name in auditors:
+        print(f"report: {name} {reports[name]}")
     if missing:
         for name in missing:
             reason = record["auditors"][name].get("reason", "not acknowledged")

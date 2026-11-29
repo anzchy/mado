@@ -156,7 +156,10 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    it refuses a worktree off its branch or head, or mid-rebase, and a request that does not name the head; it starts
    gpt-auditor through `start-fresh-codex.sh` and `/clear`s opus-auditor, and it reports done (exit 0, `dispatched …
    gpt-auditor acknowledged, opus-auditor acknowledged`) only when both agents reached `working`, recorded bound to the
-   head. Exit 1 `NOT DONE <round>: <auditor> …`: the round is not out; fix it and rerun with `--only gpt|opus`. Neither runs Swift tests, so the delegator
+   head. Exit 1 `NOT DONE <round>: <auditor> …`: the round is not out; fix it and rerun with `--only gpt|opus`.
+   Each report path must be writable by the Codex sandbox: the helper resolves it to its real path under `~/.picsee`,
+   refuses one outside the writable roots or under `/tmp` (#941), and prints `report: <auditor> <real path>`; attach
+   the listeners to those real paths. Neither runs Swift tests, so the delegator
    supplies and reruns owner gate evidence: `$SK/scripts/owner-gates.sh <worktree> <sha> <prefix>` in the background;
    `design:check` needs `npm ci --ignore-scripts` and Playwright Chromium in the gated worktree; without them it
    fails closed (`design≠0`). A summary without `DONE` is no evidence. Exit 1 means a lane failed even with `DONE`;
