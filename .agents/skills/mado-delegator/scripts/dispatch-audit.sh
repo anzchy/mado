@@ -12,7 +12,7 @@
 # (redispatch it with --only); exit 2 refuses before any pane is touched (arguments, worktree-preconditions.sh, a
 # request that does not name the head, an auditor already acknowledged for this head). A record for another head is
 # replaced: acknowledgments never carry over to a new head.
-# #930 item 4 (from #941): each report path is resolved to its real path (~/.mado is a symlink to ~/.picsee, and the
+# #930 item 4 (from #941): each report path is resolved to its real path (~/.mado is a symlink to ~/.picsee/; the
 # Codex sandbox's writable roots list only the real path) and must lie in a writable root of the Codex config
 # (MADO_CODEX_CONFIG, default ~/.codex/config.toml; a missing config or one without roots refuses). A report under /tmp,
 # in a missing directory, or already present (for an auditor being dispatched) is refused: there is no /tmp fallback.
