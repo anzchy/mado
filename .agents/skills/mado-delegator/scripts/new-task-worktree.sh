@@ -4,6 +4,10 @@
 # marker in the pane home through mark-target.mjs, and prints the paths and the dispatch lines.
 # #930 (from #927): it refuses an issue without a recorded overlap claim (overlap-check.py claim --record <issue>; the
 # record is <claims>/<issue>.json, <claims> = $MADO_CLAIMS_DIR or ~/.mado/herdr/claims resolved to its real path).
+# #930 fix1 (gpt H3, opus M1): a record may be stale (main moved, a later branch or claim took a path), so right before
+# the worktree is created the claim is run again on the recorded paths against the current branches and the other
+# claims (the task's own branch left out). A refusal or error stops here and removes the record; a clear re-check
+# re-records it at the current upstream, and once the worktree exists the record is bound to the task branch.
 # #930 (from #942): before the marker it provisions the new worktree, `npm ci --ignore-scripts` then `xcodegen generate`,
 # each under that worktree's scripts/heavy-lock.sh in the foreground (tools first on PATH: $NEW_TASK_TOOL_PATH, default
 # ~/.mado/tools/xcodegen/bin:/opt/homebrew/bin; output in <worktree>/.build/provision.log). When a step cannot run or
@@ -48,16 +52,22 @@ if [[ -z $claims ]]; then
   [[ -d $HOME/.mado ]] && claims=$(cd "$HOME/.mado" && pwd -P)/herdr/claims
 fi
 claim_file=$claims/$issue.json
-claim_paths=$(python3 - "$claim_file" "$issue" <<'PY' 2>/dev/null
+claim_out=$(python3 - "$claim_file" "$issue" <<'PY' 2>/dev/null
 import json, sys
 record = json.load(open(sys.argv[1], encoding="utf-8"))
-paths = record.get("paths")
+paths, upstream = record.get("paths"), record.get("upstream", "origin/main")
 if record.get("issue") != int(sys.argv[2]) or not isinstance(paths, list) or not paths \
-        or not all(isinstance(p, str) and p and "\n" not in p for p in paths):
+        or not all(isinstance(p, str) and p and "\n" not in p for p in paths) \
+        or not isinstance(upstream, str) or not upstream or "\n" in upstream:
     sys.exit(1)
-print(",".join(paths))
+print("\n".join([upstream, *paths]))
 PY
 ) || die "no recorded overlap claim for #$issue in $claims; run .agents/skills/mado-delegator/scripts/overlap-check.py claim --record $issue -- <path>… with the brief's \"You own\" paths first (sequence the items on HOTSPOT or SHARED)"
+claim_upstream='' claim_list=()
+while IFS= read -r line; do
+  if [[ -z $claim_upstream ]]; then claim_upstream=$line; else claim_list+=("$line"); fi
+done <<<"$claim_out"
+claim_paths=$(IFS=,; echo "${claim_list[*]}")
 target="$root/$issue-$slug"
 branch=${branch:-task/$issue-$slug}
 
@@ -70,6 +80,12 @@ home_abs=$pane_home
 top=$(git -C "$home_abs" rev-parse --show-toplevel 2>/dev/null) || die "pane home $pane_home is not a git worktree"
 [[ $(cd "$top" && pwd -P) == "$home_abs" ]] || die "pane home $pane_home is not a worktree root"
 git check-ref-format --branch "$branch" >/dev/null 2>&1 || die "invalid branch name $branch"
+recheck=$(cd "$home_abs" && MADO_CLAIMS_DIR=$claims python3 "$here/overlap-check.py" --upstream "$claim_upstream" claim \
+  --record "$issue" --exclude-branch "$branch" -- "${claim_list[@]}" 2>&1)
+rc=$?
+(( rc == 0 )) || die "claim for #$issue no longer clear against current branches (overlap-check exit $rc); nothing was created:
+$recheck"
+recheck_sha=$(git -C "$home_abs" rev-parse "$claim_upstream^{commit}")
 
 if git -C "$home_abs" show-ref --verify --quiet "refs/heads/$branch"; then
   (( existing )) || die "branch $branch already exists; pass --existing-branch to move that task's fix round into $target, or choose another --branch"
@@ -96,6 +112,17 @@ else
   add=(worktree add -q -b "$branch" "$target" "$base")
 fi
 git -C "$home_abs" "${add[@]}" || die "git worktree add failed for $target"
+python3 - "$claim_file" "$branch" <<'PY' || die "cannot bind the claim record $claim_file to $branch; the worktree exists, no dispatch marker was written"
+import json, os, sys
+path, branch = sys.argv[1:]
+with open(path, encoding="utf-8") as handle:
+    record = json.load(handle)
+record["branch"] = branch
+temporary = f"{path}.{os.getpid()}.tmp"
+with open(temporary, "w", encoding="utf-8") as handle:
+    handle.write(json.dumps(record, indent=2) + "\n")
+os.replace(temporary, path)
+PY
 
 if (( codex )); then
   python3 "$install_role" --worktree "$target" --role implementor >/dev/null \
@@ -136,6 +163,7 @@ echo "branch: $branch"
 echo "marker: $marker"
 echo "provisioned: node_modules, Mado.xcodeproj (npm ci --ignore-scripts, xcodegen generate under the heavy lock; log $provision_log)"
 echo "claim: $claim_file paths=$claim_paths"
+echo "claim re-checked: clear against current branches at $claim_upstream $recheck_sha; bound to $branch"
 if (( codex )); then
   echo "overlay: $target/.codex/rules/picsee-role.rules"
   echo "dispatch (Codex): .agents/skills/mado-delegator/scripts/start-fresh-codex.sh $(q "$pane") $(q "$name") --cwd $(q "$home_abs") --task-worktree $(q "$target") --prompt $(q "$prompt")"

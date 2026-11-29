@@ -103,7 +103,9 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    `HOTSPOT` (the files in `$SK/scripts/hotspots.txt`, among them `App/Resources/Localizable.xcstrings` and the Table
    Recognition adapter and flow) means same-feature tickets on that file are sequenced, never parallel (#930, from #927:
    #876 and #877 ran in parallel on one adapter and the catalog). `new-task-worktree.sh` refuses an issue without the
-   recorded clear claim (`~/.mado/herdr/claims/<issue>.json`, real path under `~/.picsee`).
+   recorded clear claim (`~/.mado/herdr/claims/<issue>.json`, real path under `~/.picsee`), re-checks it against the
+   current branches and the other claims right before it creates the worktree, and binds it to the task branch; a
+   claim also refuses on another issue's live record (`claim #<n>`), so one wave never holds two claims on one hotspot.
    Before dispatch, `new-task-worktree.sh` runs (for a fix round, run it yourself) `node .agents/skills/mado-verify/scripts/mark-target.mjs <pane-home> <briefed-worktree> <issue-number> <Report-Task> <absolute-handoff-path> [<task-branch>]` (the task branch when the worktree is detached) to write dispatch-owned JSON `{worktree, branch, issue, task, handoff}` in the pane home's `.build/mado-verify/target-worktree` and the task identity in the worktree's `.build/mado-verify/task-identity.json`. Codex uses `$tdd-guardian-workflow`;
    Kimi needs the hand-written test-first steps. For a fresh Codex implementer or gpt-auditor session, dispatch only through
    `$SK/scripts/start-fresh-codex.sh <pane> <agent-name> --cwd <pane-home> --task-worktree <briefed-worktree> --prompt 'New task: … Worktree: <briefed-worktree> … Read and follow <brief>…'`.
