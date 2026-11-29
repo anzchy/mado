@@ -10,6 +10,9 @@ import MadoInfrastructure
 /// Open Settings opens Settings at its group while the image waits, and the dialog then offers Continue Recognition.
 /// Classified failures show state 41's next steps (#876), with a neutral Cancel exit; local Text Only starts only
 /// when its own button is clicked.
+///
+/// 截图并识别表格 (#878) runs the same flow on a captured region with no viewer: its sheets go on `captureHost`, a
+/// transparent window shown only while a sheet is up, and Select Again and Recognise Text Only go back to the helper.
 @MainActor final class ViewerRecogniseTableAdapter {
     typealias FlowFactory = @MainActor (any TableClipboardWriting, @escaping @MainActor () -> Void) -> RecogniseTableFlow
     weak var controller: CanvasWindowController?
@@ -89,6 +92,16 @@ import MadoInfrastructure
     /// Capture selection is supplied by the capture entry path (#878/#879).
     var selectAgain: (@MainActor () -> Void)?
     var recogniseTextOnly: @MainActor (CanvasWindowController) -> Void = { $0.recogniseTextAdapter.startOnDevice() }
+    /// The capture path's Recognise Text Only: the helper recognises the same region on this Mac (#878).
+    var recogniseCapturedTextOnly: (@MainActor () -> Void)?
+    /// The capture path's window for the sheets (#878); nil for a viewer's adapter.
+    let captureHost: NSWindow?
+    /// Puts the capture host in front, key, with Mado active, so its sheet takes the keyboard (#878).
+    var showHost: @MainActor (NSWindow) -> Void = { host in
+        host.center()
+        host.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
@@ -96,6 +109,7 @@ import MadoInfrastructure
 
     init(controller: CanvasWindowController) {
         self.controller = controller
+        captureHost = nil
         if let window = controller.window {
             closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                 object: window, queue: nil) { [weak self] _ in
@@ -106,6 +120,39 @@ import MadoInfrastructure
     }
     deinit { if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) } }
 
+    /// 截图并识别表格 (#878): no viewer; the sheets go on `captureHost`.
+    init(captureHost: NSWindow) {
+        self.captureHost = captureHost
+    }
+
+    /// The window the sheets go on.
+    private var window: NSWindow? { captureHost ?? controller?.window }
+
+    /// Recognises a captured region (#878): the PNG the helper read, as it is; Retry sends the same bytes. Ignored
+    /// while a run is busy.
+    func startCaptured(png: Data) {
+        guard captureHost != nil, flow?.isBusy != true else { return }
+        closePanel(returnFocus: false)
+        sourceImage = CGImageSourceCreateWithData(png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+        let source: @Sendable () async throws -> Data = { png }
+        retryImage = source
+        flow?.close()
+        consentSheet = nil
+        let flow = makeFlow(NativeTablePasteboard(pasteboard)) { [weak self] in self?.render() }
+        self.flow = flow
+        runTask = flow.start(image: source)
+    }
+
+    /// The capture host shows only while one of the flow's sheets needs it (#878).
+    private func showCaptureHost(for state: RecogniseTableState) {
+        guard let captureHost else { return }
+        switch state {
+        case .setupNeeded, .cloudOff, .awaitingSetup, .consent, .preparing, .working, .notSent, .failed:
+            if !captureHost.isVisible { showHost(captureHost) }
+        case .idle, .result, .cancelled:
+            captureHost.orderOut(nil)
+        }
+    }
     /// An image is shown, not in Annotate, and no run is waiting for consent or the service.
     var canStart: Bool {
         guard let controller, controller.window != nil, !controller.session.isAnnotating,
@@ -163,7 +210,6 @@ import MadoInfrastructure
             flow.close()
             return
         }
-        let window = controller?.window
         if !Self.showsWorkingSheet(flow.state), let alert = workingAlert {
             workingAlert = nil
             dismissWorking(window, alert)
@@ -176,6 +222,7 @@ import MadoInfrastructure
             guideSheet = nil
             dismissGuide(window, guide.alert)
         }
+        showCaptureHost(for: flow.state)
         switch flow.state {
         case .idle, .cancelled:
             break
@@ -219,6 +266,8 @@ import MadoInfrastructure
             presentFailure(window, alert) { [weak self, weak flow] response in
                 guard let self, let flow, self.flow === flow, flow.state == state else { return }
                 self.handleFailure(response, for: state)
+                // The capture path has nothing behind the sheet: an answer that starts no new run ends this one.
+                if self.captureHost != nil, flow.state == state { flow.close() }
             }
         }
     }
@@ -261,12 +310,14 @@ import MadoInfrastructure
         panel.markdownForEditing = { [weak self] in self?.flow?.markdownForEditing }
         panel.onReplaceMarkdown = { [weak self] text in self?.flow?.replaceCells(fromMarkdown: text) ?? .notTheSameShape }
         panel.canRecogniseTextOnly = { [weak self] in
-            guard let self, let controller = self.controller else { return false }
+            guard let self else { return false }
+            if self.captureHost != nil { return self.recogniseCapturedTextOnly != nil }
+            guard let controller = self.controller else { return false }
             return self.isCurrent && controller.recogniseTextAdapter.canStart
         }
         panel.onRecogniseTextOnly = { [weak self] in self?.recogniseTextOnlyFromPanel() }
         self.panel = panel
-        if let frame = controller?.window?.frame {
+        if captureHost == nil, let frame = controller?.window?.frame {
             let size = panel.frame.size
             panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
         } else {
@@ -279,6 +330,11 @@ import MadoInfrastructure
     /// More › Recognise Text Only (On-device), only on its own click: the table panel gives way to the viewer's
     /// on-device text recognition of the same image. Nothing is sent.
     private func recogniseTextOnlyFromPanel() {
+        if captureHost != nil, let recogniseCapturedTextOnly {
+            closePanel(returnFocus: false)
+            recogniseCapturedTextOnly()
+            return
+        }
         guard let controller, isCurrent, controller.recogniseTextAdapter.canStart else { return }
         closePanel(returnFocus: true)
         recogniseTextOnly(controller)
@@ -317,6 +373,7 @@ import MadoInfrastructure
 
     /// The viewer still shows the image the run started on.
     private var isCurrent: Bool {
+        if captureHost != nil { return true }
         guard let loader = controller?.session.imageLoader, loader.generation == runGeneration else { return false }
         let key = loader.presented?.key
         return key?.itemID == runKey?.itemID && key?.revision == runKey?.revision
@@ -503,8 +560,8 @@ import MadoInfrastructure
             runTask = flow.start(image: retryImage)
         } else if action == String(localized: "Select Again") {
             selectAgain?()
-        } else if action == String(localized: "Recognise Text Only (On-device)"), let controller {
-            recogniseTextOnly(controller)
+        } else if action == String(localized: "Recognise Text Only (On-device)") {
+            if captureHost != nil { recogniseCapturedTextOnly?() } else if let controller { recogniseTextOnly(controller) }
         }
     }
 }

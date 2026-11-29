@@ -30,25 +30,18 @@ func captureCatalog(_ locale: String) throws -> [String: String] {
         #expect(catalog[permissionNote] == expectedNote)
         for (key, value) in expected[locale]! { #expect(catalog[key] == value) }
         let bar = CaptureBarView(localize: { catalog[$0] ?? $0 }, captureAction: {})
-        #expect(locale != "zh-Hans" || bar.frame.width == 562)
+        // #878: icon-only (state 37, owner variant A 2026-11-24): one 297×40 bar in every language.
+        #expect(bar.frame.width == 297)
         // #685: the grip is a drag handle, not a button (capture-bar.html:109).
         let grip = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "capture.grip" })
         let collapse = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "capture.collapse" } as? NSButton)
         #expect(grip.accessibilityLabel() == catalog["Drag Capture Bar"])
         #expect(collapse.accessibilityLabel() == catalog["Collapse to Menu Bar"])
-        if locale == "zh-Hans" {
-            for id in ["capture.region", "capture.window", "capture.screen", "capture.text"] {
-                let button = try #require(bar.subviews.first { $0.accessibilityIdentifier() == id } as? NSButton)
-                #expect(button.frame.width == 92)
-            }
-            let mado = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "capture.mado" } as? NSButton)
-            #expect(mado.frame.width == 103)
-            #expect(collapse.frame.maxX == 558)
-        }
-        for id in ["capture.region", "capture.window", "capture.screen", "capture.text", "capture.mado"] {
+        for id in ["capture.region", "capture.window", "capture.screen", "capture.text", "capture.table", "capture.mado"] {
             let button = try #require(bar.subviews.first { $0.accessibilityIdentifier() == id } as? NSButton)
-            let textWidth = (button.title as NSString).size(withAttributes: [.font: button.font!]).width
-            #expect(textWidth.rounded(.up) + 10 + 6 + 18 + 10 == button.frame.width)
+            #expect(button.frame.width == 34)
+            #expect(button.title.isEmpty)
         }
+        #expect(collapse.frame.maxX == 293)
     }
 }

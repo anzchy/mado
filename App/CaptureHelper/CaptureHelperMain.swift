@@ -56,6 +56,11 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
     private let mado = CaptureMadoLauncher()
+    /// 截图并识别表格's requests to Mado (#878); its store is nil without the App Group container.
+    private lazy var tableSender = CaptureTableSender(store: FileCaptureTableHandoff.shared(),
+                                                      wake: { [mado] in try await mado.deliverTableRequest($0) })
+    /// The last region sent to Mado for a table, for its Recognise Text Only (#878).
+    private var lastTableRegion: (png: Data, visibleFrame: NSRect)?
 
     override init() {
         // The real home folder: in the sandbox NSHomeDirectory() is the container. ~/Downloads is open to the helper
@@ -95,6 +100,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                                  regionAction: { [weak self] in self?.startSelection(.region) },
                                  windowAction: { [weak self] in self?.startSelection(.window) },
                                  recognizeAction: { [weak self] in self?.startSelection(.region, purpose: .recogniseText) },
+                                 tableAction: { [weak self] in self?.requestTable() },
                                  collapseAction: { [weak self] in self?.collapse?.collapse() },
                                  madoAction: { [weak self] in self?.openMado() })
         self.bar = bar
@@ -134,9 +140,12 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         NotificationCenter.default.addObserver(self, selector: #selector(barMoved(_:)), name: NSWindow.didMoveNotification,
                                                object: panel)
         Task { await restoreLayout(of: panel) }
+        // A table request left from an earlier run that Mado never took (#878 fix1 WI-2).
+        Task { await tableSender.sweepStale() }
         for name in [CaptureBarIdentity.switchChangedNotification, CaptureBarIdentity.shortcutsChangedNotification,
                      CaptureBarIdentity.chooseFolderNotification, CaptureBarIdentity.recordingBeganNotification,
-                     CaptureBarIdentity.recordingEndedNotification] {
+                     CaptureBarIdentity.recordingEndedNotification, CaptureBarIdentity.tableSelectNotification,
+                     CaptureBarIdentity.tableTextOnlyNotification] {
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                 Unmanaged.passUnretained(self).toOpaque(), { _, observer, name, _, _ in
                     guard let observer, let name else { return }
@@ -159,6 +168,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         case CaptureBarIdentity.chooseFolderNotification: chooseFolder()
         case CaptureBarIdentity.recordingBeganNotification: suspendShortcuts()
         case CaptureBarIdentity.recordingEndedNotification: resumeShortcuts()
+        case CaptureBarIdentity.tableSelectNotification: startSelection(.region, purpose: .recogniseTable)
+        case CaptureBarIdentity.tableTextOnlyNotification: recogniseTableRegionText()
         default: stopIfSwitchOff()
         }
     }
@@ -189,7 +200,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
             await hotKeys.apply()
             let bindings = await shortcuts.bindings()
             let ids: [(String, CaptureShortcutAction)] = [("capture.region", .region), ("capture.window", .window),
-                                                          ("capture.screen", .fullScreen), ("capture.text", .recognizeText)]
+                                                          ("capture.screen", .fullScreen), ("capture.text", .recognizeText),
+                                                          ("capture.table", .recognizeTable)]
             var labels: [String: String] = [:]
             for (id, action) in ids { labels[id] = bindings[action]?.display }
             bar?.setShortcuts(labels)
@@ -226,6 +238,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         case .selectWindow: startSelection(.window)
         case .captureFullScreen: capture()
         case .toggleBar: collapse?.toggle()
+        case .requestTable: requestTable()
         }
     }
 
@@ -310,6 +323,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                 switch CaptureSelectionOutcome.route(purpose: purpose, target: target) {
                 case .capture: capture(request: request, selectedDisplay: id, keepingAlive: overlays)
                 case .recognise: recogniseText(request: request, selectedDisplay: id, keepingAlive: overlays)
+                case .recogniseTable: recogniseTable(request: request, selectedDisplay: id, keepingAlive: overlays)
                 case .none: break
                 }
             }
@@ -373,13 +387,60 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         }
     }
 
+    /// 截图并识别表格 (#878): Mado checks setup first and, when ready, asks for the region selection.
+    private func requestTable() {
+        guard selectionPanels.isEmpty else { return }
+        sendToMado(.setup, image: nil)
+    }
+
+    /// The selected region is read into memory, as for 截图并识别文字 (never saved, no thumbnail), and goes to Mado,
+    /// which recognises it through Recognise Table's flow.
+    private func recogniseTable(request: @escaping @MainActor () -> CaptureRequest, selectedDisplay: UInt32?,
+                                keepingAlive overlays: [NSWindow]) {
+        Task { [weak self] in
+            guard let self else { return }
+            defer { withExtendedLifetime(overlays) {} }
+            do {
+                let read: @MainActor () async throws -> (png: Data, visibleFrame: NSRect) = { [session] in
+                    try await CaptureRecogniseTextFlow.capture(request: request, selectedDisplay: selectedDisplay,
+                                                              session: session, screens: CaptureThumbnailPlacement.screens)
+                }
+                let region = if let collapse { try await collapse.whileCapturing(read) } else { try await read() }
+                lastTableRegion = region
+                sendToMado(.image, image: region.png)
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    /// Recognise Text Only from Mado's table result or failure: the same region, on this Mac (#878).
+    private func recogniseTableRegionText() {
+        guard let region = lastTableRegion else { return }
+        let ticket = textPresenter.ticket()
+        Task { [weak self] in
+            guard let self else { return }
+            _ = try? await textPresenter.recognise(ticket: ticket, read: { region },
+                                                   willPresent: { [statusPanel] in statusPanel?.orderOut(nil) })
+        }
+    }
+
+    /// The request goes to Mado (CaptureTableSender); any failure leaves no region behind and shows the status line.
+    private func sendToMado(_ kind: CaptureTableRequest.Kind, image: Data?) {
+        Task { [weak self] in
+            guard let self, await tableSender.send(kind, image: image) != nil else { return }
+            status?.stringValue = String(localized: "Couldn't open Mado")
+            showStatus()
+        }
+    }
+
     /// The bar's 打开 Mado (#686): Mado comes to the front with a new or existing window, as its own reopen does.
     private func openMado() {
         Task { [weak self] in
             guard let self else { return }
             do { try await mado.bringMadoForward() } catch {
                 status?.stringValue = String(localized: "Couldn't open Mado")
-                statusPanel?.orderFrontRegardless()
+                showStatus()
             }
         }
     }
@@ -396,6 +457,16 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         default:
             status?.stringValue = String(format: String(localized: "Capture failed: %@"), error.localizedDescription)
         }
-        statusPanel?.orderFrontRegardless()
+        showStatus()
+    }
+
+    /// The status line fits its message (#878): the icon-only bar is too narrow for most of them. It keeps the bar's
+    /// left edge and never gets narrower than the bar.
+    private func showStatus() {
+        guard let statusPanel, let status, let panel else { return }
+        let width = max(panel.frame.width, ceil(status.fittingSize.width) + 20)
+        statusPanel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.minY - 42, width: width, height: 36), display: false)
+        status.frame = NSRect(x: 10, y: 7, width: width - 20, height: 22)
+        statusPanel.orderFrontRegardless()
     }
 }

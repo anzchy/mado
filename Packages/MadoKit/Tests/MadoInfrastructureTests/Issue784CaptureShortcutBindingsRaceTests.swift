@@ -34,7 +34,7 @@ private actor BindingsReadGate {
 private func plist(_ bindings: CaptureShortcutBindings) throws -> [String: [String: Any]] {
     var plist: [String: [String: Any]] = [:]
     for action in CaptureShortcutAction.allCases {
-        let combo = try #require(bindings[action])
+        guard let combo = bindings[action] else { continue }  // #878: a cleared or absent row is not stored
         plist[action.rawValue] = ["keyCode": Int(combo.keyCode), "key": combo.key, "modifiers": combo.modifiers.rawValue]
     }
     return plist
@@ -79,7 +79,7 @@ private func readWithWrite(at read: Int, on defaults: UserDefaults,
 
     var oldPlist: [String: [String: Any]] = [:]
     for action in CaptureShortcutAction.allCases {
-        let combo = try #require(CaptureShortcutBindings.legacyDefaults[action])
+        guard let combo = CaptureShortcutBindings.legacyDefaults[action] else { continue }  // #878: no legacy table
         oldPlist[action.rawValue] = ["keyCode": Int(combo.keyCode), "key": combo.key,
                                      "modifiers": combo.modifiers.rawValue]
     }
@@ -97,7 +97,7 @@ private func readWithWrite(at read: Int, on defaults: UserDefaults,
 
     #expect(firstResult == .defaults)
     #expect(secondResult == .defaults)
-    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 2)
+    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 3)  // #878: version 3
     #expect(await UserDefaultsCaptureShortcutPreferences(defaults: defaults).bindings() == .defaults)
 }
 
@@ -116,7 +116,7 @@ func issue784UserSaveDuringAMigratingReadWins(read: Int) async throws {
     #expect(result == saved, "the read paused at read \(read) returns the user's save")
     #expect(await UserDefaultsCaptureShortcutPreferences(defaults: defaults).bindings() == saved,
             "the user's ⌃⌥⌘F survives the migration paused at read \(read)")
-    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 2)
+    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 3)  // #878: version 3
 }
 
 /// A changed stored set with no version yet (another process between its bindings and version writes, or a #685
@@ -131,7 +131,7 @@ func issue784UserSaveDuringAMigratingReadWins(read: Int) async throws {
 
     #expect(result == withRegionOnF(.defaults))
     #expect(await UserDefaultsCaptureShortcutPreferences(defaults: defaults).bindings() == withRegionOnF(.defaults))
-    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 2)
+    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 3)  // #878: version 3
 }
 
 /// Nothing stored means the defaults: a suite cleared after the snapshot (another process) stays cleared, and the

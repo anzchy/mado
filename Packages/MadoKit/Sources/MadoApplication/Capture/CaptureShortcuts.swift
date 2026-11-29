@@ -1,8 +1,8 @@
 import Foundation
 
-/// What a global capture shortcut does (#685, grilling 2.4).
+/// What a global capture shortcut does (#685, grilling 2.4). The order is Settings' row order (state 35).
 public enum CaptureShortcutAction: String, CaseIterable, Sendable {
-    case region, window, fullScreen, recognizeText, toggleBar
+    case region, window, fullScreen, recognizeText, recognizeTable, toggleBar
 }
 
 public struct CaptureKeyModifiers: OptionSet, Hashable, Sendable {
@@ -57,11 +57,19 @@ public struct CaptureShortcutBindings: Equatable, Sendable {
 
     public init(_ combos: [CaptureShortcutAction: CaptureKeyCombo]) { self.combos = combos }
 
-    /// ⌃⌥1 region, 2 window, 3 full screen, 4 capture and recognise text, 0 show / collapse the bar (#717).
-    public static let defaults: CaptureShortcutBindings = series([.control, .option])
+    /// ⌃⌥1 region, 2 window, 3 full screen, 4 capture and recognise text, 0 show / collapse the bar (#717); ⌃⌥5
+    /// capture and recognise table (#878, owner 2026-11-24).
+    public static let defaults: CaptureShortcutBindings = {
+        var bindings = series([.control, .option])
+        bindings.combos[.recognizeTable] = CaptureKeyCombo(keyCode: 23, key: "5", modifiers: [.control, .option])
+        return bindings
+    }()
 
-    /// The ⌃⇧⌘ series #685 shipped as defaults before #717.
+    /// The ⌃⇧⌘ series #685 shipped as defaults before #717. It has no table action: ⌃⇧⌘5 is a macOS screenshot.
     public static let legacyDefaults: CaptureShortcutBindings = series([.control, .shift, .command])
+
+    /// Actions added after a stored set could have been written: #717's version 2 sets have no 截图并识别表格.
+    static let newActions: [CaptureShortcutAction] = [.recognizeTable]
 
     private static func series(_ modifiers: CaptureKeyModifiers) -> CaptureShortcutBindings {
         CaptureShortcutBindings([
@@ -75,6 +83,7 @@ public struct CaptureShortcutBindings: Equatable, Sendable {
 
     /// #717: an action still on its ⌃⇧⌘ default moves to the ⌃⌥ default; a combo the user set stays. An old default
     /// also stays when its new default is already bound to another action, so the move never makes a duplicate.
+    /// Such a set predates #878 too, so it also gains the new actions' defaults (`addingNewActionDefaults()`).
     public func replacingLegacyDefaults() -> CaptureShortcutBindings {
         var moved = self
         for action in CaptureShortcutAction.allCases {
@@ -82,7 +91,20 @@ public struct CaptureShortcutBindings: Equatable, Sendable {
                   sameKeys(combos[action], old), moved.validate(new, for: action) == nil else { continue }
             moved.combos[action] = new
         }
-        return moved
+        return moved.addingNewActionDefaults()
+    }
+
+    /// #878: a set stored before an action existed has no entry for it, and gets its default once, unless that
+    /// combo is already bound to another action. A stored set cannot tell this from a cleared row, so the stored
+    /// defaults version says when this has run.
+    public func addingNewActionDefaults() -> CaptureShortcutBindings {
+        var added = self
+        for action in Self.newActions {
+            guard combos[action] == nil, let new = Self.defaults[action], added.validate(new, for: action) == nil
+            else { continue }
+            added.combos[action] = new
+        }
+        return added
     }
 
     /// Virtual key codes of ⌘ ⇧ ⇪ ⌥ ⌃ (left and right) and fn.

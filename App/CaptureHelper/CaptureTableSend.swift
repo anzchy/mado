@@ -1,0 +1,65 @@
+import Foundation
+import os
+import MadoApplication
+import MadoInfrastructure
+
+/// The helper's side of 截图并识别表格's hand-off (#878 fix1 WI-2). The request goes into the App Group, a running
+/// Mado is told, and Mado is woken (launched when it is not running). A captured region never stays behind: a request
+/// that could not be written tells nobody, one Mado cannot be reached for is discarded at once, and one Mado never
+/// takes is discarded when its minute is up. The store's file work runs off the main actor.
+@MainActor final class CaptureTableSender {
+    /// Why a request did not reach Mado; the status line says so.
+    enum Failure: Equatable { case noContainer, notWritten, madoUnreachable }
+
+    let store: (any CaptureTableHandoffPort)?
+    var now: () -> Date = Date.init
+    /// Tells a running Mado (the Darwin notification).
+    var post: () -> Void = {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(CaptureBarIdentity.tableRequestNotification as CFString), nil, nil, true)
+    }
+    /// Gets Mado to take the request: launched when it is not running.
+    var wake: (CaptureTableRequest.Kind) async throws -> Void
+    /// One public line per failed request (#878 fix1 WI-5): kind and reason only.
+    var log: (String) -> Void = { CaptureTableSender.logger.notice("\($0, privacy: .public)") }
+    private static let logger = Logger(subsystem: "io.github.anzchy.mado", category: "capture")
+    /// Runs `body` on the main actor after `delay` seconds.
+    var after: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, body in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { body() } }
+    }
+
+    init(store: (any CaptureTableHandoffPort)?, wake: @escaping (CaptureTableRequest.Kind) async throws -> Void) {
+        self.store = store
+        self.wake = wake
+    }
+
+    /// Sends one request; nil when Mado was told and woken.
+    func send(_ kind: CaptureTableRequest.Kind, image: Data?) async -> Failure? {
+        let failure = await deliver(kind, image: image)
+        if let failure { log("capture table send outcome=failed kind=\(kind.rawValue) reason=\(failure)") }
+        return failure
+    }
+
+    private func deliver(_ kind: CaptureTableRequest.Kind, image: Data?) async -> Failure? {
+        guard let store else { return .noContainer }
+        let request = CaptureTableRequest(kind: kind, createdAt: now())
+        let written = await Task.detached { store.write(request, image: image) }.value
+        guard written else { return .notWritten }
+        post()
+        after(CaptureTableHandoff.freshness) { Task.detached { store.discard(nonce: request.nonce) } }
+        do {
+            try await wake(kind)
+        } catch {
+            await Task.detached { store.discard(nonce: request.nonce) }.value
+            return .madoUnreachable
+        }
+        return nil
+    }
+
+    /// Empties a request left stale (Mado gone before it took it), at the helper's launch.
+    func sweepStale() async {
+        guard let store else { return }
+        let now = now()
+        await Task.detached { store.sweep(now: now) }.value
+    }
+}

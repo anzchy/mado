@@ -45,7 +45,7 @@ private let f = CaptureKeyCombo(keyCode: 3, key: "F", modifiers: [.control, .opt
     #expect(read[.toggleBar] == nil)
     #expect(read[.window] == CaptureShortcutBindings.defaults[.window])
     // The move is written back, so the other process (helper or Settings) reads the same set.
-    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 2)
+    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 3)  // #878: version 3
     let other = UserDefaultsCaptureShortcutPreferences(defaults: try #require(UserDefaults(suiteName: name)))
     #expect(await other.bindings() == read)
 }
@@ -76,7 +76,7 @@ private let f = CaptureKeyCombo(keyCode: 3, key: "F", modifiers: [.control, .opt
     defer { defaults.removePersistentDomain(forName: name) }
     let preferences = UserDefaultsCaptureShortcutPreferences(defaults: defaults)
     await preferences.setBindings(.legacyDefaults)
-    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 2)
+    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 3)  // #878: version 3
     #expect(await preferences.bindings() == .legacyDefaults)
     #expect(UserDefaultsCaptureShortcutPreferences.defaultsVersionKey == "capture.shortcuts.defaultsVersion")
 }
@@ -115,7 +115,7 @@ private final class StopsAfterFirstWrite: UserDefaults, @unchecked Sendable {
     #expect(read == old.replacingLegacyDefaults())
     #expect(read[.region] == f)
     #expect(read[.window] == CaptureShortcutBindings.defaults[.window])
-    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 2)
+    #expect(defaults.integer(forKey: UserDefaultsCaptureShortcutPreferences.defaultsVersionKey) == 3)  // #878: version 3
     let after = UserDefaultsCaptureShortcutPreferences(defaults: try #require(UserDefaults(suiteName: name)))
     #expect(await after.bindings() == read)
 }

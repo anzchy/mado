@@ -107,6 +107,7 @@ targets:
       - path: App/CaptureHelper/CarbonHotKeyRegistrar.swift
       - path: App/CaptureHelper/CaptureHelperSingleInstance.swift
       - path: App/CaptureHelper/CaptureRecogniseText.swift
+      - path: App/CaptureHelper/CaptureTableSend.swift
     dependencies:
       - package: MadoKit
         product: MadoCore

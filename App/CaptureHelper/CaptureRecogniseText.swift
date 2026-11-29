@@ -294,12 +294,13 @@ enum CaptureRecogniseTextFlow {
     }
 }
 
-/// What a selection overlay is for: a Capture, or 截图并识别文字.
-enum CaptureSelectionPurpose: Equatable { case capture, recogniseText }
+/// What a selection overlay is for: a Capture, 截图并识别文字, or 截图并识别表格 (#878).
+enum CaptureSelectionPurpose: Equatable { case capture, recogniseText, recogniseTable }
 
 /// What the helper does for each global shortcut.
 enum CaptureHelperCommand: Equatable {
-    case selectRegion(CaptureSelectionPurpose), selectWindow, captureFullScreen, toggleBar
+    /// `requestTable`: 截图并识别表格 asks Mado to check setup before any selection (#878).
+    case selectRegion(CaptureSelectionPurpose), selectWindow, captureFullScreen, toggleBar, requestTable
 
     static func command(for action: CaptureShortcutAction) -> CaptureHelperCommand {
         switch action {
@@ -308,19 +309,21 @@ enum CaptureHelperCommand: Equatable {
         case .fullScreen: .captureFullScreen
         case .recognizeText: .selectRegion(.recogniseText)
         case .toggleBar: .toggleBar
+        case .recognizeTable: .requestTable
         }
     }
 }
 
 /// A finished selection: captured or recognised by its purpose; cancelled (no target) does nothing.
 enum CaptureSelectionOutcome: Equatable {
-    case capture, recognise, none
+    case capture, recognise, recogniseTable, none
 
     static func route(purpose: CaptureSelectionPurpose, target: CaptureRequest.Target?) -> CaptureSelectionOutcome {
         guard target != nil else { return .none }
         switch purpose {
         case .capture: return .capture
         case .recogniseText: return .recognise
+        case .recogniseTable: return .recogniseTable
         }
     }
 }

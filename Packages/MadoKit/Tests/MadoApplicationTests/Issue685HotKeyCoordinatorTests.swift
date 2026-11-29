@@ -58,7 +58,7 @@ private func id(_ action: CaptureShortcutAction) -> UInt32 { CaptureHotKeyCoordi
     for action in CaptureShortcutAction.allCases {
         #expect(await registrar.held[id(action)] == CaptureShortcutBindings.defaults[action])
     }
-    #expect(await coordinator.registered.count == 5)
+    #expect(await coordinator.registered.count == 6)  // #878: six actions
     #expect(await preferences.refused.isEmpty)
     #expect(await preferences.bindingWrites == 0)
 }
@@ -70,12 +70,12 @@ private func id(_ action: CaptureShortcutAction) -> UInt32 { CaptureHotKeyCoordi
     await coordinator.apply()
     try await preferences.edit { try $0.bind(f, to: .window) }
     await coordinator.apply()
-    #expect(await registrar.registerCalls == 6)
+    #expect(await registrar.registerCalls == 7)  // #878: six actions
     #expect(await registrar.unregisterCalls == 1)
     #expect(await registrar.held[id(.window)] == f)
     #expect(await coordinator.registered[.window] == f)
     await coordinator.apply()
-    #expect(await registrar.registerCalls == 6)
+    #expect(await registrar.registerCalls == 7)  // #878: six actions
 }
 
 @Test(.timeLimit(.minutes(2))) func issue685RefusedRebindKeepsTheOldShortcutAndRecordsTheCombo() async throws {
@@ -173,7 +173,7 @@ private func id(_ action: CaptureShortcutAction) -> UInt32 { CaptureHotKeyCoordi
     #expect(await coordinator.registered.isEmpty)
     #expect(await coordinator.isSuspended)
     await coordinator.suspend()
-    #expect(await registrar.unregisterCalls == 5)
+    #expect(await registrar.unregisterCalls == 6)  // #878: six actions
     await preferences.edit { $0.clear(.toggleBar) }
     await coordinator.apply()
     #expect(await registrar.held.isEmpty)
@@ -181,7 +181,7 @@ private func id(_ action: CaptureShortcutAction) -> UInt32 { CaptureHotKeyCoordi
     #expect(await !coordinator.isSuspended)
     #expect(await registrar.held[id(.region)] == CaptureShortcutBindings.defaults[.region])
     #expect(await registrar.held[id(.toggleBar)] == nil)
-    #expect(await coordinator.registered.count == 4)
+    #expect(await coordinator.registered.count == 5)  // #878: six actions
 }
 
 @Test(.timeLimit(.minutes(2))) func issue685RefusedComboRecordedWhileSuspendedFallsBackToTheOldShortcut() async throws {
@@ -200,7 +200,7 @@ private func id(_ action: CaptureShortcutAction) -> UInt32 { CaptureHotKeyCoordi
     // The released set is used once: a later refusal has only the live registration to fall back on.
     await coordinator.suspend()
     await coordinator.resume()
-    #expect(await coordinator.registered.count == 5)
+    #expect(await coordinator.registered.count == 6)  // #878: six actions
 }
 
 @Test(.timeLimit(.minutes(2))) func issue685ResumeWithoutSuspendIsAnApply() async {
@@ -208,7 +208,7 @@ private func id(_ action: CaptureShortcutAction) -> UInt32 { CaptureHotKeyCoordi
     let registrar = FakeRegistrar()
     let coordinator = CaptureHotKeyCoordinator(preferences: preferences, registrar: registrar)
     await coordinator.resume()
-    #expect(await coordinator.registered.count == 5)
+    #expect(await coordinator.registered.count == 6)  // #878: six actions
 }
 
 // Fix r1 (gpt F1): a quick start→end of recording always leaves every hotkey registered, whatever order the
@@ -265,7 +265,7 @@ private func eventually(within limit: Duration = .seconds(2), _ condition: () as
     await suspending.value
     await resuming.value
     #expect(await !coordinator.isSuspended)
-    #expect(await coordinator.registered.count == 5)
+    #expect(await coordinator.registered.count == 6)  // #878: six actions
     for action in CaptureShortcutAction.allCases {
         #expect(await registrar.held[id(action)] == CaptureShortcutBindings.defaults[action])
     }
@@ -280,12 +280,12 @@ private func eventually(within limit: Duration = .seconds(2), _ condition: () as
     await coordinator.recordingChanged(false, sequence: 2)
     await coordinator.recordingChanged(true, sequence: 1)
     #expect(await !coordinator.isSuspended)
-    #expect(await registrar.held.count == 5)
+    #expect(await registrar.held.count == 6)  // #878: six actions
     // A later recording still releases them, and its end brings them back.
     await coordinator.recordingChanged(true, sequence: 3)
     #expect(await coordinator.isSuspended)
     #expect(await registrar.held.isEmpty)
     await coordinator.recordingChanged(false, sequence: 4)
     #expect(await !coordinator.isSuspended)
-    #expect(await registrar.held.count == 5)
+    #expect(await registrar.held.count == 6)  // #878: six actions
 }

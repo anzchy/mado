@@ -197,6 +197,10 @@ struct CaptureMadoLauncher: CaptureOpenPort {
     let mado: URL?
     private let openFile: @Sendable (URL, URL) async throws -> Void
     private let openApp: @Sendable (URL) async throws -> Void
+    /// Launches Mado without bringing it forward, for a table hand-off (#878 fix1 WI-3).
+    private let openInBackground: @Sendable (URL) async throws -> Void
+    /// Whether this Mado is running now.
+    private let isRunning: @Sendable (URL) -> Bool
     private let log: @Sendable (String) -> Void
 
     init(helperBundle: URL = Bundle.main.bundleURL,
@@ -207,10 +211,19 @@ struct CaptureMadoLauncher: CaptureOpenPort {
          openApp: @escaping @Sendable (URL) async throws -> Void = { app in
              _ = try await NSWorkspace.shared.openApplication(at: app, configuration: CaptureMadoLauncher.configuration())
          },
+         openInBackground: @escaping @Sendable (URL) async throws -> Void = { app in
+             _ = try await NSWorkspace.shared.openApplication(at: app,
+                                                              configuration: CaptureMadoLauncher.backgroundConfiguration())
+         },
+         isRunning: @escaping @Sendable (URL) -> Bool = { app in
+             NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == app.standardizedFileURL }
+         },
          log: @escaping @Sendable (String) -> Void = CaptureMadoLauncher.systemLog) {
         mado = CaptureMadoLocation.madoApp(containingHelper: helperBundle)
         self.openFile = openFile
         self.openApp = openApp
+        self.openInBackground = openInBackground
+        self.isRunning = isRunning
         self.log = log
     }
 
@@ -219,6 +232,28 @@ struct CaptureMadoLauncher: CaptureOpenPort {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         return configuration
+    }
+
+    /// A table hand-off's launch (#878 fix1 WI-3): Mado stays behind the user's content, and the argument tells it
+    /// to show no viewer and not to activate.
+    static func backgroundConfiguration() -> NSWorkspace.OpenConfiguration {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.arguments = [CaptureTableHandoff.launchArgument]
+        return configuration
+    }
+
+    /// Gets Mado to take a table request the helper has written and announced. A `setup` request comes before the
+    /// region selection, so nothing comes forward: a running Mado has the notification, one that is not running is
+    /// launched in the background. An `image` request comes after it: Mado comes forward for its sheets.
+    func deliverTableRequest(_ kind: CaptureTableRequest.Kind) async throws {
+        try await logged("table") {
+            guard let mado else { throw Failure.madoNotFound }
+            switch kind {
+            case .setup: if !isRunning(mado) { try await openInBackground(mado) }
+            case .image: try await openApp(mado)
+            }
+        }
     }
 
     func openInMado(_ url: URL) async throws {
