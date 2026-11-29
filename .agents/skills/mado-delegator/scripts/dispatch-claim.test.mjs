@@ -221,3 +221,38 @@ test('#930 fix1 a claim that errors (exit 3) removes the older record for that i
   assert.equal(f.claim('claim', '--record', '0881', '--', 'App/Other.swift').status, 3);
   assert.ok(fs.existsSync(f.record(881)));
 });
+
+// #930 fix2 F1 (gpt confirm1 F1): the re-check runs against the base the worktree is created from, never against an
+// upstream the record names; a hand-written record cannot make another in-flight branch count as its own upstream.
+test('#930 fix2 a record naming another upstream is re-checked against the worktree base and refused before any worktree', t => {
+  const f = fixture(t);
+  f.inFlight('870-other', HOT[0]);
+  fs.mkdirSync(f.claims, { recursive: true });
+  fs.writeFileSync(f.record(651), JSON.stringify({ issue: 651, paths: [HOT[0]], upstream: 'task/870-other',
+    upstream_sha: git(f.home, 'rev-parse', 'task/870-other'), branches: [], recorded_at: '2026-11-28T00:00:00Z' }));
+  // The same claim against the record's upstream is clear: that branch counts as merged into itself.
+  const self = spawnSync('python3', [overlap, '--upstream', 'task/870-other', 'claim', '--', HOT[0]],
+    { cwd: f.home, env: { ...env, MADO_CLAIMS_DIR: path.join(f.root, 'no-claims') }, encoding: 'utf8' });
+  assert.match(self.stdout, /^NONE SHARED$/m, self.stderr);
+  const r = f.newTask('651', 'demo');
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.match(r.stderr, /claim for #651 no longer clear against current branches/);
+  assert.match(r.stderr, new RegExp(`^HOTSPOT  task/870-other  ${esc(HOT[0])}; sequence the items$`, 'm'));
+  assert.equal(fs.existsSync(path.join(f.root, '651-demo')), false);
+  assert.equal(fs.existsSync(path.join(f.home, '.build/mado-verify/target-worktree')), false);
+  assert.equal(git(f.home, 'branch', '--list', 'task/651-demo'), '');
+  assert.equal(fs.existsSync(f.record(651)), false, 'the record is removed');
+});
+
+test('#930 fix2 a clear record naming another upstream is re-recorded at the worktree base', t => {
+  const f = fixture(t);
+  f.inFlight('870-other', 'tracked.txt');
+  fs.mkdirSync(f.claims, { recursive: true });
+  fs.writeFileSync(f.record(651), JSON.stringify({ issue: 651, paths: ['App/Other.swift'], upstream: 'task/870-other' }));
+  const r = f.newTask('651', 'demo');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /^claim re-checked: clear against current branches at origin\/main /m);
+  const rec = JSON.parse(fs.readFileSync(f.record(651), 'utf8'));
+  assert.equal(rec.upstream, 'origin/main');
+  assert.equal(rec.upstream_sha, git(f.home, 'rev-parse', 'origin/main'));
+});
