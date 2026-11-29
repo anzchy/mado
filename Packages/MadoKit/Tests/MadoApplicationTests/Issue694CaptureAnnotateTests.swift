@@ -135,8 +135,8 @@ private let savedURL694 = URL(fileURLWithPath: "/Captures/mado-20261113140000.pn
     // capture-thumbnail.html:19-20 and :125: 标注 sits between 拷贝 and 在 Mado 中打开 in both cases.
     let unsaved = CaptureThumbnailState(png: Data(), savedURL: nil, clipboard: .copied, folderDisplay: "~/Downloads")
     let saved = CaptureThumbnailState(png: Data(), savedURL: savedURL694, clipboard: .copied, folderDisplay: "~/Downloads")
-    #expect(unsaved.actions == [.save, .copy, .annotate, .openInMado])
-    #expect(saved.actions == [.copy, .annotate, .openInMado, .moveToTrash])
+    #expect(unsaved.actions == [.save, .copy, .annotate, .openInMado, .recogniseTable])
+    #expect(saved.actions == [.copy, .annotate, .openInMado, .recogniseTable, .moveToTrash])
     #expect(CaptureThumbnailAction.annotate.rawValue == "annotate")
 }
 
@@ -194,7 +194,7 @@ private let savedURL694 = URL(fileURLWithPath: "/Captures/mado-20261113140000.pn
     #expect(await opener.recordAtOpen.isEmpty)
     #expect(handoff.calls.isEmpty, "no record without a file")
     #expect(model.state.saveFailed)
-    #expect(model.state.actions == [.save, .copy, .annotate, .openInMado], "存储 and 标注 stay offered")
+    #expect(model.state.actions == [.save, .copy, .annotate, .openInMado, .recogniseTable], "存储 and 标注 stay offered")
     #expect(!model.isClosed)
     #expect(!model.isOpeningInMado)
 }

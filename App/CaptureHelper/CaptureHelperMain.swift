@@ -356,7 +356,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                 statusPanel?.orderOut(nil)
                 let model = CaptureThumbnailModel(state: state, session: session, clipboard: clipboard,
                                                   trash: FileManagerCaptureTrash())
-                thumbnails.present(CaptureThumbnailController(model: model, visibleFrame: frame, opener: mado))
+                thumbnails.present(CaptureThumbnailController(model: model, visibleFrame: frame, opener: mado,
+                    recogniseTable: { [weak self] png, frame in self?.sendTableImage(png, visibleFrame: frame) }))
             } catch {
                 report(error)
             }
@@ -406,12 +407,18 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                                                               session: session, screens: CaptureThumbnailPlacement.screens)
                 }
                 let region = if let collapse { try await collapse.whileCapturing(read) } else { try await read() }
-                lastTableRegion = region
-                sendToMado(.image, image: region.png)
+                sendTableImage(region.png, visibleFrame: region.visibleFrame)
             } catch {
                 report(error)
             }
         }
+    }
+
+    /// An image for Recognise Table goes to Mado: a selected region (#878), or the Capture Thumbnail's image (#879). It
+    /// is kept for Recognise Text Only.
+    private func sendTableImage(_ png: Data, visibleFrame: NSRect) {
+        lastTableRegion = (png, visibleFrame)
+        sendToMado(.image, image: png)
     }
 
     /// Recognise Text Only from Mado's table result or failure: the same region, on this Mac (#878).

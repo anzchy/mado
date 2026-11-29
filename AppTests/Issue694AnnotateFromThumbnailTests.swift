@@ -112,7 +112,7 @@ private let saved694 = URL(fileURLWithPath: "/tmp/issue694/mado-20261119093012.p
 
 @MainActor @Test(.timeLimit(.minutes(2))) func issue694ThumbnailShowsAnnotateInDesignOrder() throws {
     let zh = try captureCatalog("zh-Hans")
-    let expected = [true: ["copy", "annotate", "openInMado", "moveToTrash"], false: ["save", "copy", "annotate", "openInMado"]]
+    let expected = [true: ["copy", "annotate", "openInMado", "recogniseTable", "moveToTrash"], false: ["save", "copy", "annotate", "openInMado", "recogniseTable"]]
     for saved in [true, false] {
         let (controller, _) = thumbnail694(saved: saved, localize: { zh[$0] ?? "<missing \($0)>" })
         defer { controller.close() }
@@ -136,7 +136,7 @@ private let saved694 = URL(fileURLWithPath: "/tmp/issue694/mado-20261119093012.p
         defer { controller.close() }
         controller.show()
         controller.pointerEntered()
-        let order = saved ? ["copy", "annotate", "openInMado", "moveToTrash"] : ["save", "copy", "annotate", "openInMado"]
+        let order = saved ? ["copy", "annotate", "openInMado", "recogniseTable", "moveToTrash"] : ["save", "copy", "annotate", "openInMado", "recogniseTable"]
         let frames = try order.map { try button694($0, in: controller.view).frame }
         let thumb = try #require(views694(controller.view).first { $0.accessibilityIdentifier() == "capture.thumbnail.thumb" })
         for (column, frame) in frames.prefix(3).enumerated() {
@@ -161,7 +161,7 @@ private let saved694 = URL(fileURLWithPath: "/tmp/issue694/mado-20261119093012.p
             controller.show()
             controller.pointerEntered()
             let thumb = try #require(views694(controller.view).first { $0.accessibilityIdentifier() == "capture.thumbnail.thumb" })
-            let order = saved ? ["copy", "annotate", "openInMado", "moveToTrash"] : ["save", "copy", "annotate", "openInMado"]
+            let order = saved ? ["copy", "annotate", "openInMado", "recogniseTable", "moveToTrash"] : ["save", "copy", "annotate", "openInMado", "recogniseTable"]
             for id in order {
                 let button = try button694(id, in: controller.view)
                 let frame = thumb.convert(button.frame, from: button.superview)
