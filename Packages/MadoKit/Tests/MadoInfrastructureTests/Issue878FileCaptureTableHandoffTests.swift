@@ -208,3 +208,32 @@ private final class Count878: @unchecked Sendable {
     #expect(FileCaptureTableHandoff(directory: directory)
         .write(CaptureTableRequest(kind: .setup, createdAt: Date()), image: nil))
 }
+
+// #878 fix1 WI-5 (opus M4): one public line per failure, kind and reason only: never a path, a nonce or image data.
+private final class Lines878: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func add(_ line: String) { lock.withLock { lines.append(line) } }
+    var all: [String] { lock.withLock { lines } }
+}
+
+@Test func issue878FileHandoffLogsFailuresWithoutPathsOrNonces() throws {
+    let directory = try folder878()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let lines = Lines878()
+    let store = FileCaptureTableHandoff(directory: directory, log: { lines.add($0) })
+    try Data("not json".utf8).write(to: store.requestURL)
+    #expect(store.take() == nil)
+    let blocked = directory.appendingPathComponent("blocked")
+    try Data("x".utf8).write(to: blocked)
+    let request = CaptureTableRequest(kind: .image, createdAt: Date())
+    #expect(FileCaptureTableHandoff(directory: blocked, log: { lines.add($0) })
+        .write(request, image: Data([0x89, 0x50])) == false)
+    let all = lines.all
+    #expect(all == ["capture table handoff outcome=dropped reason=unreadable",
+                    "capture table handoff outcome=writeFailed reason=lock"])
+    for line in all {
+        #expect(!line.contains(directory.path) && !line.contains("/"))
+        #expect(!line.contains(request.nonce.uuidString))
+    }
+}

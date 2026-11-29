@@ -12,7 +12,7 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
     public static let requestFileName = "captureTableRequest.json"
     public static let lockFileName = "captureTableRequest.lock"
     public let directory: URL
-    /// One public line per failure (#878 fix1 WI-5); stub: never called.
+    /// One public line per failure (#878 fix1 WI-5): the outcome and a reason, never a path, a nonce or image data.
     private let log: @Sendable (String) -> Void
 
     public init(directory: URL, log: @escaping @Sendable (String) -> Void = FileCaptureTableHandoff.systemLog) {
@@ -42,9 +42,17 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
     /// Replaces any earlier request in one atomic write, under the claim. False when nothing was written (no
     /// container, no space); the earlier file is then as it was.
     @discardableResult public func write(_ request: CaptureTableRequest, image: Data?) -> Bool {
-        guard let data = try? JSONEncoder().encode(Record(request: request, image: image)) else { return false }
+        guard let data = try? JSONEncoder().encode(Record(request: request, image: image)) else {
+            log("capture table handoff outcome=writeFailed reason=encode")
+            return false
+        }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return claimed { () -> Bool? in (try? data.write(to: requestURL, options: .atomic)) != nil } ?? false
+        guard let wrote = claimed({ () -> Bool? in (try? data.write(to: requestURL, options: .atomic)) != nil }) else {
+            log("capture table handoff outcome=writeFailed reason=lock")
+            return false
+        }
+        if !wrote { log("capture table handoff outcome=writeFailed reason=io") }
+        return wrote
     }
 
     /// Empties the request in place if it is still the one with this nonce; a newer request stays.
@@ -79,7 +87,11 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
             try? Data().write(to: requestURL, options: .atomic)
             return data
         }
-        guard let data, let record = try? JSONDecoder().decode(Record.self, from: data) else { return nil }
+        guard let data else { return nil }
+        guard let record = try? JSONDecoder().decode(Record.self, from: data) else {
+            log("capture table handoff outcome=dropped reason=unreadable")
+            return nil
+        }
         return (record.request, record.image?.isEmpty == false ? record.image : nil)
     }
 

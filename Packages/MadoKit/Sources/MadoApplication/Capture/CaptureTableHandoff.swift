@@ -52,15 +52,18 @@ public enum CaptureTableHandoff {
     public enum Drop: String, Sendable { case stale, future, missingImage }
 
     /// Mado's side: the request, used up. A stale one, one from the future, and an image request without its image
-    /// are dropped. Stub: `dropped` is not called yet.
+    /// are dropped, and `dropped` says why.
     public static func receive(_ store: any CaptureTableHandoffPort, now: Date,
                                dropped: (Drop) -> Void = { _ in }) -> Received? {
         guard let (request, image) = store.take() else { return nil }
         let age = now.timeIntervalSince(request.createdAt)
-        guard age >= 0, age <= freshness else { return nil }
+        guard age >= 0 else { dropped(.future); return nil }
+        guard age <= freshness else { dropped(.stale); return nil }
         switch request.kind {
         case .setup: return .checkSetup
-        case .image: return image.flatMap { $0.isEmpty ? nil : .recognise($0) }
+        case .image:
+            guard let image, !image.isEmpty else { dropped(.missingImage); return nil }
+            return .recognise(image)
         }
     }
 }

@@ -311,3 +311,38 @@ func issue878RapidRepeatedRequestsPostOneRegionSelection() async throws {
     try await rig.settle()
     #expect(rig.posted == [CaptureBarIdentity.tableSelectNotification, CaptureBarIdentity.tableSelectNotification])
 }
+
+// #878 fix1 WI-5 (opus M4): Mado logs every request it drops, by kind and reason only.
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue878ReceiverLogsEachDroppedRequestByKindOnly() async throws {
+    let rig = Rig878Run()
+    defer { rig.close() }
+    var lines: [String] = []
+    rig.receiver.log = { lines.append($0) }
+    try await rig.send(.setup, age: 61)
+    try await rig.send(.image, image: nil)
+    // A press while a check runs.
+    let gate = Gate878()
+    let settings = rig.settings, keys = rig.keys
+    rig.receiver.setupStep = {
+        await gate.wait()
+        return await RecogniseTableFlow.setupStep(settings: settings, credentials: keys)
+    }
+    rig.store.write(CaptureTableRequest(kind: .setup, createdAt: Date()), image: nil)
+    rig.receiver.receive()
+    for _ in 0..<2000 where gate.calls == 0 { await Task.yield() }
+    rig.store.write(CaptureTableRequest(kind: .setup, createdAt: Date()), image: nil)
+    rig.receiver.receive()
+    for _ in 0..<200 { await Task.yield() }
+    gate.isOpen = true
+    gate.open()
+    try await rig.settle()
+    let none = CaptureTableReceiver(store: nil, host: rig.host)
+    var noneLines: [String] = []
+    none.log = { noneLines.append($0) }
+    none.receive()
+    #expect(lines == ["capture table handoff outcome=dropped reason=stale",
+                      "capture table handoff outcome=dropped reason=missingImage",
+                      "capture table setup outcome=dropped reason=checking"])
+    #expect(noneLines == ["capture table handoff outcome=failed reason=noContainer"])
+}

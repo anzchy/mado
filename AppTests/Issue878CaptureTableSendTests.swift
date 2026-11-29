@@ -106,3 +106,24 @@ private struct Unreachable878: Error {}
     await rig.sender.sweepStale()
     #expect(try bytesLeft878S(in: rig.directory, png: png) == false)
 }
+
+// #878 fix1 WI-5 (opus M4): one public line per failed send, kind and reason only.
+@MainActor @Test(.timeLimit(.minutes(2))) func issue878SenderLogsEachFailureByKindOnly() async throws {
+    let rig = try Rig878Send()
+    var lines: [String] = []
+    rig.sender.log = { lines.append($0) }
+    rig.wakeFails = true
+    #expect(await rig.sender.send(.setup, image: nil) == .madoUnreachable)
+    let blocked = rig.directory.appendingPathComponent("blocked")
+    try Data("x".utf8).write(to: blocked)
+    let unwritable = CaptureTableSender(store: FileCaptureTableHandoff(directory: blocked, log: { _ in }), wake: { _ in })
+    unwritable.log = { lines.append($0) }
+    #expect(await unwritable.send(.image, image: Data([0x89])) == .notWritten)
+    let missing = CaptureTableSender(store: nil, wake: { _ in })
+    missing.log = { lines.append($0) }
+    #expect(await missing.send(.setup, image: nil) == .noContainer)
+    #expect(lines == ["capture table send outcome=failed kind=setup reason=madoUnreachable",
+                      "capture table send outcome=failed kind=image reason=notWritten",
+                      "capture table send outcome=failed kind=setup reason=noContainer"])
+    #expect(lines.allSatisfy { !$0.contains("/") })
+}

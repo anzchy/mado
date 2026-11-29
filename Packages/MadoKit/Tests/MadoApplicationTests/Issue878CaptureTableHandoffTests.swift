@@ -41,3 +41,21 @@ private final class Memory878: CaptureTableHandoffPort, @unchecked Sendable {
     store.write(CaptureTableRequest(kind: .setup, createdAt: now), image: png)
     #expect(CaptureTableHandoff.receive(store, now: now) == .checkSetup)
 }
+
+// #878 fix1 WI-5 (opus M4): every dropped request says why, by kind only, so "⌃⌥5 did nothing" can be diagnosed.
+@Test func issue878ReceiveReportsWhyItDroppedARequest() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let store = Memory878()
+    var drops: [CaptureTableHandoff.Drop] = []
+    store.write(CaptureTableRequest(kind: .setup, createdAt: now.addingTimeInterval(-61)), image: nil)
+    #expect(CaptureTableHandoff.receive(store, now: now, dropped: { drops.append($0) }) == nil)
+    store.write(CaptureTableRequest(kind: .setup, createdAt: now.addingTimeInterval(2)), image: nil)
+    #expect(CaptureTableHandoff.receive(store, now: now, dropped: { drops.append($0) }) == nil)
+    store.write(CaptureTableRequest(kind: .image, createdAt: now), image: nil)
+    #expect(CaptureTableHandoff.receive(store, now: now, dropped: { drops.append($0) }) == nil)
+    #expect(drops == [.stale, .future, .missingImage])
+    store.write(CaptureTableRequest(kind: .setup, createdAt: now), image: nil)
+    #expect(CaptureTableHandoff.receive(store, now: now, dropped: { drops.append($0) }) == .checkSetup)
+    #expect(CaptureTableHandoff.receive(store, now: now, dropped: { drops.append($0) }) == nil, "nothing there")
+    #expect(drops.count == 3, "a taken request and an empty store are not drops")
+}

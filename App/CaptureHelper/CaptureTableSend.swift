@@ -20,7 +20,7 @@ import MadoInfrastructure
     }
     /// Gets Mado to take the request: launched when it is not running.
     var wake: (CaptureTableRequest.Kind) async throws -> Void
-    /// One public line per failed request (#878 fix1 WI-5); stub: never called.
+    /// One public line per failed request (#878 fix1 WI-5): kind and reason only.
     var log: (String) -> Void = { CaptureTableSender.logger.notice("\($0, privacy: .public)") }
     private static let logger = Logger(subsystem: "io.github.anzchy.mado", category: "capture")
     /// Runs `body` on the main actor after `delay` seconds.
@@ -35,6 +35,12 @@ import MadoInfrastructure
 
     /// Sends one request; nil when Mado was told and woken.
     func send(_ kind: CaptureTableRequest.Kind, image: Data?) async -> Failure? {
+        let failure = await deliver(kind, image: image)
+        if let failure { log("capture table send outcome=failed kind=\(kind.rawValue) reason=\(failure)") }
+        return failure
+    }
+
+    private func deliver(_ kind: CaptureTableRequest.Kind, image: Data?) async -> Failure? {
         guard let store else { return .noContainer }
         let request = CaptureTableRequest(kind: kind, createdAt: now())
         let written = await Task.detached { store.write(request, image: image) }.value

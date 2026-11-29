@@ -35,7 +35,7 @@ final class CaptureTableHostWindow: NSPanel {
         await RecogniseTableFlow.setupStep(settings: CloudRecognitionAppServices.tableConfiguration,
                                            credentials: CloudRecognitionAppServices.tableKeys)
     }
-    /// One public line per dropped or failed request (#878 fix1 WI-5); stub: never called.
+    /// One public line per dropped or failed request (#878 fix1 WI-5): kind and reason only.
     var log: @MainActor (String) -> Void = { CaptureTableReceiver.logger.notice("\($0, privacy: .public)") }
     private static let logger = Logger(subsystem: "io.github.anzchy.mado", category: "capture")
     /// Tells the helper (a Darwin notification name).
@@ -66,7 +66,14 @@ final class CaptureTableHostWindow: NSPanel {
 
     /// Takes the request, if there is a fresh one, and acts on it.
     func receive() {
-        guard let store, let received = CaptureTableHandoff.receive(store, now: now()) else { return }
+        guard let store else {
+            log("capture table handoff outcome=failed reason=noContainer")
+            return
+        }
+        var drop: CaptureTableHandoff.Drop?
+        let received = CaptureTableHandoff.receive(store, now: now(), dropped: { drop = $0 })
+        if let drop { log("capture table handoff outcome=dropped reason=\(drop.rawValue)") }
+        guard let received else { return }
         switch received {
         case .checkSetup: checkSetup()
         case .recognise(let png): adapter.startCaptured(png: png)
@@ -76,7 +83,12 @@ final class CaptureTableHostWindow: NSPanel {
     /// Ready: the helper starts the region selection. Otherwise state 41 `setup` or `off`, before any selection.
     /// A request while a check is still running is used up and dropped (fix1 WI-4), so one press selects once.
     private func checkSetup() {
-        guard setupTask == nil, setupSheet == nil, adapter.flow?.isBusy != true else { return }
+        let reason = setupTask != nil ? "checking" : setupSheet != nil ? "dialogShown"
+            : adapter.flow?.isBusy == true ? "busy" : nil
+        if let reason {
+            log("capture table setup outcome=dropped reason=\(reason)")
+            return
+        }
         setupTask = Task { [weak self] in
             guard let self else { return }
             defer { setupTask = nil }
