@@ -183,6 +183,7 @@ struct CaptureRecogniseTextStrings {
         model?.close()
         hide()
         self.visibleFrame = visibleFrame
+        tableImage = recogniseTable == nil ? nil : png
         let model = RecogniseTextModel(recognise: recognise, pasteboard: pasteboard,
             isCurrent: { [weak self] identity in self?.run == identity },
             onChange: { [weak self] in self?.render(thisRun) },
@@ -221,6 +222,7 @@ struct CaptureRecogniseTextStrings {
     func dismiss() {
         generation &+= 1
         run = UUID()
+        tableImage = nil
         model?.close()
         model = nil
         hide()
@@ -230,13 +232,19 @@ struct CaptureRecogniseTextStrings {
         guard thisRun == run, let model else { return }
         if let text = model.panelText, let engine = model.engine {
             if overlay.panelView == nil {
+                // #879: 按表格重新识别 sends this run's own image; the text and the clipboard stay as they are.
+                let table: (() -> Void)? = tableImage == nil || recogniseTable == nil ? nil : { [weak self] in
+                    guard let self, let png = self.tableImage else { return }
+                    self.recogniseTable?(png, self.visibleFrame)
+                }
                 overlay.showPanel(text: text, engine: strings.engine(engine),
                     onEdit: { [weak self] in self?.model?.edit($0) },
                     onCopy: { [weak self] in
                         self?.model?.copyEditedText()
                         if let self, let editor = self.overlay.panelView?.textView { _ = self.panel.makeFirstResponder(editor) }
                     },
-                    onClose: { [weak self] in self?.model?.closePanel() })
+                    onClose: { [weak self] in self?.model?.closePanel() },
+                    onRecogniseTable: table)
                 place(surface: overlay.panelView?.frame.size ?? .zero)
                 panel.makeKeyAndOrderFront(nil)
                 if let editor = overlay.panelView?.textView { _ = panel.makeFirstResponder(editor) }
@@ -244,7 +252,13 @@ struct CaptureRecogniseTextStrings {
             overlay.panelView?.showCopiedConfirmation(model.copiedConfirmation)
             return
         }
-        guard let notice = model.notice else { hide(); return }
+        guard let notice = model.notice else {
+            // The result can no longer open the panel (closed, timed out): its image goes too (#879).
+            if !model.isRunning { tableImage = nil }
+            hide()
+            return
+        }
+        if case .copied = notice {} else { tableImage = nil }
         guard overlay.noticeView == nil else { return }
         switch notice {
         case .copied(let count, let engine):

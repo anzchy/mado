@@ -56,7 +56,9 @@ import MadoInfrastructure
     /// #687 fix r5 (F6): the open panel's key views, in Tab order.
     var panelKeyViews: [NSView] {
         guard let panel = overlay?.panelView else { return [] }
-        return [panel.textView, panel.copyButton, panel.closeButton]
+        // #879: 按表格重新识别 comes before 拷贝, as in the footer.
+        let table: [NSView] = panel.recogniseTableButton.isHidden ? [] : [panel.recogniseTableButton]
+        return [panel.textView] + table + [panel.copyButton, panel.closeButton]
     }
     /// The viewer's trailing key views: the panel's while it is open, otherwise a success notice.
     var trailingKeyViews: [NSView] {
@@ -224,7 +226,10 @@ import MadoInfrastructure
                             _ = self?.controller?.window?.makeFirstResponder(editor)
                         }
                     },
-                    onClose: { [weak self] in self?.closePanel() })
+                    onClose: { [weak self] in self?.closePanel() },
+                    // #879: Recognise Table on the image shown, which is the one this text came from: the panel closes
+                    // when the viewer moves to another image. The text and the clipboard stay as they are.
+                    onRecogniseTable: { [weak self] in self?.controller?.recogniseTable() })
                 overlay.layoutSubtreeIfNeeded()
                 if let editor = overlay.panelView?.textView { _ = controller?.window?.makeFirstResponder(editor) }
             }

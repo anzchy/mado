@@ -308,7 +308,8 @@ import MadoMacUI
 
 // MARK: - F6
 
-/// Tab moves focus out of the OCR editor (the text is single-purpose, so a Tab is not typed): editor → 拷贝 → 关闭 →
+/// Tab moves focus out of the OCR editor (the text is single-purpose, so a Tab is not typed): editor → 按表格重新识别
+/// (#879) → 拷贝 → 关闭 →
 /// (Inspector close when shown) → canvas; Shift-Tab walks back in the same loop. An intentional move to the
 /// Inspector is not refused while the panel is open.
 @MainActor @Test(.timeLimit(.minutes(3))) func issue687Fix5PanelControlsJoinTheKeyLoop() async throws {
@@ -321,7 +322,10 @@ import MadoMacUI
         let panel = try #require(h.overlay?.panelView)
         let label = "Inspector visible=\(visible)"
         try h.key("\t", code: 48)
-        #expect(h.window.firstResponder === panel.copyButton, "\(label): Tab editor → 拷贝")
+        #expect(h.window.firstResponder === panel.recogniseTableButton, "\(label): Tab editor → 按表格重新识别 (#879)")
+        #expect(editor.string == "Hello", "\(label): no tab typed")
+        try h.key("\t", code: 48)
+        #expect(h.window.firstResponder === panel.copyButton, "\(label): Tab 按表格重新识别 → 拷贝")
         #expect(editor.string == "Hello", "\(label): no tab typed")
         try h.key("\t", code: 48)
         #expect(h.window.firstResponder === panel.closeButton, "\(label): Tab 拷贝 → 关闭")
@@ -338,7 +342,9 @@ import MadoMacUI
         try h.key("\u{19}", code: 48, modifiers: [.shift])
         #expect(h.window.firstResponder === panel.copyButton, "\(label): Shift-Tab 关闭 → 拷贝")
         try h.key("\u{19}", code: 48, modifiers: [.shift])
-        #expect(h.window.firstResponder === editor, "\(label): Shift-Tab 拷贝 → editor")
+        #expect(h.window.firstResponder === panel.recogniseTableButton, "\(label): Shift-Tab 拷贝 → 按表格重新识别 (#879)")
+        try h.key("\u{19}", code: 48, modifiers: [.shift])
+        #expect(h.window.firstResponder === editor, "\(label): Shift-Tab 按表格重新识别 → editor")
         try h.key("\u{19}", code: 48, modifiers: [.shift])
         #expect(h.window.firstResponder !== editor && h.overlay?.panelView != nil,
                 "\(label): Shift-Tab leaves the editor backwards, panel open")
@@ -554,7 +560,7 @@ private enum Fix5Exit: String, CaseIterable { case timer, escape, rerun, imageCh
         try await h.reset(inspector: true)
         try await h.recognise()
         _ = try h.openEditor()
-        for _ in 0..<3 { try h.key("\t", code: 48) }
+        for _ in 0..<4 { try h.key("\t", code: 48) } // editor → 按表格重新识别 (#879) → 拷贝 → 关闭 → Inspector
         #expect((h.window.firstResponder as? NSView)?.accessibilityIdentifier() == "inspector.close")
     }
     try await toInspector()

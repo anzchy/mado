@@ -142,6 +142,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         Task { await restoreLayout(of: panel) }
         // A table request left from an earlier run that Mado never took (#878 fix1 WI-2).
         Task { await tableSender.sweepStale() }
+        // #879: the recognised-text panel's 按表格重新识别 sends that run's image, as the thumbnail does.
+        textPresenter.recogniseTable = { [weak self] png, frame in self?.sendTableImage(png, visibleFrame: frame) }
         for name in [CaptureBarIdentity.switchChangedNotification, CaptureBarIdentity.shortcutsChangedNotification,
                      CaptureBarIdentity.chooseFolderNotification, CaptureBarIdentity.recordingBeganNotification,
                      CaptureBarIdentity.recordingEndedNotification, CaptureBarIdentity.tableSelectNotification,
@@ -414,8 +416,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         }
     }
 
-    /// An image for Recognise Table goes to Mado: a selected region (#878), or the Capture Thumbnail's image (#879). It
-    /// is kept for Recognise Text Only.
+    /// An image for Recognise Table goes to Mado: a selected region (#878), the Capture Thumbnail's image or the
+    /// recognised-text panel's original (#879). It is kept for Recognise Text Only.
     private func sendTableImage(_ png: Data, visibleFrame: NSRect) {
         lastTableRegion = (png, visibleFrame)
         sendToMado(.image, image: png)
