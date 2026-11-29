@@ -526,6 +526,17 @@
       ],
       "coverage": "none",
       "timeoutMs": 180000
+    },
+    {
+      "name": "dispatch-preconditions-gates-node",
+      "description": "Manual #930 WI-1 fix RED receipts: owner-gates.sh's own fixture with the preconditions checker beside it (owner-gates.test.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 900000
     }
   ],
   "coverageThresholds": {

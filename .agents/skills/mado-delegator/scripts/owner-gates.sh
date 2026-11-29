@@ -29,7 +29,7 @@ while [[ ${1:-} == --role || ${1:-} == --branch ]]; do
   if [[ $1 == --role ]]; then role=${2:-} role_source=--role; else expected_branch=${2:-} have_branch=1; fi
   (( $# >= 2 )) && shift 2 || shift 1
 done
-(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] [--branch <name>] <worktree> <sha> <prefix> [base]"; exit 2; }
+(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --branch <name> (before <worktree>) refuses another branch"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
 s=$o/$p-summary.txt
 summary_error() { echo "owner-gates: cannot write summary $s" >&2; exit 1; }
@@ -47,7 +47,7 @@ refuse() { echo "owner-gates: refused: $1" > $s || summary_error; echo "owner-ga
 # and with --branch a worktree on another branch or a detached HEAD, are refused before any lane.
 pre_args=()
 (( have_branch )) && pre_args=(--branch "$expected_branch")
-pre=$("$here/worktree-preconditions.sh" "$PWD" "${pre_args[@]}" 2>&1 >/dev/null) || refuse "${pre#preconditions: refused: }"
+pre=$(bash "$here/worktree-preconditions.sh" "$PWD" "${pre_args[@]}" 2>&1 >/dev/null) || refuse "${pre#preconditions: refused: }"
 [[ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]] || refuse "tracked changes in $wt; commit or stash them and rerun in a clean worktree at the head"
 [[ $role == delegator || $role == implementer ]] || refuse "--role $role is not implementer or delegator"
 role_env=${OWNER_GATES_ROLE:-}

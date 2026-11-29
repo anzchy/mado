@@ -41,9 +41,10 @@ if (( have_branch )); then
   [[ -n $current ]] || refuse "$abs has a detached HEAD, expected branch $branch"
   [[ $current == "$branch" ]] || refuse "$abs is on branch $current, expected $branch"
 fi
-actual=$(git -C "$abs" rev-parse --verify --quiet 'HEAD^{commit}') || refuse "$abs has no commit at HEAD"
+actual=$(git -C "$abs" rev-parse --verify --quiet 'HEAD^{commit}') || actual=''
 if (( have_head )); then
+  [[ -n $actual ]] || refuse "$abs has no commit at HEAD, expected $head"
   want=$(git -C "$abs" rev-parse --verify --quiet "$head^{commit}") || refuse "expected head $head is not a commit in $abs"
   [[ $actual == "$want" ]] || refuse "head mismatch in $abs: HEAD is $actual, expected $want"
 fi
-echo "preconditions: ok $abs branch=${current:-detached} head=$actual"
+echo "preconditions: ok $abs branch=${current:-detached} head=${actual:-none}"
