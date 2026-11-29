@@ -299,7 +299,8 @@ enum CaptureSelectionPurpose: Equatable { case capture, recogniseText }
 
 /// What the helper does for each global shortcut.
 enum CaptureHelperCommand: Equatable {
-    case selectRegion(CaptureSelectionPurpose), selectWindow, captureFullScreen, toggleBar
+    /// `requestTable`: 截图并识别表格 asks Mado to check setup before any selection (#878).
+    case selectRegion(CaptureSelectionPurpose), selectWindow, captureFullScreen, toggleBar, requestTable
 
     static func command(for action: CaptureShortcutAction) -> CaptureHelperCommand {
         switch action {
@@ -308,6 +309,7 @@ enum CaptureHelperCommand: Equatable {
         case .fullScreen: .captureFullScreen
         case .recognizeText: .selectRegion(.recogniseText)
         case .toggleBar: .toggleBar
+        case .recognizeTable: .requestTable
         }
     }
 }

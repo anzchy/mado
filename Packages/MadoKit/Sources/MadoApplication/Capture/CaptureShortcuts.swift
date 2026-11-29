@@ -2,7 +2,7 @@ import Foundation
 
 /// What a global capture shortcut does (#685, grilling 2.4).
 public enum CaptureShortcutAction: String, CaseIterable, Sendable {
-    case region, window, fullScreen, recognizeText, toggleBar
+    case region, window, fullScreen, recognizeText, recognizeTable, toggleBar
 }
 
 public struct CaptureKeyModifiers: OptionSet, Hashable, Sendable {
@@ -84,6 +84,9 @@ public struct CaptureShortcutBindings: Equatable, Sendable {
         }
         return moved
     }
+
+    /// #878 stub: the actions added after a stored set was written get their defaults (WI-2).
+    public func addingNewActionDefaults() -> CaptureShortcutBindings { self }
 
     /// Virtual key codes of ⌘ ⇧ ⇪ ⌥ ⌃ (left and right) and fn.
     private static let modifierKeyCodes: ClosedRange<UInt32> = 54...63

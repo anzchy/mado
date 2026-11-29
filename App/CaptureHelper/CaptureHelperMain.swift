@@ -226,6 +226,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         case .selectWindow: startSelection(.window)
         case .captureFullScreen: capture()
         case .toggleBar: collapse?.toggle()
+        case .requestTable: break  // #878 WI-3
         }
     }
 
