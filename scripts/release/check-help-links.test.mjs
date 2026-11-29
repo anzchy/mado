@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { HELP_SITE_BASE, checkHelpLinks, helpLinksIn, main } from "./check-help-links.mjs";
+import { HELP_SITE_BASE, SCAN_ROOTS, SKIPPED_EXTENSIONS, checkHelpLinks, helpLinksIn, main, shippedSources } from "./check-help-links.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const script = fileURLToPath(new URL("./check-help-links.mjs", import.meta.url));
@@ -60,16 +60,7 @@ test("a help-site URL written any other way is an error naming its file and line
 });
 
 test("the real App sources link exactly the published help pages, each of which exists in site/", () => {
-  const sources = [];
-  const walk = (dir) => {
-    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
-      const path = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) walk(path);
-      else if (entry.name.endsWith(".swift")) sources.push({ path, text: readFileSync(join(root, path), "utf8") });
-    }
-  };
-  walk("App");
-  const { links, errors } = helpLinksIn(sources);
+  const { links, errors } = helpLinksIn(shippedSources(root));
   assert.deepEqual(errors, []);
   const pages = [...new Set(links.map((link) => link.url))].sort();
   assert.deepEqual(pages, ["baidu-key.html", "cloud-recognition.html", "deepseek-key.html", "screen-recording.html"]
@@ -209,4 +200,57 @@ test("ordinary web addresses, bundle identifiers and placeholders are not errors
   ].join("\n") }]);
   assert.deepEqual(errors, []);
   assert.deepEqual(links.map((link) => link.line), [6]);
+});
+
+test("the scan covers Swift in Packages and the app's resources, plists and project.yml (fix 1)", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "mado-help-links-repo-"));
+  const write = (path, text) => { mkdirSync(join(repo, path, ".."), { recursive: true }); writeFileSync(join(repo, path), text); };
+  try {
+    write("App/UI/A.swift", `let a = URL(string: "${HELP_SITE_BASE}a.html")!\n`);
+    write("Packages/Kit/Sources/Kit/B.swift", `let b = URL(string: "${HELP_SITE_BASE}b.html")!\n`);
+    write("App/Assets.xcassets/Icon.png", "anzchy.github.io binary bytes");
+    const clean = helpLinksIn(shippedSources(repo));
+    assert.deepEqual(clean.errors, []);
+    assert.deepEqual(clean.links.map((link) => `${link.path}:${link.line}`), ["App/UI/A.swift:1", "Packages/Kit/Sources/Kit/B.swift:1"]);
+
+    for (const path of ["App/Resources/Localizable.xcstrings", "App/Info.plist", "project.yml", "Packages/Kit/Sources/Kit/Resources/x.json"]) {
+      write(path, `{\n  "help": "${HELP_SITE_BASE}c.html"\n}\n`);
+      const { errors } = helpLinksIn(shippedSources(repo));
+      assert.deepEqual(errors.map((error) => error.split(": ")[0]), [`${path}:2`], path);
+      const { fetch, calls } = fakeFetch({});
+      const stderr = quiet();
+      assert.equal(await main(["--repo", repo], { fetch, stdout: quiet(), stderr }), 1, path);
+      assert.match(stderr.text(), new RegExp(`::error::${path.replace(/\./g, "\\.")}:2: `));
+      assert.equal(calls.length, 0);
+      rmSync(join(repo, path));
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test("the scanned set is stated in the script header and holds everything project.yml ships (fix 1)", () => {
+  const header = readFileSync(script, "utf8").split("\n").filter((line) => line.startsWith("//")).join("\n");
+  assert.ok(SCAN_ROOTS.length > 0);
+  for (const scanRoot of SCAN_ROOTS) assert.ok(header.includes(scanRoot), scanRoot);
+
+  // Every `path:` in project.yml outside a test target: the packages and the app targets' sources.
+  const shipped = [];
+  let section = "", testTarget = false;
+  for (const line of readFileSync(join(root, "project.yml"), "utf8").split("\n")) {
+    if (/^\S/.test(line)) { section = line; testTarget = false; }
+    if (section === "targets:" && /^  \S/.test(line)) testTarget = false;
+    if (section === "targets:" && /^    type:\s*bundle\..*test/.test(line)) testTarget = true;
+    const path = /^\s*-?\s*path:\s*(\S+)\s*$/.exec(line)?.[1];
+    if (path && !testTarget && (section === "packages:" || section === "targets:")) shipped.push(path);
+  }
+  assert.ok(shipped.includes("App") && shipped.includes("Packages/MadoKit"), shipped.join(", "));
+  for (const path of shipped) assert.ok(path === "App" || path.startsWith("App/") || /^Packages\/[^/]+$/.test(path), path);
+
+  const scanned = new Set(shippedSources(root).map((source) => source.path));
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", "App", ":(glob)Packages/*/Sources/**", "project.yml"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter(Boolean);
+  assert.ok(tracked.some((path) => path.startsWith("Packages/MadoKit/Sources/")) && tracked.includes("project.yml"));
+  for (const path of tracked) {
+    const skipped = SKIPPED_EXTENSIONS.some((extension) => path.toLowerCase().endsWith(extension));
+    assert.ok(scanned.has(path) || skipped, path);
+  }
 });

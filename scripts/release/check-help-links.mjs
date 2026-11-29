@@ -1,22 +1,27 @@
 #!/usr/bin/env node
 // Release gate for #889: every help-site page the app links to must answer 200 before a release is signed.
-// The list comes from the app sources, not a hand-kept copy: each `URL(string: "<base>page")` literal under App/
-// is one link. A help-site address written any other way is an error, so a new link cannot slip past the check.
+// The list comes from the app sources, not a hand-kept copy: each `URL(string: "<base>page")` literal in a Swift
+// file is one link. A help-site address written any other way is an error, so a new link cannot slip past the check.
+//
+// Scanned set (SCAN_ROOTS): every file under App/ and Packages/*/Sources/, and project.yml, except the binary
+// formats in SKIPPED_EXTENSIONS. Links count only in Swift files; a help-site address in any other scanned file
+// (Localizable.xcstrings, Info.plist, project.yml, ...) is an error. The tests check that every path project.yml
+// ships lies inside this set.
 //
 // Fail closed against computed addresses (#889 fix 1). On every line, after joining adjacent `"a" + "b"` literals:
 // - a piece of the help-site host (the host, or two adjacent labels such as `anzchy.github` or `github.io`, in any
 //   letter case) outside a link literal is an error;
-// - a web-address literal whose host is computed or incomplete is an error: an interpolated or empty host
+// - in Swift, a web-address literal whose host is computed or incomplete is an error: an interpolated or empty host
 //   (`"https://\(host)/..."`, `"https://" + host`), a host without a dot or ending in one (`"https://anzchy"`), or
 //   a bare host continued by `+` (`"https://anzchy.git" + ...`).
 // No static scan proves a runtime-built string; these rules reject the ways a help link can be split in source.
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const HELP_SITE_BASE = "https://anzchy.github.io/mado/";
-export const SCAN_ROOTS = [];
-export const SKIPPED_EXTENSIONS = [];
+export const SCAN_ROOTS = ["App", "Packages/*/Sources", "project.yml"];
+export const SKIPPED_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".heic", ".icns", ".pdf", ".tiff", ".car"];
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 20000;
 
@@ -51,7 +56,7 @@ function computedHost(line) {
 /**
  * The help-site links in `sources` ({path, text}[]), in source order, and an error for every other mention of the
  * help site's host or of a piece of it (another scheme, letter case, a computed path, a split host, interpolation,
- * or a bare string).
+ * a bare string, or any mention in a non-Swift file).
  */
 export function helpLinksIn(sources, base = HELP_SITE_BASE) {
   const host = new URL(base).host;
@@ -59,15 +64,19 @@ export function helpLinksIn(sources, base = HELP_SITE_BASE) {
   const pieces = hostPieces(base);
   const links = [], errors = [];
   for (const { path, text } of sources) {
+    const swift = path.endsWith(".swift");
     text.split("\n").forEach((line, index) => {
       const at = `${path}:${index + 1}`;
-      for (const match of line.matchAll(literal)) links.push({ url: match[1], path, line: index + 1 });
-      const rest = line.replace(literal, "").replace(/"\s*\+\s*"/g, "");
+      const found = swift ? [...line.matchAll(literal)] : [];
+      for (const match of found) links.push({ url: match[1], path, line: index + 1 });
+      const rest = (swift ? line.replace(literal, "") : line).replace(/"\s*\+\s*"/g, "");
       if (pieces.test(rest)) {
-        errors.push(`${at}: ${host} (or a piece of it) appears outside a URL(string: "${base}<page>") literal; write each help link as one`);
+        errors.push(swift
+          ? `${at}: ${host} (or a piece of it) appears outside a URL(string: "${base}<page>") literal; write each help link as one`
+          : `${at}: ${host} (or a piece of it) appears in a non-Swift file; help links belong in Swift as URL(string: "${base}<page>") literals`);
         return;
       }
-      const computed = computedHost(rest);
+      const computed = swift ? computedHost(rest) : null;
       if (computed) errors.push(`${at}: ${computed}; write every web address as one complete literal`);
     });
   }
@@ -108,39 +117,62 @@ async function failureFor(url, fetch, timeoutMs) {
   return `more than ${MAX_REDIRECTS} redirects`;
 }
 
-function swiftSources(dir) {
+/** Every scanned file at `target` (a file or a directory), {path relative to `base`, text}. */
+function filesAt(target, base) {
   const sources = [];
+  const add = (full) => {
+    if (!SKIPPED_EXTENSIONS.includes(extname(full).toLowerCase())) {
+      sources.push({ path: relative(base, full), text: readFileSync(full, "utf8") });
+    }
+  };
   const walk = (folder) => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
       const full = join(folder, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith(".swift")) sources.push({ path: relative(dir, full), text: readFileSync(full, "utf8") });
+      else if (entry.isFile()) add(full);
     }
   };
-  walk(dir);
-  return sources.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  if (statSync(target).isDirectory()) walk(target); else add(target);
+  return sources;
 }
 
-/** The scanned files of SCAN_ROOTS in the repository at `repo` (stub for i889-WI-4). */
+const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+const exists = (path) => { try { statSync(path); return true; } catch { return false; } };
+
+/** The scanned files of SCAN_ROOTS in the repository at `repo`, paths relative to it, sorted. */
 export function shippedSources(repo) {
-  return [];
+  const targets = SCAN_ROOTS.flatMap((root) => {
+    const [head, star, tail] = root.split("/");
+    if (star !== "*") return [join(repo, root)];
+    return readdirSync(join(repo, head), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => join(repo, head, entry.name, tail));
+  });
+  return targets.filter(exists).flatMap((target) => filesAt(target, repo)).sort(byPath);
 }
 
-/** CLI: `check-help-links.mjs [--root <App sources>] [--base <help-site base URL>]`. Returns the exit code. */
+/**
+ * CLI: `check-help-links.mjs [--repo <repository>] [--root <dir>] [--base <help-site base URL>]`. Scans SCAN_ROOTS in
+ * the repository (default: this one), or every file under `--root` instead. Returns the exit code.
+ */
 export async function main(argv = process.argv.slice(2), { fetch = globalThis.fetch, stdout = process.stdout, stderr = process.stderr } = {}) {
-  const options = { root: fileURLToPath(new URL("../../App", import.meta.url)), base: HELP_SITE_BASE };
+  const options = { repo: fileURLToPath(new URL("../../", import.meta.url)), root: undefined, base: HELP_SITE_BASE };
   for (let i = 0; i < argv.length; i += 2) {
     const key = argv[i]?.replace(/^--/, "");
     if (!(key in options) || argv[i + 1] === undefined) {
-      stderr.write(`::error::usage: check-help-links.mjs [--root <dir>] [--base <url>]\n`);
+      stderr.write(`::error::usage: check-help-links.mjs [--repo <dir>] [--root <dir>] [--base <url>]\n`);
       return 2;
     }
     options[key] = argv[i + 1];
   }
-  const { links, errors } = helpLinksIn(swiftSources(resolve(options.root)), options.base);
+  const scanned = options.root ?? options.repo;
+  const sources = options.root
+    ? filesAt(resolve(options.root), resolve(options.root)).sort(byPath)
+    : shippedSources(resolve(options.repo));
+  const { links, errors } = helpLinksIn(sources, options.base);
   if (errors.length || links.length === 0) {
     for (const error of errors) stderr.write(`::error::${error}\n`);
-    if (links.length === 0) stderr.write(`::error::no help links to ${options.base} found under ${options.root}\n`);
+    if (links.length === 0) stderr.write(`::error::no help links to ${options.base} found under ${scanned}\n`);
     return 1;
   }
   const { checked, failures } = await checkHelpLinks(links.map((link) => link.url), { fetch });
