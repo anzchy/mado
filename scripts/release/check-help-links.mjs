@@ -63,7 +63,7 @@ function computedHost(text, following) {
 /**
  * The help-site links in `sources` ({path, text}[]), in source order, and an error for every other mention
  * of the help site's host or of a piece of it (another scheme, letter case, a computed path, a split or assembled
- * host, interpolation, a bare string, or any mention in a non-Swift file).
+ * host, interpolation, a bare string, a method call on a link, any mention in a non-Swift file).
  */
 export function helpLinksIn(sources, base = HELP_SITE_BASE) {
   const { host, hostname } = new URL(base);
@@ -87,6 +87,9 @@ export function helpLinksIn(sources, base = HELP_SITE_BASE) {
         const line = lineAt(match.index);
         links.push({ url: match[1], path, line });
         linkQuotes.add(match.index + "URL(string: ".length);
+        if (/^[!?]?\s*\./.test(text.slice(match.index + match[0].length))) {
+          flag(line, `the help link is changed by a method call after its literal; link each page as one URL(string: "${base}<page>")`);
+        }
       }
       for (const match of text.matchAll(literalChain)) {
         const parts = [...match[0].matchAll(stringLiteral)].map((part) => part[1]);

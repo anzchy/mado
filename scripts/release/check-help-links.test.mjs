@@ -302,3 +302,15 @@ test("a help-site address assembled across lines or without + is an error naming
     assert.ok(errors.every((error) => /^App\/UI\/F\.swift:\d+: /.test(error)), errors.join("\n"));
   }
 });
+
+test("a help link changed by a method call after its literal is an error naming its file and line (fix 1, review)", () => {
+  for (const text of [
+    'let u = URL(string: "https://anzchy.github.io/mado/faq.html")!.appendingPathComponent("missing")\n',
+    'let u = URL(string: "https://anzchy.github.io/mado/faq.html")!\n    .appending(path: "missing")\n',
+    'let u = URL(string: "https://anzchy.github.io/mado/faq.html")?.deletingLastPathComponent()\n',
+  ]) {
+    const { errors } = helpLinksIn([{ path: "App/UI/G.swift", text }]);
+    assert.ok(errors.length >= 1, text);
+    assert.ok(errors.every((error) => /^App\/UI\/G\.swift:1: /.test(error)), errors.join("\n"));
+  }
+});
