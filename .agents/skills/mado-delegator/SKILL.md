@@ -95,9 +95,13 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    fixed the same clipped or wrapped zh-Hans/English label one instance at a time. Every fix brief keeps the fix
    template's **pattern sweep** line (grep the whole change for each finding's pattern, list the greps in the
    handoff). Why: #909's fix-round briefs fixed one instance, not the pattern.
-   Before dispatch run `$SK/scripts/overlap-check.py claim -- <the brief's "You own" paths>`: a
+   Before dispatch run `$SK/scripts/overlap-check.py claim --record <issue> -- <the brief's "You own" paths>`: a
    `SHARED` code file with an in-flight branch means sequence the two items, or base the new branch on the other one
    (only when that one is close to merge, or is groundwork for the new one); never two parallel branches on one core file.
+   `HOTSPOT` (the files in `$SK/scripts/hotspots.txt`, among them `App/Resources/Localizable.xcstrings` and the Table
+   Recognition adapter and flow) means same-feature tickets on that file are sequenced, never parallel (#930, from #927:
+   #876 and #877 ran in parallel on one adapter and the catalog). `new-task-worktree.sh` refuses an issue without the
+   recorded clear claim (`~/.mado/herdr/claims/<issue>.json`, real path under `~/.picsee`).
    Before dispatch, `new-task-worktree.sh` runs (for a fix round, run it yourself) `node .agents/skills/mado-verify/scripts/mark-target.mjs <pane-home> <briefed-worktree> <issue-number> <Report-Task> <absolute-handoff-path> [<task-branch>]` (the task branch when the worktree is detached) to write dispatch-owned JSON `{worktree, branch, issue, task, handoff}` in the pane home's `.build/mado-verify/target-worktree` and the task identity in the worktree's `.build/mado-verify/task-identity.json`. Codex uses `$tdd-guardian-workflow`;
    Kimi needs the hand-written test-first steps. For a fresh Codex implementer or gpt-auditor session, dispatch only through
    `$SK/scripts/start-fresh-codex.sh <pane> <agent-name> --cwd <pane-home> --task-worktree <briefed-worktree> --prompt 'New task: … Worktree: <briefed-worktree> … Read and follow <brief>…'`.

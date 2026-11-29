@@ -600,10 +600,15 @@ The 2026-10-26 combination bugs (#134 × #108, P3-10 × #134, #136 × #134) came
 files in parallel for one or two days, with the clash found only at the PR rebase. The fix is the trunk-based rule:
 keep branches short, integrate often, and never let two branches own one core module at once.
 
-- **Before dispatch:** `scripts/overlap-check.py claim -- <paths from the brief's "You own" line>` (a trailing `/`
+- **Before dispatch:** `scripts/overlap-check.py claim --record <issue> -- <paths from the brief's "You own" line>` (a trailing `/`
   matches a directory). It lists in-flight branches that already change those files since they left main.
   `SHARED` code file → sequence the items, or branch the new one from the other branch when that one is close to merge
   or is groundwork for it. Ledger rows are not core files; `resolve_rows.py` merges them.
+  `HOTSPOT` (a file in `scripts/hotspots.txt`: the string catalog `App/Resources/Localizable.xcstrings`, the Table
+  Recognition adapter and flow, the canvas controller) → **same-feature tickets on one hotspot are sequenced**: the
+  second starts after the first merges, or stacks on it; never two parallel branches (#930, from #927). A clear claim
+  writes `~/.mado/herdr/claims/<issue>.json` (`--record`; a refused one removes an older record), and
+  `new-task-worktree.sh` refuses an issue without it. Key-level reuse of catalog strings (#929) is separate.
 - **After every merge to main:** `git fetch`, then `scripts/overlap-check.py trial` (information, not an order to rebase
   everything; see **One landing slot** below). For every branch in a worktree it
   runs an in-memory `git merge-tree` (no worktree is touched) and intersects the files each side changed:

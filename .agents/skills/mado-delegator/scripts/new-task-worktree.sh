@@ -2,6 +2,8 @@
 # #901 (owner 2026-11-25): one task, one worktree. Creates ~/Documents/mac-app/picsee-wt/<issue>-<slug> and its branch
 # from <base> (default origin/main), installs the Codex implementor role overlay with --codex, writes the dispatch
 # marker in the pane home through mark-target.mjs, and prints the paths and the dispatch lines.
+# #930 (from #927): it refuses an issue without a recorded overlap claim (overlap-check.py claim --record <issue>; the
+# record is <claims>/<issue>.json, <claims> = $MADO_CLAIMS_DIR or ~/.mado/herdr/claims resolved to its real path).
 # The delegator runs it from its own checkout: this script's mark-target.mjs and install-role.py are the ones used.
 set -u
 usage='usage: new-task-worktree.sh <issue> <slug> [<base>] --pane-home <path> --task <Report-Task> --handoff <absolute-path> [--branch <name>] [--existing-branch] [--codex] [--pane <wN:pM>] [--brief <path>] [--root <dir>]'
@@ -35,6 +37,23 @@ issue=${positional[0]} slug=${positional[1]} base=${positional[2]:-origin/main}
 [[ $handoff == /* ]] || die "--handoff must be an absolute path"
 [[ -d $root ]] || die "root $root is not a directory"
 root=$(cd "$root" && pwd -P)
+# #930: dispatch needs this issue's recorded overlap claim; nothing is created without one.
+claims=${MADO_CLAIMS_DIR:-}
+if [[ -z $claims ]]; then
+  claims=$HOME/.mado/herdr/claims
+  [[ -d $HOME/.mado ]] && claims=$(cd "$HOME/.mado" && pwd -P)/herdr/claims
+fi
+claim_file=$claims/$issue.json
+claim_paths=$(python3 - "$claim_file" "$issue" <<'PY' 2>/dev/null
+import json, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+paths = record.get("paths")
+if record.get("issue") != int(sys.argv[2]) or not isinstance(paths, list) or not paths \
+        or not all(isinstance(p, str) and p and "\n" not in p for p in paths):
+    sys.exit(1)
+print(",".join(paths))
+PY
+) || die "no recorded overlap claim for #$issue in $claims; run .agents/skills/mado-delegator/scripts/overlap-check.py claim --record $issue -- <path>… with the brief's \"You own\" paths first (sequence the items on HOTSPOT or SHARED)"
 target="$root/$issue-$slug"
 branch=${branch:-task/$issue-$slug}
 
@@ -92,6 +111,7 @@ prompt="New task: Worktree: $target (branch $branch; one task, one worktree, wor
 echo "worktree: $target"
 echo "branch: $branch"
 echo "marker: $marker"
+echo "claim: $claim_file paths=$claim_paths"
 if (( codex )); then
   echo "overlay: $target/.codex/rules/picsee-role.rules"
   echo "dispatch (Codex): .agents/skills/mado-delegator/scripts/start-fresh-codex.sh $(q "$pane") $(q "$name") --cwd $(q "$home_abs") --task-worktree $(q "$target") --prompt $(q "$prompt")"
