@@ -59,7 +59,9 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
 2. **Brief** — **One task, one worktree** (#901, owner 2026-11-25: 「同意，下一个 dispatch 起每个任务用独立 worktree，而且这个看看写入
    /mado-delegator 相关skill中，强制执行」). Every new task gets its own worktree `~/Documents/mac-app/picsee-wt/<issue>-<slug>`
    from `origin/main`, made with `$SK/scripts/new-task-worktree.sh <issue> <slug> [<base>] --pane-home <pane-home> --task <Report-Task>
-   --handoff <absolute-handoff-path> [--branch <name>] [--codex] [--pane <id>] [--brief <path>]` after `git fetch origin`. Never a pane home
+   --handoff <absolute-handoff-path> [--branch <name>] [--codex] [--pane <id>] [--brief <path>]` after `git fetch origin`; it also runs `npm ci
+   --ignore-scripts` and `xcodegen generate` there under the worktree's heavy lock (#930 from #942; on failure no marker, and
+   it prints the two commands to run). Never a pane home
    (`picsee-wt/<pane-name>`: the pane's identity and dispatch marker only) and never another task's worktree. A fix round continues
    in the same task worktree (run `mark-target.mjs` again with the new Report-Task); the PR rebase, owner-gates, mado-verify and the
    device smoke run there too; after merge the worktree cleanup job removes it. Why: reused pane worktrees caused a delegator

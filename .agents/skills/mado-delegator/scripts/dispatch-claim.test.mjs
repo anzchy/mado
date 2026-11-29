@@ -34,6 +34,7 @@ function fixture(t) {
     fs.writeFileSync(path.join(home, file), `${file}\n`);
   }
   const fakes = provisionFakes(home, path.join(root, 'fakes'));
+  fs.writeFileSync(path.join(home, '.gitignore'), '.build/\nnode_modules/\n*.xcodeproj/\n'); // as the repo's .gitignore
   git(home, 'add', '.');
   git(home, 'commit', '-qm', 'base');
   git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');

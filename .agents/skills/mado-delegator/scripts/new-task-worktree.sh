@@ -4,6 +4,10 @@
 # marker in the pane home through mark-target.mjs, and prints the paths and the dispatch lines.
 # #930 (from #927): it refuses an issue without a recorded overlap claim (overlap-check.py claim --record <issue>; the
 # record is <claims>/<issue>.json, <claims> = $MADO_CLAIMS_DIR or ~/.mado/herdr/claims resolved to its real path).
+# #930 (from #942): before the marker it provisions the new worktree, `npm ci --ignore-scripts` then `xcodegen generate`,
+# each under that worktree's scripts/heavy-lock.sh in the foreground (tools first on PATH: $NEW_TASK_TOOL_PATH, default
+# ~/.mado/tools/xcodegen/bin:/opt/homebrew/bin; output in <worktree>/.build/provision.log). When a step cannot run or
+# leaves no node_modules / Mado.xcodeproj, no marker is written and the exact two commands are printed.
 # The delegator runs it from its own checkout: this script's mark-target.mjs and install-role.py are the ones used.
 set -u
 usage='usage: new-task-worktree.sh <issue> <slug> [<base>] --pane-home <path> --task <Report-Task> --handoff <absolute-path> [--branch <name>] [--existing-branch] [--codex] [--pane <wN:pM>] [--brief <path>] [--root <dir>]'
@@ -97,20 +101,40 @@ if (( codex )); then
   python3 "$install_role" --worktree "$target" --role implementor >/dev/null \
     || die "role overlay install failed in $target; the worktree exists, fix the overlay and run mark-target.mjs by hand"
 fi
-marker=$(node "$mark_target" "$home_abs" "$target" "$issue" "$task" "$handoff" "$branch") \
-  || die "mark-target.mjs refused $target (above); the worktree exists, fix the cause and run mark-target.mjs again"
-
 # Every printed argument is shell-quoted so a line copied as printed parses back to the same arguments (paths with
 # spaces, a brief path with a quote); plain tokens stay bare.
 q() {
   if [[ $1 =~ ^[A-Za-z0-9_./:@%+=,-]+$ ]]; then printf '%s' "$1"
   else local s=${1//\'/\'\\\'\'}; printf "'%s'" "$s"; fi
 }
+
+# #930 (from #942): the first receipt needs the Xcode project and the first owner-gates preflight needs node_modules.
+tool_path=${NEW_TASK_TOOL_PATH:-$HOME/.mado/tools/xcodegen/bin:/opt/homebrew/bin}
+provision_log=$target/.build/provision.log
+provision_failed() {
+  die "provisioning failed in $target: $1 (log $provision_log). The worktree exists; no dispatch marker was written. Provision it with these two commands, then write the marker with mark-target.mjs:
+  (cd $(q "$target") && scripts/heavy-lock.sh npm ci --ignore-scripts)
+  (cd $(q "$target") && PATH=$(q "$tool_path"):\$PATH scripts/heavy-lock.sh xcodegen generate)"
+}
+[[ -f $target/scripts/heavy-lock.sh && -x $target/scripts/heavy-lock.sh ]] \
+  || provision_failed "no executable scripts/heavy-lock.sh; nothing is provisioned outside the heavy lock"
+mkdir -p "$target/.build" || provision_failed "cannot create $target/.build"
+(cd "$target" && PATH="$tool_path:$PATH" scripts/heavy-lock.sh npm ci --ignore-scripts) >"$provision_log" 2>&1 \
+  || provision_failed "npm ci --ignore-scripts exited $?"
+[[ -d $target/node_modules ]] || provision_failed "npm ci --ignore-scripts left no node_modules"
+(cd "$target" && PATH="$tool_path:$PATH" scripts/heavy-lock.sh xcodegen generate) >>"$provision_log" 2>&1 \
+  || provision_failed "xcodegen generate exited $?"
+[[ -d $target/Mado.xcodeproj ]] || provision_failed "xcodegen generate left no Mado.xcodeproj"
+
+marker=$(node "$mark_target" "$home_abs" "$target" "$issue" "$task" "$handoff" "$branch") \
+  || die "mark-target.mjs refused $target (above); the worktree exists, fix the cause and run mark-target.mjs again"
+
 name=$(basename "$home_abs")
 prompt="New task: Worktree: $target (branch $branch; one task, one worktree, work only there). Read and follow $brief. Do not push."
 echo "worktree: $target"
 echo "branch: $branch"
 echo "marker: $marker"
+echo "provisioned: node_modules, Mado.xcodeproj (npm ci --ignore-scripts, xcodegen generate under the heavy lock; log $provision_log)"
 echo "claim: $claim_file paths=$claim_paths"
 if (( codex )); then
   echo "overlay: $target/.codex/rules/picsee-role.rules"

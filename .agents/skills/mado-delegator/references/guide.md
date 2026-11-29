@@ -431,7 +431,10 @@ signed-device comparison and independent review **before merging the UI PR**. Un
 **One task, one worktree (#901, owner 2026-11-25).** Create the task worktree first:
 `git fetch origin && $SK/scripts/new-task-worktree.sh <issue> <slug> --pane-home ~/Documents/mac-app/picsee-wt/<pane> --task <Report-Task> --handoff <absolute-handoff-path> [--branch <type>/<issue>-<slug>] [--codex] --pane <id> --brief <brief>`.
 It creates `~/Documents/mac-app/picsee-wt/<issue>-<slug>` and the branch (default `task/<issue>-<slug>`) from `origin/main` (or
-`<base>`), installs the implementor role overlay with `--codex`, runs `mark-target.mjs` and prints the worktree, branch, marker
+`<base>`), installs the implementor role overlay with `--codex`, provisions it (#930 from #942: `npm ci --ignore-scripts`, then
+`xcodegen generate`, each under the new worktree's `scripts/heavy-lock.sh` in the foreground, log `.build/provision.log`, so the
+first receipt and the first owner-gates preflight find `Mado.xcodeproj` and `node_modules`; when a step fails it writes no
+marker and prints the exact two commands), runs `mark-target.mjs` and prints the worktree, branch, marker
 and the dispatch line. It refuses an existing path, an existing branch (unless `--existing-branch`, to move a pre-#901 task's
 fix round), a base branch with uncommitted changes, a bad issue or slug, and the pane home as the target. A fix round stays in
 its task worktree: run `mark-target.mjs` with the new Report-Task (it accepts the same issue and branch, untracked tool files
