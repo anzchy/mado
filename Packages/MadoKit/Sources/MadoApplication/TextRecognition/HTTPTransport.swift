@@ -34,14 +34,14 @@ public protocol HTTPTransport: Sendable {
               onStart: @escaping @Sendable () async -> Void) async throws -> HTTPResponse
     /// As `send(_:to:onStart:)`, and `onLoad` runs from inside the transport after its last cancellation check, as
     /// it starts the load (#874 fix3 WI-1). It is synchronous, so nothing it causes can come before the load starts;
-    /// a call cancelled before or while it reports the start never runs it. This marks the load boundary for failure
-    /// classification; the UI's sent claim waits for `onBodySent`.
+    /// a call cancelled before or while it reports the start never runs it. Earlier callers use this load boundary;
+    /// the UI's sent claim and offline classification use `onBodySent`.
     func send(_ request: URLRequest, to destination: HTTPDestination,
               onStart: @escaping @Sendable () async -> Void,
               onLoad: @escaping @Sendable () -> Void) async throws -> HTTPResponse
     /// `onBodySent` reports the first request-body bytes sent. The concrete URLSession transport derives it from
-    /// task progress; simple test transports map their load event to it. `onLoad` keeps its earlier meaning for
-    /// classifying failures before and after a load (#876).
+    /// task progress; simple test transports map their load event to it. `onLoad` remains available to earlier
+    /// callers but does not establish that any request-body byte was sent.
     func send(_ request: URLRequest, to destination: HTTPDestination,
               onStart: @escaping @Sendable () async -> Void,
               onLoad: @escaping @Sendable () -> Void,

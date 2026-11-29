@@ -3,8 +3,8 @@ import Testing
 import MadoApplication
 @testable import MadoInfrastructure
 
-/// A URLProtocol failure on the real transport. The first mode fails without reading the body;
-/// the second consumes the body before reporting a dropped connection.
+/// A URLProtocol failure on the real transport. Reading the request body in the handler is not
+/// evidence that URLSession sent it over a connection.
 private final class OfflineProtocol876: URLProtocol, @unchecked Sendable {
     enum Mode { case beforeBody(URLError.Code), afterBody }
     private static let lock = NSLock()
@@ -60,7 +60,7 @@ struct Issue876Fix2OfflineTransportTests {
             #expect(OfflineProtocol876.bodyBytes == 0)
         }
         OfflineProtocol876.prepare(.afterBody)
-        #expect(await service.recognise(image) == .failed(.offlineAfterStart))
+        #expect(await service.recognise(image) == .failed(.offline))
         #expect(OfflineProtocol876.bodyBytes > 0)
     }
 }

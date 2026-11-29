@@ -34,6 +34,26 @@ private final class ServerLines937: @unchecked Sendable {
     }
 }
 
+/// Lets the real URLSession delegate observe a POST before surfacing a chosen URL error to the service.
+private struct ErrorAfterPOST946: HTTPTransport {
+    let base: URLSessionHTTPTransport
+    let code: URLError.Code
+
+    func send(_ request: URLRequest, to destination: HTTPDestination) async throws -> HTTPResponse {
+        try await base.send(request, to: destination)
+        throw URLError(code)
+    }
+
+    func send(_ request: URLRequest, to destination: HTTPDestination,
+              onStart: @escaping @Sendable () async -> Void,
+              onLoad: @escaping @Sendable () -> Void,
+              onBodySent: @escaping @Sendable () -> Void) async throws -> HTTPResponse {
+        _ = try await base.send(request, to: destination, onStart: onStart, onLoad: onLoad,
+                                onBodySent: onBodySent)
+        throw URLError(code)
+    }
+}
+
 @MainActor private final class LoopbackServer937 {
     let deadline = ContinuousClock.now.advanced(by: .seconds(110))
     private let directory: URL
@@ -151,6 +171,36 @@ func issue937Fix1UnmarkedLocalCertificateUsesDefaultTrust() async throws {
     #expect(await service.recognise(image) == .failed(.addressUnreachable))
     #expect(await server.waitLine(prefix: "body:") == nil,
             "default trust must reject the test certificate before POST")
+}
+
+@MainActor @Test(.timeLimit(.minutes(2)))
+func issue946OfflineCodesAfterObservedPOSTUsePartlySentWording() async throws {
+    let image = try png890(width: 3, height: 2)
+    for code in [URLError.Code.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff] {
+        let server = try LoopbackServer937()
+        guard let line = await server.waitLine(prefix: "port:"),
+              let port = Int(line.dropFirst(5)) else { Issue.record("local HTTPS server did not start"); return }
+        let endpoint = TableRecognitionEndpoint(preset: .custom, baseURL: "https://127.0.0.1:\(port)", model: "fixture")
+        let settings = Settings890(endpoint: endpoint, consentHost: "127.0.0.1")
+        let base = URLSessionHTTPTransport(timeout: 5, protocolClasses: [LoopbackMarker937.self])
+        let service = TableRecognitionService(settings: settings, credentials: Keys890(),
+                                              transport: ErrorAfterPOST946(base: base, code: code))
+        let reports = BodyReports946()
+        let run = Task { await service.recognise(image, willSend: {}, loading: { reports.record() }) }
+        let bodyLine = await server.waitLine(prefix: "body:")
+        #expect(bodyLine != nil, "\(code.rawValue): the POST body must reach the server")
+        if bodyLine != nil { server.releaseReply() }
+        let result = await run.value
+        #expect(reports.total > 0, "\(code.rawValue): URLSession must report positive body progress")
+        #expect(result == .failed(.offlineAfterStart), "\(code.rawValue): observed bytes select partly-sent")
+    }
+}
+
+private final class BodyReports946: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func record() { lock.lock(); count += 1; lock.unlock() }
+    var total: Int { lock.lock(); defer { lock.unlock() }; return count }
 }
 
 @MainActor private func waitForWorking937(_ flow: RecogniseTableFlow,
