@@ -104,7 +104,7 @@ import MadoInfrastructure
 
     /// The table failure's separate local-text action. It never consults Cloud Recognition or a cloud key.
     func startOnDevice() {
-        let local = TextRecognitionService(onDevice: OnDeviceTextRecognitionProvider())
+        let local = makeOnDeviceService()
         start(using: { data, _ in try await local.recognise(data, intent: .explicit) })
     }
 

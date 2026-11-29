@@ -66,6 +66,14 @@ private actor Transport874: HTTPTransport {
     }
 }
 
+private actor LocalText876: OnDeviceTextRecognitionProviding {
+    private(set) var calls = 0
+    func recognise(_ image: Data) async throws(TextRecognitionError) -> String {
+        calls += 1
+        return "local words"
+    }
+}
+
 private let deepSeek874 = TableRecognitionEndpoint.deepSeek
 
 private func options874(enabled: Bool = true, consent: Bool = false) -> TableRecognitionOptions {
@@ -435,6 +443,33 @@ func issue876TextOnlyRunsOnlyAfterItsOwnFailureButtonIsClicked() async throws {
     shown.1(.alertThirdButtonReturn)
     #expect(localRuns == 1)
     #expect(rig.board.string(forType: .string) == "before")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876Fix1TextOnlyUsesLocalServiceAndNoCloudTransport() async throws {
+    let transport = Transport874(content: "no table")
+    let rig = try Rig874App(options: options874(consent: true), transport: transport)
+    defer { rig.close() }
+    let local = LocalText876()
+    let textAdapter = rig.controller.recogniseTextAdapter
+    textAdapter.pasteboard = rig.board
+    textAdapter.makeOnDeviceService = { TextRecognitionService(onDevice: local) }
+    var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
+    rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+    try await rig.runToEnd()
+    #expect(await transport.count == 1)
+    #expect(await local.calls == 0)
+    #expect(rig.board.string(forType: .string) == "before")
+    let shown = try #require(failure)
+    let index = try #require(shown.0.buttons.firstIndex { $0.title == "Recognise Text Only (On-device)" })
+    shown.1(NSApplication.ModalResponse(rawValue:
+        NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index))
+    let task = try #require(textAdapter.recognitionTask)
+    await task.value
+    #expect(await local.calls == 1)
+    #expect(textAdapter.model?.notice == .copied(count: 11, engine: .onDevice))
+    #expect(rig.board.string(forType: .string) == "local words")
+    #expect(await transport.count == 1, "Text Only did not use the table cloud transport")
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
