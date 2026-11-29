@@ -22,6 +22,9 @@ public final class URLSessionHTTPTransport: HTTPTransport {
 
     private let session: URLSession
     private let timeout: TimeInterval
+    #if DEBUG
+    private let trustsTestLoopback: Bool
+    #endif
     var configuration: URLSessionConfiguration { session.configuration }
 
     public convenience init(timeout: TimeInterval = 20) { self.init(timeout: timeout, protocolClasses: []) }
@@ -38,6 +41,9 @@ public final class URLSessionHTTPTransport: HTTPTransport {
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         if !protocolClasses.isEmpty { configuration.protocolClasses = protocolClasses }
         self.timeout = timeout
+        #if DEBUG
+        trustsTestLoopback = protocolClasses.contains { $0 is LoopbackTrustTestMarker937.Type }
+        #endif
         session = URLSession(configuration: configuration, delegate: RedirectRefusal(), delegateQueue: nil)
     }
 
@@ -91,7 +97,12 @@ public final class URLSessionHTTPTransport: HTTPTransport {
         outgoing.httpShouldHandleCookies = false
         outgoing.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         onLoad()
-        let (body, response) = try await session.data(for: outgoing, delegate: RedirectRefusal(onBodySend: onBodySent))
+        #if DEBUG
+        let delegate = RedirectRefusal(onBodySend: onBodySent, trustsTestLoopback: trustsTestLoopback)
+        #else
+        let delegate = RedirectRefusal(onBodySend: onBodySent)
+        #endif
+        let (body, response) = try await session.data(for: outgoing, delegate: delegate)
         // The delegate refused to follow, so a 3xx arrives here as the final answer and is returned as it is; each
         // service classifies it as a failure (the HTTPTransport contract).
         // URLSession answers an https request with an HTTPURLResponse or an error; a custom protocol could not, so
@@ -120,10 +131,31 @@ public final class URLSessionHTTPTransport: HTTPTransport {
 /// Completes every redirect with nil: the 3xx response becomes the task's answer and no second request is sent.
 final class RedirectRefusal: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let onBodySend: (@Sendable () -> Void)?
+    #if DEBUG
+    private let trustsTestLoopback: Bool
+    #endif
     private let lock = NSLock()
     private var reported = false
 
-    init(onBodySend: (@Sendable () -> Void)? = nil) { self.onBodySend = onBodySend }
+    init(onBodySend: (@Sendable () -> Void)? = nil, trustsTestLoopback: Bool = false) {
+        self.onBodySend = onBodySend
+        #if DEBUG
+        self.trustsTestLoopback = trustsTestLoopback
+        #endif
+    }
+
+    #if DEBUG
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard trustsTestLoopback, challenge.protectionSpace.host == "127.0.0.1",
+              challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+    #endif
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                     totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {

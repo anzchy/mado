@@ -16,6 +16,7 @@ extension Issue890TransportTests {
         let reports = LoadReports937()
         let box = TaskBox890()
         // URLProtocol receives the request but is cancelled before it answers or transfers any body bytes.
+        // CFNetwork does not report body-send progress when this stub reads the request's body stream.
         Stub890.reset([.hang], afterRecord: { box.cancel() })
         let service = tableService890()
         let image = try png890(width: 3, height: 2)

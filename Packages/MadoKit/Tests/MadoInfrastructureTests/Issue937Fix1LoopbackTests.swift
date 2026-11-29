@@ -1,0 +1,156 @@
+import Foundation
+import Testing
+import MadoApplication
+@testable import MadoInfrastructure
+
+/// This protocol class declines every request, so URLSession uses its real HTTPS stack and task delegate.
+private final class LoopbackMarker937: URLProtocol, LoopbackTrustTestMarker937, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { false }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { Issue.record("loopback marker intercepted a request") }
+    override func stopLoading() {}
+}
+
+private final class ServerLines937: @unchecked Sendable {
+    private let lock = NSLock()
+    private var partial = ""
+    private var lines: [String] = []
+
+    func append(_ data: Data) {
+        lock.lock(); defer { lock.unlock() }
+        partial += String(decoding: data, as: UTF8.self)
+        while let newline = partial.firstIndex(of: "\n") {
+            lines.append(String(partial[..<newline]))
+            partial.removeSubrange(...newline)
+        }
+    }
+
+    func first(prefix: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return lines.first { $0.hasPrefix(prefix) }
+    }
+}
+
+@MainActor private final class LoopbackServer937 {
+    private let directory: URL
+    private let process: Process
+    private let input: Pipe
+    private let output: Pipe
+    private let lines = ServerLines937()
+
+    init() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("mado-i937-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let certificate = directory.appendingPathComponent("cert.pem")
+        let key = directory.appendingPathComponent("key.pem")
+        let openssl = Process()
+        openssl.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+        openssl.arguments = ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                             "-subj", "/CN=127.0.0.1", "-keyout", key.path, "-out", certificate.path]
+        openssl.standardOutput = FileHandle.nullDevice
+        openssl.standardError = FileHandle.nullDevice
+        try openssl.run()
+        openssl.waitUntilExit()
+        guard openssl.terminationStatus == 0 else { throw URLError(.cannotCreateFile) }
+
+        let script = """
+        import ssl, sys
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                count = int(self.headers.get('Content-Length', '0'))
+                body = self.rfile.read(count)
+                print('body:' + str(len(body)), flush=True)
+                sys.stdin.buffer.readline()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(b'{}')
+            def log_message(self, *args): pass
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(sys.argv[1], sys.argv[2])
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        print('port:' + str(server.server_port), flush=True)
+        server.handle_request()
+        """
+        process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-u", "-c", script, certificate.path, key.path]
+        input = Pipe()
+        output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let lines = self.lines
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if !data.isEmpty { lines.append(data) }
+        }
+        try process.run()
+    }
+
+    deinit {
+        output.fileHandleForReading.readabilityHandler = nil
+        if process.isRunning { process.terminate() }
+        process.waitUntilExit()
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func waitLine(prefix: String) async -> String? {
+        for _ in 0..<400 {
+            if let line = lines.first(prefix: prefix) { return line }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return nil
+    }
+
+    func releaseReply() { input.fileHandleForWriting.write(Data("go\n".utf8)) }
+}
+
+@MainActor private final class Clipboard937Loopback: TableClipboardWriting {
+    func writeTable(html: String, tabSeparated: String) -> Bool { true }
+}
+
+@MainActor @Test(.timeLimit(.minutes(2)))
+func issue937Fix1RealPOSTProgressReachesWorkingFlow() async throws {
+    let server = try LoopbackServer937()
+    guard let line = await server.waitLine(prefix: "port:"),
+          let port = Int(line.dropFirst(5)) else { Issue.record("local HTTPS server did not start"); return }
+    let endpoint = TableRecognitionEndpoint(preset: .custom, baseURL: "https://127.0.0.1:\(port)", model: "fixture")
+    let settings = Settings890(endpoint: endpoint, consentHost: "127.0.0.1")
+    let transport = URLSessionHTTPTransport(timeout: 5, protocolClasses: [LoopbackMarker937.self])
+    let flow = RecogniseTableFlow(settings: settings, credentials: Keys890(), transport: transport,
+                                  clipboard: Clipboard937Loopback(), recordConsent: { _ in }, report: { _ in })
+    let image = try png890(width: 3, height: 2)
+    let run = flow.start(image: { image })
+    let bodyLine = await server.waitLine(prefix: "body:")
+    #expect(bodyLine != nil, "the local server must receive the real POST body")
+    let working = await waitForWorking937(flow)
+    #expect(working, "the per-task URLSession delegate must deliver body progress into the flow")
+    if bodyLine != nil { server.releaseReply() }
+    await run.value
+}
+
+@MainActor @Test(.timeLimit(.minutes(2)))
+func issue937Fix1UnmarkedLocalCertificateUsesDefaultTrust() async throws {
+    let server = try LoopbackServer937()
+    guard let line = await server.waitLine(prefix: "port:"),
+          let port = Int(line.dropFirst(5)) else { Issue.record("local HTTPS server did not start"); return }
+    let endpoint = TableRecognitionEndpoint(preset: .custom, baseURL: "https://127.0.0.1:\(port)", model: "fixture")
+    let settings = Settings890(endpoint: endpoint, consentHost: "127.0.0.1")
+    let transport = URLSessionHTTPTransport(timeout: 5, protocolClasses: [])
+    let service = TableRecognitionService(settings: settings, credentials: Keys890(), transport: transport)
+    let image = try png890(width: 3, height: 2)
+    #expect(await service.recognise(image) == .failed(.addressUnreachable))
+    #expect(await server.waitLine(prefix: "body:") == nil, "default trust must reject the test certificate before POST")
+}
+
+@MainActor private func waitForWorking937(_ flow: RecogniseTableFlow) async -> Bool {
+    for _ in 0..<400 {
+        if case .working = flow.state { return true }
+        if !flow.isBusy { return false }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return false
+}
