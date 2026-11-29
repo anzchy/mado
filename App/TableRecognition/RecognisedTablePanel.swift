@@ -190,7 +190,7 @@ import MadoMacUI
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = String(localized: "Edit Markdown")
-        alert.informativeText = String(localized: "The table changes only if the Markdown keeps the same rows and columns.")
+        alert.informativeText = String(localized: "Keep the same number of rows and columns and leave the header separator unchanged.")
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 220))
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
@@ -221,7 +221,7 @@ import MadoMacUI
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "The table was not changed")
-        alert.informativeText = String(localized: "The Markdown doesn't have the same rows and columns as the table.")
+        alert.informativeText = String(localized: "The Markdown could not be applied. Keep the same number of rows and columns and leave the header separator unchanged.")
         alert.addButton(withTitle: String(localized: "OK"))
         return alert
     }
