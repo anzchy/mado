@@ -74,7 +74,7 @@ private actor Keys877: TableRecognitionCredentialStore {
         adapter.presentWorking = { _, _, _ in }
         adapter.dismissWorking = { _, _ in }
         adapter.dismissConsent = { _, _ in }
-        adapter.presentNotice = { [unowned self] _, alert in notices.append(alert) }
+        adapter.presentFailure = { [unowned self] _, alert, _ in notices.append(alert) }
     }
 
     func installPicture() throws {
