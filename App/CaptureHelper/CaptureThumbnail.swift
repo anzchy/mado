@@ -245,16 +245,15 @@ struct CaptureMadoLauncher: CaptureOpenPort {
         return configuration
     }
 
-    /// Gets Mado to take a table request the helper has written and announced. A `setup` request comes before the
-    /// region selection, so nothing comes forward: a running Mado has the notification, one that is not running is
-    /// launched in the background. An `image` request comes after it: Mado comes forward for its sheets.
+    /// Gets Mado to take a table request the helper has written and announced. A Mado that is not running is
+    /// launched in the background with the hand-off argument: no viewer, no activation until it has a sheet to show
+    /// (#878 fix1 WI-3; an `image` request from the thumbnail or the text panel can be the first contact, #879 fix1
+    /// WI-2). A running Mado has the notification; for an `image` request it also comes forward for its sheets.
     func deliverTableRequest(_ kind: CaptureTableRequest.Kind) async throws {
         try await logged("table") {
             guard let mado else { throw Failure.madoNotFound }
-            switch kind {
-            case .setup: if !isRunning(mado) { try await openInBackground(mado) }
-            case .image: try await openApp(mado)
-            }
+            guard isRunning(mado) else { return try await openInBackground(mado) }
+            if kind == .image { try await openApp(mado) }
         }
     }
 
