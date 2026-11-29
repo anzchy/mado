@@ -537,6 +537,17 @@
       ],
       "coverage": "none",
       "timeoutMs": 900000
+    },
+    {
+      "name": "audit-dispatch-node",
+      "description": "Manual #930 items 3 and 4 (from #941) RED receipts: dispatch-audit.sh sends a round to both auditors, records each acknowledgment bound to the head, reports done only when both acknowledged, and refuses a report path outside the Codex writable roots.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/dispatch-audit.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
     }
   ],
   "coverageThresholds": {
