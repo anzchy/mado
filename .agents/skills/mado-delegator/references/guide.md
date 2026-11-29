@@ -621,9 +621,12 @@ keep branches short, integrate often, and never let two branches own one core mo
   writes `~/.mado/herdr/claims/<issue>.json` (`--record`; a refused or failed one removes an older record), and
   `new-task-worktree.sh` refuses an issue without it. A claim also meets the other issues' records (`claim #<n>`), so
   two items claimed in one wave on one hotspot are sequenced before either has a worktree; a record counts until its
-  task branch (bound at dispatch) is gone or merged, and an unbound record of an item you dropped is removed by hand.
-  `new-task-worktree.sh` runs the claim again right before it creates the worktree (a stale record: main moved, or a
-  later branch or claim took a path) and refuses on any overlap. Key-level reuse of catalog strings (#929) is separate.
+  task branch (bound at dispatch) is gone or has landed on main (rebase, squash or merge commit, judged by content even
+  when the branch is kept; a branch main has since changed again on the same lines still counts: delete it), and an
+  unbound record of an item you dropped is removed by hand. Claims are checked and written without a lock, so claim
+  and dispatch one item at a time. `new-task-worktree.sh` runs the claim again right before it creates the worktree,
+  against the base it branches from, not the record's upstream (a stale record: main moved, or a later branch or claim
+  took a path) and refuses on any overlap. Key-level reuse of catalog strings (#929) is separate.
 - **After every merge to main:** `git fetch`, then `scripts/overlap-check.py trial` (information, not an order to rebase
   everything; see **One landing slot** below). For every branch in a worktree it
   runs an in-memory `git merge-tree` (no worktree is touched) and intersects the files each side changed:

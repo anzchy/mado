@@ -25,7 +25,8 @@
       #930 fix1 (gpt H3, opus M1/L6): a claim also meets the other issues' records in <claims>, so two issues claimed
       in one wave refuse on a shared hotspot (HOTSPOT  claim #<n>) or path (SHARED   claim #<n>) before either has a
       worktree. A record counts until it is bound to a branch (new-task-worktree.sh adds "branch") and that branch is
-      gone or has all its commits on upstream; a finished issue's unbound record is removed by hand. A claim that
+      gone or has landed on upstream (rebase, squash or merge commit; #930 fix2); a finished issue's unbound record is
+      removed by hand. A claim that
       errors (exit 3) also removes the older record. --exclude-branch leaves the issue's own branch out (a fix round).
 
 Without branch names it checks every branch checked out in a worktree, except main.
@@ -125,15 +126,30 @@ def spec_overlap(a, b):
     return None
 
 
+def landed(upstream, branch):
+    """#930 fix2: upstream already holds everything the branch changes (a squash merge): a trial merge of the two
+    leaves upstream's own tree."""
+    result = git("merge-tree", "--write-tree", "--no-messages", upstream, branch, ok=(0, 1))
+    return result.returncode == 0 and result.stdout.split()[:1] == [git("rev-parse", f"{upstream}^{{tree}}").stdout.strip()]
+
+
 def live(record, upstream):
-    """An unbound record is a claim not yet dispatched; a bound one lasts while its branch is in flight."""
+    """An unbound record is a claim not yet dispatched; a bound one lasts while its branch is in flight.
+    #930 fix2 (opus N1): it ends when the branch is gone or has landed on upstream: by rebase (git cherry), by squash
+    merge (landed) or by a merge commit (0 ahead, with commits since the recorded upstream_sha). A branch with no
+    commit since the claim still counts."""
     branch = record.get("branch")
     if not branch:
         return True
-    if git("rev-parse", "-q", "--verify", f"refs/heads/{branch}^{{commit}}", ok=(0, 1)).returncode:
+    ref = f"refs/heads/{branch}"
+    if git("rev-parse", "-q", "--verify", f"{ref}^{{commit}}", ok=(0, 1)).returncode:
         return False
-    ahead = git("rev-list", "--count", f"{upstream}..refs/heads/{branch}").stdout.strip() != "0"
-    return not (ahead and merged(upstream, f"refs/heads/{branch}"))
+    if git("rev-list", "--count", f"{upstream}..{ref}").stdout.strip() == "0":
+        since = record.get("upstream_sha")
+        if not isinstance(since, str) or git("rev-parse", "-q", "--verify", f"{since}^{{commit}}", ok=(0, 1)).returncode:
+            return True  # no usable claim commit: cannot tell a fresh branch from a merged one, so it still counts
+        return git("rev-list", "--count", f"{since}..{ref}").stdout.strip() == "0"
+    return not (merged(upstream, ref) or landed(upstream, ref))
 
 
 def claimed_elsewhere(upstream, paths, own):
