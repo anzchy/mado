@@ -255,3 +255,59 @@ func issue878HelperRoutesTheTableShortcutToMadoAndTheSelectionToTable() {
 private extension RecogniseTableState {
     var isResult: Bool { if case .result = self { true } else { false } }
 }
+
+/// Setup checks held until released, counted (#878 fix1 WI-4).
+@MainActor private final class Gate878 {
+    var calls = 0
+    /// Open for good: later checks pass at once.
+    var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    func wait() async {
+        calls += 1
+        if isOpen { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+    func open() {
+        let all = waiting
+        waiting = []
+        for continuation in all { continuation.resume() }
+    }
+}
+
+// #878 fix1 WI-4 (gpt M1, opus L4): a second press while setup is still being checked starts no second check, so
+// the helper is told to select exactly once.
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue878RapidRepeatedRequestsPostOneRegionSelection() async throws {
+    let rig = Rig878Run()
+    defer { rig.close() }
+    let gate = Gate878()
+    let settings = rig.settings, keys = rig.keys
+    rig.receiver.setupStep = {
+        await gate.wait()
+        return await RecogniseTableFlow.setupStep(settings: settings, credentials: keys)
+    }
+    rig.store.write(CaptureTableRequest(kind: .setup, createdAt: Date()), image: nil)
+    rig.receiver.receive()
+    for _ in 0..<2000 where gate.calls == 0 { await Task.yield() }
+    #expect(gate.calls == 1)
+    for _ in 0..<3 {
+        rig.store.write(CaptureTableRequest(kind: .setup, createdAt: Date()), image: nil)
+        rig.receiver.receive()
+    }
+    for _ in 0..<200 { await Task.yield() }
+    gate.open()
+    try await rig.settle()
+    for _ in 0..<200 { await Task.yield() }
+    gate.open()
+    try await rig.settle()
+    #expect(gate.calls == 1, "one setup check at a time")
+    #expect(rig.posted == [CaptureBarIdentity.tableSelectNotification])
+    #expect(rig.store.held == nil, "the dropped requests are used up")
+    // Once that check is over, the next press checks again.
+    gate.isOpen = true
+    rig.store.write(CaptureTableRequest(kind: .setup, createdAt: Date()), image: nil)
+    rig.receiver.receive()
+    for _ in 0..<2000 where gate.calls == 1 { await Task.yield() }
+    try await rig.settle()
+    #expect(rig.posted == [CaptureBarIdentity.tableSelectNotification, CaptureBarIdentity.tableSelectNotification])
+}

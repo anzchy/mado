@@ -70,10 +70,12 @@ final class CaptureTableHostWindow: NSPanel {
     }
 
     /// Ready: the helper starts the region selection. Otherwise state 41 `setup` or `off`, before any selection.
+    /// A request while a check is still running is used up and dropped (fix1 WI-4), so one press selects once.
     private func checkSetup() {
-        guard setupSheet == nil, adapter.flow?.isBusy != true else { return }
+        guard setupTask == nil, setupSheet == nil, adapter.flow?.isBusy != true else { return }
         setupTask = Task { [weak self] in
             guard let self else { return }
+            defer { setupTask = nil }
             if let step = await setupStep() { showSetup(step, waiting: false) } else {
                 post(CaptureBarIdentity.tableSelectNotification)
             }
