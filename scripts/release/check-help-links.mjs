@@ -17,7 +17,7 @@
 // No static scan proves a runtime-built string; these rules reject the ways a help link can be split in source.
 //
 // The check sends one GET per page with no retry: a transient Pages or network error fails the run; re-run it.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -61,16 +61,20 @@ function computedHost(text, following) {
 }
 
 /**
- * The help-site links in `sources` ({path, text}[]), in source order, and an error for every other mention
+ * The help-site links in `sources` ({path, text, symlink?}[]), in source order, and an error for every other mention
  * of the help site's host or of a piece of it (another scheme, letter case, a computed path, a split or assembled
- * host, interpolation, a bare string, a method call on a link, any mention in a non-Swift file).
+ * host, interpolation, a bare string, a method call on a link, any mention in a non-Swift file, a symbolic link).
  */
 export function helpLinksIn(sources, base = HELP_SITE_BASE) {
   const { host, hostname } = new URL(base);
   const literal = new RegExp(`URL\\(string: "(${escape(base)}[A-Za-z0-9._~/-]+)"\\)`, "g");
   const pieces = hostPieces(hostname);
   const links = [], errors = [];
-  for (const { path, text } of sources) {
+  for (const { path, text, symlink } of sources) {
+    if (symlink) {
+      errors.push(`${path}: a symbolic link in the scanned set; the check does not follow links, so put the file itself there`);
+      continue;
+    }
     const swift = path.endsWith(".swift");
     const flagged = new Map();
     const flag = (line, message) => { if (!flagged.has(line)) flagged.set(line, `${path}:${line}: ${message}`); };
@@ -150,27 +154,28 @@ async function failureFor(url, fetch, timeoutMs) {
   return `more than ${MAX_REDIRECTS} redirects`;
 }
 
-/** Every scanned file at `target` (a file or a directory), {path relative to `base`, text}. */
+/**
+ * Every scanned file at `target` (a file or a directory), {path relative to `base`, text}; a symbolic link is
+ * {path, symlink: true}. Skips SKIPPED_EXTENSIONS.
+ */
 function filesAt(target, base) {
   const sources = [];
-  const add = (full) => {
-    if (!SKIPPED_EXTENSIONS.includes(extname(full).toLowerCase())) {
-      sources.push({ path: relative(base, full), text: readFileSync(full, "utf8") });
+  const visit = (full) => {
+    const path = relative(base, full);
+    const stat = lstatSync(full);
+    if (stat.isSymbolicLink()) sources.push({ path, text: "", symlink: true });
+    else if (stat.isDirectory()) {
+      for (const name of readdirSync(full)) visit(join(full, name));
+    } else if (stat.isFile() && !SKIPPED_EXTENSIONS.includes(extname(full).toLowerCase())) {
+      sources.push({ path, text: readFileSync(full, "utf8") });
     }
   };
-  const walk = (folder) => {
-    for (const entry of readdirSync(folder, { withFileTypes: true })) {
-      const full = join(folder, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile()) add(full);
-    }
-  };
-  if (statSync(target).isDirectory()) walk(target); else add(target);
+  visit(target);
   return sources;
 }
 
 const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-const exists = (path) => { try { statSync(path); return true; } catch { return false; } };
+const exists = (path) => { try { lstatSync(path); return true; } catch { return false; } };
 
 /** The scanned files of SCAN_ROOTS in the repository at `repo`, paths relative to it, sorted. */
 export function shippedSources(repo) {

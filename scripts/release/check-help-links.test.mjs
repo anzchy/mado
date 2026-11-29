@@ -314,3 +314,29 @@ test("a help link changed by a method call after its literal is an error naming 
     assert.ok(errors.every((error) => /^App\/UI\/G\.swift:1: /.test(error)), errors.join("\n"));
   }
 });
+
+test("a symbolic link in the scanned set is an error, not skipped (fix 1, review)", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "mado-help-links-repo-"));
+  const outside = mkdtempSync(join(tmpdir(), "mado-help-links-outside-"));
+  try {
+    mkdirSync(join(repo, "App", "UI"), { recursive: true });
+    mkdirSync(join(repo, "Packages", "Kit", "Sources"), { recursive: true });
+    writeFileSync(join(repo, "App", "UI", "A.swift"), `let a = URL(string: "${HELP_SITE_BASE}a.html")!\n`);
+    writeFileSync(join(outside, "Linked.swift"), `let m = URL(string: "${HELP_SITE_BASE}missing.html")!\n`);
+    for (const [name, target] of [["Linked.swift", join(outside, "Linked.swift")], ["LinkedDir", outside]]) {
+      const { symlinkSync } = await import("node:fs");
+      symlinkSync(target, join(repo, "App", "UI", name));
+      const { errors } = helpLinksIn(shippedSources(repo));
+      assert.deepEqual(errors.map((error) => error.split(": ")[0]), [`App/UI/${name}`], name);
+      const { fetch, calls } = fakeFetch({ [HELP_SITE_BASE + "a.html"]: 200 });
+      const stderr = quiet();
+      assert.equal(await main(["--repo", repo], { fetch, stdout: quiet(), stderr }), 1, name);
+      assert.match(stderr.text(), new RegExp(`::error::App/UI/${name}: `));
+      assert.equal(calls.length, 0);
+      rmSync(join(repo, "App", "UI", name));
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
