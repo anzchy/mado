@@ -43,17 +43,22 @@ import MadoInfrastructure
     var currentRun: () -> UUID? = { nil }
 
     /// Sends an image request and holds the image, tied to that request, for Recognise Text Only on its result. The
-    /// run's image stays when a later one is sent (a busy Mado drops the later one); any other earlier image goes.
+    /// image of the request Mado's latest capture run started on stays when a later one is sent (a busy Mado drops
+    /// the later one); any other earlier image goes. An image whose send fails goes at once (#879 fix1 WI-3).
     func sendImage(_ png: Data, visibleFrame: NSRect) async -> Failure? {
         let nonce = UUID()
         let run = currentRun()
         held = held.filter { $0.nonce == run } + [(nonce, png, visibleFrame)]
-        return await send(.image, image: png, nonce: nonce)
+        let failure = await send(.image, image: png, nonce: nonce)
+        if failure != nil { held.removeAll { $0.nonce == nonce } }
+        return failure
     }
 
-    /// The held image of the request `claim` names; nil, never another request's image, for any other claim.
+    /// The held image of the request `claim` names, released: the text panel keeps its own copy from here (#879
+    /// fix1 WI-3). Nil, never another request's image, for any other claim.
     func takeForTextOnly(claim: UUID?) -> (png: Data, visibleFrame: NSRect)? {
-        guard let claim, let image = held.first(where: { $0.nonce == claim }) else { return nil }
+        guard let claim, let index = held.firstIndex(where: { $0.nonce == claim }) else { return nil }
+        let image = held.remove(at: index)
         return (image.png, image.visibleFrame)
     }
 
