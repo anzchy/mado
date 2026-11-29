@@ -48,9 +48,13 @@ public enum CaptureTableHandoff {
     /// the user opens it.
     public static func isHandoffLaunch(_ arguments: [String]) -> Bool { arguments.dropFirst().contains(launchArgument) }
 
+    /// Why Mado dropped a request it took (#878 fix1 WI-5); logged by kind only.
+    public enum Drop: String, Sendable { case stale, future, missingImage }
+
     /// Mado's side: the request, used up. A stale one, one from the future, and an image request without its image
-    /// are dropped.
-    public static func receive(_ store: any CaptureTableHandoffPort, now: Date) -> Received? {
+    /// are dropped. Stub: `dropped` is not called yet.
+    public static func receive(_ store: any CaptureTableHandoffPort, now: Date,
+                               dropped: (Drop) -> Void = { _ in }) -> Received? {
         guard let (request, image) = store.take() else { return nil }
         let age = now.timeIntervalSince(request.createdAt)
         guard age >= 0, age <= freshness else { return nil }

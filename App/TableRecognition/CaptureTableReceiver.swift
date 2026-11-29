@@ -1,4 +1,5 @@
 import AppKit
+import os
 import MadoApplication
 import MadoInfrastructure
 
@@ -34,6 +35,9 @@ final class CaptureTableHostWindow: NSPanel {
         await RecogniseTableFlow.setupStep(settings: CloudRecognitionAppServices.tableConfiguration,
                                            credentials: CloudRecognitionAppServices.tableKeys)
     }
+    /// One public line per dropped or failed request (#878 fix1 WI-5); stub: never called.
+    var log: @MainActor (String) -> Void = { CaptureTableReceiver.logger.notice("\($0, privacy: .public)") }
+    private static let logger = Logger(subsystem: "io.github.anzchy.mado", category: "capture")
     /// Tells the helper (a Darwin notification name).
     var post: @MainActor (String) -> Void = { SettingsPanelWindow.postCaptureSignal($0) }
     /// The task checking setup now; tests await it.

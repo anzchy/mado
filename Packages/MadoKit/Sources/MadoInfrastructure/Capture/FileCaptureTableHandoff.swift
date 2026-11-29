@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import MadoApplication
 
 /// #878: the 截图并识别表格 request in the App Group container the capture helper and Mado share (ADR-0022's group;
@@ -11,13 +12,21 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
     public static let requestFileName = "captureTableRequest.json"
     public static let lockFileName = "captureTableRequest.lock"
     public let directory: URL
+    /// One public line per failure (#878 fix1 WI-5); stub: never called.
+    private let log: @Sendable (String) -> Void
 
-    public init(directory: URL) { self.directory = directory }
+    public init(directory: URL, log: @escaping @Sendable (String) -> Void = FileCaptureTableHandoff.systemLog) {
+        self.directory = directory
+        self.log = log
+    }
+
+    private static let logger = Logger(subsystem: "io.github.anzchy.mado", category: "capture")
+    public static let systemLog: @Sendable (String) -> Void = { line in logger.notice("\(line, privacy: .public)") }
 
     /// The App Group container; nil when the system gives none for the group.
     public static func shared(fileManager: FileManager = .default) -> FileCaptureTableHandoff? {
         fileManager.containerURL(forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID)
-            .map(FileCaptureTableHandoff.init(directory:))
+            .map { FileCaptureTableHandoff(directory: $0) }
     }
 
     public var requestURL: URL { directory.appendingPathComponent(Self.requestFileName) }
