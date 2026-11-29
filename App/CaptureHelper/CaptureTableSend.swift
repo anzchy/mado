@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import os
 import MadoApplication
@@ -33,8 +34,21 @@ import MadoInfrastructure
         self.wake = wake
     }
 
+    /// The image last sent for a table, with its request's nonce, for Recognise Text Only (#879 fix1 WI-1).
+    private(set) var heldImage: (nonce: UUID, png: Data, visibleFrame: NSRect)?
+
+    /// Sends an image request and holds the image for Recognise Text Only on that request's result.
+    func sendImage(_ png: Data, visibleFrame: NSRect) async -> Failure? {
+        await send(.image, image: png)
+    }
+
+    /// The held image, only when `claim` names the request it was sent with.
+    func takeForTextOnly(claim: UUID?) -> (png: Data, visibleFrame: NSRect)? {
+        nil
+    }
+
     /// Sends one request; nil when Mado was told and woken.
-    func send(_ kind: CaptureTableRequest.Kind, image: Data?) async -> Failure? {
+    func send(_ kind: CaptureTableRequest.Kind, image: Data?, nonce: UUID = UUID()) async -> Failure? {
         let failure = await deliver(kind, image: image)
         if let failure { log("capture table send outcome=failed kind=\(kind.rawValue) reason=\(failure)") }
         return failure

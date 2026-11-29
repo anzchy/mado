@@ -40,6 +40,8 @@ final class CaptureTableHostWindow: NSPanel {
     private static let logger = Logger(subsystem: "io.github.anzchy.mado", category: "capture")
     /// Tells the helper (a Darwin notification name).
     var post: @MainActor (String) -> Void = { SettingsPanelWindow.postCaptureSignal($0) }
+    /// Names the request whose image Recognise Text Only is for, before the helper is told (#879 fix1 WI-1).
+    var claimTextOnly: @MainActor (UUID) -> Void = { _ in }
     /// The task checking setup now; tests await it.
     private(set) var setupTask: Task<Void, Never>?
     private var setupSheet: NSAlert?
@@ -76,7 +78,7 @@ final class CaptureTableHostWindow: NSPanel {
         guard let received else { return }
         switch received {
         case .checkSetup: checkSetup()
-        case .recognise(let png): adapter.startCaptured(png: png)
+        case .recognise(let png, _): adapter.startCaptured(png: png)
         }
     }
 
