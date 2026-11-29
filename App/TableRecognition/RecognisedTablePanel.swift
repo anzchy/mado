@@ -139,6 +139,18 @@ import MadoMacUI
 
     override func cancelOperation(_ sender: Any?) { closeButton.performClick(sender) }
 
+    /// Keys typed in a cell belong to the cell (Return commits and goes down, Option-Return is a line break, Esc puts
+    /// the committed text back or, with nothing to put back, closes the panel): AppKit offers a key press to key
+    /// equivalents before the first responder's `keyDown`, so without this Copy Table's Return and Close's Esc would
+    /// take them (#875 fix1, audit i875-r1 M1). While a cell has focus the panel's own key equivalents are skipped
+    /// for keys without Command or Control (the only ones it has are those two); with Command or Control, and away
+    /// from the cells, they are tried as before.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, firstResponder is TableCellEditor,
+           event.modifierFlags.intersection([.command, .control]).isEmpty { return false }
+        return super.performKeyEquivalent(with: event)
+    }
+
     /// Every way the panel closes (Close, Esc, the title-bar button, ⌘W) runs `onClose` once (#874 fix1 WI-3).
     override func close() {
         let handler = onClose
