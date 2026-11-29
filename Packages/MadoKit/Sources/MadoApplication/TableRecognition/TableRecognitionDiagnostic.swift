@@ -1,6 +1,10 @@
 import Foundation
 import OSLog
 
+public enum TableRecognitionDiagnosticServiceType: Sendable, Equatable {
+    case baidu, deepseek, custom
+}
+
 /// Local-only measurements of one sent table request. No request or response payload belongs here.
 public struct TableRecognitionDiagnostic: Sendable, Equatable {
     public let promptTokens: Int?
@@ -14,6 +18,12 @@ public struct TableRecognitionDiagnostic: Sendable, Equatable {
         self.completionTokens = completionTokens
         self.durationMilliseconds = durationMilliseconds
         self.errorClass = errorClass
+    }
+
+    init(promptTokens: Int?, completionTokens: Int?, durationMilliseconds: Int,
+         errorClass: TableRecognitionFailure?, serviceType: TableRecognitionDiagnosticServiceType) {
+        self.init(promptTokens: promptTokens, completionTokens: completionTokens,
+                  durationMilliseconds: durationMilliseconds, errorClass: errorClass)
     }
 
     /// Fixed fields only: response text, image bytes, keys and endpoint addresses never enter this value.
