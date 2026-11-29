@@ -59,3 +59,12 @@ private final class Memory878: CaptureTableHandoffPort, @unchecked Sendable {
     #expect(CaptureTableHandoff.receive(store, now: now, dropped: { drops.append($0) }) == nil, "nothing there")
     #expect(drops.count == 3, "a taken request and an empty store are not drops")
 }
+
+// #878 fix1 WI-3 (opus F1): Mado knows a hand-off launch by its argument, never by the executable path (argv[0]).
+@Test func issue878HandoffLaunchIsRecognisedByItsArgumentOnly() {
+    #expect(CaptureTableHandoff.isHandoffLaunch(["/Applications/Mado.app/Contents/MacOS/Mado",
+                                                 CaptureTableHandoff.launchArgument]))
+    #expect(!CaptureTableHandoff.isHandoffLaunch(["/Applications/Mado.app/Contents/MacOS/Mado"]))
+    #expect(!CaptureTableHandoff.isHandoffLaunch([CaptureTableHandoff.launchArgument]), "argv[0] is not an argument")
+    #expect(!CaptureTableHandoff.isHandoffLaunch([]))
+}
