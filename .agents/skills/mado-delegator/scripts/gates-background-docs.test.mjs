@@ -50,3 +50,30 @@ test("#930 AGENTS.md's foreground heavy-lane rule names owner-gates as its one b
   assert.match(rule, /不加 `&`/);
   assert.match(rule, /DONE/);
 });
+
+// #930 fix1 (gpt H1, opus L1): this repository is public, so no file #930 adds or changes may name a user's home
+// directory. A placeholder such as /Users/<name>/ is allowed; a real user name after /Users/ or /home/ is not.
+const changed930 = [
+  'AGENTS.md', '.claude/tdd-guardian/config.json', 'scripts/tdd/swift-lane.test.mjs',
+  '.agents/skills/mado-delegator/SKILL.md', '.agents/skills/mado-delegator/references/guide.md',
+  '.agents/skills/mado-delegator/references/templates/audit-brief.md',
+  ...['dispatch-audit.sh', 'dispatch-audit.test.mjs', 'dispatch-claim.test.mjs', 'fixtures/dispatch-audit/fake-herdr.cjs',
+    'fixtures/new-task/provision-fakes.mjs', 'gates-background-docs.test.mjs', 'hotspots.txt', 'new-task-provision.test.mjs',
+    'new-task-worktree.sh', 'new-task-worktree.test.mjs', 'overlap-check.py', 'owner-gates.sh', 'owner-gates.test.mjs',
+    'start-fresh-codex.sh', 'worktree-preconditions.sh', 'worktree-preconditions.test.mjs',
+    'fresh-codex-task-worktree.test.mjs'].map(f => `.agents/skills/mado-delegator/scripts/${f}`),
+];
+const personal = /\/(?:Users|home)\/(?!<)[A-Za-z0-9._-]+/;
+
+test('#930 fix1 no file #930 adds or changes names a personal absolute home path', () => {
+  const found = [];
+  for (const rel of changed930) {
+    for (const [i, line] of read(rel).split('\n').entries()) if (personal.test(line)) found.push(`${rel}:${i + 1}: ${line.trim()}`);
+  }
+  assert.deepEqual(found, [], 'write ~/… or a placeholder such as /Users/<name>/ instead');
+  // The check itself: a real name is caught, a placeholder is not.
+  assert.match('`/Users/someone/.picsee/herdr`', personal);
+  assert.match('/home/someone/x', personal);
+  assert.doesNotMatch('`/Users/<name>/.picsee/herdr`', personal);
+  assert.doesNotMatch('~/.picsee/herdr/<auditor>/', personal);
+});
