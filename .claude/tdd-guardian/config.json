@@ -548,6 +548,17 @@
       ],
       "coverage": "none",
       "timeoutMs": 180000
+    },
+    {
+      "name": "dispatch-provision-node",
+      "description": "#930 WI-5: new-task-worktree.sh provisions node_modules and the Xcode project under the heavy lock",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/new-task-provision.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
     }
   ],
   "coverageThresholds": {

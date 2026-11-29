@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { provisionFakes } from './fixtures/new-task/provision-fakes.mjs';
 
 // #901: new-task-worktree.sh <issue> <slug> [<base>] creates the task worktree and branch, installs the Codex role
 // overlay on request, writes the dispatch marker through mark-target.mjs and prints the dispatch lines.
@@ -24,6 +25,9 @@ function fixture(t) {
   fs.writeFileSync(path.join(home, '.codex/rules/picsee.rules'), '# common rules\n');
   fs.writeFileSync(path.join(home, 'tracked.txt'), 'base\n');
   git(home, 'add', '.gitignore', '.codex/rules/picsee.rules', 'tracked.txt');
+  // #930: the helper provisions each new worktree under its heavy lock; fakes stand in for the lock, npm and xcodegen.
+  Object.assign(process.env, provisionFakes(home, path.join(root, 'fakes')).env);
+  git(home, 'add', 'scripts/heavy-lock.sh');
   git(home, 'commit', '-qm', 'base');
   git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   // #930: dispatch needs a recorded overlap claim; these fixtures dispatch issues 651 and 652.

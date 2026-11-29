@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { provisionFakes } from './fixtures/new-task/provision-fakes.mjs';
 
 // #930 (from #927): dispatch needs a recorded overlap-check.py claim. `claim --record <issue>` writes the record only when
 // the claim is clear (or ledger-only); new-task-worktree.sh refuses an issue without one. hotspots.txt lists the string
@@ -32,6 +33,7 @@ function fixture(t) {
     fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
     fs.writeFileSync(path.join(home, file), `${file}\n`);
   }
+  const fakes = provisionFakes(home, path.join(root, 'fakes'));
   git(home, 'add', '.');
   git(home, 'commit', '-qm', 'base');
   git(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
@@ -47,7 +49,7 @@ function fixture(t) {
   };
   const record = issue => path.join(claims, `${issue}.json`);
   const newTask = (...args) => spawnSync('bash', [helper, ...args, '--pane-home', home, '--task', 'i651', '--handoff', path.join(root, 'h.md'), '--root', root],
-    { cwd: root, env: { ...runEnv, MADO_NEW_TASK_PROVISION: 'off' }, encoding: 'utf8', timeout: 20000 });
+    { cwd: root, env: { ...runEnv, ...fakes.env }, encoding: 'utf8', timeout: 20000 });
   return { root, home, claims, claim, inFlight, record, newTask };
 }
 
