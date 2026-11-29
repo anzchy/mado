@@ -144,18 +144,20 @@ private extension NSView {
 
 @MainActor @Test(.timeLimit(.minutes(3))) func issue682CaptureBarMatchesPinnedInternalLayout() throws {
     let bar = CaptureBarView(captureAction: {})
-    #expect(bar.frame.width >= 562)
+    // #878: icon-only (state 37, owner variant A 2026-11-24); was `>= 562` for the labelled bar.
+    #expect(bar.frame.width == 297)
     #expect(abs(bar.frame.height - 40) <= 1)
     let grip = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "capture.grip" })
     #expect(abs(grip.frame.width - 32) <= 1)
     #expect(abs(grip.frame.height - 32) <= 1)
     let region = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "capture.region" } as? NSButton)
     #expect(abs(region.frame.height - 32) <= 1)
-    #expect(region.title == String(localized: "Region Capture"))
+    #expect(region.title.isEmpty)
     #expect(region.toolTip == String(localized: "Region Capture"))
     let screen = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "capture.screen" } as? NSButton)
     #expect(screen.isEnabled)
-    #expect(screen.title == String(localized: "Full Screen Capture"))
+    #expect(screen.title.isEmpty)
+    #expect(screen.toolTip == String(localized: "Full Screen Capture"))
     let expected = ["capture.grip", "capture.region", "capture.window", "capture.screen", "capture.text", "capture.mado", "capture.collapse"]
     let actual = bar.subviews.compactMap { $0.accessibilityIdentifier() }.filter { expected.contains($0) }
     #expect(actual == expected)

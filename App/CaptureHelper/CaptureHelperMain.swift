@@ -379,7 +379,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
             guard let self else { return }
             do { try await mado.bringMadoForward() } catch {
                 status?.stringValue = String(localized: "Couldn't open Mado")
-                statusPanel?.orderFrontRegardless()
+                showStatus()
             }
         }
     }
@@ -396,6 +396,16 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         default:
             status?.stringValue = String(format: String(localized: "Capture failed: %@"), error.localizedDescription)
         }
-        statusPanel?.orderFrontRegardless()
+        showStatus()
+    }
+
+    /// The status line fits its message (#878): the icon-only bar is too narrow for most of them. It keeps the bar's
+    /// left edge and never gets narrower than the bar.
+    private func showStatus() {
+        guard let statusPanel, let status, let panel else { return }
+        let width = max(panel.frame.width, ceil(status.fittingSize.width) + 20)
+        statusPanel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.minY - 42, width: width, height: 36), display: false)
+        status.frame = NSRect(x: 10, y: 7, width: width - 20, height: 22)
+        statusPanel.orderFrontRegardless()
     }
 }
