@@ -42,12 +42,11 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
     /// Replaces any earlier request in one atomic write, under the claim. False when nothing was written (no
     /// container, no space); the earlier file is then as it was.
     @discardableResult public func write(_ request: CaptureTableRequest, image: Data?) -> Bool {
-        guard let data = try? JSONEncoder().encode(Record(request: request, image: image)) else {
-            log("capture table handoff outcome=writeFailed reason=encode")
-            return false
-        }
+        // A kind, a date, a UUID and bytes always encode; if they did not, nothing is written (reason=io).
+        let data = try? JSONEncoder().encode(Record(request: request, image: image))
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        guard let wrote = claimed({ () -> Bool? in (try? data.write(to: requestURL, options: .atomic)) != nil }) else {
+        let url = requestURL
+        guard let wrote = claimed({ () -> Bool? in (try? data?.write(to: url, options: .atomic)) != nil }) else {
             log("capture table handoff outcome=writeFailed reason=lock")
             return false
         }
