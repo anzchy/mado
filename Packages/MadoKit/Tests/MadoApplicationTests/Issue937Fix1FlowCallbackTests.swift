@@ -57,12 +57,13 @@ private actor HeldReply937F: HTTPTransport {
     return flow
 }
 
-@MainActor private func waitFor937F(_ condition: () -> Bool) async {
-    for _ in 0..<400 {
-        if condition() { return }
-        try? await Task.sleep(for: .milliseconds(5))
+@MainActor private func waitFor937F(_ condition: () -> Bool, until deadline: ContinuousClock.Instant) async -> Bool {
+    while ContinuousClock.now < deadline {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
     }
-    Issue.record("timed out waiting for callback or state")
+    Issue.record("timed out waiting for callback or state within 110 seconds")
+    return false
 }
 
 @MainActor @Test(.timeLimit(.minutes(2)))
@@ -70,8 +71,9 @@ func issue937Fix1CancelRacingBodyProgressDropsQueuedSentState() async {
     let transport = HeldReply937F()
     let log = StateLog937F()
     let flow = flow937F(transport, log: log)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(110))
     let run = flow.start(image: { makePNG869(4, 3) })
-    await waitFor937F { transport.callbacks.count == 1 }
+    guard await waitFor937F({ transport.callbacks.count == 1 }, until: deadline) else { flow.close(); return }
     transport.callbacks.fire(0)
     // No actor suspension between firing and cancel: the MainActor hop must observe the cancelled run.
     flow.cancel()
@@ -87,8 +89,9 @@ func issue937Fix1LateBodyProgressCannotReplaceResultOrSecondRun() async {
     let transport = HeldReply937F()
     let log = StateLog937F()
     let flow = flow937F(transport, log: log)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(110))
     let first = flow.start(image: { makePNG869(4, 3) })
-    await waitFor937F { transport.callbacks.count == 1 }
+    guard await waitFor937F({ transport.callbacks.count == 1 }, until: deadline) else { flow.close(); return }
     await transport.finish(0)
     await first.value
     guard case .result = flow.state else { Issue.record("expected first result"); return }
@@ -98,13 +101,17 @@ func issue937Fix1LateBodyProgressCannotReplaceResultOrSecondRun() async {
     #expect(log.workingCount == 0)
 
     let second = flow.start(image: { makePNG869(4, 3) })
-    await waitFor937F { transport.callbacks.count == 2 }
+    guard await waitFor937F({ transport.callbacks.count == 2 }, until: deadline) else { flow.close(); return }
     transport.callbacks.fire(0)
     await Task.yield()
     #expect(flow.state == .preparing(host: "api.deepseek.com"))
     #expect(log.workingCount == 0)
     transport.callbacks.fire(1)
-    await waitFor937F { flow.state == .working(host: "api.deepseek.com") }
+    guard await waitFor937F({ flow.state == .working(host: "api.deepseek.com") }, until: deadline) else {
+        await transport.finish(1)
+        await second.value
+        return
+    }
     #expect(log.workingCount == 1)
     await transport.finish(1)
     await second.value

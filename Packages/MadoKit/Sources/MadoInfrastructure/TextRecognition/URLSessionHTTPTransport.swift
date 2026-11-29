@@ -2,7 +2,8 @@ import Foundation
 import MadoApplication
 
 #if DEBUG
-/// Compile-only marker for a local HTTPS transport test; it has no behavior until the test's RED is recorded.
+/// Internal test-only marker: a conforming URLProtocol enables DEBUG trust for a temporary 127.0.0.1 certificate.
+/// Only tests importing this module with `@testable` can conform; the marker itself never intercepts a request.
 protocol LoopbackTrustTestMarker937 {}
 #endif
 

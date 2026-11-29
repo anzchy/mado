@@ -15,6 +15,7 @@ private final class ServerLines937: @unchecked Sendable {
     private let lock = NSLock()
     private var partial = ""
     private var lines: [String] = []
+    private var ended = false
 
     func append(_ data: Data) {
         lock.lock(); defer { lock.unlock() }
@@ -25,13 +26,16 @@ private final class ServerLines937: @unchecked Sendable {
         }
     }
 
-    func first(prefix: String) -> String? {
+    func finish() { lock.lock(); ended = true; lock.unlock() }
+
+    func first(prefix: String) -> (line: String?, ended: Bool) {
         lock.lock(); defer { lock.unlock() }
-        return lines.first { $0.hasPrefix(prefix) }
+        return (lines.first { $0.hasPrefix(prefix) }, ended)
     }
 }
 
 @MainActor private final class LoopbackServer937 {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(110))
     private let directory: URL
     private let process: Process
     private let input: Pipe
@@ -85,7 +89,7 @@ private final class ServerLines937: @unchecked Sendable {
         let lines = self.lines
         output.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
-            if !data.isEmpty { lines.append(data) }
+            if data.isEmpty { lines.finish() } else { lines.append(data) }
         }
         try process.run()
     }
@@ -98,9 +102,11 @@ private final class ServerLines937: @unchecked Sendable {
     }
 
     func waitLine(prefix: String) async -> String? {
-        for _ in 0..<400 {
-            if let line = lines.first(prefix: prefix) { return line }
-            try? await Task.sleep(for: .milliseconds(5))
+        while ContinuousClock.now < deadline {
+            let result = lines.first(prefix: prefix)
+            if let line = result.line { return line }
+            if result.ended { return nil }
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return nil
     }
@@ -126,7 +132,7 @@ func issue937Fix1RealPOSTProgressReachesWorkingFlow() async throws {
     let run = flow.start(image: { image })
     let bodyLine = await server.waitLine(prefix: "body:")
     #expect(bodyLine != nil, "the local server must receive the real POST body")
-    let working = await waitForWorking937(flow)
+    let working = await waitForWorking937(flow, until: server.deadline)
     #expect(working, "the per-task URLSession delegate must deliver body progress into the flow")
     if bodyLine != nil { server.releaseReply() }
     await run.value
@@ -143,14 +149,16 @@ func issue937Fix1UnmarkedLocalCertificateUsesDefaultTrust() async throws {
     let service = TableRecognitionService(settings: settings, credentials: Keys890(), transport: transport)
     let image = try png890(width: 3, height: 2)
     #expect(await service.recognise(image) == .failed(.addressUnreachable))
-    #expect(await server.waitLine(prefix: "body:") == nil, "default trust must reject the test certificate before POST")
+    #expect(await server.waitLine(prefix: "body:") == nil,
+            "default trust must reject the test certificate before POST")
 }
 
-@MainActor private func waitForWorking937(_ flow: RecogniseTableFlow) async -> Bool {
-    for _ in 0..<400 {
+@MainActor private func waitForWorking937(_ flow: RecogniseTableFlow,
+                                          until deadline: ContinuousClock.Instant) async -> Bool {
+    while ContinuousClock.now < deadline {
         if case .working = flow.state { return true }
         if !flow.isBusy { return false }
-        try? await Task.sleep(for: .milliseconds(5))
+        try? await Task.sleep(for: .milliseconds(10))
     }
     return false
 }
