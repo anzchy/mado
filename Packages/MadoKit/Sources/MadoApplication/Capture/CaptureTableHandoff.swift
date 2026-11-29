@@ -41,6 +41,12 @@ public enum CaptureTableHandoff {
     /// (Mado killed first) from starting a run much later.
     public static let freshness: TimeInterval = CaptureAnnotateHandoff.freshness
 
+    /// The argument the helper launches Mado with for a hand-off (#878 fix1 WI-3).
+    public static let launchArgument = "--mado-capture-table"
+
+    /// Stub (#878 fix1 WI-3).
+    public static func isHandoffLaunch(_ arguments: [String]) -> Bool { false }
+
     /// Mado's side: the request, used up. A stale one, one from the future, and an image request without its image
     /// are dropped.
     public static func receive(_ store: any CaptureTableHandoffPort, now: Date) -> Received? {

@@ -197,6 +197,10 @@ struct CaptureMadoLauncher: CaptureOpenPort {
     let mado: URL?
     private let openFile: @Sendable (URL, URL) async throws -> Void
     private let openApp: @Sendable (URL) async throws -> Void
+    /// Launches Mado without bringing it forward, for a table hand-off (#878 fix1 WI-3).
+    private let openInBackground: @Sendable (URL) async throws -> Void
+    /// Whether this Mado is running now.
+    private let isRunning: @Sendable (URL) -> Bool
     private let log: @Sendable (String) -> Void
 
     init(helperBundle: URL = Bundle.main.bundleURL,
@@ -207,10 +211,17 @@ struct CaptureMadoLauncher: CaptureOpenPort {
          openApp: @escaping @Sendable (URL) async throws -> Void = { app in
              _ = try await NSWorkspace.shared.openApplication(at: app, configuration: CaptureMadoLauncher.configuration())
          },
+         openInBackground: @escaping @Sendable (URL) async throws -> Void = { app in
+             _ = try await NSWorkspace.shared.openApplication(at: app,
+                                                              configuration: CaptureMadoLauncher.backgroundConfiguration())
+         },
+         isRunning: @escaping @Sendable (URL) -> Bool = { _ in false },
          log: @escaping @Sendable (String) -> Void = CaptureMadoLauncher.systemLog) {
         mado = CaptureMadoLocation.madoApp(containingHelper: helperBundle)
         self.openFile = openFile
         self.openApp = openApp
+        self.openInBackground = openInBackground
+        self.isRunning = isRunning
         self.log = log
     }
 
@@ -220,6 +231,12 @@ struct CaptureMadoLauncher: CaptureOpenPort {
         configuration.activates = true
         return configuration
     }
+
+    /// Stub (#878 fix1 WI-3).
+    static func backgroundConfiguration() -> NSWorkspace.OpenConfiguration { configuration() }
+
+    /// Stub (#878 fix1 WI-3): nothing is opened.
+    func deliverTableRequest(_ kind: CaptureTableRequest.Kind) async throws {}
 
     func openInMado(_ url: URL) async throws {
         try await logged("file") {
