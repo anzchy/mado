@@ -56,7 +56,7 @@ test("manual rehearsal uses the same signed verification steps and cannot reach 
   }
   assert.deepEqual(steps().map(s => s.name), [
     "Checkout", "Check rehearsal inputs", "Check the tag against the project version", "Check CI on the tag commit",
-    "Set up Xcode", "Download Sparkle tools", "Import the Developer ID certificate", "Build Release",
+    "Check the Settings help links", "Set up Xcode", "Download Sparkle tools", "Import the Developer ID certificate", "Build Release",
     "Bundle Sparkle's licence", "Re-sign Sparkle's helpers and the app", "Check entitlements of the signed app",
     "Check product identity for release", "Check package contents", "Notarise the app", "Build and sign the DMG",
     "Notarise the DMG", "Write the DMG checksum", "Create the draft release",
@@ -115,6 +115,21 @@ test("tag CI is checked immediately after version validation and before any sign
   assert.match(gate.text, /run: node scripts\/release\/check-tag-ci\.mjs/);
   assert.match(gate.text, /if: env\.RELEASE_MODE == 'tag'/);
   assert.doesNotMatch(gate.text, /continue-on-error|\|\|/);
+});
+
+test("both modes request every Settings help link before Xcode, signing or any secret (#889)", () => {
+  const gate = step(/^Check the Settings help links$/);
+  assert.equal(steps().filter((s) => s.name === gate.name).length, 1);
+  assert.match(gate.text, /^        run: node scripts\/release\/check-help-links\.mjs$/m);
+  assert.doesNotMatch(gate.text, /^        if:/m, "runs in rehearsal and tag mode");
+  assert.doesNotMatch(gate.text, /continue-on-error|\|\||secrets\.|--root|--base/);
+  assert.equal(index(/^Check the Settings help links$/), index(/^Check CI on the tag commit$/) + 1);
+  for (const later of [/^Set up Xcode$/, /^Import the Developer ID certificate$/, /^Build Release$/, /^Notarise the app$/]) {
+    assert.ok(index(/^Check the Settings help links$/) < index(later), String(later));
+  }
+  for (const [position, entry] of steps().entries()) {
+    if (/secrets\./.test(entry.text)) assert.ok(index(/^Check the Settings help links$/) < position, entry.name);
+  }
 });
 
 test("every action is local or pinned to a full commit SHA", () => {

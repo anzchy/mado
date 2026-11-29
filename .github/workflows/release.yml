@@ -93,6 +93,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release/check-tag-ci.mjs
 
+      # Both modes: every help page a Settings 了解更多 link opens must answer 200 before anything is built or
+      # signed (#889). A rehearsed commit that predates the check fails here too.
+      - name: Check the Settings help links
+        run: node scripts/release/check-help-links.mjs
+
       - name: Set up Xcode
         uses: ./.github/actions/xcode-setup
 
