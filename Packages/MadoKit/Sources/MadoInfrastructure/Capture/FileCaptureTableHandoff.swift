@@ -33,7 +33,8 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
     public func take() -> (request: CaptureTableRequest, image: Data?)? {
         guard let data = try? Data(contentsOf: requestURL), !data.isEmpty else { return nil }
         let image = try? Data(contentsOf: imageURL)
-        for url in [requestURL, imageURL] where FileManager.default.fileExists(atPath: url.path) {
+        for url in [requestURL, imageURL] {
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
             try? Data().write(to: url, options: .atomic)
         }
         guard let request = try? JSONDecoder().decode(CaptureTableRequest.self, from: data) else { return nil }
