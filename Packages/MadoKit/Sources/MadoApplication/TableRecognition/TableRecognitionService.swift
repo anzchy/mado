@@ -88,7 +88,12 @@ public struct TableRecognitionService: Sendable {
         } catch {
             response = nil
             let classified = TableRecognitionReply.classify(error)
-            if case .failed(.offline) = classified, loadStarted.withLock({ $0 }) {
+            // URLSession reports the load before it attempts a connection. These errors establish that no image
+            // body could have left, even though onLoad already ran; a dropped connection remains uncertain.
+            let beforeConnection = (error as? URLError).map {
+                [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff].contains($0.code)
+            } ?? false
+            if case .failed(.offline) = classified, !beforeConnection, loadStarted.withLock({ $0 }) {
                 result = .failed(.offlineAfterStart)
             } else {
                 result = classified
