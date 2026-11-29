@@ -504,6 +504,17 @@
       ],
       "coverage": "none",
       "timeoutMs": 120000
+    },
+    {
+      "name": "dispatch-preconditions-node",
+      "description": "Manual #930 item 1 RED receipts: worktree-preconditions.sh (expected branch and head, no rebase/merge/cherry-pick/revert in progress) and its use by owner-gates --branch and start-fresh-codex --task-worktree.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/worktree-preconditions.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
     }
   ],
   "coverageThresholds": {
