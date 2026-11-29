@@ -73,7 +73,7 @@ func issue869WI3StatusSweepClassifiesEveryCode() async {
     (.badURL, .addressUnreachable),
     (.unsupportedURL, .addressUnreachable),
     (.notConnectedToInternet, .offline),
-    (.networkConnectionLost, .offline),
+    (.networkConnectionLost, .offlineAfterStart),
     (.dataNotAllowed, .offline),
     (.internationalRoamingOff, .offline),
     (.timedOut, .other),

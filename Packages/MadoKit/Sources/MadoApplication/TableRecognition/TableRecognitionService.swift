@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Recognise Table: sends one image to the configured vision-model service and returns a table or a classified
 /// result (#869, spec #866).
@@ -76,13 +77,27 @@ public struct TableRecognitionService: Sendable {
         let start = ContinuousClock.now
         let result: TableRecognitionResult
         let response: HTTPResponse?
+        let loadStarted = OSAllocatedUnfairLock(initialState: false)
         do {
-            let received = try await transport.send(request, to: destination, onStart: willSend, onLoad: loading)
+            let received = try await transport.send(request, to: destination, onStart: willSend, onLoad: {
+                loadStarted.withLock { $0 = true }
+                loading()
+            })
             response = received
             result = TableRecognitionReply.classify(received)
         } catch {
             response = nil
-            result = TableRecognitionReply.classify(error)
+            let classified = TableRecognitionReply.classify(error)
+            // URLSession reports the load before it attempts a connection. These errors establish that no image
+            // body could have left, even though onLoad already ran; a dropped connection remains uncertain.
+            let beforeConnection = (error as? URLError).map {
+                [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff].contains($0.code)
+            } ?? false
+            if case .failed(.offline) = classified, !beforeConnection, loadStarted.withLock({ $0 }) {
+                result = .failed(.offlineAfterStart)
+            } else {
+                result = classified
+            }
         }
         let elapsed = start.duration(to: .now).components
         let milliseconds = Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1_000_000_000_000_000

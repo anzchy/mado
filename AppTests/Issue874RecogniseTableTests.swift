@@ -31,22 +31,46 @@ private actor Keys874: TableRecognitionCredentialStore {
 
 private actor Transport874: HTTPTransport {
     private(set) var count = 0
+    private(set) var requests: [URLRequest] = []
     private var gated: Bool
     private var gate: CheckedContinuation<Void, Never>?
     let reply: HTTPResponse
-    init(gated: Bool = false, content: String = "| 公司名称 | 主要产品 |\n|---|---|\n| Sensoror | MEMS <陀螺仪> |") {
+    let failure: URLError?
+    let reportsLoad: Bool
+    init(gated: Bool = false, content: String = "| 公司名称 | 主要产品 |\n|---|---|\n| Sensoror | MEMS <陀螺仪> |",
+         status: Int = 200, finish: String = "stop", failure: URLError? = nil,
+         reportsLoad: Bool? = nil) {
         self.gated = gated
+        self.failure = failure
+        self.reportsLoad = reportsLoad ?? (failure == nil)
         let body = try! JSONSerialization.data(withJSONObject: ["choices": [[
-            "index": 0, "message": ["role": "assistant", "content": content], "finish_reason": "stop"]]])
-        reply = HTTPResponse(statusCode: 200, body: body)
+            "index": 0, "message": ["role": "assistant", "content": content], "finish_reason": finish]]])
+        reply = HTTPResponse(statusCode: status, body: body)
     }
     var waiting: Bool { gate != nil }
     func open() { gated = false; gate?.resume(); gate = nil }
     func send(_ request: URLRequest, to destination: HTTPDestination) async throws -> HTTPResponse {
         count += 1
+        requests.append(request)
         if gated { await withCheckedContinuation { gate = $0 } }
         try Task.checkCancellation()
+        if let failure { throw failure }
         return reply
+    }
+    func send(_ request: URLRequest, to destination: HTTPDestination,
+              onStart: @escaping @Sendable () async -> Void,
+              onLoad: @escaping @Sendable () -> Void) async throws -> HTTPResponse {
+        await onStart()
+        if reportsLoad { onLoad() }
+        return try await send(request, to: destination)
+    }
+}
+
+private actor LocalText876: OnDeviceTextRecognitionProviding {
+    private(set) var calls = 0
+    func recognise(_ image: Data) async throws(TextRecognitionError) -> String {
+        calls += 1
+        return "local words"
     }
 }
 
@@ -104,7 +128,7 @@ private func options874(enabled: Bool = true, consent: Bool = false) -> TableRec
             cancelWorking = onCancel
         }
         adapter.dismissWorking = { [unowned self] _, alert in dismissedWorking.append(alert) }
-        adapter.presentNotice = { [unowned self] _, alert in notices.append(alert) }
+        adapter.presentFailure = { [unowned self] _, alert, _ in notices.append(alert) }
         // #877: setup needed and Cloud Recognition off have their own first-use dialogs; they count as notices here.
         adapter.presentGuide = { [unowned self] _, alert, _ in notices.append(alert) }
         let context = try #require(CGContext(data: nil, width: 6, height: 4, bitsPerComponent: 8, bytesPerRow: 24,
@@ -399,6 +423,272 @@ func issue874PanelIsKeyboardOperableAndReturnsFocusOnClose() async throws {
 }
 
 // MARK: - Words: English and Simplified Chinese, as state 41 writes them
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876TextOnlyRunsOnlyAfterItsOwnFailureButtonIsClicked() async throws {
+    let rig = try Rig874App(options: options874(consent: true),
+                            transport: Transport874(content: "no table"))
+    defer { rig.close() }
+    var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
+    var localRuns = 0
+    rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+    rig.adapter.recogniseTextOnly = { _ in localRuns += 1 }
+    rig.adapter.selectAgain = {}
+    try await rig.runToEnd()
+    #expect(rig.adapter.flow?.state == .failed(.noTable))
+    #expect(localRuns == 0)
+    #expect(rig.board.string(forType: .string) == "before")
+    let shown = try #require(failure)
+    #expect(shown.0.buttons.map(\.title) == ["Select Again", "Retry", "Recognise Text Only (On-device)", "Cancel"])
+    shown.1(.alertThirdButtonReturn)
+    #expect(localRuns == 1)
+    #expect(rig.board.string(forType: .string) == "before")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876Fix1TextOnlyUsesLocalServiceAndNoCloudTransport() async throws {
+    let transport = Transport874(content: "no table")
+    let rig = try Rig874App(options: options874(consent: true), transport: transport)
+    defer { rig.close() }
+    let local = LocalText876()
+    let textAdapter = rig.controller.recogniseTextAdapter
+    textAdapter.pasteboard = rig.board
+    textAdapter.makeOnDeviceService = { TextRecognitionService(onDevice: local) }
+    var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
+    rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+    try await rig.runToEnd()
+    #expect(await transport.count == 1)
+    #expect(await local.calls == 0)
+    #expect(rig.board.string(forType: .string) == "before")
+    let shown = try #require(failure)
+    let index = try #require(shown.0.buttons.firstIndex { $0.title == "Recognise Text Only (On-device)" })
+    shown.1(NSApplication.ModalResponse(rawValue:
+        NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index))
+    let task = try #require(textAdapter.recognitionTask)
+    await task.value
+    #expect(await local.calls == 1)
+    #expect(textAdapter.model?.notice == .copied(count: 11, engine: .onDevice))
+    #expect(rig.board.string(forType: .string) == "local words")
+    #expect(await transport.count == 1, "Text Only did not use the table cloud transport")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876ViewerCannotOfferSelectAgainBeforeCaptureEntryExists() async throws {
+    let rig = try Rig874App(options: options874(consent: true),
+                            transport: Transport874(content: "no table"))
+    defer { rig.close() }
+    var shown: NSAlert?
+    rig.adapter.presentFailure = { _, alert, _ in shown = alert }
+    try await rig.runToEnd()
+    let button = try #require(shown?.buttons.first)
+    #expect(button.title == "Select Again (Coming Soon)")
+    #expect(!button.isEnabled)
+    #expect(button.accessibilityLabel() == "Select Again, Coming Soon")
+    #expect(button.keyEquivalent == "")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876Fix1EveryFailureHasANeutralCancelThatDoesNothing() async throws {
+    let cases: [(RecogniseTableState, Transport874)] = [
+        (.failed(.keyRejected), Transport874(status: 401)),
+        (.failed(.noTable), Transport874(content: "no table")),
+        (.failed(.incomplete), Transport874(finish: "length")),
+        (.failed(.offline), Transport874(failure: URLError(.notConnectedToInternet))),
+        (.notSent(.imageTooLarge), Transport874()),
+    ]
+    for (expected, transport) in cases {
+        let rig = try Rig874App(options: options874(consent: true), transport: transport)
+        defer { rig.close() }
+        if expected == .notSent(.imageTooLarge) {
+            let context = try #require(CGContext(data: nil, width: 8193, height: 4, bitsPerComponent: 8,
+                bytesPerRow: 8193 * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let image = try #require(context.makeImage())
+            rig.controller.installImage(DecodedImage(image: image,
+                sourcePixelSize: CGSize(width: 8193, height: 4)),
+                fileURL: URL(fileURLWithPath: "/tmp/table-too-wide.png"))
+        }
+        var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
+        rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+        try await rig.runToEnd()
+        #expect(rig.adapter.flow?.state == expected)
+        let shown = try #require(failure)
+        let cancel = try #require(shown.0.buttons.last)
+        #expect(cancel.title == String(localized: "Cancel"))
+        #expect(cancel.isEnabled)
+        #expect(cancel.keyEquivalent == "\u{1b}")
+        let beforeCount = await transport.count
+        let beforeImage = try #require(rig.controller.canvas.backdropFrame.image)
+        let response = NSApplication.ModalResponse(rawValue:
+            NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + shown.0.buttons.count - 1)
+        shown.1(response)
+        #expect(await transport.count == beforeCount)
+        #expect(rig.board.string(forType: .string) == "before")
+        #expect(rig.controller.recogniseTextAdapter.model == nil)
+        #expect(rig.controller.canvas.backdropFrame.image === beforeImage)
+        #expect(rig.adapter.flow?.state == expected)
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876Fix1OfflineWordsMatchWhetherTheTransportStarted() async throws {
+    let cases: [(URLError.Code, Bool, String)] = [
+        (.notConnectedToInternet, false, "Check your connection and retry. The image was not sent."),
+        (.networkConnectionLost, true,
+         "Check your connection and retry. If the connection dropped mid-send, the image may have been partly sent."),
+    ]
+    for (code, reportsLoad, expected) in cases {
+        let transport = Transport874(failure: URLError(code), reportsLoad: reportsLoad)
+        let rig = try Rig874App(options: options874(consent: true), transport: transport)
+        defer { rig.close() }
+        var failure: NSAlert?
+        rig.adapter.presentFailure = { _, alert, _ in failure = alert }
+        try await rig.runToEnd()
+        let alert = try #require(failure)
+        #expect(alert.messageText == "Can't connect to the internet")
+        #expect(alert.informativeText == expected)
+        #expect(await transport.count == 1)
+        #expect(rig.board.string(forType: .string) == "before")
+    }
+    #expect(try catalogue874("Check your connection and retry. If the connection dropped mid-send, the image may have been partly sent.", "zh-Hans")
+        == "请检查网络后重试。网络中断时图片可能已经部分发送。")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876Fix1RetryStartsANewRequestAndChecksConsentAgain() async throws {
+    let transport = Transport874(content: "no table")
+    let rig = try Rig874App(options: options874(consent: true), transport: transport)
+    defer { rig.close() }
+    var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
+    rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+    let originalImage = try #require(rig.controller.canvas.backdropFrame.image)
+    try await rig.runToEnd()
+    #expect(rig.adapter.flow?.state == .failed(.noTable))
+    #expect(await transport.count == 1)
+    #expect(rig.consentAlerts.isEmpty)
+    await rig.settings.set(options874(consent: false))
+    let shown = try #require(failure)
+    let retryIndex = try #require(shown.0.buttons.firstIndex { $0.title == "Retry" })
+    shown.1(NSApplication.ModalResponse(rawValue:
+        NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + retryIndex))
+    var seen: Task<Void, Never>?
+    while let task = rig.adapter.runTask, task != seen {
+        seen = task
+        await task.value
+    }
+    #expect(rig.consentAlerts.count == 1, "Retry re-checks consent for the host")
+    #expect(await transport.count == 2, "Retry starts exactly one new request")
+    #expect(rig.adapter.flow?.state == .failed(.noTable))
+    #expect(rig.board.string(forType: .string) == "before")
+    #expect(rig.controller.canvas.backdropFrame.image === originalImage)
+    let requests = await transport.requests
+    try #require(requests.count == 2)
+    let first = try #require(imageBytes874(requests[0]))
+    let second = try #require(imageBytes874(requests[1]))
+    #expect(first == second, "Retry sends exactly the same source image bytes")
+}
+
+private func imageBytes874(_ request: URLRequest) -> Data? {
+    guard let body = request.httpBody,
+          let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+          let messages = object["messages"] as? [[String: Any]],
+          let content = messages.first?["content"] as? [[String: Any]],
+          let imageURL = content.first(where: { $0["type"] as? String == "image_url" })?["image_url"] as? [String: Any],
+          let url = imageURL["url"] as? String, let comma = url.firstIndex(of: ",") else { return nil }
+    return Data(base64Encoded: String(url[url.index(after: comma)...]))
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876Fix1OpenSettingsFromKeyAndOfflineUsesTableGroup() async throws {
+    let cases: [(Transport874, RecogniseTableState)] = [
+        (Transport874(status: 401), .failed(.keyRejected)),
+        (Transport874(failure: URLError(.notConnectedToInternet)), .failed(.offline)),
+    ]
+    for (transport, expected) in cases {
+        let rig = try Rig874App(options: options874(consent: true), transport: transport)
+        defer { rig.close() }
+        var failure: (NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)?
+        var opened: [TableRecognitionSetupStep] = []
+        rig.adapter.presentFailure = { _, alert, answer in failure = (alert, answer) }
+        rig.adapter.openSettings = { step in opened.append(step) }
+        try await rig.runToEnd()
+        #expect(rig.adapter.flow?.state == expected)
+        let shown = try #require(failure)
+        let index = try #require(shown.0.buttons.firstIndex { $0.title == "Open Settings" })
+        let calls = await transport.count
+        shown.1(NSApplication.ModalResponse(rawValue:
+            NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index))
+        #expect(opened == [.connectService])
+        #expect(await transport.count == calls)
+        #expect(rig.board.string(forType: .string) == "before")
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876ComingSoonLabelFitsBothLanguagesAndAppearances() throws {
+    _ = NSApplication.shared
+    for language in ["en", "zh-Hans"] {
+        let shown = try catalogue874("Select Again (Coming Soon)", language)
+        let voiceOver = try catalogue874("Select Again, Coming Soon", language)
+        #expect(voiceOver.contains(language == "en" ? "Coming Soon" : "即将推出"))
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let button = NSButton(title: shown, target: nil, action: nil)
+            button.appearance = try #require(NSAppearance(named: name))
+            button.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            button.frame = NSRect(x: 0, y: 0, width: 220, height: 32)
+            let textWidth = (shown as NSString).size(withAttributes: [.font: button.font!]).width
+            expectLayoutFits(layoutButtonMeasure(intrinsicWidth: button.intrinsicContentSize.width,
+                textWidth: textWidth, frame: button.frame.size), view: button, shown: shown,
+                locale: "\(language)/\(name.rawValue)", test: "issue876ComingSoonLabelFits")
+        }
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876ReducedPreviewWithoutOriginalIsRefusedBeforeSending() async throws {
+    let rig = try Rig874App(options: options874(consent: true))
+    defer { rig.close() }
+    rig.adapter.presentFailure = { _, _, _ in }
+    let preview = try #require(rig.controller.canvas.backdropFrame.image)
+    rig.controller.installImage(DecodedImage(image: preview,
+        sourcePixelSize: CGSize(width: 8193, height: 4)),
+        fileURL: URL(fileURLWithPath: "/tmp/table-preview-only.png"))
+    try await rig.runToEnd()
+    #expect(rig.adapter.flow?.state == .notSent(.unsupportedImage))
+    #expect(await rig.transport.count == 0)
+    #expect(rig.board.string(forType: .string) == "before")
+    #expect(rig.controller.canvas.backdropFrame.image?.width == preview.width)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue876FailureWordsFitBothLanguagesAndAppearancesAtMinimumContentWidth() throws {
+    _ = NSApplication.shared
+    let keys = [
+        "The service doesn't accept this key", "Nothing was recognised or copied. Replace the key in Settings.",
+        "Recognise Text Only uses this Mac and returns text, not a table. Click it separately to run.",
+        "No table found", "The service found no table in this image. Select an area containing just one table.",
+        "Incomplete result", "The service's reply was cut off. Rows or columns may be missing, so it was not treated as success. Select a long table in sections.",
+        "Can't connect to the internet", "Check your connection and retry. The image was not sent.",
+        "Check your connection and retry. If the connection dropped mid-send, the image may have been partly sent.",
+        "This image is too large", "It exceeds the service's size limit and was not sent. Select a smaller area; split a dense or long table into sections.",
+        "The image is never silently reduced: small text may become harder to read.",
+        "Open Settings", "Retry", "Select Again", "Recognise Text Only (On-device)",
+    ]
+    for language in ["en", "zh-Hans"] {
+      for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+        let appearance = try #require(NSAppearance(named: appearanceName))
+        for key in keys {
+            let shown = try catalogue874(key, language)
+            let field = NSTextField(wrappingLabelWithString: shown)
+            field.appearance = appearance
+            field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            field.frame = NSRect(x: 0, y: 0, width: 320, height: 150)
+            expectLayoutFits(layoutLabelMeasure(shown, font: field.font!, frame: field.frame.size), view: field,
+                             shown: shown, locale: "\(language)/\(appearanceName.rawValue)", test: "issue876FailureWordsFit")
+        }
+      }
+    }
+}
 
 @MainActor @Test(.timeLimit(.minutes(3)))
 func issue874EveryStringIsLocalisedAndTheChineseMatchesState41() throws {

@@ -324,7 +324,7 @@ public actor TableRecognitionSettingsModel {
         case .failed(.keyRejected): .keyRejected
         case .failed(.addressUnreachable): .addressUnreachable
         case .failed(.modelCannotReadImages): .modelCannotReadImages
-        case .failed(.offline): .offline
+        case .failed(.offline), .failed(.offlineAfterStart): .offline
         case .failed(.quotaOrBalance): .quotaOrBalance
         case .failed(.tooLarge), .failed(.noTable), .failed(.incomplete), .failed(.other): .undetermined
         }

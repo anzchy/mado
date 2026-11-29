@@ -15,6 +15,10 @@ import MadoInfrastructure
     var makeRecognitionService: @MainActor () -> TextRecognitionService = {
         CloudRecognitionAppServices.recognitionService(onDevice: OnDeviceTextRecognitionProvider())
     }
+    /// The table failure's explicit local-only route. Tests supply a deterministic on-device provider here.
+    var makeOnDeviceService: @MainActor () -> TextRecognitionService = {
+        TextRecognitionService(onDevice: OnDeviceTextRecognitionProvider())
+    }
     private(set) var model: RecogniseTextModel?
     /// The last run's task, so tests can await its end; nil before the first run.
     private(set) var recognitionTask: Task<Void, Never>?
@@ -95,6 +99,16 @@ import MadoInfrastructure
     }
 
     func start() {
+        start(using: nil)
+    }
+
+    /// The table failure's separate local-text action. It never consults Cloud Recognition or a cloud key.
+    func startOnDevice() {
+        let local = makeOnDeviceService()
+        start(using: { data, _ in try await local.recognise(data, intent: .explicit) })
+    }
+
+    private func start(using override: (@Sendable (Data, TextRecognitionIntent) async throws -> TextRecognitionResult)?) {
         guard canStart, let controller, let image = controller.canvas.backdropFrame.image else { return }
         closed = false
         let generation = controller.session.imageLoader.generation
@@ -104,8 +118,11 @@ import MadoInfrastructure
         activeGeneration = generation
         activeRun = UUID()
         let run = activeRun
-        let service = makeRecognitionService()
-        let recognise = self.recognise ?? { data, intent in try await service.recognise(data, intent: intent) }
+        let service = override == nil && recognise == nil ? makeRecognitionService() : nil
+        let recognise = override ?? self.recognise ?? { data, intent in
+            guard let service else { throw TextRecognitionError.invalidImage }
+            return try await service.recognise(data, intent: intent)
+        }
         let newModel = RecogniseTextModel(recognise: { _ in
             let needsFullResolution = image.width != Int(sourceSize.width) || image.height != Int(sourceSize.height)
             let sourceImage = needsFullResolution

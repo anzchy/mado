@@ -50,6 +50,34 @@ private actor ConsentLog874 {
 
 private let image874: @Sendable () async throws -> Data = { makePNG869(4, 3) }
 
+@MainActor @Test(.timeLimit(.minutes(2)))
+func issue876EveryFailureKeepsOriginalAndClipboardAndNeverClaimsSuccess() async {
+    let cases: [(TableRecognitionFailure, RecordingTransport869.Reply)] = [
+        (.keyRejected, .response(goodReply869(status: 401))),
+        (.noTable, .response(HTTPResponse(statusCode: 200, body: chatReply869(content: "no table")))),
+        (.incomplete, .response(HTTPResponse(statusCode: 200, body: chatReply869(content: goodTable869, finish: "length")))),
+        (.offline, .failure(URLError(.notConnectedToInternet))),
+    ]
+    for (failure, reply) in cases {
+        let image = makePNG869(4, 3)
+        let rig = Rig874(transport: RecordingTransport869([reply]))
+        await rig.flow.start(image: { image }).value
+        #expect(rig.flow.state == .failed(failure))
+        #expect(!rig.flow.copyTable())
+        #expect(rig.clipboard.writes.isEmpty)
+        let request = await rig.transport.requests.first
+        #expect(request.flatMap(payload869).flatMap { Data(base64Encoded: $0.base64) } == image,
+                "the service received the source image bytes, not a changed preview")
+    }
+    let oversized = makePNG869(8193, 1)
+    let rig = Rig874()
+    await rig.flow.start(image: { oversized }).value
+    #expect(rig.flow.state == .notSent(.imageTooLarge))
+    #expect(await rig.transport.callCount == 0)
+    #expect(!rig.flow.copyTable())
+    #expect(rig.clipboard.writes.isEmpty)
+}
+
 private func waitUntil874(_ condition: @MainActor () async -> Bool) async {
     for _ in 0..<500 {
         if await condition() { return }
