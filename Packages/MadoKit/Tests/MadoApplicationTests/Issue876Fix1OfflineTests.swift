@@ -37,7 +37,7 @@ func issue876Fix1OfflineFailureCarriesWhetherTheLoadStarted() async {
     let midSend = await TableRecognitionService(settings: settings, credentials: keys, transport: after,
         report: { _ in }).recognise(makePNG869(4, 3))
     #expect(prestart == .failed(.offline))
-    #expect(midSend != prestart)
+    #expect(midSend == .failed(.offlineAfterStart))
     #expect(await before.count == 1)
     #expect(await after.count == 1)
 }
