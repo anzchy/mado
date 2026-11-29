@@ -7,10 +7,13 @@ public struct CaptureTableRequest: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case setup, image }
     public let kind: Kind
     public let createdAt: Date
+    /// This request's identity (#878 fix1): the helper discards its own request, never a newer one.
+    public let nonce: UUID
 
-    public init(kind: Kind, createdAt: Date) {
+    public init(kind: Kind, createdAt: Date, nonce: UUID = UUID()) {
         self.kind = kind
         self.createdAt = createdAt
+        self.nonce = nonce
     }
 }
 

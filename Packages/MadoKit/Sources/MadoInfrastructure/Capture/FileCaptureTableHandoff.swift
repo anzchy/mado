@@ -18,6 +18,9 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
 
     public var requestURL: URL { directory.appendingPathComponent(Self.requestFileName) }
     public var imageURL: URL { directory.appendingPathComponent(Self.imageFileName) }
+    /// The claim every writer and taker holds (#878 fix1); stub.
+    public var lockURL: URL { directory.appendingPathComponent(Self.lockFileName) }
+    public static let lockFileName = "captureTableRequest.lock"
 
     /// The image first, then the request, so a request never names an image not yet written. Failures (no container,
     /// no space) leave no request and are not reported.
