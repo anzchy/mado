@@ -44,8 +44,8 @@ public struct TableRecognitionService: Sendable {
         await recognise(image, willSend: willSend, loading: {})
     }
 
-    /// As `recognise(_:willSend:)`; `loading` runs from inside the transport after its last cancellation check, as it
-    /// starts the load (#874 fix3 WI-1). A run cancelled while the transport reports the start never runs it.
+    /// As `recognise(_:willSend:)`; `loading` is the UI's sent signal. The production transport runs it when
+    /// request-body bytes begin to leave (#937), after its load-start callback used for failure classification.
     public func recognise(_ image: Data, willSend: @escaping @Sendable () async -> Void,
                           loading: @escaping @Sendable () -> Void) async -> TableRecognitionResult {
         switch await prepare(image) {
@@ -79,10 +79,8 @@ public struct TableRecognitionService: Sendable {
         let response: HTTPResponse?
         let loadStarted = OSAllocatedUnfairLock(initialState: false)
         do {
-            let received = try await transport.send(request, to: destination, onStart: willSend, onLoad: {
-                loadStarted.withLock { $0 = true }
-                loading()
-            })
+            let received = try await transport.send(request, to: destination, onStart: willSend,
+                onLoad: { loadStarted.withLock { $0 = true } }, onBodySent: loading)
             response = received
             result = TableRecognitionReply.classify(received)
         } catch {

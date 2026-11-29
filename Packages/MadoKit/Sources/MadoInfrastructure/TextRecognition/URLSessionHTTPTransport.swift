@@ -1,6 +1,12 @@
 import Foundation
 import MadoApplication
 
+#if DEBUG
+/// Internal test-only marker: a conforming URLProtocol enables DEBUG trust for a temporary 127.0.0.1 certificate.
+/// Only tests importing this module with `@testable` can conform; the marker itself never intercepts a request.
+protocol LoopbackTrustTestMarker937 {}
+#endif
+
 /// The network side of Cloud Recognition (ADR-0019, #890): an ephemeral session with no cookies, credential storage or
 /// cache. Each request names its destination: Baidu's two OCR endpoints, or the one table-recognition host the user
 /// configured and consented to, passed in by the caller with that request. A request to anything else is refused
@@ -17,6 +23,9 @@ public final class URLSessionHTTPTransport: HTTPTransport {
 
     private let session: URLSession
     private let timeout: TimeInterval
+    #if DEBUG
+    private let trustsTestLoopback: Bool
+    #endif
     var configuration: URLSessionConfiguration { session.configuration }
 
     public convenience init(timeout: TimeInterval = 20) { self.init(timeout: timeout, protocolClasses: []) }
@@ -33,6 +42,9 @@ public final class URLSessionHTTPTransport: HTTPTransport {
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         if !protocolClasses.isEmpty { configuration.protocolClasses = protocolClasses }
         self.timeout = timeout
+        #if DEBUG
+        trustsTestLoopback = protocolClasses.contains { $0 is LoopbackTrustTestMarker937.Type }
+        #endif
         session = URLSession(configuration: configuration, delegate: RedirectRefusal(), delegateQueue: nil)
     }
 
@@ -48,11 +60,25 @@ public final class URLSessionHTTPTransport: HTTPTransport {
     }
 
     /// Reports the start (`onStart`) only after the destination check and the cancellation check, and checks for
-    /// cancellation again before the load (#874 fix2). The load (`onLoad`) is reported only after that last check,
-    /// right before the load starts, so nothing is said to be sent that was refused or cancelled (#874 fix3).
+    /// cancellation again before the load (#874 fix2). `onLoad` keeps the load-start boundary used by #876;
+    /// `onBodySent` reports the first request-body bytes sent by URLSession (#937).
     public func send(_ request: URLRequest, to destination: HTTPDestination,
                      onStart: @escaping @Sendable () async -> Void,
                      onLoad: @escaping @Sendable () -> Void) async throws -> HTTPResponse {
+        try await performSend(request, to: destination, onStart: onStart, onLoad: onLoad, onBodySent: nil)
+    }
+
+    public func send(_ request: URLRequest, to destination: HTTPDestination,
+                     onStart: @escaping @Sendable () async -> Void,
+                     onLoad: @escaping @Sendable () -> Void,
+                     onBodySent: @escaping @Sendable () -> Void) async throws -> HTTPResponse {
+        try await performSend(request, to: destination, onStart: onStart, onLoad: onLoad, onBodySent: onBodySent)
+    }
+
+    private func performSend(_ request: URLRequest, to destination: HTTPDestination,
+                             onStart: @escaping @Sendable () async -> Void,
+                             onLoad: @escaping @Sendable () -> Void,
+                             onBodySent: (@Sendable () -> Void)?) async throws -> HTTPResponse {
         let parts = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         switch destination {
         case .baiduOCR:
@@ -72,7 +98,12 @@ public final class URLSessionHTTPTransport: HTTPTransport {
         outgoing.httpShouldHandleCookies = false
         outgoing.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         onLoad()
-        let (body, response) = try await session.data(for: outgoing)
+        #if DEBUG
+        let delegate = RedirectRefusal(onBodySend: onBodySent, trustsTestLoopback: trustsTestLoopback)
+        #else
+        let delegate = RedirectRefusal(onBodySend: onBodySent)
+        #endif
+        let (body, response) = try await session.data(for: outgoing, delegate: delegate)
         // The delegate refused to follow, so a 3xx arrives here as the final answer and is returned as it is; each
         // service classifies it as a failure (the HTTPTransport contract).
         // URLSession answers an https request with an HTTPURLResponse or an error; a custom protocol could not, so
@@ -99,7 +130,44 @@ public final class URLSessionHTTPTransport: HTTPTransport {
 }
 
 /// Completes every redirect with nil: the 3xx response becomes the task's answer and no second request is sent.
-private final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable {
+final class RedirectRefusal: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let onBodySend: (@Sendable () -> Void)?
+    #if DEBUG
+    private let trustsTestLoopback: Bool
+    #endif
+    private let lock = NSLock()
+    private var reported = false
+
+    init(onBodySend: (@Sendable () -> Void)? = nil, trustsTestLoopback: Bool = false) {
+        self.onBodySend = onBodySend
+        #if DEBUG
+        self.trustsTestLoopback = trustsTestLoopback
+        #endif
+    }
+
+    #if DEBUG
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard trustsTestLoopback, challenge.protectionSpace.host == "127.0.0.1",
+              challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+    #endif
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard bytesSent > 0 else { return }
+        lock.lock()
+        let first = !reported
+        reported = true
+        lock.unlock()
+        if first { onBodySend?() }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? { nil }
 }
