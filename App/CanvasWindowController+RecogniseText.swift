@@ -15,6 +15,10 @@ import MadoInfrastructure
     var makeRecognitionService: @MainActor () -> TextRecognitionService = {
         CloudRecognitionAppServices.recognitionService(onDevice: OnDeviceTextRecognitionProvider())
     }
+    /// The table failure's explicit local-only route. Tests supply a deterministic on-device provider here.
+    var makeOnDeviceService: @MainActor () -> TextRecognitionService = {
+        TextRecognitionService(onDevice: OnDeviceTextRecognitionProvider())
+    }
     private(set) var model: RecogniseTextModel?
     /// The last run's task, so tests can await its end; nil before the first run.
     private(set) var recognitionTask: Task<Void, Never>?
