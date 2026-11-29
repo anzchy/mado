@@ -8,6 +8,7 @@
 # the worktree is created the claim is run again on the recorded paths against the current branches and the other
 # claims (the task's own branch left out). A refusal or error stops here and removes the record; a clear re-check
 # re-records it at the current upstream, and once the worktree exists the record is bound to the task branch.
+# #930 fix2: that re-check runs against <base> (the worktree's start), whatever upstream the record names.
 # #930 (from #942): before the marker it provisions the new worktree, `npm ci --ignore-scripts` then `xcodegen generate`,
 # each under that worktree's scripts/heavy-lock.sh in the foreground (tools first on PATH: $NEW_TASK_TOOL_PATH, default
 # ~/.mado/tools/xcodegen/bin:/opt/homebrew/bin; output in <worktree>/.build/provision.log). When a step cannot run or
@@ -80,19 +81,22 @@ home_abs=$pane_home
 top=$(git -C "$home_abs" rev-parse --show-toplevel 2>/dev/null) || die "pane home $pane_home is not a git worktree"
 [[ $(cd "$top" && pwd -P) == "$home_abs" ]] || die "pane home $pane_home is not a worktree root"
 git check-ref-format --branch "$branch" >/dev/null 2>&1 || die "invalid branch name $branch"
-recheck=$(cd "$home_abs" && MADO_CLAIMS_DIR=$claims python3 "$here/overlap-check.py" --upstream "$claim_upstream" claim \
+# #930 fix2 (gpt confirm1 F1): the re-check runs against <base>, the commit the worktree is created from, never the
+# record's own "upstream" (a record naming another in-flight branch would count that branch as merged into itself).
+git -C "$home_abs" rev-parse --verify --quiet "$base^{commit}" >/dev/null || die "base $base is not a commit (git fetch origin first for origin/main)"
+[[ $claim_upstream == "$base" ]] || echo "new-task-worktree: the claim for #$issue was recorded against $claim_upstream; re-checking it against the base $base" >&2
+recheck=$(cd "$home_abs" && MADO_CLAIMS_DIR=$claims python3 "$here/overlap-check.py" --upstream "$base" claim \
   --record "$issue" --exclude-branch "$branch" -- "${claim_list[@]}" 2>&1)
 rc=$?
 (( rc == 0 )) || die "claim for #$issue no longer clear against current branches (overlap-check exit $rc); nothing was created:
 $recheck"
-recheck_sha=$(git -C "$home_abs" rev-parse "$claim_upstream^{commit}")
+recheck_sha=$(git -C "$home_abs" rev-parse "$base^{commit}")
 
 if git -C "$home_abs" show-ref --verify --quiet "refs/heads/$branch"; then
   (( existing )) || die "branch $branch already exists; pass --existing-branch to move that task's fix round into $target, or choose another --branch"
   add=(worktree add -q "$target" "$branch")
 else
   (( ! existing )) || die "--existing-branch given but branch $branch does not exist"
-  git -C "$home_abs" rev-parse --verify --quiet "$base^{commit}" >/dev/null || die "base $base is not a commit (git fetch origin first for origin/main)"
   # A dirty base: the base is a local branch whose worktree has uncommitted tracked changes the new task would miss,
   # or HEAD (@), which names the pane home's own checkout (#901 fix1).
   if [[ $base == HEAD || $base == @ ]]; then
@@ -163,7 +167,7 @@ echo "branch: $branch"
 echo "marker: $marker"
 echo "provisioned: node_modules, Mado.xcodeproj (npm ci --ignore-scripts, xcodegen generate under the heavy lock; log $provision_log)"
 echo "claim: $claim_file paths=$claim_paths"
-echo "claim re-checked: clear against current branches at $claim_upstream $recheck_sha; bound to $branch"
+echo "claim re-checked: clear against current branches at $base $recheck_sha; bound to $branch"
 if (( codex )); then
   echo "overlay: $target/.codex/rules/picsee-role.rules"
   echo "dispatch (Codex): .agents/skills/mado-delegator/scripts/start-fresh-codex.sh $(q "$pane") $(q "$name") --cwd $(q "$home_abs") --task-worktree $(q "$target") --prompt $(q "$prompt")"
