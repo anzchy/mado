@@ -312,6 +312,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                 switch CaptureSelectionOutcome.route(purpose: purpose, target: target) {
                 case .capture: capture(request: request, selectedDisplay: id, keepingAlive: overlays)
                 case .recognise: recogniseText(request: request, selectedDisplay: id, keepingAlive: overlays)
+                case .recogniseTable: break  // #878 WI-3 stub
                 case .none: break
                 }
             }

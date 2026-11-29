@@ -1,0 +1,42 @@
+import Foundation
+
+/// #878: 截图并识别表格 from the Capture Bar. The capture helper has no network and cannot read Mado's keychain
+/// (ADR-0022), so Mado runs Recognise Table: the helper leaves one request in the App Group and tells Mado. A `setup`
+/// request asks Mado to check setup before the region selection (T8); an `image` request carries the captured region.
+public struct CaptureTableRequest: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case setup, image }
+    public let kind: Kind
+    public let createdAt: Date
+
+    public init(kind: Kind, createdAt: Date) {
+        self.kind = kind
+        self.createdAt = createdAt
+    }
+}
+
+/// The App Group store of the request and its image. `take` reads and empties both, so one request serves one run.
+public protocol CaptureTableHandoffPort: Sendable {
+    /// Replaces any earlier request; a `setup` request leaves no image behind.
+    func write(_ request: CaptureTableRequest, image: Data?)
+    func take() -> (request: CaptureTableRequest, image: Data?)?
+}
+
+public enum CaptureTableHandoff {
+    /// What Mado does with a request it took.
+    public enum Received: Equatable, Sendable {
+        /// Check setup; ready → tell the helper to start the region selection, otherwise show the setup dialog.
+        case checkSetup
+        /// Recognise this PNG through the T5 flow.
+        case recognise(Data)
+    }
+
+    /// As the Annotate hand-off: a minute covers a cold launch of Mado and keeps a request that was never taken
+    /// (Mado killed first) from starting a run much later.
+    public static let freshness: TimeInterval = CaptureAnnotateHandoff.freshness
+
+    /// Mado's side: the request, used up. A stale one, one from the future, and an image request without its image
+    /// are dropped.
+    public static func receive(_ store: any CaptureTableHandoffPort, now: Date) -> Received? {
+        nil  // #878 WI-3 stub
+    }
+}

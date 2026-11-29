@@ -89,6 +89,10 @@ import MadoInfrastructure
     /// Capture selection is supplied by the capture entry path (#878/#879).
     var selectAgain: (@MainActor () -> Void)?
     var recogniseTextOnly: @MainActor (CanvasWindowController) -> Void = { $0.recogniseTextAdapter.startOnDevice() }
+    /// #878 WI-3 stub.
+    var recogniseCapturedTextOnly: (@MainActor () -> Void)?
+    let captureHost: NSWindow?
+    var showHost: @MainActor (NSWindow) -> Void = { _ in }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
@@ -96,6 +100,7 @@ import MadoInfrastructure
 
     init(controller: CanvasWindowController) {
         self.controller = controller
+        captureHost = nil
         if let window = controller.window {
             closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                 object: window, queue: nil) { [weak self] _ in
@@ -105,6 +110,10 @@ import MadoInfrastructure
         observeImageGeneration()
     }
     deinit { if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) } }
+
+    /// #878 WI-3 stub.
+    init(captureHost: NSWindow) { self.captureHost = captureHost }
+    func startCaptured(png: Data) {}
 
     /// An image is shown, not in Annotate, and no run is waiting for consent or the service.
     var canStart: Bool {
