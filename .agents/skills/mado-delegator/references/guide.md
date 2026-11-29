@@ -604,15 +604,16 @@ keep branches short, integrate often, and never let two branches own one core mo
   matches a directory). It lists in-flight branches that already change those files since they left main.
   `SHARED` code file → sequence the items, or branch the new one from the other branch when that one is close to merge
   or is groundwork for it. Ledger rows are not core files; `resolve_rows.py` merges them.
-- **After every merge to main:** `git fetch`, then `scripts/overlap-check.py trial`. For every branch in a worktree it
+- **After every merge to main:** `git fetch`, then `scripts/overlap-check.py trial` (information, not an order to rebase
+  everything; see **One landing slot** below). For every branch in a worktree it
   runs an in-memory `git merge-tree` (no worktree is touched) and intersects the files each side changed:
 
   | Status | Meaning | Do |
   |---|---|---|
   | `CLEAN` | nothing shared | nothing |
   | `LEDGER` | only `docs/feature-ledger.*` conflicts | leave it to `rebase-ledger.sh` at PR time |
-  | `OVERLAP` | no textual conflict, but both sides changed the same code file | rebase now, `rebase-verify.sh`, quick combination check by both auditors |
-  | `CODE` | textual conflict in code | rebase now; send the conflict to the implementer if it is not mechanical |
+  | `OVERLAP` | no textual conflict, but both sides changed the same code file | rebase when it is the next merger (one landing slot), `rebase-verify.sh`, quick combination check by both auditors |
+  | `CODE` | textual conflict in code | tell its implementer now what changed on main; rebase when it is the next merger; send the conflict to the implementer if it is not mechanical |
   | `EMPTY` | no commits of its own yet; `UNCOMMITTED` means edits the check cannot see | tell the implementer what changed on main |
   | `MERGED` | all its patches are on main | remove the worktree now (standing approval, step 8), unless it is a pane home |
 
@@ -622,6 +623,13 @@ keep branches short, integrate often, and never let two branches own one core mo
 - **Rebased PR push:** direct `git push` is blocked. On your own unmerged PR branch, obtain the full current remote
   tip OID and run `python3 scripts/codex-rules/push-guard.py --expected-remote-oid <oid>`. The script uses an exact
   lease and refuses `main`. Ordinary topic pushes use the same script without a lease.
+- **One landing slot (user 2026-11-28: 「按这个新规则写进 skill」).** At any time one PR owns the landing slot: the next one to
+  merge. Only that PR is rebased, once, when it enters its final verification (gates, evidence, PR lint rows), then it
+  merges. Other ready or in-flight PRs are not rebased after each merge, because under the strict up-to-date rule an
+  early rebase is thrown away by the next merge and its evidence is re-recorded each time (this week: #877 and #876
+  each paid a full re-record). Pre-audit gates and audits may run on any head; only the final landing run is bound to the
+  slot. The slot goes to the PR that is ready first; if two are ready, the smaller one (next bullet). Count PRs that still
+  needed more than one rebase in the handoff log. This replaces the earlier "rebase every OVERLAP/CODE branch now" rule.
 - **Conflict-aware ordering (#916).** When two ready PRs conflict or overlap (`trial` shows `CODE` or `OVERLAP`
   between them), land the smaller one first and rebase the bigger one once. A big branch rebased behind a stream of
   small ones pays gates, PR-lint rows and evidence each time (PR #909: two rebases before it landed).
