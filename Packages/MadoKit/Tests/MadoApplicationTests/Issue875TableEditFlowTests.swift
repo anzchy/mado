@@ -160,6 +160,46 @@ func issue875FlowEditMarkdownReplacesTheCellsOnlyWithTheSameRowsAndColumns() asy
     #expect(rig.clipboard.tables.isEmpty && rig.clipboard.texts.isEmpty, "Edit Markdown… copies nothing")
 }
 
+// #875 fix1 (audit i875-r1 gpt F1, opus L2): the sheet says to leave the header separator unchanged, so a
+// separator that differs from the one the sheet was given (cell by cell, spaces around a cell ignored) is refused
+// even when it is still a valid Markdown delimiter; so is a header row blanked into a data-first table of the same
+// shape.
+@MainActor @Test(.timeLimit(.minutes(2)))
+func issue875FlowEditMarkdownRefusesAChangedHeaderSeparator() async throws {
+    let rig = Rig875()
+    _ = try await rig.recognise()
+    let markdown = try #require(rig.flow.markdownForEditing)
+    #expect(markdown.contains("\n| --- | --- |\n"), "the sheet is given `| --- | --- |`")
+    let edited = markdown.replacingOccurrences(of: "数据转换器", with: "放大器")
+    let before = rig.result?.table
+    for separator in ["| :--- | :--- |", "| --- | ---: |", "|:---:|---|", "| ---- | --- |"] {
+        let text = edited.replacingOccurrences(of: "| --- | --- |", with: separator)
+        #expect(text != edited)
+        #expect(rig.flow.replaceCells(fromMarkdown: text) == .notTheSameShape, "\(separator)")
+        #expect(rig.result?.table == before, "the table is kept: \(separator)")
+    }
+    #expect(rig.result?.changedCellCount == 0)
+
+    let respaced = edited.replacingOccurrences(of: "| --- | --- |", with: "|---|  ---  |")
+    #expect(rig.flow.replaceCells(fromMarkdown: respaced) == .replaced, "spaces around a separator cell are not a change")
+    #expect(rig.result?.table.rows[2][1] == "放大器")
+    #expect(rig.clipboard.tables.isEmpty && rig.clipboard.texts.isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(2)))
+func issue875FlowEditMarkdownRefusesABlankedHeaderRowOfTheSameShape() async throws {
+    let rig = Rig875()
+    let result = try await rig.recognise()
+    #expect(result.table.firstRowIsHeader && result.table.rowCount == 3 && result.table.columnCount == 2)
+    // Three rows of two columns, but the header row is blanked: it reads back as a data-first table.
+    let blanked = "|  |  |\n| --- | --- |\n| 公司名称 | 主要产品 |\n| Sensoror | 陀螺仪 |\n| ADI | 数据转换器 |"
+    let parsed = try RecognisedTable.parseMarkdown(blanked)
+    #expect(!parsed.firstRowIsHeader && parsed.rowCount == 3 && parsed.rows.allSatisfy { $0.count == 2 })
+    #expect(rig.flow.replaceCells(fromMarkdown: blanked) == .notTheSameShape)
+    #expect(rig.result?.table == result.table, "the table is kept")
+    #expect(rig.result?.changedCellCount == 0)
+}
+
 @MainActor @Test(.timeLimit(.minutes(2)))
 func issue875FlowEditsAndCopiesNeedAResult() async {
     let rig = Rig875()
