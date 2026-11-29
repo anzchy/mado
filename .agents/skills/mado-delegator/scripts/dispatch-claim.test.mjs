@@ -256,3 +256,51 @@ test('#930 fix2 a clear record naming another upstream is re-recorded at the wor
   assert.equal(rec.upstream, 'origin/main');
   assert.equal(rec.upstream_sha, git(f.home, 'rev-parse', 'origin/main'));
 });
+
+// #930 fix2 N1 (opus confirm1 N1): a bound record ends when its branch has landed on upstream, by squash merge (this
+// repo's method: `git cherry` matches no squashed multi-commit branch) or by a merge commit (the branch is 0 ahead), even
+// while the branch itself is kept; a branch with unlanded commits, or none yet, still counts.
+function dispatchedWithTwoCommits(t) {
+  const f = fixture(t);
+  assert.equal(f.claim('claim', '--record', '651', '--', 'App/Other.swift').status, 0);
+  const r = f.newTask('651', 'demo');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const wt = path.join(f.root, '651-demo');
+  fs.writeFileSync(path.join(wt, 'App/Other.swift'), 'one\n');
+  git(wt, 'commit', '-qam', 'first');
+  fs.writeFileSync(path.join(wt, 'App/Other.swift'), 'one\ntwo\n');
+  git(wt, 'commit', '-qam', 'second');
+  git(f.home, 'worktree', 'remove', '--force', wt); // worktree-cleanup removes the worktree, not the branch
+  const land = (...mergeArgs) => {
+    git(f.home, 'switch', '-q', '--detach', 'origin/main');
+    git(f.home, 'merge', '-q', ...mergeArgs, 'task/651-demo');
+    if (mergeArgs.includes('--squash')) git(f.home, 'commit', '-qm', 'demo (#651)');
+    git(f.home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  };
+  return { ...f, land };
+}
+
+test('#930 fix2 a record whose kept branch is not yet landed still refuses a second claim', t => {
+  const f = dispatchedWithTwoCommits(t);
+  const r = f.claim('claim', '--record', '652', '--', 'App/Other.swift');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^SHARED   claim #651  App\/Other\.swift$/m);
+});
+
+test('#930 fix2 a record ends once its multi-commit branch lands by squash merge, branch kept', t => {
+  const f = dispatchedWithTwoCommits(t);
+  f.land('--squash');
+  assert.equal(git(f.home, 'branch', '--list', 'task/651-demo'), 'task/651-demo');
+  const r = f.claim('claim', '--record', '652', '--', 'App/Other.swift');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^NONE SHARED$/m);
+});
+
+test('#930 fix2 a record ends once its branch lands by a merge commit, branch kept', t => {
+  const f = dispatchedWithTwoCommits(t);
+  f.land('--no-ff', '-m', 'Merge demo (#651)');
+  assert.equal(git(f.home, 'rev-list', '--count', 'origin/main..task/651-demo'), '0');
+  const r = f.claim('claim', '--record', '652', '--', 'App/Other.swift');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^NONE SHARED$/m);
+});
