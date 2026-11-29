@@ -30,20 +30,37 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
         let image: Data?
     }
 
-    /// Replaces any earlier request in one atomic write, under the claim. Failures (no container, no space) leave
-    /// the earlier file as it was and are not reported.
+    /// Replaces any earlier request in one atomic write, under the claim. False when nothing was written (no
+    /// container, no space); the earlier file is then as it was.
     @discardableResult public func write(_ request: CaptureTableRequest, image: Data?) -> Bool {
-        guard let data = try? JSONEncoder().encode(Record(request: request, image: image)) else { return true }
+        guard let data = try? JSONEncoder().encode(Record(request: request, image: image)) else { return false }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        _ = claimed { () -> Bool? in (try? data.write(to: requestURL, options: .atomic)) != nil }
-        return true
+        return claimed { () -> Bool? in (try? data.write(to: requestURL, options: .atomic)) != nil } ?? false
     }
 
-    /// Stub (#878 fix1 WI-2).
-    public func discard(nonce: UUID) {}
+    /// Empties the request in place if it is still the one with this nonce; a newer request stays.
+    public func discard(nonce: UUID) {
+        emptying { $0?.request.nonce == nonce }
+    }
 
-    /// Stub (#878 fix1 WI-2).
-    public func sweep(now: Date) {}
+    /// Empties a request Mado would drop anyway: older than `CaptureTableHandoff.freshness`, from the future, or
+    /// unreadable.
+    public func sweep(now: Date) {
+        emptying { record in
+            guard let record else { return true }
+            let age = now.timeIntervalSince(record.request.createdAt)
+            return !(age >= 0 && age <= CaptureTableHandoff.freshness)
+        }
+    }
+
+    /// Under the claim, empties a nonempty request when `shouldEmpty` says so; nil means it does not decode.
+    private func emptying(_ shouldEmpty: (Record?) -> Bool) {
+        _ = claimed { () -> Bool? in
+            guard let data = try? Data(contentsOf: requestURL), !data.isEmpty,
+                  shouldEmpty(try? JSONDecoder().decode(Record.self, from: data)) else { return nil }
+            return (try? Data().write(to: requestURL, options: .atomic)) != nil
+        }
+    }
 
     /// Reads and empties the request in place under the claim (Capture modules never delete files, #684); a request
     /// that does not decode is emptied and ignored.

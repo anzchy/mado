@@ -153,3 +153,58 @@ private final class Count878: @unchecked Sendable {
         #expect(wins == 1, "round \(round)")
     }
 }
+
+// #878 fix1 WI-2 (gpt F1, opus M1): a captured region never stays behind. The helper discards its own request when
+// Mado cannot take it, and anything stale, from the future or unreadable is swept.
+
+@Test func issue878DiscardEmptiesOnlyItsOwnRequest() throws {
+    let directory = try folder878()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = FileCaptureTableHandoff(directory: directory)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let png = Data([0x89, 0x50, 0x4E, 0x47, 4, 4, 4])
+    let older = CaptureTableRequest(kind: .image, createdAt: now)
+    let newer = CaptureTableRequest(kind: .image, createdAt: now.addingTimeInterval(1))
+    store.write(older, image: Data([0x89, 0x50, 0x4E, 0x47, 3, 3, 3]))
+    store.write(newer, image: png)
+    store.discard(nonce: older.nonce)
+    #expect(try imageBytesLeft878(in: directory, png: png), "a newer request stays")
+    store.discard(nonce: newer.nonce)
+    #expect(try imageBytesLeft878(in: directory, png: png) == false)
+    #expect((try? Data(contentsOf: store.requestURL)) == Data(), "emptied in place, not deleted")
+    #expect(store.take() == nil)
+}
+
+@Test func issue878SweepEmptiesStaleFutureAndUnreadableRequestsOnly() throws {
+    let directory = try folder878()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = FileCaptureTableHandoff(directory: directory)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let png = Data([0x89, 0x50, 0x4E, 0x47, 5, 5, 5])
+    store.write(CaptureTableRequest(kind: .image, createdAt: now.addingTimeInterval(-60)), image: png)
+    store.sweep(now: now)
+    #expect(try imageBytesLeft878(in: directory, png: png), "a fresh request stays")
+    store.write(CaptureTableRequest(kind: .image, createdAt: now.addingTimeInterval(-60.5)), image: png)
+    store.sweep(now: now)
+    #expect(try imageBytesLeft878(in: directory, png: png) == false, "older than a minute")
+    store.write(CaptureTableRequest(kind: .image, createdAt: now.addingTimeInterval(5)), image: png)
+    store.sweep(now: now)
+    #expect(try imageBytesLeft878(in: directory, png: png) == false, "from the future")
+    try Data("{\"image\":\"\(png.base64EncodedString())\"".utf8).write(to: store.requestURL)
+    store.sweep(now: now)
+    #expect((try? Data(contentsOf: store.requestURL)) == Data(), "unreadable")
+}
+
+@Test func issue878WriteReportsAFailureAndLeavesNoImage() throws {
+    let directory = try folder878()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // The container path is taken by a plain file: nothing can be written into it.
+    let blocked = directory.appendingPathComponent("blocked")
+    try Data("x".utf8).write(to: blocked)
+    let store = FileCaptureTableHandoff(directory: blocked)
+    let png = Data([0x89, 0x50, 0x4E, 0x47, 6, 6, 6])
+    #expect(store.write(CaptureTableRequest(kind: .image, createdAt: Date()), image: png) == false)
+    #expect(try imageBytesLeft878(in: directory, png: png) == false)
+    #expect(FileCaptureTableHandoff(directory: directory)
+        .write(CaptureTableRequest(kind: .setup, createdAt: Date()), image: nil))
+}

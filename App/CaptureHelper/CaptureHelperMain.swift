@@ -56,8 +56,9 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
     private let mado = CaptureMadoLauncher()
-    /// 截图并识别表格's request to Mado (#878); nil without the App Group container.
-    private let tableHandoff = FileCaptureTableHandoff.shared()
+    /// 截图并识别表格's requests to Mado (#878); its store is nil without the App Group container.
+    private lazy var tableSender = CaptureTableSender(store: FileCaptureTableHandoff.shared(),
+                                                      wake: { [mado] _ in try await mado.bringMadoForward() })
     /// The last region sent to Mado for a table, for its Recognise Text Only (#878).
     private var lastTableRegion: (png: Data, visibleFrame: NSRect)?
 
@@ -139,6 +140,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         NotificationCenter.default.addObserver(self, selector: #selector(barMoved(_:)), name: NSWindow.didMoveNotification,
                                                object: panel)
         Task { await restoreLayout(of: panel) }
+        // A table request left from an earlier run that Mado never took (#878 fix1 WI-2).
+        Task { await tableSender.sweepStale() }
         for name in [CaptureBarIdentity.switchChangedNotification, CaptureBarIdentity.shortcutsChangedNotification,
                      CaptureBarIdentity.chooseFolderNotification, CaptureBarIdentity.recordingBeganNotification,
                      CaptureBarIdentity.recordingEndedNotification, CaptureBarIdentity.tableSelectNotification,
@@ -387,7 +390,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     /// 截图并识别表格 (#878): Mado checks setup first and, when ready, asks for the region selection.
     private func requestTable() {
         guard selectionPanels.isEmpty else { return }
-        sendToMado(CaptureTableRequest(kind: .setup, createdAt: Date()), image: nil)
+        sendToMado(.setup, image: nil)
     }
 
     /// The selected region is read into memory, as for 截图并识别文字 (never saved, no thumbnail), and goes to Mado,
@@ -404,7 +407,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                 }
                 let region = if let collapse { try await collapse.whileCapturing(read) } else { try await read() }
                 lastTableRegion = region
-                sendToMado(CaptureTableRequest(kind: .image, createdAt: Date()), image: region.png)
+                sendToMado(.image, image: region.png)
             } catch {
                 report(error)
             }
@@ -422,18 +425,13 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         }
     }
 
-    /// The request goes into the App Group, Mado is told, and comes forward (launched if it was not running; it then
-    /// takes the request at launch).
-    private func sendToMado(_ request: CaptureTableRequest, image: Data?) {
-        guard let tableHandoff else {
+    /// The request goes to Mado (CaptureTableSender); any failure leaves no region behind and shows the status line.
+    private func sendToMado(_ kind: CaptureTableRequest.Kind, image: Data?) {
+        Task { [weak self] in
+            guard let self, await tableSender.send(kind, image: image) != nil else { return }
             status?.stringValue = String(localized: "Couldn't open Mado")
             showStatus()
-            return
         }
-        tableHandoff.write(request, image: image)
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName(CaptureBarIdentity.tableRequestNotification as CFString), nil, nil, true)
-        openMado()
     }
 
     /// The bar's 打开 Mado (#686): Mado comes to the front with a new or existing window, as its own reopen does.
