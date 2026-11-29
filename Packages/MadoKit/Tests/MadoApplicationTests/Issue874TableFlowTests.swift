@@ -56,7 +56,7 @@ func issue876EveryFailureKeepsOriginalAndClipboardAndNeverClaimsSuccess() async 
         (.keyRejected, .response(goodReply869(status: 401))),
         (.noTable, .response(HTTPResponse(statusCode: 200, body: chatReply869(content: "no table")))),
         (.incomplete, .response(HTTPResponse(statusCode: 200, body: chatReply869(content: goodTable869, finish: "length")))),
-        (.offline, .failure(URLError(.notConnectedToInternet))),
+        (.offlineAfterStart, .failure(URLError(.notConnectedToInternet))),
     ]
     for (failure, reply) in cases {
         let image = makePNG869(4, 3)
