@@ -461,8 +461,13 @@ in [Durable listener notification](#durable-listener-notification).
 Put each request at `~/.mado/herdr/delegator/opus-<item>-audit-r<round>.md` and its report at
 `~/.mado/herdr/opus-auditor/opus-<item>-audit-r<round>.md` (exactly one `Report-Task:` line), ending with the VERDICT
 block; gpt-auditor's go to `~/.mado/herdr/gpt-auditor/gpt-<item>-…` the same way. Since 2026-10-25 every tier gets
-both auditors, blind and in parallel (SKILL.md step 4): `/clear` opus-auditor and start gpt-auditor through `start-fresh-codex.sh <pane> <name> --cwd <auditor-worktree> --prompt <request>` before every
-audit and confirm.
+both auditors, blind and in parallel (SKILL.md step 4). Every audit and confirm round goes through
+`$SK/scripts/dispatch-audit.sh <round-id> --worktree <wt> --branch <task-branch> --head <sha> --gpt-pane <p> --gpt-cwd <auditor-worktree> [--gpt-screen-cwd <path>] --gpt-request <file> --gpt-report <file> --opus-pane <p> --opus-request <file> --opus-report <file>` (#930): it checks the worktree (`worktree-preconditions.sh`) and that each request names the full head, starts
+gpt-auditor through `start-fresh-codex.sh` (/new) and `/clear`s opus-auditor (Context 0% before the prompt), and
+records each auditor's acknowledgment (its agent reached `working`) bound to the head in
+`~/.mado/herdr/delegator/dispatch/<round-id>-dispatch.json`. Only `dispatched <round-id> @ <head>: gpt-auditor
+acknowledged, opus-auditor acknowledged` (exit 0) means the round is out; exit 1 prints one `NOT DONE` line per missing
+auditor: fix the cause and rerun with `--only gpt|opus`. A new head starts a new record; acknowledgments never carry over.
 
 **opus-auditor runs no builds or tests unless the request asks for a lane re-run** (its agent file). Tell it which owner
 gate logs to judge. Neither auditor runs Swift tests; the delegator reruns the gates with `scripts/owner-gates.sh` and
@@ -984,7 +989,8 @@ Codex delegator doesn't see it, which is one reason this guide and the handoff l
 - **Implementers:** Codex implementers run with `-s danger-full-access` and use `$tdd-guardian-workflow` (from P1
   wave 3). Kimi is admitted; it always runs K3.1 Pro at effort high (2026-10-24).
 - **Auditors:** every tier gets gpt-auditor and opus-auditor, blind and in parallel, at most 2 rounds per item;
-  `/clear` opus-auditor and start gpt-auditor through `start-fresh-codex.sh <pane> <name> --cwd <auditor-worktree> --prompt <request>` before every audit and C/H confirm. History: the 2026-10-25 morning
+  send every audit and C/H confirm through `dispatch-audit.sh` (it `/clear`s opus-auditor, starts gpt-auditor through
+  `start-fresh-codex.sh` and is done only when both acknowledged the head, #930). History: the 2026-10-25 morning
   decision 「Opus单审，gpt暂停」 (replacing the 2026-10-24 GPT-only override) was lifted the same afternoon ("audit now
   has gpt-auditor + opus-auditor at the same time, audit cap is two").
 - **Ledger:** feature-ledger md and html are committed together.

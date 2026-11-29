@@ -151,8 +151,12 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    diff a `retried=yes` GREEN may start the audits; name the retry in the audit request. A focused `--filter` run
    (`--filter … --repeat 2`) may diagnose it but never counts: it prints `NOT COUNTED (filtered run)` even when it passed. Any head change invalidates the line. Put the line in
    the audit request. It is diagnostic: PR merge evidence stays the regular PR CI (`gates-rows.mjs`, step 8).
-   Every tier: `gpt-auditor` and `opus-auditor` blind and in parallel, neither sees the other's report. Reset
-   `gpt-auditor` through `start-fresh-codex.sh <pane> gpt-auditor --cwd <auditor-worktree> --screen-cwd <Codex-screen-worktree> --prompt '<audit request>'` when its screen is in a separate Codex worktree, and `/clear` `opus-auditor` before every audit or confirm; neither runs Swift tests, so the delegator
+   Every tier: `gpt-auditor` and `opus-auditor` blind and in parallel, neither sees the other's report. Send every
+   audit or confirm round with `$SK/scripts/dispatch-audit.sh <round-id> --worktree <wt> --branch <task-branch> --head <sha> --gpt-pane <p> --gpt-cwd <auditor-worktree> [--gpt-screen-cwd <Codex-screen-worktree>] --gpt-request <file> --gpt-report <file> --opus-pane <p> --opus-request <file> --opus-report <file>` (#930):
+   it refuses a worktree off its branch or head, or mid-rebase, and a request that does not name the head; it starts
+   gpt-auditor through `start-fresh-codex.sh` and `/clear`s opus-auditor, and it reports done (exit 0, `dispatched …
+   gpt-auditor acknowledged, opus-auditor acknowledged`) only when both agents reached `working`, recorded bound to the
+   head. Exit 1 `NOT DONE <round>: <auditor> …`: the round is not out; fix it and rerun with `--only gpt|opus`. Neither runs Swift tests, so the delegator
    supplies and reruns owner gate evidence: `$SK/scripts/owner-gates.sh <worktree> <sha> <prefix>` in the background;
    `design:check` needs `npm ci --ignore-scripts` and Playwright Chromium in the gated worktree; without them it
    fails closed (`design≠0`). A summary without `DONE` is no evidence. Exit 1 means a lane failed even with `DONE`;
