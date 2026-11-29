@@ -189,8 +189,8 @@ import MadoInfrastructure
                 if let task = flow.answerConsent(granted) { self.runTask = task }
             }
         case .preparing, .working:
-            // One sheet for the whole run. It says the image was sent only once the service calls the transport
-            // (#874 fix1 WI-2); until then it shows the title, the bar and Cancel.
+            // One sheet for the whole run. It says the image was sent only after request-body progress (#937);
+            // until then it shows the title, the bar and Cancel.
             let alert: NSAlert
             if let workingAlert { alert = workingAlert } else {
                 alert = Self.workingAlert()

@@ -48,11 +48,25 @@ public final class URLSessionHTTPTransport: HTTPTransport {
     }
 
     /// Reports the start (`onStart`) only after the destination check and the cancellation check, and checks for
-    /// cancellation again before the load (#874 fix2). The load (`onLoad`) is reported only after that last check,
-    /// right before the load starts, so nothing is said to be sent that was refused or cancelled (#874 fix3).
+    /// cancellation again before the load (#874 fix2). `onLoad` keeps the load-start boundary used by #876;
+    /// `onBodySent` reports the first request-body bytes sent by URLSession (#937).
     public func send(_ request: URLRequest, to destination: HTTPDestination,
                      onStart: @escaping @Sendable () async -> Void,
                      onLoad: @escaping @Sendable () -> Void) async throws -> HTTPResponse {
+        try await performSend(request, to: destination, onStart: onStart, onLoad: onLoad, onBodySent: nil)
+    }
+
+    public func send(_ request: URLRequest, to destination: HTTPDestination,
+                     onStart: @escaping @Sendable () async -> Void,
+                     onLoad: @escaping @Sendable () -> Void,
+                     onBodySent: @escaping @Sendable () -> Void) async throws -> HTTPResponse {
+        try await performSend(request, to: destination, onStart: onStart, onLoad: onLoad, onBodySent: onBodySent)
+    }
+
+    private func performSend(_ request: URLRequest, to destination: HTTPDestination,
+                             onStart: @escaping @Sendable () async -> Void,
+                             onLoad: @escaping @Sendable () -> Void,
+                             onBodySent: (@Sendable () -> Void)?) async throws -> HTTPResponse {
         let parts = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         switch destination {
         case .baiduOCR:
@@ -72,7 +86,7 @@ public final class URLSessionHTTPTransport: HTTPTransport {
         outgoing.httpShouldHandleCookies = false
         outgoing.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         onLoad()
-        let (body, response) = try await session.data(for: outgoing)
+        let (body, response) = try await session.data(for: outgoing, delegate: RedirectRefusal(onBodySend: onBodySent))
         // The delegate refused to follow, so a 3xx arrives here as the final answer and is returned as it is; each
         // service classifies it as a failure (the HTTPTransport contract).
         // URLSession answers an https request with an HTTPURLResponse or an error; a custom protocol could not, so
@@ -99,7 +113,23 @@ public final class URLSessionHTTPTransport: HTTPTransport {
 }
 
 /// Completes every redirect with nil: the 3xx response becomes the task's answer and no second request is sent.
-private final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable {
+final class RedirectRefusal: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let onBodySend: (@Sendable () -> Void)?
+    private let lock = NSLock()
+    private var reported = false
+
+    init(onBodySend: (@Sendable () -> Void)? = nil) { self.onBodySend = onBodySend }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard bytesSent > 0 else { return }
+        lock.lock()
+        let first = !reported
+        reported = true
+        lock.unlock()
+        if first { onBodySend?() }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? { nil }
 }

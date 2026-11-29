@@ -245,8 +245,8 @@ public enum RecogniseTableState: Equatable, Sendable {
             do { data = try await image() } catch {
                 return Task.isCancelled || error is CancellationError ? .cancelled : .notSent(.unsupportedImage)
             }
-            // The sent line comes from the load report, which follows the transport's last cancellation check
-            // (#874 fix3 WI-1): a cancel while the transport reports the start leaves the run preparing.
+            // The sent line comes from request-body progress (#937). A cancel before bytes leave keeps the run
+            // preparing or cancelled, even when URLSession has already started the load.
             return await service.recognise(data, willSend: {}, loading: { [weak self] in
                 Task { @MainActor [weak self] in self?.markSent(thisRun, host: host) }
             })
@@ -270,8 +270,8 @@ public enum RecogniseTableState: Equatable, Sendable {
         }
     }
 
-    /// The transport is starting the load for this run. The report reaches here after the load started, so the
-    /// reply may already have been handled: only a run still preparing becomes `working`.
+    /// The transport reported the first request-body bytes for this run. The reply may already have been handled:
+    /// only a run still preparing becomes `working`.
     private func markSent(_ thisRun: UUID, host: String) {
         guard thisRun == run, case .preparing = state else { return }
         state = .working(host: host)
