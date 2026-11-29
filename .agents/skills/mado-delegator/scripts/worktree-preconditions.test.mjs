@@ -175,3 +175,35 @@ test('#930 start-fresh-codex refuses a task worktree with a rebase in progress o
   assert.equal(ok.status, 0, ok.stderr + ok.stdout);
   assert.equal(s.state().prompts, 1);
 });
+
+test('#930 fix1 (opus L2) a directory that cannot be entered is refused by name, never checked as the caller\'s tree', t => {
+  const r0 = repo(t);
+  const locked = path.join(r0.root, 'locked');
+  fs.mkdirSync(locked);
+  fs.chmodSync(locked, 0o600);
+  t.after(() => { if (fs.existsSync(locked)) fs.chmodSync(locked, 0o755); });
+  // Run from inside a worktree root: `git -C ''` would read this tree instead.
+  const r = spawnSync('bash', [checker, locked, '--branch', 'task/930-demo'], { cwd: r0.wt, env, encoding: 'utf8', timeout: 20000 });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, new RegExp(`^preconditions: refused: cannot enter ${locked.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+});
+
+test('#930 fix1 (opus L4) start-fresh-codex refuses a task worktree with no task identity or one without a branch', t => {
+  const r0 = repo(t);
+  const s = freshScenario(t, r0);
+  const identity = path.join(r0.wt, '.build/mado-verify/task-identity.json');
+  const missing = s.run();
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.match(missing.stderr, /task identity .*task-identity\.json is missing; the branch cannot be checked \(write it with new-task-worktree\.sh or mark-target\.mjs\)/);
+  fs.mkdirSync(path.dirname(identity), { recursive: true });
+  fs.writeFileSync(identity, JSON.stringify({ issue: 930, task: 'i930' }));
+  const noBranch = s.run();
+  assert.equal(noBranch.status, 1, noBranch.stdout);
+  assert.match(noBranch.stderr, /task identity .*task-identity\.json has no valid branch/);
+  assert.equal(s.state().prompts, 0);
+  assert.ok(!s.state().events.includes('send-new'), 'pane was touched');
+  fs.writeFileSync(identity, JSON.stringify({ issue: 930, task: 'i930', branch: 'task/930-demo' }));
+  const ok = s.run();
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+});

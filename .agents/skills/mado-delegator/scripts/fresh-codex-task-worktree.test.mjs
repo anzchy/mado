@@ -29,7 +29,10 @@ function scenario(t, { name = 'gpt-imple-9', cwd } = {}) {
   const repo = (nameOf, at = dir) => {
     const wt = path.join(at, nameOf);
     fs.mkdirSync(path.dirname(wt), { recursive: true });
-    git(paneHome, 'worktree', 'add', '-q', '--detach', wt);
+    // #930 fix1 (opus L4): a task worktree carries the task identity mark-target.mjs writes, on its task branch.
+    git(paneHome, 'worktree', 'add', '-q', '-b', `task/${nameOf}`, wt);
+    fs.mkdirSync(path.join(wt, '.build/mado-verify'), { recursive: true });
+    fs.writeFileSync(path.join(wt, '.build/mado-verify/task-identity.json'), JSON.stringify({ issue: 651, task: 'i651', branch: `task/${nameOf}` }));
     return wt;
   };
   const alien = nameOf => {
