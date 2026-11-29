@@ -38,9 +38,10 @@ public protocol CaptureOpenPort: Sendable {
     func openInMado(_ url: URL) async throws
 }
 
-/// Thumbnail actions owned by #684, #686 (在 Mado 中打开) and #694 (标注). Recognise Text (#687) comes later.
+/// Thumbnail actions owned by #684, #686 (在 Mado 中打开), #694 (标注) and #879 (识别表格). Recognise Text (#687)
+/// comes later.
 public enum CaptureThumbnailAction: String, Equatable, Sendable {
-    case save, copy, annotate, openInMado, moveToTrash
+    case save, copy, annotate, openInMado, recogniseTable, moveToTrash
 }
 
 /// Where Mado is, seen from the helper (#686): the helper is embedded at `<Mado>.app/Contents/Library/LoginItems`.

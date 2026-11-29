@@ -135,6 +135,7 @@ enum CaptureThumbnailText {
         case .copy: "Copy"
         case .annotate: "Annotate"
         case .openInMado: "Open in Mado"
+        case .recogniseTable: "Recognise Table"
         case .moveToTrash: "Move to Trash"
         }
     }
@@ -146,6 +147,7 @@ enum CaptureThumbnailText {
         case .annotate: "pencil"
         // capture-thumbnail.html:126: the box with an arrow out of its corner.
         case .openInMado: "arrow.up.forward.app"
+        case .recogniseTable: "tablecells"
         case .moveToTrash: "trash"
         }
     }
@@ -530,6 +532,8 @@ private final class ThumbnailButton: NSButton {
     private let opener: any CaptureOpenPort
     /// #694: where 标注 leaves its one-shot record for Mado.
     private let handoff: any CaptureAnnotateHandoffPort
+    /// #879: 识别表格 hands the Capture's image and its display's visible frame to the helper's table request.
+    private let recogniseTable: (Data, NSRect) -> Void
     private var timer: Timer?
     /// The status line after an action that failed without changing the Capture's own status.
     private var failureLine: String?
@@ -538,10 +542,12 @@ private final class ThumbnailButton: NSButton {
          localize: @escaping (String) -> String = { String(localized: String.LocalizationValue($0)) },
          startsTimer: Bool = true, decodeImage: @escaping (Data) -> CGImage? = CaptureThumbnailController.decode,
          opener: any CaptureOpenPort = CaptureMadoLauncher(),
-         handoff: any CaptureAnnotateHandoffPort = CaptureAnnotateHandoffStores.shared()) {
+         handoff: any CaptureAnnotateHandoffPort = CaptureAnnotateHandoffStores.shared(),
+         recogniseTable: @escaping (Data, NSRect) -> Void = { _, _ in }) {
         image = decodeImage(model.state.png)
         self.opener = opener
         self.handoff = handoff
+        self.recogniseTable = recogniseTable
         self.model = model
         self.visibleFrame = visibleFrame
         self.now = now
@@ -622,6 +628,8 @@ private final class ThumbnailButton: NSButton {
                 }
                 // A failed save already shows in the status line (decision 3.5); only a failed open needs its own.
                 catch { if model.state.savedURL != nil { failureLine = localize("Couldn't open in Mado") } }
+            case .recogniseTable:
+                break
             case .moveToTrash:
                 do { try await model.moveToTrash() }
                 catch { failureLine = localize("Couldn't move to the Trash") }
