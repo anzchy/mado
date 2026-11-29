@@ -14,7 +14,8 @@
 # replaced: acknowledgments never carry over to a new head.
 # #930 item 4 (from #941): each report path is resolved to its real path (~/.mado is a symlink to ~/.picsee/; the
 # Codex sandbox's writable roots list only the real path) and must lie in a writable root of the Codex config
-# (MADO_CODEX_CONFIG, default ~/.codex/config.toml; a missing config or one without roots refuses). A report under /tmp,
+# (MADO_CODEX_CONFIG, default ~/.codex/config.toml; a missing config or one without roots refuses; fix1: the override
+# prints a warning line on stderr, for tests only). A report under /tmp,
 # in a missing or unwritable directory (fix1: access check plus a probe file created and removed), or already present
 # (for an auditor being dispatched) is refused: there is no /tmp fallback.
 # The real path is what the prompt, the record and the printed `report: <auditor> <path>` lines (for the listener) name.
@@ -222,6 +223,9 @@ def write_record(path, record):
 
 def main():
     task, opts = parse(sys.argv[1:])
+    if os.environ.get("MADO_CODEX_CONFIG"):  # #930 fix1 (gpt M1): a test override must never pass unnoticed.
+        print(f"dispatch-audit: warning: MADO_CODEX_CONFIG={os.environ['MADO_CODEX_CONFIG']} replaces ~/.codex/config.toml "
+              "for the report-root check; unset it outside tests", file=sys.stderr)
     wt = opts["--worktree"]
     pre = subprocess.run(["bash", os.path.join(HERE, "worktree-preconditions.sh"), wt, "--branch", opts["--branch"],
                           "--head", opts["--head"]], text=True, capture_output=True)
