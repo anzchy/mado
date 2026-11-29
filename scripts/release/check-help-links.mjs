@@ -26,61 +26,84 @@ export const SCAN_ROOTS = ["App", "Packages/*/Sources", "project.yml"];
 export const SKIPPED_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".heic", ".icns", ".pdf", ".tiff", ".car"];
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 20000;
+const EDGE = 4;
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const stringLiteral = /"((?:[^"\\]|\\.)*)"/g;
+const stringLiteral = /"((?:[^"\\\n]|\\.)*)"/g;
+const literalChain = /"(?:[^"\\\n]|\\.)*"(?:\s*\+\s*"(?:[^"\\\n]|\\.)*")*/g;
 
 /** The host pieces a split address would still contain: the host and each pair of adjacent labels. */
-function hostPieces(base) {
-  const labels = new URL(base).hostname.split(".");
+function hostPieces(hostname) {
+  const labels = hostname.split(".");
   const pairs = labels.slice(1).map((label, index) => `${labels[index]}.${label}`);
   return new RegExp([labels.join("."), ...pairs].map(escape).join("|"), "i");
 }
 
-/** Why a web-address literal on `line` has a computed or incomplete host, or null. */
-function computedHost(line) {
-  for (const match of line.matchAll(stringLiteral)) {
-    const rest = /^https?:\/\/(.*)$/is.exec(match[1])?.[1];
-    if (rest === undefined) continue;
-    const host = /^[^/?#:\\]*/.exec(rest)[0];
-    const after = rest.slice(host.length);
-    if (host === "" || after.startsWith("\\")) return `"${match[1]}" has a computed host`;
-    if (/^[A-Za-z0-9.-]+$/.test(host) && (!host.includes(".") || host.endsWith("."))) {
-      return `"${match[1]}" has an incomplete host`;
-    }
-    if (after === "" && /^\s*\+/.test(line.slice(match.index + match[0].length))) {
-      return `"${match[1]}" is continued by +`;
-    }
+/** Whether `text` ends with the start of `hostname` or begins with its end (EDGE characters or more). */
+function hostEdge(text, hostname) {
+  const lower = text.toLowerCase(), host = hostname.toLowerCase();
+  for (let size = EDGE; size < host.length; size++) {
+    if (lower.endsWith(host.slice(0, size)) || lower.startsWith(host.slice(-size))) return true;
   }
+  return false;
+}
+
+/** Why the web-address literal `text` (followed in the source by `following`) has a computed host, or null. */
+function computedHost(text, following) {
+  const rest = /^https?:\/\/(.*)$/is.exec(text)?.[1];
+  if (rest === undefined) return null;
+  const host = /^[^/?#:\\]*/.exec(rest)[0];
+  const after = rest.slice(host.length);
+  if (host === "" || after.startsWith("\\") || host.includes("%")) return `"${text}" has a computed host`;
+  if (/^[A-Za-z0-9.-]+$/.test(host) && (!host.includes(".") || host.endsWith("."))) return `"${text}" has an incomplete host`;
+  if (after === "" && /^\s*\+/.test(following)) return `"${text}" is continued by +`;
   return null;
 }
 
 /**
- * The help-site links in `sources` ({path, text}[]), in source order, and an error for every other mention of the
- * help site's host or of a piece of it (another scheme, letter case, a computed path, a split host, interpolation,
- * a bare string, or any mention in a non-Swift file).
+ * The help-site links in `sources` ({path, text}[]), in source order, and an error for every other mention
+ * of the help site's host or of a piece of it (another scheme, letter case, a computed path, a split or assembled
+ * host, interpolation, a bare string, or any mention in a non-Swift file).
  */
 export function helpLinksIn(sources, base = HELP_SITE_BASE) {
-  const host = new URL(base).host;
+  const { host, hostname } = new URL(base);
   const literal = new RegExp(`URL\\(string: "(${escape(base)}[A-Za-z0-9._~/-]+)"\\)`, "g");
-  const pieces = hostPieces(base);
+  const pieces = hostPieces(hostname);
   const links = [], errors = [];
   for (const { path, text } of sources) {
     const swift = path.endsWith(".swift");
-    text.split("\n").forEach((line, index) => {
-      const at = `${path}:${index + 1}`;
-      const found = swift ? [...line.matchAll(literal)] : [];
-      for (const match of found) links.push({ url: match[1], path, line: index + 1 });
-      const rest = (swift ? line.replace(literal, "") : line).replace(/"\s*\+\s*"/g, "");
-      if (pieces.test(rest)) {
-        errors.push(swift
-          ? `${at}: ${host} (or a piece of it) appears outside a URL(string: "${base}<page>") literal; write each help link as one`
-          : `${at}: ${host} (or a piece of it) appears in a non-Swift file; help links belong in Swift as URL(string: "${base}<page>") literals`);
-        return;
+    const flagged = new Map();
+    const flag = (line, message) => { if (!flagged.has(line)) flagged.set(line, `${path}:${line}: ${message}`); };
+    const pieceMessage = swift
+      ? `${host} (or a piece of it) appears outside a URL(string: "${base}<page>") literal; write each help link as one`
+      : `${host} (or a piece of it) appears in a non-Swift file; help links belong in Swift as URL(string: "${base}<page>") literals`;
+    const starts = [0];
+    for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
+    const lineAt = (offset) => { let line = 0; while (line + 1 < starts.length && starts[line + 1] <= offset) line++; return line + 1; };
+
+    const linkQuotes = new Set();
+    if (swift) {
+      for (const match of text.matchAll(literal)) {
+        const line = lineAt(match.index);
+        links.push({ url: match[1], path, line });
+        linkQuotes.add(match.index + "URL(string: ".length);
       }
-      const computed = swift ? computedHost(rest) : null;
-      if (computed) errors.push(`${at}: ${computed}; write every web address as one complete literal`);
+      for (const match of text.matchAll(literalChain)) {
+        const parts = [...match[0].matchAll(stringLiteral)].map((part) => part[1]);
+        if (parts.length === 1 && linkQuotes.has(match.index)) continue;
+        const joined = parts.join(""), line = lineAt(match.index);
+        if (pieces.test(joined)) flag(line, pieceMessage);
+        else if (hostEdge(joined, hostname)) flag(line, `"${joined}" holds the start or the end of ${hostname}; write each help link as one literal`);
+        else {
+          const computed = computedHost(joined, text.slice(match.index + match[0].length));
+          if (computed) flag(line, `${computed}; write every web address as one complete literal`);
+        }
+      }
+    }
+    text.split("\n").forEach((line, index) => {
+      if (pieces.test(swift ? line.replace(stringLiteral, '""') : line)) flag(index + 1, pieceMessage);
     });
+    errors.push(...[...flagged].sort((a, b) => a[0] - b[0]).map(([, message]) => message));
   }
   return { links, errors };
 }

@@ -286,3 +286,19 @@ test("an option name that is not one of the command's own is a usage error, prot
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a help-site address assembled across lines or without + is an error naming its file and line (fix 1, review)", () => {
+  for (const text of [
+    'let u = URL(string: "https:"\n  + "//"\n  + "anzchy.git"\n  + "hub.io/mado/missing.html")!\n',
+    'let u = URL(string: "https://anzchy.git".appending("hub.io/mado/missing.html"))!\n',
+    'let u = URL(string: ["https://anzchy.git", "hub.io/mado/missing.html"].joined())!\n',
+    'let u = URL(string: String(format: "https://%@/mado/missing.html", host))!\n',
+    'var parts = URLComponents()\nparts.host = ["anzchy", "github", "io"].joined(separator: ".")\n',
+    'let u = URL(string: ["https:", "//anzchy", ".github", ".io/mado/missing.html"].joined())!\n',
+  ]) {
+    const { links, errors } = helpLinksIn([{ path: "App/UI/F.swift", text }]);
+    assert.deepEqual(links, [], text);
+    assert.ok(errors.length >= 1, text);
+    assert.ok(errors.every((error) => /^App\/UI\/F\.swift:\d+: /.test(error)), errors.join("\n"));
+  }
+});
