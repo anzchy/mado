@@ -414,6 +414,7 @@ func issue875PanelEditMarkdownReplacesTheCellsOnlyWithTheSameRowsAndColumns() as
     menu.performActionForItem(at: edit)
     let first = try #require(rig.sheets.last)
     #expect(first.messageText == String(localized: "Edit Markdown"))
+    #expect(first.informativeText == String(localized: "Keep the same number of rows and columns and leave the header separator unchanged."))
     #expect(first.buttons.map(\.title) == [String(localized: "Apply"), String(localized: "Cancel")])
     let editor = try #require(RecognisedTablePanel.markdownEditor(of: first))
     #expect(editor.string.contains("| Sensonor |"), "the sheet starts from the edited table")
@@ -446,7 +447,7 @@ func issue875PanelEditMarkdownReplacesTheCellsOnlyWithTheSameRowsAndColumns() as
     #expect(rig.sheets.count == sheetsBefore + 2)
     let refused = try #require(rig.sheets.last)
     #expect(refused.messageText == String(localized: "The table was not changed"))
-    #expect(refused.informativeText == String(localized: "The Markdown doesn't have the same rows and columns as the table."))
+    #expect(refused.informativeText == String(localized: "The Markdown could not be applied. Keep the same number of rows and columns and leave the header separator unchanged."))
     #expect(RecognisedTablePanel.markdownEditor(of: refused) == nil)
     #expect(rig.result?.table == before)
     #expect(rig.board.string(forType: .string) == "before", "Edit Markdown… copies nothing")
@@ -505,8 +506,9 @@ func issue875EveryNewStringIsLocalisedAndTheChineseMatchesState41() throws {
         ("%lld cells changed.", "已改 %lld 处。", nil),
         ("More", "更多", "B('更多 ▾')"),
         ("Copy Markdown", "拷贝 Markdown", "<button>拷贝 Markdown</button>"),
-        ("Copy for Spreadsheet (Tab-Separated Text Only)", "拷贝为电子表格（只含制表符文字）",
-         "<button>拷贝为电子表格（只含制表符文字）</button>"),
+        // Owner-approved deviation from state 41 (#875 comment 2026-11-28, 「接受 Codex 的 3 条修改」): the page
+        // still writes 拷贝为电子表格（只含制表符文字）, so this row no longer pins the page.
+        ("Copy for Spreadsheet (Tab-Separated Text Only)", "拷贝为电子表格（仅含制表符分隔的文字）", nil),
         ("Edit Markdown…", "编辑 Markdown…", "<button>编辑 Markdown…</button>"),
         ("Recognise Text Only (On-device)", "仅识别文字（本机）", "<button class=\"h\">仅识别文字（本机）</button>"),
         ("Recognise Text Only uses this Mac and returns text, not a table. Click it separately to run.",
@@ -514,11 +516,12 @@ func issue875EveryNewStringIsLocalisedAndTheChineseMatchesState41() throws {
          "「仅识别文字」只用这台 Mac 识别，得到的是文字，不是表格；它需要你单独点一下。"),
         ("Row %lld, column %lld", "第 %lld 行，第 %lld 列", nil),
         ("Edit Markdown", "编辑 Markdown", nil),
-        ("The table changes only if the Markdown keeps the same rows and columns.",
-         "只有行数和列数不变时，表格才会按 Markdown 更改。", nil),
+        ("Keep the same number of rows and columns and leave the header separator unchanged.",
+         "请保持行数和列数不变，并保留表头分隔行。", nil),
         ("Apply", "应用", nil),
         ("The table was not changed", "表格没有更改", nil),
-        ("The Markdown doesn't have the same rows and columns as the table.", "这段 Markdown 的行数或列数与表格不同。", nil),
+        ("The Markdown could not be applied. Keep the same number of rows and columns and leave the header separator unchanged.",
+         "无法应用这段 Markdown。请保持行数和列数不变，并保留表头分隔行。", nil),
     ]
     for (key, chinese, onPage) in rows {
         #expect(try catalogue875(key, "en").isEmpty == false, "\(key) has English")
