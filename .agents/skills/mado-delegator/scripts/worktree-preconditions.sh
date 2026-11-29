@@ -1,7 +1,9 @@
 #!/bin/bash
 # worktree-preconditions.sh <worktree> [--branch <name>] [--head <sha>] — #930 item 1: the one check that runs before a
-# dispatch (start-fresh-codex.sh --task-worktree, dispatch-audit.sh, new-task-worktree.sh) and before owner-gates.sh.
-# Refuses, in this order: a path that is not a directory or not a worktree root; a rebase, merge, cherry-pick or revert
+# dispatch to an existing worktree (start-fresh-codex.sh --task-worktree, dispatch-audit.sh) and before owner-gates.sh;
+# new-task-worktree.sh creates a fresh worktree and runs the claim check instead (fix1, opus L3).
+# Refuses, in this order: a path that is not a directory, cannot be entered, or is not a worktree root; a rebase, merge,
+# cherry-pick or revert
 # in progress (named even mid-rebase, when HEAD is detached); a worktree not on --branch (another branch or a detached
 # HEAD; retro 2026-11-27..29: after an aborted rebase the task worktree stayed on main); a HEAD that is not --head.
 # Exit 0 prints `preconditions: ok <worktree> branch=<name|detached> head=<sha>`; exit 2 prints
@@ -27,7 +29,7 @@ done
 [[ -n $wt ]] || bad_usage
 
 [[ -d $wt ]] || refuse "$wt is not a directory"
-abs=$(cd "$wt" && pwd -P)
+abs=$(cd "$wt" 2>/dev/null && pwd -P) && [[ -n $abs ]] || refuse "cannot enter $wt"
 top=$(git -C "$abs" rev-parse --show-toplevel 2>/dev/null) || refuse "$abs is not a git worktree"
 [[ $(cd "$top" && pwd -P) == "$abs" ]] || refuse "$abs is not a worktree root"
 

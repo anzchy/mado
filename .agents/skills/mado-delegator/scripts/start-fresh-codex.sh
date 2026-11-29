@@ -273,19 +273,20 @@ def check_task_worktree(name, cwd, task_worktree, prompt):
 
 
 def check_preconditions(path):
-    """#930: no rebase, merge, cherry-pick or revert in progress, and on the branch the dispatch marker recorded."""
+    """#930: no rebase, merge, cherry-pick or revert in progress, and on the branch the task identity records."""
     args = [os.path.join(os.environ.get("MADO_FRESH_CODEX_DIR", ""), "worktree-preconditions.sh"), path]
+    # fix1 (opus L4): fail closed. mark-target.mjs always records the branch, so a task worktree without it is refused.
     identity = os.path.join(path, ".build/mado-verify/task-identity.json")
-    if os.path.lexists(identity):
-        try:
-            with open(identity, encoding="utf-8") as handle:
-                branch = json.load(handle).get("branch")
-        except (OSError, ValueError, AttributeError) as exc:
-            raise Refused(f"task identity {identity} is unreadable: {type(exc).__name__}") from exc
-        if branch is not None:
-            if not isinstance(branch, str) or not branch:
-                raise Refused(f"task identity {identity} has no valid branch")
-            args += ["--branch", branch]
+    if not os.path.lexists(identity):
+        raise Refused(f"task identity {identity} is missing; the branch cannot be checked (write it with new-task-worktree.sh or mark-target.mjs)")
+    try:
+        with open(identity, encoding="utf-8") as handle:
+            branch = json.load(handle).get("branch")
+    except (OSError, ValueError, AttributeError) as exc:
+        raise Refused(f"task identity {identity} is unreadable: {type(exc).__name__}") from exc
+    if not isinstance(branch, str) or not branch:
+        raise Refused(f"task identity {identity} has no valid branch")
+    args += ["--branch", branch]
     try:
         result = subprocess.run(["bash", *args], text=True, capture_output=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired) as exc:
