@@ -50,10 +50,32 @@ func issue872SentTableRequestReportsCountsTimingWithoutPayload() async {
     #expect(output.contains("completion_tokens=11"))
     #expect(output.contains("duration_ms="))
     #expect(output.contains("error=none"))
+    #expect(output.contains("service=custom"))
+    #expect(output == "table-recognition prompt_tokens=17 completion_tokens=11 duration_ms=\(diagnostic!.durationMilliseconds) error=none service=custom")
     for secret in [image.base64EncodedString(), String(decoding: image, as: UTF8.self),
-                   cell, key, credentialedURL, endpoint.baseURL, table] {
+                   cell, key, credentialedURL, endpoint.baseURL, "gw.example.com", table] {
         #expect(!output.contains(secret), "Diagnostics leaked a request or response value")
     }
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue872DeepSeekRequestUsesFixedServiceLabel() async {
+    let reports = TableDiagnostics872()
+    let body = Data("{\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}".utf8)
+    let service = TableRecognitionService(settings: FakeTableSettings869(), credentials: FakeTableKeys869(),
+        transport: RecordingTransport869([.response(HTTPResponse(statusCode: 429, body: body))]),
+        report: { reports.append($0) })
+    #expect(await service.recognise(makePNG869(3, 2)) == .failed(.quotaOrBalance))
+    let output = reports.all.first?.logMessage ?? ""
+    #expect(reports.all.count == 1)
+    #expect(output == "table-recognition prompt_tokens=3 completion_tokens=2 duration_ms=\(reports.all[0].durationMilliseconds) error=quotaOrBalance service=deepseek")
+}
+
+@Test
+func issue872BaiduDiagnosticUsesFixedServiceLabel() {
+    let diagnostic = TableRecognitionDiagnostic(promptTokens: 2, completionTokens: 1,
+        durationMilliseconds: 4, errorClass: nil, serviceType: .baidu)
+    #expect(diagnostic.logMessage == "table-recognition prompt_tokens=2 completion_tokens=1 duration_ms=4 error=none service=baidu")
 }
 
 @Test(.timeLimit(.minutes(2)))
@@ -99,6 +121,20 @@ func issue872NoRequestMeansNoDiagnosticEvenForCredentialedAddress() async {
     #expect(await service.recognise(makePNG869(3, 2)) == .notSent(.invalidEndpoint))
     #expect(await service.testService() == .notSent(.invalidEndpoint))
     #expect(await transport.callCount == 0)
+    #expect(reports.all.isEmpty)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue872CancellationEmitsNoDiagnostic() async {
+    let reports = TableDiagnostics872()
+    let body = Data("{\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}".utf8)
+    let service = TableRecognitionService(settings: FakeTableSettings869(), credentials: FakeTableKeys869(),
+        transport: DelayedTableTransport872(response: HTTPResponse(statusCode: 200, body: body)),
+        report: { reports.append($0) })
+    let task = Task { await service.recognise(makePNG869(3, 2)) }
+    try? await Task.sleep(for: .milliseconds(5))
+    task.cancel()
+    #expect(await task.value == .cancelled)
     #expect(reports.all.isEmpty)
 }
 

@@ -51,12 +51,13 @@ public struct TableRecognitionService: Sendable {
         switch await prepare(image) {
         case .notSent(let block): return .notSent(block)
         case .cancelled: return .cancelled
-        case .ready(let request, let destination):
+        case .ready(let request, let destination, let serviceType):
             let sent = await send(request, to: destination, willSend: willSend, loading: loading)
             if case .cancelled = sent.result { return .cancelled }
             report(TableRecognitionDiagnostic.make(response: sent.response,
                                                    durationMilliseconds: sent.durationMilliseconds,
-                                                   errorClass: sent.result.failureClass))
+                                                   errorClass: sent.result.failureClass,
+                                                   serviceType: serviceType))
             return sent.result
         }
     }
@@ -102,7 +103,11 @@ public struct TableRecognitionService: Sendable {
                     durationMilliseconds: Int(min(Double(Int.max), max(0, milliseconds))))
     }
 
-    private enum Prepared { case ready(URLRequest, HTTPDestination), notSent(TableRecognitionBlock), cancelled }
+    private enum Prepared {
+        case ready(URLRequest, HTTPDestination, TableRecognitionDiagnosticServiceType)
+        case notSent(TableRecognitionBlock)
+        case cancelled
+    }
 
     /// Runs the guards in order (switch, address, consent, key, format, size) and builds the request. The key is read
     /// only once the switch, the address and the consent allow a request, and every input is read fresh. A run
@@ -131,7 +136,11 @@ public struct TableRecognitionService: Sendable {
         // from the request, so the transport checks the request against what the user consented to.
         let port = URLComponents(url: target.url, resolvingAgainstBaseURL: false)?.port
         requestBuilt()
-        return .ready(request, .consentedHost(host: consentedHost, port: port))
+        let serviceType: TableRecognitionDiagnosticServiceType = switch endpoint.preset {
+        case .deepSeek: .deepseek
+        case .custom: .custom
+        }
+        return .ready(request, .consentedHost(host: consentedHost, port: port), serviceType)
     }
 
     /// The Settings Test: sends the built-in sample table, not the user's image, under the same switch, consent and
@@ -140,7 +149,7 @@ public struct TableRecognitionService: Sendable {
         switch await prepare(TableRecognitionSample.png) {
         case .notSent(let block): return .notSent(block)
         case .cancelled: return .cancelled
-        case .ready(let request, let destination):
+        case .ready(let request, let destination, let serviceType):
             let sent = await send(request, to: destination, willSend: {}, loading: {})
             let answer: TableRecognitionTestResult
             switch sent.result {
@@ -151,7 +160,8 @@ public struct TableRecognitionService: Sendable {
             }
             report(TableRecognitionDiagnostic.make(response: sent.response,
                                                    durationMilliseconds: sent.durationMilliseconds,
-                                                   errorClass: answer.failureClass))
+                                                   errorClass: answer.failureClass,
+                                                   serviceType: serviceType))
             return answer
         }
     }
