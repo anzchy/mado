@@ -3,20 +3,26 @@
 // The list comes from the app sources, not a hand-kept copy: each `URL(string: "<base>page")` literal in a Swift
 // file is one link. A help-site address written any other way is an error, so a new link cannot slip past the check.
 //
-// Scanned set (SCAN_ROOTS): every file under App/ and Packages/*/Sources/, and project.yml, except the binary
-// formats in SKIPPED_EXTENSIONS. Links count only in Swift files; a help-site address in any other scanned file
-// (Localizable.xcstrings, Info.plist, project.yml, ...) is an error. The tests check that every path project.yml
-// ships lies inside this set.
+// Scanned set (SCAN_ROOTS): every file under App/ and Packages/, and project.yml, except the binary formats in
+// SKIPPED_EXTENSIONS, Packages/<package>/Tests/ and files or folders whose name starts with a dot (.build, .swiftpm).
+// A symbolic link in the scanned set is an error: the check does not follow links. Links count only in Swift
+// files; a help-site address in any other scanned file (Localizable.xcstrings, Info.plist, project.yml, ...) is an
+// error. The tests check that every path project.yml ships lies inside this set.
 //
-// Fail closed against computed addresses (#889 fix 1). On every line, after joining adjacent `"a" + "b"` literals:
-// - a piece of the help-site host (the host, or two adjacent labels such as `anzchy.github` or `github.io`, in any
-//   letter case) outside a link literal is an error;
-// - in Swift, a web-address literal whose host is computed or incomplete is an error: an interpolated or empty host
-//   (`"https://\(host)/..."`, `"https://" + host`), a host without a dot or ending in one (`"https://anzchy"`), or
-//   a bare host continued by `+` (`"https://anzchy.git" + ...`).
+// Fail closed against computed addresses (#889 fix 1). String literals joined by `+` count as one, across lines.
+// - A piece of the help-site host (the host, or two adjacent labels such as `anzchy.github` or `github.io`, in any
+//   letter case) anywhere outside a link literal is an error, in a literal or not.
+// - In Swift, a literal that ends with the start of the host or begins with its end (4 characters or more:
+//   `"https://anzchy.git"`, `"anzchy"`, `"hub.io/mado/..."`) is an error, so are `.appending`, `.joined()` and
+//   array splits.
+// - In Swift, a web-address literal whose host is computed or incomplete is an error: an interpolated, empty or
+//   format (`%@`) host, a host without a dot or ending in one, or a bare host continued by `+`.
+// - A link literal followed by a method call (`URL(string: "<link>")!.appendingPathComponent(...)`) is an error.
 // No static scan proves a runtime-built string; these rules reject the ways a help link can be split in source.
 //
-// The check sends one GET per page with no retry: a transient Pages or network error fails the run; re-run it.
+// Redirects are followed only on the same origin and under the base path; a redirect elsewhere fails. The check
+// tests the status only, not which page answers. It sends one GET per page with no retry: a transient Pages or
+// network error fails the run; re-run it.
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -116,18 +122,18 @@ export function helpLinksIn(sources, base = HELP_SITE_BASE) {
   return { links, errors };
 }
 
-/** Requests each distinct URL once (GET, no retries), following redirects only on the same origin. */
-export async function checkHelpLinks(urls, { fetch = globalThis.fetch, timeoutMs = TIMEOUT_MS } = {}) {
+/** Requests each distinct URL once (GET, no retries), following redirects only on the same origin under `base`. */
+export async function checkHelpLinks(urls, { fetch = globalThis.fetch, timeoutMs = TIMEOUT_MS, base = HELP_SITE_BASE } = {}) {
   const checked = [...new Set(urls)];
   const failures = [];
   for (const url of checked) {
-    const reason = await failureFor(url, fetch, timeoutMs);
+    const reason = await failureFor(url, fetch, timeoutMs, base);
     if (reason) failures.push({ url, reason });
   }
   return { checked, failures };
 }
 
-async function failureFor(url, fetch, timeoutMs) {
+async function failureFor(url, fetch, timeoutMs, base) {
   const origin = new URL(url).origin;
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -147,6 +153,7 @@ async function failureFor(url, fetch, timeoutMs) {
         return `HTTP ${response.status} redirects to an invalid location: ${JSON.stringify(location)}`;
       }
       if (next.origin !== origin) return `HTTP ${response.status} redirects to another host: ${next.href}`;
+      if (!next.href.startsWith(base)) return `HTTP ${response.status} redirects outside ${base}: ${next.href}`;
       current = next.href;
       continue;
     }
@@ -210,7 +217,7 @@ export async function main(argv = process.argv.slice(2), { fetch = globalThis.fe
     if (links.length === 0) stderr.write(`::error::no help links to ${options.base} found under ${scanned}\n`);
     return 1;
   }
-  const { checked, failures } = await checkHelpLinks(links.map((link) => link.url), { fetch });
+  const { checked, failures } = await checkHelpLinks(links.map((link) => link.url), { fetch, base: options.base });
   for (const url of checked) {
     if (failures.some((failure) => failure.url === url)) continue;
     stdout.write(`200 ${url}\n`);

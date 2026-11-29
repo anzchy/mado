@@ -360,3 +360,17 @@ test("the scan reads every package file outside Tests and build folders, nested 
     }
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });
+
+test("a redirect that leaves the help-site base path fails even when the target answers 200 (fix 1, review)", async () => {
+  const root200 = new URL("/", HELP_SITE_BASE).href, other = new URL("/other/a.html", HELP_SITE_BASE).href;
+  const toRoot = HELP_SITE_BASE + "gone.html", toOther = HELP_SITE_BASE + "moved.html", inside = HELP_SITE_BASE + "old.html";
+  const { fetch, calls } = fakeFetch({
+    [toRoot]: { status: 301, location: "/" }, [root200]: 200,
+    [toOther]: { status: 302, location: "/other/a.html" }, [other]: 200,
+    [inside]: { status: 301, location: "/mado/new.html" }, [HELP_SITE_BASE + "new.html"]: 200,
+  });
+  const result = await checkHelpLinks([toRoot, toOther, inside], { fetch });
+  assert.deepEqual(result.failures.map((failure) => failure.url), [toRoot, toOther]);
+  for (const failure of result.failures) assert.match(failure.reason, /outside https:\/\/anzchy\.github\.io\/mado\//);
+  assert.ok(!calls.some((call) => call.url === root200 || call.url === other), "never requests the page outside the base");
+});
