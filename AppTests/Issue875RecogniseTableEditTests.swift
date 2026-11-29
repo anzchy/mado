@@ -313,6 +313,59 @@ func issue875PanelCellsAreInTheKeyLoopAndTabReturnAndEscWorkInACell() async thro
     #expect(rig.window.firstResponder === rig.controller.canvas, "focus goes back to the image")
 }
 
+/// A key press as AppKit hands it to the key window: the key-equivalent pass first (buttons with a key equivalent,
+/// the menu), then, if nothing took it, `keyDown` to the first responder through `sendEvent` (#875 fix1, audit
+/// i875-r1 M1). A real `NSEvent`, no selector called directly, no key window or Full Keyboard Access needed.
+@MainActor private func press875(_ key: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [],
+                                 in panel: NSPanel) throws {
+    let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+        characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode))
+    if !panel.performKeyEquivalent(with: event) { panel.sendEvent(event) }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue875PanelReturnAndEscPressedInACellStayWithTheCellNotCopyTableOrClose() async throws {
+    let rig = try Rig875App()
+    defer { rig.close() }
+    let panel = try await rig.panel()
+    #expect(panel.copyButton.keyEquivalent == "\r" && panel.closeButton.keyEquivalent == "\u{1b}")
+
+    // Return in a cell commits it and goes to the cell below; Copy Table does not run.
+    let cell = try cell875(panel, 1, 0)
+    #expect(panel.makeFirstResponder(cell))
+    type875("Sensonor", into: cell)
+    try press875("\r", keyCode: 36, in: panel)
+    #expect(rig.result?.table.rows[1][0] == "Sensonor")
+    #expect(panel.firstResponder === (try cell875(panel, 2, 0)), "Return goes to the cell below")
+    #expect(rig.result?.copied == false && panel.copiedLabel.isHidden, "Return in a cell is not Copy Table")
+    #expect(rig.board.string(forType: .string) == "before")
+    // Option-Return is a line break inside the cell.
+    let below = try cell875(panel, 2, 0)
+    type875("ADI", into: below)
+    try press875("\r", keyCode: 36, modifiers: .option, in: panel)
+    #expect(below.string == "ADI\n" && panel.firstResponder === below && rig.result?.copied == false)
+
+    // Esc with typing not yet committed puts the committed text back; the panel stays open.
+    type875("AD", into: below)
+    try press875("\u{1b}", keyCode: 53, in: panel)
+    #expect(below.string == "ADI")
+    #expect(panel.isVisible && rig.adapter.panel === panel, "Esc in a cell with typing is not Close")
+    #expect(panel.firstResponder === below)
+
+    // Away from the cells Return is Copy Table again.
+    #expect(panel.makeFirstResponder(nil))
+    try press875("\r", keyCode: 36, in: panel)
+    #expect(rig.result?.copied == true && rig.board.string(forType: .string)?.contains("Sensonor") == true)
+    #expect(panel.isVisible)
+
+    // Esc in a cell with nothing to put back closes the panel (the design's Esc-then-close).
+    #expect(panel.makeFirstResponder(below))
+    try press875("\u{1b}", keyCode: 53, in: panel)
+    #expect(!panel.isVisible && rig.adapter.panel == nil)
+    #expect(rig.window.firstResponder === rig.controller.canvas, "focus goes back to the image")
+}
+
 // MARK: - Undo and the changed-cells hint
 
 @MainActor @Test(.timeLimit(.minutes(3)))
