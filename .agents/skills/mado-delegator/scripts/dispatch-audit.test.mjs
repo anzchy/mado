@@ -202,3 +202,71 @@ test('#930 refusals before any pane is touched: preconditions, a request that do
   }
   untouched(s);
 });
+
+// #930 item 4 (from #941): the report path must be one the gpt-auditor's Codex sandbox can write. ~/.mado is a symlink
+// to ~/.picsee and the writable roots list only the real path, so the helper resolves the report's directory, refuses
+// a report outside the roots of the Codex config (MADO_CODEX_CONFIG, default ~/.codex/config.toml) and under /tmp, and
+// names the real path in the prompt and the record. At least six reports landed in /tmp before (#941).
+test('#930 a report through a symlinked directory is dispatched with its real path, and printed for the listener', t => {
+  const s = scenario(t);
+  const link = path.join(s.dir, 'mado');
+  fs.symlinkSync(s.herdrDir, link);
+  const args = s.base();
+  for (const key of ['--gpt-report', '--opus-report']) {
+    const at = args.indexOf(key) + 1;
+    args[at] = args[at].replace(s.herdrDir, link);
+  }
+  const r = s.runArgs(args);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const real = name => path.join(s.herdrDir, name, 'i930-r1.md');
+  assert.match(r.stdout, new RegExp(`^report: gpt-auditor ${real('gpt-auditor').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+  assert.match(r.stdout, new RegExp(`^report: opus-auditor ${real('opus-auditor').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+  assert.ok(s.opusS().lastPrompt.includes(real('opus-auditor')), s.opusS().lastPrompt);
+  assert.ok(!s.opusS().lastPrompt.includes(link), s.opusS().lastPrompt);
+  assert.equal(s.record().auditors['gpt-auditor'].report, real('gpt-auditor'));
+});
+
+test('#930 a report outside the writable roots, under /tmp, already present or in a missing directory is refused before any pane', t => {
+  const s = scenario(t);
+  const args = s.base();
+  const at = args.indexOf('--gpt-report') + 1;
+  const withReport = file => args.map((a, i) => i === at ? file : a);
+  fs.mkdirSync(path.join(s.dir, 'elsewhere'));
+  const outside = s.runArgs(withReport(path.join(s.dir, 'elsewhere', 'i930-r1.md')));
+  assert.equal(outside.status, 2);
+  assert.match(outside.stderr, /gpt-auditor report .*elsewhere\/i930-r1\.md is outside the Codex writable roots/);
+  const tmp = fs.mkdtempSync('/tmp/mado-i930-report-');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const inTmp = s.runArgs(withReport(path.join(tmp, 'i930-r1.md')));
+  assert.equal(inTmp.status, 2);
+  assert.match(inTmp.stderr, /gpt-auditor report .* is under \/tmp; no \/tmp fallback/);
+  const existing = path.join(s.herdrDir, 'gpt-auditor', 'i930-r1.md');
+  fs.writeFileSync(existing, 'Report-Task: i930-r1\n');
+  const stale = s.runArgs(withReport(existing));
+  assert.equal(stale.status, 2);
+  assert.match(stale.stderr, /gpt-auditor report .* already exists; a round writes a new report/);
+  fs.rmSync(existing);
+  const missing = s.runArgs(withReport(path.join(s.herdrDir, 'nobody', 'i930-r1.md')));
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /report directory .*nobody is not a directory/);
+  // The opus-auditor report obeys the same rule (one rule for both report paths).
+  const ot = args.indexOf('--opus-report') + 1;
+  const opusOutside = s.runArgs(args.map((a, i) => i === ot ? path.join(s.dir, 'elsewhere', 'o.md') : a));
+  assert.equal(opusOutside.status, 2);
+  assert.match(opusOutside.stderr, /opus-auditor report .* is outside the Codex writable roots/);
+  untouched(s);
+});
+
+test('#930 a missing or unreadable Codex config, or one without writable roots, refuses (fail closed)', t => {
+  const s = scenario(t);
+  for (const [content, pattern] of [[null, /Codex config .* is not readable/], ['[other]\nx = 1\n', /no \[sandbox_workspace_write\] writable_roots/]]) {
+    const config = path.join(s.dir, 'cfg.toml');
+    fs.rmSync(config, { force: true });
+    if (content !== null) fs.writeFileSync(config, content);
+    s.env.MADO_CODEX_CONFIG = config;
+    const r = s.run();
+    assert.equal(r.status, 2, String(content));
+    assert.match(r.stderr, pattern, String(content));
+  }
+  untouched(s);
+});
