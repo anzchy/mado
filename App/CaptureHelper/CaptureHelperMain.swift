@@ -56,6 +56,10 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
     private let mado = CaptureMadoLauncher()
+    /// 截图并识别表格's request to Mado (#878); nil without the App Group container.
+    private let tableHandoff = FileCaptureTableHandoff.shared()
+    /// The last region sent to Mado for a table, for its Recognise Text Only (#878).
+    private var lastTableRegion: (png: Data, visibleFrame: NSRect)?
 
     override init() {
         // The real home folder: in the sandbox NSHomeDirectory() is the container. ~/Downloads is open to the helper
@@ -95,6 +99,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                                  regionAction: { [weak self] in self?.startSelection(.region) },
                                  windowAction: { [weak self] in self?.startSelection(.window) },
                                  recognizeAction: { [weak self] in self?.startSelection(.region, purpose: .recogniseText) },
+                                 tableAction: { [weak self] in self?.requestTable() },
                                  collapseAction: { [weak self] in self?.collapse?.collapse() },
                                  madoAction: { [weak self] in self?.openMado() })
         self.bar = bar
@@ -136,7 +141,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         Task { await restoreLayout(of: panel) }
         for name in [CaptureBarIdentity.switchChangedNotification, CaptureBarIdentity.shortcutsChangedNotification,
                      CaptureBarIdentity.chooseFolderNotification, CaptureBarIdentity.recordingBeganNotification,
-                     CaptureBarIdentity.recordingEndedNotification] {
+                     CaptureBarIdentity.recordingEndedNotification, CaptureBarIdentity.tableSelectNotification,
+                     CaptureBarIdentity.tableTextOnlyNotification] {
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                 Unmanaged.passUnretained(self).toOpaque(), { _, observer, name, _, _ in
                     guard let observer, let name else { return }
@@ -159,6 +165,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         case CaptureBarIdentity.chooseFolderNotification: chooseFolder()
         case CaptureBarIdentity.recordingBeganNotification: suspendShortcuts()
         case CaptureBarIdentity.recordingEndedNotification: resumeShortcuts()
+        case CaptureBarIdentity.tableSelectNotification: startSelection(.region, purpose: .recogniseTable)
+        case CaptureBarIdentity.tableTextOnlyNotification: recogniseTableRegionText()
         default: stopIfSwitchOff()
         }
     }
@@ -227,7 +235,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         case .selectWindow: startSelection(.window)
         case .captureFullScreen: capture()
         case .toggleBar: collapse?.toggle()
-        case .requestTable: break  // #878 WI-3
+        case .requestTable: requestTable()
         }
     }
 
@@ -312,7 +320,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                 switch CaptureSelectionOutcome.route(purpose: purpose, target: target) {
                 case .capture: capture(request: request, selectedDisplay: id, keepingAlive: overlays)
                 case .recognise: recogniseText(request: request, selectedDisplay: id, keepingAlive: overlays)
-                case .recogniseTable: break  // #878 WI-3 stub
+                case .recogniseTable: recogniseTable(request: request, selectedDisplay: id, keepingAlive: overlays)
                 case .none: break
                 }
             }
@@ -374,6 +382,58 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                 report(error)
             }
         }
+    }
+
+    /// 截图并识别表格 (#878): Mado checks setup first and, when ready, asks for the region selection.
+    private func requestTable() {
+        guard selectionPanels.isEmpty else { return }
+        sendToMado(CaptureTableRequest(kind: .setup, createdAt: Date()), image: nil)
+    }
+
+    /// The selected region is read into memory, as for 截图并识别文字 (never saved, no thumbnail), and goes to Mado,
+    /// which recognises it through Recognise Table's flow.
+    private func recogniseTable(request: @escaping @MainActor () -> CaptureRequest, selectedDisplay: UInt32?,
+                                keepingAlive overlays: [NSWindow]) {
+        Task { [weak self] in
+            guard let self else { return }
+            defer { withExtendedLifetime(overlays) {} }
+            do {
+                let read: @MainActor () async throws -> (png: Data, visibleFrame: NSRect) = { [session] in
+                    try await CaptureRecogniseTextFlow.capture(request: request, selectedDisplay: selectedDisplay,
+                                                              session: session, screens: CaptureThumbnailPlacement.screens)
+                }
+                let region = if let collapse { try await collapse.whileCapturing(read) } else { try await read() }
+                lastTableRegion = region
+                sendToMado(CaptureTableRequest(kind: .image, createdAt: Date()), image: region.png)
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    /// Recognise Text Only from Mado's table result or failure: the same region, on this Mac (#878).
+    private func recogniseTableRegionText() {
+        guard let region = lastTableRegion else { return }
+        let ticket = textPresenter.ticket()
+        Task { [weak self] in
+            guard let self else { return }
+            _ = try? await textPresenter.recognise(ticket: ticket, read: { region },
+                                                   willPresent: { [statusPanel] in statusPanel?.orderOut(nil) })
+        }
+    }
+
+    /// The request goes into the App Group, Mado is told, and comes forward (launched if it was not running; it then
+    /// takes the request at launch).
+    private func sendToMado(_ request: CaptureTableRequest, image: Data?) {
+        guard let tableHandoff else {
+            status?.stringValue = String(localized: "Couldn't open Mado")
+            showStatus()
+            return
+        }
+        tableHandoff.write(request, image: image)
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(CaptureBarIdentity.tableRequestNotification as CFString), nil, nil, true)
+        openMado()
     }
 
     /// The bar's 打开 Mado (#686): Mado comes to the front with a new or existing window, as its own reopen does.

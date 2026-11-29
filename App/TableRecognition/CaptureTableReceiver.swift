@@ -2,18 +2,102 @@ import AppKit
 import MadoApplication
 import MadoInfrastructure
 
-/// #878 WI-3 stub: Mado's side of 截图并识别表格.
+/// The sheets' window for 截图并识别表格 (#878): transparent, so only the sheet shows; it can be key, so the sheet
+/// takes the keyboard.
+final class CaptureTableHostWindow: NSPanel {
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 420, height: 1), styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: true)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        level = .floating
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    }
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Mado's side of 截图并识别表格 (#878): it takes the helper's request, checks setup before the region selection
+/// (T8: state 41 `setup` / `off`, then Continue Recognition), and recognises the captured region through the viewer's
+/// flow (T5) on a host window. Select Again and Recognise Text Only go back to the helper.
 @MainActor final class CaptureTableReceiver {
+    static let shared = CaptureTableReceiver()
+
     let store: (any CaptureTableHandoffPort)?
     let adapter: ViewerRecogniseTableAdapter
-    var setupStep: @MainActor () async -> TableRecognitionSetupStep? = { nil }
-    var post: @MainActor (String) -> Void = { _ in }
+    var now: () -> Date = Date.init
+    /// Asked fresh before every selection; tests inject.
+    var setupStep: @MainActor () async -> TableRecognitionSetupStep? = {
+        await RecogniseTableFlow.setupStep(settings: CloudRecognitionAppServices.tableConfiguration,
+                                           credentials: CloudRecognitionAppServices.tableKeys)
+    }
+    /// Tells the helper (a Darwin notification name).
+    var post: @MainActor (String) -> Void = { SettingsPanelWindow.postCaptureSignal($0) }
+    /// The task checking setup now; tests await it.
     private(set) var setupTask: Task<Void, Never>?
+    private var setupSheet: NSAlert?
 
-    init(store: (any CaptureTableHandoffPort)? = nil, host: NSWindow = NSWindow()) {
+    init(store: (any CaptureTableHandoffPort)? = FileCaptureTableHandoff.shared(),
+         host: NSWindow = CaptureTableHostWindow()) {
         self.store = store
         adapter = ViewerRecogniseTableAdapter(captureHost: host)
+        adapter.selectAgain = { [weak self] in self?.post(CaptureBarIdentity.tableSelectNotification) }
+        adapter.recogniseCapturedTextOnly = { [weak self] in self?.post(CaptureBarIdentity.tableTextOnlyNotification) }
     }
 
-    func receive() {}
+    /// Installed once, at launch: the helper's notification, then a request left before Mado was running.
+    private static let bridge: Void = {
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { CaptureTableReceiver.shared.receive() } }
+        }, CaptureBarIdentity.tableRequestNotification as CFString, nil, .deliverImmediately)
+    }()
+
+    static func start() {
+        _ = bridge
+        shared.receive()
+    }
+
+    /// Takes the request, if there is a fresh one, and acts on it.
+    func receive() {
+        guard let store, let received = CaptureTableHandoff.receive(store, now: now()) else { return }
+        switch received {
+        case .checkSetup: checkSetup()
+        case .recognise(let png): adapter.startCaptured(png: png)
+        }
+    }
+
+    /// Ready: the helper starts the region selection. Otherwise state 41 `setup` or `off`, before any selection.
+    private func checkSetup() {
+        guard setupSheet == nil, adapter.flow?.isBusy != true else { return }
+        setupTask = Task { [weak self] in
+            guard let self else { return }
+            if let step = await setupStep() { showSetup(step, waiting: false) } else {
+                post(CaptureBarIdentity.tableSelectNotification)
+            }
+        }
+    }
+
+    /// Set Up / Open Settings opens Settings and the same dialog waits with Continue Recognition, which checks again.
+    private func showSetup(_ step: TableRecognitionSetupStep, waiting: Bool) {
+        guard let host = adapter.captureHost else { return }
+        let alert = ViewerRecogniseTableAdapter.setupAlert(step, waiting: waiting)
+        setupSheet = alert
+        // Waiting: Settings has just opened and keeps the keyboard; the dialog waits on the host, as on a viewer.
+        if !waiting { adapter.showHost(host) }
+        adapter.presentGuide(host, alert) { [weak self] first in
+            guard let self, self.setupSheet === alert else { return }
+            self.setupSheet = nil
+            guard first else { host.orderOut(nil); return }
+            if waiting {
+                host.orderOut(nil)
+                self.checkSetup()
+            } else {
+                self.adapter.openSettings(step)
+                self.showSetup(step, waiting: true)
+            }
+        }
+    }
 }

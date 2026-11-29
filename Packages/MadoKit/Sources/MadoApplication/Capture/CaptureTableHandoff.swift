@@ -37,6 +37,12 @@ public enum CaptureTableHandoff {
     /// Mado's side: the request, used up. A stale one, one from the future, and an image request without its image
     /// are dropped.
     public static func receive(_ store: any CaptureTableHandoffPort, now: Date) -> Received? {
-        nil  // #878 WI-3 stub
+        guard let (request, image) = store.take() else { return nil }
+        let age = now.timeIntervalSince(request.createdAt)
+        guard age >= 0, age <= freshness else { return nil }
+        switch request.kind {
+        case .setup: return .checkSetup
+        case .image: return image.flatMap { $0.isEmpty ? nil : .recognise($0) }
+        }
     }
 }

@@ -1,0 +1,254 @@
+import AppKit
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+import MadoCore
+import MadoApplication
+import MadoInfrastructure
+
+// #878 WI-3: 截图并识别表格 from the Capture Bar. The helper leaves a request in the App Group (ADR-0022) and Mado runs
+// Recognise Table: a `setup` request checks setup before the region selection (T8, state 41 `setup` / `off`), an
+// `image` request recognises the captured region through the viewer's flow (T5: consent, working, result, failures).
+// Every sheet is recorded instead of shown, and the host window is never put on screen.
+
+private final class Store878: CaptureTableHandoffPort, @unchecked Sendable {
+    var held: (request: CaptureTableRequest, image: Data?)?
+    func write(_ request: CaptureTableRequest, image: Data?) { held = (request, image) }
+    func take() -> (request: CaptureTableRequest, image: Data?)? { defer { held = nil }; return held }
+}
+
+private actor Keys878: TableRecognitionCredentialStore {
+    var key: String?
+    init(_ key: String?) { self.key = key }
+    func set(_ key: String?) { self.key = key }
+    func accessKey(for endpoint: TableRecognitionEndpoint) async -> String? { key }
+}
+
+/// The service's reply: the content a model sends back.
+private actor Transport878: HTTPTransport {
+    private(set) var bodies: [Data] = []
+    let content: String
+    init(content: String = "| A | B |\n|---|---|\n| 1 | 2 |") { self.content = content }
+    func send(_ request: URLRequest, to destination: HTTPDestination) async throws -> HTTPResponse {
+        try await send(request, to: destination, onStart: {}, onLoad: {})
+    }
+    func send(_ request: URLRequest, to destination: HTTPDestination,
+              onStart: @escaping @Sendable () async -> Void) async throws -> HTTPResponse {
+        try await send(request, to: destination, onStart: onStart, onLoad: {})
+    }
+    func send(_ request: URLRequest, to destination: HTTPDestination, onStart: @escaping @Sendable () async -> Void,
+              onLoad: @escaping @Sendable () -> Void) async throws -> HTTPResponse {
+        await onStart()
+        onLoad()
+        bodies.append(request.httpBody ?? Data())
+        let body = try JSONSerialization.data(withJSONObject: ["choices": [[
+            "index": 0, "message": ["role": "assistant", "content": content], "finish_reason": "stop"]]])
+        return HTTPResponse(statusCode: 200, body: body)
+    }
+    /// The bytes of the data URL the request carried.
+    func sentImage() -> Data? {
+        guard let body = bodies.last,
+              let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let messages = object["messages"] as? [[String: Any]],
+              let parts = messages.first?["content"] as? [[String: Any]],
+              let part = parts.first(where: { $0["type"] as? String == "image_url" }),
+              let url = (part["image_url"] as? [String: Any])?["url"] as? String,
+              let comma = url.firstIndex(of: ",") else { return nil }
+        return Data(base64Encoded: String(url[url.index(after: comma)...]))
+    }
+}
+
+private func png878() throws -> Data {
+    let data = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, try picture874F(8, 5), nil)
+    #expect(CGImageDestinationFinalize(destination))
+    return data as Data
+}
+
+@MainActor private final class Rig878Run {
+    let store = Store878()
+    let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 1), styleMask: [.borderless],
+                        backing: .buffered, defer: true)
+    let receiver: CaptureTableReceiver
+    let settings: Settings874F
+    let keys: Keys878
+    let transport: Transport878
+    let board = NSPasteboard(name: .init("mado.issue878.\(UUID().uuidString)"))
+    var posted: [String] = []
+    var guides: [NSAlert] = []
+    var answerGuide: (@MainActor (Bool) -> Void)?
+    var opened: [TableRecognitionSetupStep] = []
+    var consents: [NSAlert] = []
+    var answerConsent: (@MainActor (Bool) -> Void)?
+    var failures: [(NSAlert, @MainActor (NSApplication.ModalResponse) -> Void)] = []
+    var hostShown = 0
+    var adapter: ViewerRecogniseTableAdapter { receiver.adapter }
+
+    init(enabled: Bool = true, key: String? = "sk-test-0001", consent: Bool = true, content: String? = nil) {
+        _ = NSApplication.shared
+        host.isReleasedWhenClosed = false
+        let settings = Settings874F(TableRecognitionOptions(cloudEnabled: enabled, endpoint: .deepSeek,
+            consent: consent ? TableRecognitionConsentRecord(host: "api.deepseek.com", granted: true) : nil))
+        let keys = Keys878(key)
+        let transport = content.map(Transport878.init(content:)) ?? Transport878()
+        self.settings = settings
+        self.keys = keys
+        self.transport = transport
+        receiver = CaptureTableReceiver(store: store, host: host)
+        receiver.setupStep = { await RecogniseTableFlow.setupStep(settings: settings, credentials: keys) }
+        receiver.post = { [unowned self] in posted.append($0) }
+        board.clearContents()
+        board.setString("before", forType: .string)
+        let adapter = receiver.adapter
+        adapter.pasteboard = board
+        adapter.showHost = { [unowned self] _ in hostShown += 1 }
+        adapter.makeFlow = { clipboard, onChange in
+            RecogniseTableFlow(settings: settings, credentials: keys, transport: transport, clipboard: clipboard,
+                recordConsent: { host in
+                    let current = await settings.options()
+                    await settings.set(TableRecognitionOptions(cloudEnabled: current.cloudEnabled,
+                        endpoint: current.endpoint, consent: TableRecognitionConsentRecord(host: host, granted: true)))
+                }, report: { _ in }, onChange: onChange)
+        }
+        adapter.presentGuide = { [unowned self] _, alert, answer in guides.append(alert); answerGuide = answer }
+        adapter.dismissGuide = { _, _ in }
+        adapter.openSettings = { [unowned self] in opened.append($0) }
+        adapter.presentConsent = { [unowned self] _, alert, answer in consents.append(alert); answerConsent = answer }
+        adapter.presentWorking = { _, _, _ in }
+        adapter.dismissWorking = { _, _ in }
+        adapter.dismissConsent = { _, _ in }
+        adapter.presentFailure = { [unowned self] _, alert, answer in failures.append((alert, answer)) }
+    }
+
+    func send(_ kind: CaptureTableRequest.Kind, image: Data? = nil, age: TimeInterval = 1) async throws {
+        store.write(CaptureTableRequest(kind: kind, createdAt: Date().addingTimeInterval(-age)), image: image)
+        receiver.receive()
+        try await settle()
+    }
+
+    func settle() async throws {
+        await receiver.setupTask?.value
+        var seen: Task<Void, Never>?
+        while let task = adapter.runTask, task != seen {
+            seen = task
+            await task.value
+        }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    func close() {
+        adapter.panel?.close()
+        host.close()
+        board.releaseGlobally()
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue878NothingConfiguredShowsSetupBeforeTheRegionSelection() async throws {
+    let rig = Rig878Run(key: nil)
+    defer { rig.close() }
+    try await rig.send(.setup)
+    // State 41 `setup` before any selection: the helper is not told to select, nothing is sent.
+    #expect(rig.posted.isEmpty)
+    let first = try #require(rig.guides.first)
+    #expect(first.messageText == "Connect a recognition service first")
+    #expect(first.buttons.map(\.title) == ["Set Up", "Cancel"])
+    #expect(rig.hostShown >= 1)
+    rig.answerGuide?(true)
+    #expect(rig.opened == [.connectService])
+    #expect(rig.guides.count == 2)
+    #expect(rig.guides[1].buttons.map(\.title) == ["Continue Recognition", "Cancel"])
+    #expect(rig.posted.isEmpty, "Set Up alone does not start a selection")
+    // The key is saved in Settings; Continue Recognition checks again and only then asks for the selection.
+    await rig.keys.set("sk-test-0001")
+    rig.answerGuide?(true)
+    try await rig.settle()
+    #expect(rig.posted == [CaptureBarIdentity.tableSelectNotification])
+    #expect(await rig.transport.bodies.isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue878CloudOffShowsItsDialogAndCancelSelectsNothing() async throws {
+    let rig = Rig878Run(enabled: false)
+    defer { rig.close() }
+    try await rig.send(.setup)
+    let off = try #require(rig.guides.first)
+    #expect(off.messageText == "Cloud Recognition is off")
+    #expect(off.buttons.map(\.title) == ["Open Settings", "Cancel"])
+    rig.answerGuide?(false)
+    try await rig.settle()
+    #expect(rig.posted.isEmpty)
+    #expect(rig.opened.isEmpty)
+    #expect(rig.guides.count == 1)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue878ReadyGoesStraightToTheRegionSelectionAndStaleRequestsAreDropped() async throws {
+    let rig = Rig878Run()
+    defer { rig.close() }
+    try await rig.send(.setup, age: 61)
+    #expect(rig.posted.isEmpty, "a request older than a minute is dropped")
+    try await rig.send(.setup)
+    #expect(rig.guides.isEmpty)
+    #expect(rig.posted == [CaptureBarIdentity.tableSelectNotification])
+    try await rig.send(.image, image: nil)
+    #expect(rig.adapter.flow == nil, "an image request without its image starts nothing")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue878CapturedRegionGoesThroughConsentAndTheFlowAsItsOwnBytes() async throws {
+    let rig = Rig878Run(consent: false)
+    defer { rig.close() }
+    let png = try png878()
+    try await rig.send(.image, image: png)
+    // T5: consent for the host first; nothing is sent before it.
+    let consent = try #require(rig.consents.first)
+    #expect(consent.messageText.contains("api.deepseek.com"))
+    #expect(await rig.transport.bodies.isEmpty)
+    #expect(rig.hostShown >= 1)
+    rig.answerConsent?(true)
+    try await rig.settle()
+    #expect(await rig.transport.sentImage() == png, "the captured PNG goes as it is")
+    let panel = try #require(rig.adapter.panel)
+    #expect(rig.adapter.flow?.state.isResult == true)
+    #expect(rig.board.string(forType: .string) == "before", "nothing copied before Copy Table")
+    // Recognise Text Only in the result panel goes back to the helper's on-device recognition.
+    #expect(panel.canRecogniseTextOnly())
+    panel.onRecogniseTextOnly()
+    #expect(rig.posted == [CaptureBarIdentity.tableTextOnlyNotification])
+    #expect(rig.adapter.panel == nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue878FailureSelectAgainAndTextOnlyGoBackToTheHelper() async throws {
+    let rig = Rig878Run(content: "no table")
+    defer { rig.close() }
+    try await rig.send(.image, image: try png878())
+    #expect(rig.adapter.flow?.state == .failed(.noTable))
+    let (alert, answer) = try #require(rig.failures.first)
+    // Select Again is live on the capture path (it stays Coming Soon only without a selection to go back to).
+    #expect(alert.buttons.map(\.title) == ["Select Again", "Retry", "Recognise Text Only (On-device)", "Cancel"])
+    #expect(alert.buttons[0].isEnabled)
+    answer(.alertFirstButtonReturn)
+    #expect(rig.posted == [CaptureBarIdentity.tableSelectNotification])
+    #expect(rig.adapter.flow?.state == .idle, "the run is over once its sheet is answered")
+    try await rig.send(.image, image: try png878())
+    let second = try #require(rig.failures.last)
+    second.1(.alertThirdButtonReturn)
+    #expect(rig.posted.last == CaptureBarIdentity.tableTextOnlyNotification)
+    #expect(rig.board.string(forType: .string) == "before")
+}
+
+@Test(.timeLimit(.minutes(3)))
+func issue878HelperRoutesTheTableShortcutToMadoAndTheSelectionToTable() {
+    #expect(CaptureHelperCommand.command(for: .recognizeTable) == .requestTable)
+    #expect(CaptureSelectionOutcome.route(purpose: .recogniseTable, target: .fullScreen(displayID: 1))
+            == .recogniseTable)
+    #expect(CaptureSelectionOutcome.route(purpose: .recogniseText, target: .fullScreen(displayID: 1)) == .recognise)
+    #expect(CaptureSelectionOutcome.route(purpose: .recogniseTable, target: nil) == .none)
+}
+
+private extension RecogniseTableState {
+    var isResult: Bool { if case .result = self { true } else { false } }
+}

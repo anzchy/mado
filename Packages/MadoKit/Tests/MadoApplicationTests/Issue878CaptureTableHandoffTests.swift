@@ -1,0 +1,41 @@
+import Foundation
+import Testing
+@testable import MadoApplication
+
+// #878 WI-3: Mado's side of the 截图并识别表格 request: one fresh request serves one run.
+
+private final class Memory878: CaptureTableHandoffPort, @unchecked Sendable {
+    var held: (request: CaptureTableRequest, image: Data?)?
+    var takes = 0
+    func write(_ request: CaptureTableRequest, image: Data?) { held = (request, image) }
+    func take() -> (request: CaptureTableRequest, image: Data?)? { takes += 1; defer { held = nil }; return held }
+}
+
+@Test func issue878TableRequestIsUsedOnceAndOnlyWhileFresh() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let store = Memory878()
+    #expect(CaptureTableHandoff.receive(store, now: now) == nil)
+    store.write(CaptureTableRequest(kind: .setup, createdAt: now.addingTimeInterval(-60)), image: nil)
+    #expect(CaptureTableHandoff.receive(store, now: now) == .checkSetup)
+    #expect(CaptureTableHandoff.receive(store, now: now) == nil, "used up")
+    store.write(CaptureTableRequest(kind: .setup, createdAt: now.addingTimeInterval(-60.5)), image: nil)
+    #expect(CaptureTableHandoff.receive(store, now: now) == nil, "older than a minute")
+    #expect(store.held == nil, "a stale request is removed")
+    store.write(CaptureTableRequest(kind: .setup, createdAt: now.addingTimeInterval(1)), image: nil)
+    #expect(CaptureTableHandoff.receive(store, now: now) == nil, "from the future")
+}
+
+@Test func issue878ImageRequestCarriesItsPNGAndNeedsOne() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let store = Memory878()
+    let png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
+    store.write(CaptureTableRequest(kind: .image, createdAt: now), image: png)
+    #expect(CaptureTableHandoff.receive(store, now: now) == .recognise(png))
+    store.write(CaptureTableRequest(kind: .image, createdAt: now), image: nil)
+    #expect(CaptureTableHandoff.receive(store, now: now) == nil)
+    store.write(CaptureTableRequest(kind: .image, createdAt: now), image: Data())
+    #expect(CaptureTableHandoff.receive(store, now: now) == nil)
+    // A setup request's image, if any, is not recognised.
+    store.write(CaptureTableRequest(kind: .setup, createdAt: now), image: png)
+    #expect(CaptureTableHandoff.receive(store, now: now) == .checkSetup)
+}

@@ -323,7 +323,7 @@ enum CaptureSelectionOutcome: Equatable {
         switch purpose {
         case .capture: return .capture
         case .recogniseText: return .recognise
-        case .recogniseTable: return .none  // #878 WI-3 stub
+        case .recogniseTable: return .recogniseTable
         }
     }
 }

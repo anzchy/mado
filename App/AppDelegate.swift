@@ -123,6 +123,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let uiTestFixtureRoot { viewer().openGrantedFolder(uiTestFixtureRoot) }
         #endif
         NSApplication.shared.activate(ignoringOtherApps: true)
+        // 截图并识别表格 (#878): the helper's requests, including one left before Mado was running.
+        CaptureTableReceiver.start()
         startUpdatesOnce()
     }
 
