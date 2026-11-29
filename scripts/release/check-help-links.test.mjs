@@ -340,3 +340,23 @@ test("a symbolic link in the scanned set is an error, not skipped (fix 1, review
     rmSync(outside, { recursive: true, force: true });
   }
 });
+
+test("the scan reads every package file outside Tests and build folders, nested packages included (fix 1, review)", () => {
+  const repo = mkdtempSync(join(tmpdir(), "mado-help-links-repo-"));
+  const write = (path, text) => { mkdirSync(join(repo, path, ".."), { recursive: true }); writeFileSync(join(repo, path), text); };
+  try {
+    write("App/UI/A.swift", `let a = URL(string: "${HELP_SITE_BASE}a.html")!\n`);
+    write("Packages/Kit/Nested/Sources/N/N.swift", `let n = URL(string: "${HELP_SITE_BASE}n.html")!\n`);
+    write("Packages/Kit/Tests/KitTests/T.swift", `let t = "${HELP_SITE_BASE}test-fixture.html"\n`);
+    write("Packages/Kit/.build/debug/X.swift", `let x = "${HELP_SITE_BASE}build-output.html"\n`);
+    const clean = helpLinksIn(shippedSources(repo));
+    assert.deepEqual(clean.errors, []);
+    assert.deepEqual(clean.links.map((link) => link.path), ["App/UI/A.swift", "Packages/Kit/Nested/Sources/N/N.swift"]);
+    for (const path of ["Packages/Kit/Resources/help.json", "Packages/Kit/Package.swift"]) {
+      write(path, `// see\nlet h = "${HELP_SITE_BASE}c.html"\n`);
+      const { errors } = helpLinksIn(shippedSources(repo));
+      assert.deepEqual(errors.map((error) => error.split(": ")[0]), [`${path}:2`], path);
+      rmSync(join(repo, path));
+    }
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});

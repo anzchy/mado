@@ -18,12 +18,13 @@
 //
 // The check sends one GET per page with no retry: a transient Pages or network error fails the run; re-run it.
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { extname, join, relative, resolve } from "node:path";
+import { basename, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const HELP_SITE_BASE = "https://anzchy.github.io/mado/";
-export const SCAN_ROOTS = ["App", "Packages/*/Sources", "project.yml"];
+export const SCAN_ROOTS = ["App", "Packages", "project.yml"];
 export const SKIPPED_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".heic", ".icns", ".pdf", ".tiff", ".car"];
+const SKIPPED_FOLDER = /^Packages\/[^/]+\/Tests$/;
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 20000;
 const EDGE = 4;
@@ -156,16 +157,17 @@ async function failureFor(url, fetch, timeoutMs) {
 
 /**
  * Every scanned file at `target` (a file or a directory), {path relative to `base`, text}; a symbolic link is
- * {path, symlink: true}. Skips SKIPPED_EXTENSIONS.
+ * {path, symlink: true}. Skips dot names, SKIPPED_EXTENSIONS and the folders `skipFolder` names.
  */
-function filesAt(target, base) {
+function filesAt(target, base, skipFolder = () => false) {
   const sources = [];
   const visit = (full) => {
     const path = relative(base, full);
     const stat = lstatSync(full);
     if (stat.isSymbolicLink()) sources.push({ path, text: "", symlink: true });
     else if (stat.isDirectory()) {
-      for (const name of readdirSync(full)) visit(join(full, name));
+      if (skipFolder(path)) return;
+      for (const name of readdirSync(full)) if (!name.startsWith(".")) visit(join(full, name));
     } else if (stat.isFile() && !SKIPPED_EXTENSIONS.includes(extname(full).toLowerCase())) {
       sources.push({ path, text: readFileSync(full, "utf8") });
     }
@@ -179,14 +181,9 @@ const exists = (path) => { try { lstatSync(path); return true; } catch { return 
 
 /** The scanned files of SCAN_ROOTS in the repository at `repo`, paths relative to it, sorted. */
 export function shippedSources(repo) {
-  const targets = SCAN_ROOTS.flatMap((root) => {
-    const [head, star, tail] = root.split("/");
-    if (star !== "*") return [join(repo, root)];
-    return readdirSync(join(repo, head), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => join(repo, head, entry.name, tail));
-  });
-  return targets.filter(exists).flatMap((target) => filesAt(target, repo)).sort(byPath);
+  return SCAN_ROOTS.map((root) => join(repo, root)).filter(exists)
+    .flatMap((target) => filesAt(target, repo, (path) => SKIPPED_FOLDER.test(path)))
+    .filter((source) => !basename(source.path).startsWith(".")).sort(byPath);
 }
 
 /**
