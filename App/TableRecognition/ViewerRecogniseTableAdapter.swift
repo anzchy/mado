@@ -8,7 +8,8 @@ import MadoInfrastructure
 ///
 /// Setup needed and Cloud Recognition off show the first-use dialogs of state 41 (`setup`, `off`; #877): Set Up or
 /// Open Settings opens Settings at its group while the image waits, and the dialog then offers Continue Recognition.
-/// Failures show one plain "nothing was sent / nothing was copied" alert for now; their own dialogs are #876 (T7).
+/// Classified failures show state 41's next steps (#876), with a neutral Cancel exit; local Text Only starts only
+/// when its own button is clicked.
 @MainActor final class ViewerRecogniseTableAdapter {
     typealias FlowFactory = @MainActor (any TableClipboardWriting, @escaping @MainActor () -> Void) -> RecogniseTableFlow
     weak var controller: CanvasWindowController?
