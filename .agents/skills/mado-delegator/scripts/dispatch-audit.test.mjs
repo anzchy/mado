@@ -270,3 +270,22 @@ test('#930 a missing or unreadable Codex config, or one without writable roots, 
   }
   untouched(s);
 });
+
+test('#930 fix1 (gpt H2) a report directory under a writable root that this user cannot write is refused before any pane', t => {
+  const s = scenario(t);
+  const locked = path.join(s.herdrDir, 'gpt-auditor', 'locked');
+  fs.mkdirSync(locked);
+  fs.chmodSync(locked, 0o555);
+  t.after(() => fs.chmodSync(locked, 0o755));
+  const args = s.base();
+  const at = args.indexOf('--gpt-report') + 1;
+  const r = s.runArgs(args.map((a, i) => i === at ? path.join(locked, 'i930-r1.md') : a));
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /gpt-auditor report directory .*\/gpt-auditor\/locked is not writable/);
+  assert.deepEqual(fs.readdirSync(locked), [], 'no probe or report left behind');
+  untouched(s);
+  // The writable directory beside it still dispatches, and the probe leaves nothing behind.
+  const ok = s.run();
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+  assert.deepEqual(fs.readdirSync(path.join(s.herdrDir, 'gpt-auditor')).sort(), ['locked']);
+});
