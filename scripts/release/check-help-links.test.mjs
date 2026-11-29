@@ -254,3 +254,21 @@ test("the scanned set is stated in the script header and holds everything projec
     assert.ok(scanned.has(path) || skipped, path);
   }
 });
+
+test("a redirect to an invalid Location fails with a reason, naming the URL and its file and line (fix 1)", async () => {
+  const bad = HELP_SITE_BASE + "bad.html", ok = HELP_SITE_BASE + "ok.html";
+  const { fetch } = fakeFetch({ [bad]: { status: 302, location: "http://[" }, [ok]: 200 });
+  const result = await checkHelpLinks([bad, ok], { fetch }).catch((error) => ({ thrown: error }));
+  assert.equal(result.thrown, undefined, String(result.thrown));
+  assert.deepEqual(result.failures.map((failure) => failure.url), [bad]);
+  assert.match(result.failures[0].reason, /HTTP 302 .*invalid location.*http:\/\/\[/);
+
+  const dir = mkdtempSync(join(tmpdir(), "mado-help-links-"));
+  try {
+    writeFileSync(join(dir, "A.swift"), `let a = URL(string: "${bad}")!\n`);
+    const stderr = quiet();
+    const code = await main(["--root", dir], { fetch, stdout: quiet(), stderr }).catch((error) => error);
+    assert.equal(code, 1, String(code));
+    assert.match(stderr.text(), new RegExp(`::error::${bad.replace(/\./g, "\\.")} \\(linked from A\\.swift:1\\) failed: HTTP 302 .*invalid location`));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

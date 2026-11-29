@@ -107,7 +107,12 @@ async function failureFor(url, fetch, timeoutMs) {
     if (response.status === 200) return null;
     const location = response.headers?.get?.("location");
     if (response.status >= 300 && response.status < 400 && location) {
-      const next = new URL(location, current);
+      let next;
+      try {
+        next = new URL(location, current);
+      } catch {
+        return `HTTP ${response.status} redirects to an invalid location: ${JSON.stringify(location)}`;
+      }
       if (next.origin !== origin) return `HTTP ${response.status} redirects to another host: ${next.href}`;
       current = next.href;
       continue;
