@@ -45,9 +45,10 @@ public final class UserDefaultsCaptureShortcutPreferences: CaptureShortcutPrefer
     /// Moves #685's stored set to the #717 defaults (and a #717 set to #878's) without overwriting a save that landed
     /// after the first reads.
     /// Settings and the Capture Helper are separate processes on one suite, and UserDefaults has no compare-and-set,
-    /// so the stored state is read again just before the write. Version 2 there means another process saved or
-    /// migrated: its set wins and nothing is written. Otherwise the set now stored is moved, not the one read first, so an
-    /// action changed since keeps its value (`replacingLegacyDefaults()` moves only combos still on the old defaults).
+    /// so the stored state is read again just before the write. The current version (`defaultsVersion`, 3) there means
+    /// another process saved or migrated: its set wins and nothing is written. Otherwise the set now stored is moved, not
+    /// the one read first, so an action changed since keeps its value (`replacingLegacyDefaults()` moves only combos
+    /// still on the old defaults; `addingNewActionDefaults()` fills only a new action with no binding, when its default is free).
     /// Not atomic: a write landing between this re-read and the write below is still overwritten; no suspension point
     /// separates them in the App or the helper.
     private func migrateStoredSet() async -> CaptureShortcutBindings {
@@ -73,7 +74,8 @@ public final class UserDefaultsCaptureShortcutPreferences: CaptureShortcutPrefer
         var combos: [CaptureShortcutAction: CaptureKeyCombo] = [:]
         for action in CaptureShortcutAction.allCases { combos[action] = bindings[action] }
         // Bindings first, version last: an exit between the two leaves the version unset, and the next read moves
-        // the stored set again. `replacingLegacyDefaults()` leaves a moved set unchanged, so the rerun ends the same.
+        // the stored set again. `replacingLegacyDefaults()` and `addingNewActionDefaults()` leave a moved set
+        // unchanged, so the rerun ends the same.
         write(combos, forKey: Self.bindingsKey)
         defaults.set(Self.defaultsVersion, forKey: Self.defaultsVersionKey)
         defaults.synchronize()
