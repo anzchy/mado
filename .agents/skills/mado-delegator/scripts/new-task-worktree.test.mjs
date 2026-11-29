@@ -33,7 +33,7 @@ function fixture(t) {
   // #930: dispatch needs a recorded overlap claim; these fixtures dispatch issues 651 and 652.
   const claims = path.join(root, 'claims');
   fs.mkdirSync(claims);
-  for (const issue of [651, 652]) fs.writeFileSync(path.join(claims, `${issue}.json`), JSON.stringify({ issue, paths: ['tracked.txt'] }));
+  for (const issue of [651, 652]) fs.writeFileSync(path.join(claims, `${issue}.json`), JSON.stringify({ issue, paths: [`claimed-${issue}.txt`] }));
   process.env.MADO_CLAIMS_DIR = claims;
   const handoff = path.join(root, 'handoff.md');
   const helperRun = (...args) => run('bash', [helper, ...args, '--pane-home', home, '--task', 'i651', '--handoff', handoff, '--root', root], root);

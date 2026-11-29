@@ -85,7 +85,7 @@ test('#930 claim --record writes the record for a clear claim, with the paths an
   assert.deepEqual(rec.branches, ['task/870-other']);
   assert.match(rec.recorded_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
   // --json keeps its machine-readable stdout: the record line goes to stderr there.
-  const json = f.claim('--json', 'claim', '--record', '881', '--', 'App/Other.swift');
+  const json = f.claim('--json', 'claim', '--record', '881', '--', 'App/New.swift');
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(JSON.parse(json.stdout), []);
   assert.match(json.stderr, /claim recorded: .*881\.json/);
