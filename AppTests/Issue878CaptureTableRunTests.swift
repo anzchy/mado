@@ -13,7 +13,9 @@ import MadoInfrastructure
 
 private final class Store878: CaptureTableHandoffPort, @unchecked Sendable {
     var held: (request: CaptureTableRequest, image: Data?)?
-    func write(_ request: CaptureTableRequest, image: Data?) { held = (request, image) }
+    func write(_ request: CaptureTableRequest, image: Data?) -> Bool { held = (request, image); return true }
+    func discard(nonce: UUID) { if held?.request.nonce == nonce { held = nil } }
+    func sweep(now: Date) {}
     func take() -> (request: CaptureTableRequest, image: Data?)? { defer { held = nil }; return held }
 }
 

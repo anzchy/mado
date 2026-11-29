@@ -19,9 +19,13 @@ public struct CaptureTableRequest: Codable, Equatable, Sendable {
 
 /// The App Group store of the request and its image. `take` reads and empties both, so one request serves one run.
 public protocol CaptureTableHandoffPort: Sendable {
-    /// Replaces any earlier request; a `setup` request leaves no image behind.
-    func write(_ request: CaptureTableRequest, image: Data?)
+    /// Replaces any earlier request; a `setup` request leaves no image behind. False when nothing was written.
+    @discardableResult func write(_ request: CaptureTableRequest, image: Data?) -> Bool
     func take() -> (request: CaptureTableRequest, image: Data?)?
+    /// Empties the stored request if it is still this one (#878 fix1 WI-2), never a newer one.
+    func discard(nonce: UUID)
+    /// Empties a stored request that is stale, from the future or unreadable (#878 fix1 WI-2).
+    func sweep(now: Date)
 }
 
 public enum CaptureTableHandoff {

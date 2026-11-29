@@ -32,11 +32,18 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
 
     /// Replaces any earlier request in one atomic write, under the claim. Failures (no container, no space) leave
     /// the earlier file as it was and are not reported.
-    public func write(_ request: CaptureTableRequest, image: Data?) {
-        guard let data = try? JSONEncoder().encode(Record(request: request, image: image)) else { return }
+    @discardableResult public func write(_ request: CaptureTableRequest, image: Data?) -> Bool {
+        guard let data = try? JSONEncoder().encode(Record(request: request, image: image)) else { return true }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         _ = claimed { () -> Bool? in (try? data.write(to: requestURL, options: .atomic)) != nil }
+        return true
     }
+
+    /// Stub (#878 fix1 WI-2).
+    public func discard(nonce: UUID) {}
+
+    /// Stub (#878 fix1 WI-2).
+    public func sweep(now: Date) {}
 
     /// Reads and empties the request in place under the claim (Capture modules never delete files, #684); a request
     /// that does not decode is emptied and ignored.
