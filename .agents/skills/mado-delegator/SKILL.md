@@ -241,9 +241,12 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    (user 2026-10-30: 「已经提交并成功merge pr的对应的worktree要及时清除，这个要作为一个rule」): before `git worktree remove`,
    preserve the other untracked `.claude/tdd-guardian/` evidence in `~/.mado/archive/tdd-guardian/<worktree>/`
    (`--force` only when the rest is `.tokenize/` or `.claude/mind.mv2*` caches; report any other dirt). Keep the
-   branch, pane home worktrees and `prototype/*` worktrees. **After every merge**, `git fetch` and run `$SK/scripts/overlap-check.py trial`: `OVERLAP` or `CODE` →
-   rebase that branch now while it is small, then the rebase-verify and combination-check path of step 6; `LEDGER` can
-   wait for its PR; `EMPTY … UNCOMMITTED` is invisible to the check, so tell its implementer what changed on main.
+   branch, pane home worktrees and `prototype/*` worktrees. **After every merge**, `git fetch` and run `$SK/scripts/overlap-check.py trial` for information, then follow
+   the **one landing slot** rule (user 2026-11-28: 「按这个新规则写进 skill」): only the PR next to merge is rebased, when it
+   enters its final verification, and `OVERLAP` or `CODE` branches that are not next are NOT rebased now (the rebase-verify and
+   combination-check path of step 6 runs once, on the next merger); a `CODE` conflict is told to its implementer early so it
+   can plan, not resolved early; `LEDGER` can wait for its PR; `EMPTY … UNCOMMITTED` is invisible to the check, so tell its
+   implementer what changed on main. Detail and reasons: guide §5.6 "One landing slot".
 9. **Device validation** — UI parity runs in batches on current `main`: after about 4–6 UI work packages, when a
    group of related pages becomes reachable together, and before v0.0.1 (#147). Each batch covers every `AUTO-PASS` state
    since the last batch; deviations become issues. Full feature validation and ledger promotion follow these runs. **First take the desktop GUI lock shared with mdpro**:
