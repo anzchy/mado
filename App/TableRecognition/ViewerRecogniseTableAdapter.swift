@@ -103,8 +103,10 @@ import MadoInfrastructure
         NSApp.activate()
     }
     /// Brings Mado forward when the capture path's result panel appears (#967 fix1), so the panel is in front and
-    /// takes the keyboard; tests record it.
-    var activateForResult: @MainActor () -> Void = { fatalError("stub i967-fix1-WI-1") }
+    /// takes the keyboard. The helper no longer activates a running Mado, and the cooperative `activate()` is
+    /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined
+    /// consent or a dismissed failure never comes here. Tests record it.
+    var activateForResult: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
@@ -326,6 +328,7 @@ import MadoInfrastructure
         } else {
             panel.center()
         }
+        if captureHost != nil { activateForResult() }
         panel.makeKeyAndOrderFront(nil)
         _ = panel.makeFirstResponder(panel.copyButton)
     }

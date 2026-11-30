@@ -249,7 +249,9 @@ struct CaptureMadoLauncher: CaptureOpenPort {
     /// launched in the background with the hand-off argument: no viewer, no activation until it has a sheet to show
     /// (#878 fix1 WI-3; an `image` request from the thumbnail or the text panel can be the first contact, #879 fix1
     /// WI-2). A running Mado has the notification alone, for either kind: its sheets go on its non-activating host
-    /// panel, so a cancelled dialog leaves the user where they were, never with the viewer in front (#967).
+    /// panel, so a cancelled dialog leaves the user where they were, never with the viewer in front (#967); Mado
+    /// itself comes forward only when a result panel appears (#967 fix1). Both kinds are now handled alike: `kind`
+    /// stays in the signature because the sender's `wake` passes it, and it names the request in the tests.
     func deliverTableRequest(_ kind: CaptureTableRequest.Kind) async throws {
         try await logged("table") {
             guard let mado else { throw Failure.madoNotFound }
