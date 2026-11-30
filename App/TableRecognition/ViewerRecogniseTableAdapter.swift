@@ -116,6 +116,10 @@ import MadoInfrastructure
         guard let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current else { return nil }
         return { _ = app.activate(options: []) }
     }
+    /// While the capture host is up, reports each other app that becomes active, as how to give it the front back;
+    /// returns how to stop (#973 fix1). Tests drive it.
+    var watchFrontmostApps: @MainActor (@escaping @MainActor (@escaping @MainActor () -> Void) -> Void)
+        -> @MainActor () -> Void = { _ in {} }
     /// The capture host is up (shown by `presentCaptureHost`) and how to give the front back when it goes (#973).
     private var captureHostUp = false
     private var giveFrontBack: (@MainActor () -> Void)?
