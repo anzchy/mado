@@ -205,7 +205,7 @@ import MadoInfrastructure
     func presentCaptureHost() {
         guard let captureHost, !captureHostUp else { return }
         captureHostUp = true
-        giveFrontBack = rememberFrontmostApp(nil)
+        giveFrontBack = rememberFrontmostApp(handedOffFront)
         let id = UUID()
         let stop = watchFrontmostApps { [weak self] back in
             guard let self, self.frontWatch?.id == id else { return }
@@ -228,6 +228,7 @@ import MadoInfrastructure
         let back = giveFrontBack
         captureHostUp = false
         giveFrontBack = nil
+        handedOffFront = nil
         stopFrontWatch()
         if givingFrontBack { back?() }
     }

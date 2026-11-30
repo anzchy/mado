@@ -25,12 +25,15 @@ import MadoInfrastructure
     var log: (String) -> Void = { CaptureTableSender.logger.notice("\($0, privacy: .public)") }
     private static let logger = Logger(subsystem: "io.github.anzchy.mado", category: "capture")
     /// The app the user was in when the capture started (#973 fix2 r1); each request names it.
-    var frontApp: () -> CaptureTableRequest.FrontApp? = { nil }
+    var frontApp: @MainActor () -> CaptureTableRequest.FrontApp? = { nil }
 
     /// The app to name, given the app in front now (#973 fix2 r1): the helper itself (in front for the selection)
     /// and an app that is not a regular app keep the one noted before; nil in front keeps it too.
     static func noting(bundleID: String?, processID: Int32, isHelper: Bool, isRegular: Bool,
-                       previous: CaptureTableRequest.FrontApp?) -> CaptureTableRequest.FrontApp? { previous }
+                       previous: CaptureTableRequest.FrontApp?) -> CaptureTableRequest.FrontApp? {
+        guard !isHelper, isRegular, let bundleID else { return previous }
+        return CaptureTableRequest.FrontApp(bundleID: bundleID, processID: processID)
+    }
 
     /// Runs `body` on the main actor after `delay` seconds.
     var after: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, body in
@@ -79,7 +82,7 @@ import MadoInfrastructure
 
     private func deliver(_ kind: CaptureTableRequest.Kind, image: Data?, nonce: UUID) async -> Failure? {
         guard let store else { return .noContainer }
-        let request = CaptureTableRequest(kind: kind, createdAt: now(), nonce: nonce)
+        let request = CaptureTableRequest(kind: kind, createdAt: now(), nonce: nonce, frontApp: frontApp())
         let written = await Task.detached { store.write(request, image: image) }.value
         guard written else { return .notWritten }
         post()

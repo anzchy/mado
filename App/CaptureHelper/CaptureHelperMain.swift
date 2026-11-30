@@ -46,6 +46,9 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private var bar: CaptureBarView?
     private var folderPanel: NSOpenPanel?
     private var recordingGeneration = 0
+    /// The app the user was in when the capture started (#973 fix2 r1), named in every table request: noted before
+    /// the selection takes the front, and kept while the helper itself is in front.
+    private var frontAtCapture: CaptureTableRequest.FrontApp?
     private let thumbnails = CaptureThumbnailPresenter()
     /// 截图并识别文字's notice and panel (#687); its window exists from launch, so every Capture can leave it out.
     private let textPresenter = CaptureRecogniseTextPresenter()
@@ -61,6 +64,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         let sender = CaptureTableSender(store: FileCaptureTableHandoff.shared(),
                                         wake: { [mado] in try await mado.deliverTableRequest($0) })
         sender.currentRun = { [tableTextOnlyClaim] in tableTextOnlyClaim?.current() }
+        sender.frontApp = { [weak self] in self?.frontAtCapture }
         return sender
     }()
     /// Which request Mado's Recognise Text Only is for (#879 fix1 WI-1); the image is held by `tableSender`.
@@ -286,6 +290,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
 
     private func startSelection(_ mode: CaptureSelectionPanel.Mode, purpose: CaptureSelectionPurpose = .capture) {
         guard selectionPanels.isEmpty, selectionAdmission.begin() else { return }
+        noteFrontApp()
         thumbnails.dismiss()  // the new Capture replaces it; it must not be in the image
         textPresenter.dismiss()  // so does a recognised-text notice or panel (#687)
         let point = NSEvent.mouseLocation
@@ -397,6 +402,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     /// 截图并识别表格 (#878): Mado checks setup first and, when ready, asks for the region selection.
     private func requestTable() {
         guard selectionPanels.isEmpty else { return }
+        noteFrontApp()
         sendToMado { await $0.send(.setup, image: nil) }
     }
 
@@ -423,6 +429,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     /// An image for Recognise Table goes to Mado: a selected region (#878), the Capture Thumbnail's image or the
     /// recognised-text panel's original (#879). The sender holds it, tied to its request, for Recognise Text Only.
     private func sendTableImage(_ png: Data, visibleFrame: NSRect) {
+        noteFrontApp()
         sendToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
     }
 
@@ -445,6 +452,16 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
             status?.stringValue = String(localized: "Couldn't open Mado")
             showStatus()
         }
+    }
+
+    /// Notes the app in front for the next table request (#973 fix2 r1); the helper itself keeps the earlier one.
+    private func noteFrontApp() {
+        let front = NSWorkspace.shared.frontmostApplication
+        frontAtCapture = CaptureTableSender.noting(bundleID: front?.bundleIdentifier,
+                                                   processID: front?.processIdentifier ?? 0,
+                                                   isHelper: front == nil || front == NSRunningApplication.current,
+                                                   isRegular: front?.activationPolicy == .regular,
+                                                   previous: frontAtCapture)
     }
 
     /// The bar's 打开 Mado (#686): Mado comes to the front with a new or existing window, as its own reopen does.
