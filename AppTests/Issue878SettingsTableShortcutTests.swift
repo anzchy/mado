@@ -108,6 +108,27 @@ func issue878SettingsHasTheTableRowBetweenTextAndToggleWithItsDefault(_ locale: 
     #expect(table.toolTip == catalog["Click, then press the new shortcut"])
 }
 
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["en", "zh-Hans"])
+func issue964SystemShortcutHintFitsBesideOrAboveRestoreAtDefaultWidth(_ locale: String) throws {
+    let catalog = try captureCatalog(locale)
+    let fixture = Fixture878(localize: { catalog[$0] ?? $0 })
+    defer { fixture.panel.window.close() }
+    #expect(fixture.panel.window.frame.width == 760)
+    let hint = try fixture.view("settings.capture.system-shortcuts-hint", as: NSTextField.self)
+    let restore = try fixture.view("settings.capture.shortcut-restore", as: NSButton.self)
+    #expect(hint.stringValue == catalog["macOS ⌘⇧3 / ⌘⇧4 / ⌘⇧5 still work."])
+    expectLayoutFits(layoutLabelMeasure(hint.stringValue, font: try #require(hint.font), frame: hint.frame.size),
+                     view: hint, shown: hint.stringValue, locale: locale, test: "issue964-system-shortcuts-hint")
+    let cellWidth = try #require(hint.cell).cellSize(forBounds: NSRect(x: 0, y: 0,
+                                                                      width: .greatestFiniteMagnitude,
+                                                                      height: hint.frame.height)).width
+    #expect(cellWidth <= hint.frame.width, "\(locale) label cell must fit on its visible line")
+    let sharesLine = hint.frame.minY < restore.frame.maxY && restore.frame.minY < hint.frame.maxY
+    #expect(sharesLine == (locale == "zh-Hans"), "Chinese link stays inline; English link wraps below")
+    #expect(!sharesLine || hint.frame.maxX + 6 <= restore.frame.minX,
+            "\(locale) hint cell must clear Restore Defaults")
+}
+
 @MainActor @Test(.timeLimit(.minutes(3)))
 func issue878TableRowRefusesTakenCombosRebindsClearsAndRestores() async throws {
     let fixture = Fixture878()
