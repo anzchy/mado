@@ -517,6 +517,13 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         captureLoginRetry = retry
         captureLoginHint = field(captureLocalize("When on, the Capture Bar appears when you log in to your Mac."),
                                  top: 151, height: 32, id: "settings.capture.login-hint", muted: true)
+        if let hint = captureLoginHint {
+            let required = (hint.stringValue as NSString).size(withAttributes: [.font: hint.font!]).width.rounded(.up) + 4
+            if required > hint.frame.width {
+                hint.frame.origin.x = 26
+                hint.frame.size.width = 528
+            }
+        }
         field(captureLocalize("Screen & System Audio Recording"), top: 220, labelColumn: true)
         capturePermissionStatus = field(captureLocalize("Unknown"), top: 220, id: "settings.capture.permission-status", muted: true)
         if #available(macOS 15, *) {

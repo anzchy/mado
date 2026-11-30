@@ -98,6 +98,22 @@ private let keysHint = [
 ]
 private let learnMore = ["zh-Hans": "了解更多 ↗", "en": "Learn More ↗"]
 
+/// #966: the shorter hints can use the full form row without changing their wording.
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["zh-Hans", "en"], [false, true])
+func issue966ShortCaptureHintsFitOneLineAt760Points(_ locale: String, dark: Bool) throws {
+    let f = try Fixture870(locale, dark: dark)
+    defer { f.panel.window.close() }
+    #expect(f.panel.window.frame.width == 760)
+    for id in ["settings.capture.login-hint", "settings.capture.table-host-hint",
+               "settings.capture.table-test-hint", "settings.capture.table-cost"] {
+        let hint = try f.view(id, as: NSTextField.self)
+        #expect(lineCount(hint) == 1,
+                "\(locale) dark=\(dark) \(id): \(lineCount(hint)) lines in \(hint.frame.width) pt")
+        expectLayoutFits(layoutLabelMeasure(hint.stringValue, font: hint.font!, frame: hint.frame.size),
+                         view: hint, shown: hint.stringValue, locale: locale, test: "i966-\(id)")
+    }
+}
+
 @MainActor @Test(.timeLimit(.minutes(3)), arguments: ["zh-Hans", "en"], [false, true])
 func issue870CaptureBarHintIsAtMostTwoLinesWithScreenRecordingHelpLink(_ locale: String, dark: Bool) throws {
     let f = try Fixture870(locale, dark: dark)
