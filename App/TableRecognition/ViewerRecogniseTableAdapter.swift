@@ -138,13 +138,18 @@ import MadoInfrastructure
     /// The running watch of other apps (#973 fix1): its identity, so a late report from an ended one is ignored.
     private var frontWatch: (id: UUID, stop: @MainActor () -> Void)?
 
-    /// How to give the front back to `app`.
+    /// How to give the front back to `app`, judged when it is given (#973 fix1).
     static func giveFront(to app: NSRunningApplication) -> @MainActor () -> Void {
-        { _ = app.activate(options: []) }
+        { _ = restoreFront(isTerminated: app.isTerminated, isHidden: app.isHidden) { app.activate(options: []) } }
     }
 
-    /// Gives the front back to an app in the state it is in now; returns whether it took the front (#973 fix1).
-    static func restoreFront(isTerminated: Bool, isHidden: Bool, activate: () -> Bool) -> Bool { false }
+    /// Gives the front back to an app in the state it is in now; returns whether it took the front (#973 fix1). An
+    /// app that quit while the dialog was up is not asked, and one the user hid is not revived. Activation can be
+    /// refused (an app that cannot be activated); Mado then stays in front, as before #973, with no second try.
+    static func restoreFront(isTerminated: Bool, isHidden: Bool, activate: () -> Bool) -> Bool {
+        guard !isTerminated, !isHidden else { return false }
+        return activate()
+    }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
