@@ -9,11 +9,26 @@ public struct CaptureTableRequest: Codable, Equatable, Sendable {
     public let createdAt: Date
     /// This request's identity (#878 fix1): the helper discards its own request, never a newer one.
     public let nonce: UUID
+    /// The app the user was in when the capture started (#973 fix2 r1), noted by the helper before it takes the
+    /// front for the selection; nil when the helper knew none, or for a request from an earlier helper.
+    public let frontApp: FrontApp?
 
-    public init(kind: Kind, createdAt: Date, nonce: UUID = UUID()) {
+    /// An app by its identity: the bundle ID, and the process ID that tells one running copy from another.
+    public struct FrontApp: Codable, Equatable, Sendable {
+        public let bundleID: String
+        public let processID: Int32
+
+        public init(bundleID: String, processID: Int32) {
+            self.bundleID = bundleID
+            self.processID = processID
+        }
+    }
+
+    public init(kind: Kind, createdAt: Date, nonce: UUID = UUID(), frontApp: FrontApp? = nil) {
         self.kind = kind
         self.createdAt = createdAt
         self.nonce = nonce
+        self.frontApp = nil
     }
 }
 
@@ -50,6 +65,18 @@ public enum CaptureTableHandoff {
 
     /// Why Mado dropped a request it took (#878 fix1 WI-5); logged by kind only.
     public enum Drop: String, Sendable { case stale, future, missingImage }
+
+    /// What Mado does with a request it took, and the app the user was in when its capture started (#973 fix2 r1).
+    public struct Taken: Equatable, Sendable {
+        public let received: Received
+        public let frontApp: CaptureTableRequest.FrontApp?
+    }
+
+    /// Mado's side, with the app the request names (#973 fix2 r1); dropped as `receive` drops.
+    public static func take(_ store: any CaptureTableHandoffPort, now: Date,
+                            dropped: (Drop) -> Void = { _ in }) -> Taken? {
+        receive(store, now: now, dropped: dropped).map { Taken(received: $0, frontApp: nil) }
+    }
 
     /// Mado's side: the request, used up. A stale one, one from the future, and an image request without its image
     /// are dropped, and `dropped` says why.
