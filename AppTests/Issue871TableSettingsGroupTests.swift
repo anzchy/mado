@@ -4,9 +4,15 @@ import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
 
-@Test func issue968ImageDestinationHintUsesState35ChineseWording() throws {
+@Test(.timeLimit(.minutes(3))) func issue968ImageDestinationHintUsesState35ChineseWording() throws {
     let catalog = try captureCatalog("zh-Hans")
     #expect(catalog["Images are sent here only after you click Recognise Table."] ==
+            "开启「允许云识别」并点「识别表格」后，图片才会发送到这里。")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue968ImageDestinationSizingUsesTheShownChineseWording() {
+    #expect(TableRecognitionSettingsGroup.bothLanguages[TableRecognitionSettingsGroup.hostHint] ==
             "开启「允许云识别」并点「识别表格」后，图片才会发送到这里。")
 }
 
@@ -186,7 +192,7 @@ func issue871WI5DefaultCaseMatchesState35(_ locale: String) async throws {
     #expect(try f.text("settings.capture.table-key-hint") == (zh ? "还没有密钥？" : "No key yet?"))
     #expect(try f.view("settings.capture.table-key-help", as: NSButton.self).title == (zh ? "怎么获取 ↗" : "How to Get One ↗"))
     #expect(try f.text("settings.capture.table-host-hint")
-            == (zh ? "只在你点「识别表格」后，图片才发送到这里。" : "Images are sent here only after you click Recognise Table."))
+            == (zh ? "开启「允许云识别」并点「识别表格」后，图片才会发送到这里。" : "Images are sent here only after you click Recognise Table."))
     #expect(try f.view("settings.capture.table-privacy", as: NSButton.self).title == (zh ? "隐私说明 ↗" : "Privacy ↗"))
     let test = try f.view("settings.capture.table-test", as: NSButton.self)
     #expect(test.title == (zh ? "测试" : "Test") && !test.isEnabled)
