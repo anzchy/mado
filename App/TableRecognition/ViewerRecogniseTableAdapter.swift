@@ -107,8 +107,18 @@ import MadoInfrastructure
     /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined
     /// consent or a dismissed failure never comes here. Tests record it.
     var activateForResult: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
-    /// #973 stub: how to give the front back to the app in front when the capture host comes up.
-    var rememberFrontmostApp: @MainActor () -> (@MainActor () -> Void)? = { nil }
+    /// Notes the app in front as the capture host comes up and returns how to give it the front back; nil when Mado
+    /// is in front (#973). The host panel is non-activating, but a sheet on it is the alert's own panel, which does
+    /// not prevent activation: a mouse click on its buttons activates Mado and raises the viewer, while Esc and Space
+    /// do not. Every exit that shows no result and opens no Settings gives the front back (a no-op when that app is
+    /// still in front). Tests record it.
+    var rememberFrontmostApp: @MainActor () -> (@MainActor () -> Void)? = {
+        guard let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current else { return nil }
+        return { _ = app.activate(options: []) }
+    }
+    /// The capture host is up (shown by `presentCaptureHost`) and how to give the front back when it goes (#973).
+    private var captureHostUp = false
+    private var giveFrontBack: (@MainActor () -> Void)?
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
@@ -150,16 +160,40 @@ import MadoInfrastructure
         runTask = flow.start(image: source)
     }
 
-    /// The capture host shows only while one of the flow's sheets needs it (#878).
+    /// The capture host shows only while one of the flow's sheets needs it (#878). A result keeps Mado in front;
+    /// any other end gives the front back (#973).
     private func showCaptureHost(for state: RecogniseTableState) {
-        guard let captureHost else { return }
         switch state {
         case .setupNeeded, .cloudOff, .awaitingSetup, .consent, .preparing, .working, .notSent, .failed:
-            if !captureHost.isVisible { showHost(captureHost) }
-        case .idle, .result, .cancelled:
-            captureHost.orderOut(nil)
+            presentCaptureHost()
+        case .idle, .cancelled:
+            dismissCaptureHost(givingFrontBack: true)
+        case .result:
+            dismissCaptureHost(givingFrontBack: false)
         }
     }
+
+    /// Shows the capture host, first noting the app in front (#973).
+    func presentCaptureHost() {
+        guard let captureHost, !captureHostUp else { return }
+        captureHostUp = true
+        giveFrontBack = rememberFrontmostApp()
+        showHost(captureHost)
+    }
+
+    /// Hides the capture host; unless Mado is to stay in front, the app noted when it came up gets the front back.
+    func dismissCaptureHost(givingFrontBack: Bool) {
+        captureHost?.orderOut(nil)
+        guard captureHostUp else { return }
+        let back = giveFrontBack
+        captureHostUp = false
+        giveFrontBack = nil
+        if givingFrontBack { back?() }
+    }
+
+    /// Settings is opened on purpose (Set Up, Open Settings): the host's end then stays in Mado (#973).
+    func keepMadoInFront() { giveFrontBack = nil }
+
     /// An image is shown, not in Annotate, and no run is waiting for consent or the service.
     var canStart: Bool {
         guard let controller, controller.window != nil, !controller.session.isAnnotating,
@@ -300,6 +334,7 @@ import MadoInfrastructure
             if waiting {
                 if let task = flow.continueRecognition() { self.runTask = task }
             } else if let opened = flow.beginSetup() {
+                self.keepMadoInFront()
                 self.openSettings(opened)
             }
         }
@@ -563,6 +598,7 @@ import MadoInfrastructure
         guard alert.buttons.indices.contains(index) else { return }
         let action = alert.buttons[index].title
         if action == String(localized: "Open Settings") {
+            keepMadoInFront()
             openSettings(.connectService)
         } else if action == String(localized: "Retry"), let retryImage, let flow {
             runTask = flow.start(image: retryImage)
