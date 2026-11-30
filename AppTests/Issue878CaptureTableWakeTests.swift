@@ -6,7 +6,8 @@ import MadoApplication
 // #878 fix1 WI-3 (opus F1): the region selection must sit over the user's content, so nothing brings Mado forward
 // before it. A setup request reaches a running Mado by the Darwin notification alone; a Mado that is not running is
 // launched in the background, with the hand-off argument, and shows no viewer and does not activate. Mado activates
-// itself only when it has a sheet to show. After the selection, the image request brings Mado forward.
+// itself only when it has a sheet to show. #967: the image request after the selection does not bring Mado forward
+// either; its sheets go on the non-activating host panel, so cancelling one leaves the user where they were.
 
 private final class Calls878W: @unchecked Sendable {
     private let lock = NSLock()
@@ -39,7 +40,7 @@ private func launcher878W(running: Bool, calls: Calls878W, helper: URL = helper8
 @Test(.timeLimit(.minutes(2))) func issue878ImageRequestBringsMadoForwardAfterTheSelection() async throws {
     let calls = Calls878W()
     try await launcher878W(running: true, calls: calls).deliverTableRequest(.image)
-    #expect(calls.calls == ["forward /Applications/Mado.app"])
+    #expect(calls.calls.isEmpty, "#967: a running Mado has the notification; the image request does not activate it")
     let loose = Calls878W()
     let missing = launcher878W(running: false, calls: loose,
                                helper: URL(fileURLWithPath: "/Applications/MadoCaptureHelper.app"))
