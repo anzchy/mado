@@ -108,6 +108,23 @@ func issue878SettingsHasTheTableRowBetweenTextAndToggleWithItsDefault(_ locale: 
     #expect(table.toolTip == catalog["Click, then press the new shortcut"])
 }
 
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["en", "zh-Hans"])
+func issue964SystemShortcutHintFitsBesideOrAboveRestoreAtDefaultWidth(_ locale: String) throws {
+    let catalog = try captureCatalog(locale)
+    let fixture = Fixture878(localize: { catalog[$0] ?? $0 })
+    defer { fixture.panel.window.close() }
+    #expect(fixture.panel.window.frame.width == 760)
+    let hint = try fixture.view("settings.capture.system-shortcuts-hint", as: NSTextField.self)
+    let restore = try fixture.view("settings.capture.shortcut-restore", as: NSButton.self)
+    #expect(hint.stringValue == catalog["macOS ⌘⇧3 / ⌘⇧4 / ⌘⇧5 still work."])
+    expectLayoutFits(layoutLabelMeasure(hint.stringValue, font: try #require(hint.font), frame: hint.frame.size),
+                     view: hint, shown: hint.stringValue, locale: locale, test: "issue964-system-shortcuts-hint")
+    let requiredWidth = (hint.stringValue as NSString).size(withAttributes: [.font: hint.font!]).width * LayoutFit.margin
+    let sharesLine = hint.frame.minY < restore.frame.maxY && restore.frame.minY < hint.frame.maxY
+    #expect(!sharesLine || hint.frame.minX + requiredWidth + 6 <= restore.frame.minX,
+            "\(locale) hint text must clear Restore Defaults")
+}
+
 @MainActor @Test(.timeLimit(.minutes(3)))
 func issue878TableRowRefusesTakenCombosRebindsClearsAndRestores() async throws {
     let fixture = Fixture878()

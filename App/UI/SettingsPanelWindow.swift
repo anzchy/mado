@@ -580,7 +580,7 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         }
         let systemHintText = captureLocalize("macOS ⌘⇧3 / ⌘⇧4 / ⌘⇧5 still work.")
         let systemHint = field(systemHintText, top: 772, height: 18, id: "settings.capture.system-shortcuts-hint", muted: true)
-        // settings.html:166 恢复默认 is a link at the end of the hint; it moves under the hint when both do not fit.
+        // Keep the full hint width; measured glyph width can undercount the label cell's rendered text.
         let restoreTitle = captureLocalize("Restore Defaults")
         let restore = NSButton(title: restoreTitle, target: self, action: #selector(restoreShortcuts(_:)))
         restore.isBordered = false
@@ -589,12 +589,9 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             .font: DesignMetrics.font("uiSmall"), .foregroundColor: DesignColor.accent.nsColor
         ])
         let restoreWidth = restore.intrinsicContentSize.width
-        let hintWidth = (systemHintText as NSString).size(withAttributes: [.font: DesignMetrics.font("uiSmall")]).width.rounded(.up)
-        let inline = valueX + hintWidth + 6 + restoreWidth <= 554
-        restore.frame = NSRect(x: inline ? valueX + hintWidth + 6 : valueX,
-                               y: formHeight - (inline ? 772 : 790) - afterCaptureShift - 16,
+        restore.frame = NSRect(x: valueX,
+                               y: formHeight - 790 - afterCaptureShift - 16,
                                width: restoreWidth, height: 16)
-        if inline { systemHint.frame.size.width = hintWidth + 2 }
         restore.isEnabled = false
         restore.alphaValue = 0.45
         restore.setAccessibilityIdentifier("settings.capture.shortcut-restore")
