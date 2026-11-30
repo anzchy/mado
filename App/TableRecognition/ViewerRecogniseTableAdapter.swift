@@ -114,15 +114,34 @@ import MadoInfrastructure
     /// still in front). Tests record it.
     var rememberFrontmostApp: @MainActor () -> (@MainActor () -> Void)? = {
         guard let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current else { return nil }
-        return { _ = app.activate(options: []) }
+        return ViewerRecogniseTableAdapter.giveFront(to: app)
     }
     /// While the capture host is up, reports each other app that becomes active, as how to give it the front back;
-    /// returns how to stop (#973 fix1). Tests drive it.
+    /// returns how to stop (#973 fix1). The host floats over every app, so the user can move to another one before
+    /// answering its dialog; the front then goes back to the app the user left last. Tests drive it.
     var watchFrontmostApps: @MainActor (@escaping @MainActor (@escaping @MainActor () -> Void) -> Void)
-        -> @MainActor () -> Void = { _ in {} }
+        -> @MainActor () -> Void = { report in
+        let center = NSWorkspace.shared.notificationCenter
+        let token = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil,
+                                       queue: .main) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let app, app != NSRunningApplication.current else { return }
+                report(ViewerRecogniseTableAdapter.giveFront(to: app))
+            }
+        }
+        return { center.removeObserver(token) }
+    }
     /// The capture host is up (shown by `presentCaptureHost`) and how to give the front back when it goes (#973).
     private var captureHostUp = false
     private var giveFrontBack: (@MainActor () -> Void)?
+    /// The running watch of other apps (#973 fix1): its identity, so a late report from an ended one is ignored.
+    private var frontWatch: (id: UUID, stop: @MainActor () -> Void)?
+
+    /// How to give the front back to `app`.
+    static func giveFront(to app: NSRunningApplication) -> @MainActor () -> Void {
+        { _ = app.activate(options: []) }
+    }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
@@ -185,7 +204,19 @@ import MadoInfrastructure
         guard let captureHost, !captureHostUp else { return }
         captureHostUp = true
         giveFrontBack = rememberFrontmostApp()
+        let id = UUID()
+        let stop = watchFrontmostApps { [weak self] back in
+            guard let self, self.frontWatch?.id == id else { return }
+            self.giveFrontBack = back
+        }
+        frontWatch = (id, stop)
         showHost(captureHost)
+    }
+
+    private func stopFrontWatch() {
+        let watch = frontWatch
+        frontWatch = nil
+        watch?.stop()
     }
 
     /// Hides the capture host; unless Mado is to stay in front, the app noted when it came up gets the front back.
@@ -195,11 +226,16 @@ import MadoInfrastructure
         let back = giveFrontBack
         captureHostUp = false
         giveFrontBack = nil
+        stopFrontWatch()
         if givingFrontBack { back?() }
     }
 
-    /// Settings is opened on purpose (Set Up, Open Settings): the host's end then stays in Mado (#973).
-    func keepMadoInFront() { giveFrontBack = nil }
+    /// Settings is opened on purpose (Set Up, Open Settings): the host's end then stays in Mado (#973), even if the
+    /// user visits another app before Continue Recognition or Cancel, so the watch stops too (#973 fix1).
+    func keepMadoInFront() {
+        giveFrontBack = nil
+        stopFrontWatch()
+    }
 
     /// An image is shown, not in Annotate, and no run is waiting for consent or the service.
     var canStart: Bool {
