@@ -107,6 +107,8 @@ import MadoInfrastructure
     /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined
     /// consent or a dismissed failure never comes here. Tests record it.
     var activateForResult: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+    /// #973 stub: how to give the front back to the app in front when the capture host comes up.
+    var rememberFrontmostApp: @MainActor () -> (@MainActor () -> Void)? = { nil }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
