@@ -4,6 +4,12 @@ import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
 
+@Test func issue968ImageDestinationHintUsesState35ChineseWording() throws {
+    let catalog = try captureCatalog("zh-Hans")
+    #expect(catalog["Images are sent here only after you click Recognise Table."] ==
+            "开启「允许云识别」并点「识别表格」后，图片才会发送到这里。")
+}
+
 // #871 WI-5: Settings › 截图 › 表格识别 (state 35 `settings.html?section=capture&scroll=table&case=…`). The group sits
 // after 文字识别 with no switch of its own; key per configuration, the real host, the Test of the built-in sample
 // with one plain line per result, Advanced (address, model), Custom, and the consent dialog per host.
