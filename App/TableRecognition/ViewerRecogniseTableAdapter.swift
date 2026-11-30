@@ -112,26 +112,17 @@ import MadoInfrastructure
     /// not prevent activation: a mouse click on its buttons activates Mado and raises the viewer, while Esc and Space
     /// do not. Every exit that shows no result and opens no Settings gives the front back (a no-op when that app is
     /// still in front). Tests record it.
-    var rememberFrontmostApp: @MainActor () -> (@MainActor () -> Void)? = {
-        guard let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current else { return nil }
-        return ViewerRecogniseTableAdapter.giveFront(to: app)
-    }
+    /// The capture helper is never the noted app: with it in front, the app the user left for it is (#973 fix2).
+    var rememberFrontmostApp: @MainActor () -> (@MainActor () -> Void)? = ViewerRecogniseTableAdapter.remembering(
+        FrontApps.note, frontmost: { NSWorkspace.shared.frontmostApplication },
+        give: ViewerRecogniseTableAdapter.giveFront)
     /// While the capture host is up, reports each other app that becomes active, as how to give it the front back;
     /// returns how to stop (#973 fix1). The host floats over every app, so the user can move to another one before
-    /// answering its dialog; the front then goes back to the app the user left last. Tests drive it.
+    /// answering its dialog; the front then goes back to the app the user left last. The capture helper's activation
+    /// is not such a move (#973 fix2). Tests drive it.
     var watchFrontmostApps: @MainActor (@escaping @MainActor (@escaping @MainActor () -> Void) -> Void)
-        -> @MainActor () -> Void = { report in
-        let center = NSWorkspace.shared.notificationCenter
-        let token = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil,
-                                       queue: .main) { note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            MainActor.assumeIsolated {
-                guard let app, app != NSRunningApplication.current else { return }
-                report(ViewerRecogniseTableAdapter.giveFront(to: app))
-            }
-        }
-        return { center.removeObserver(token) }
-    }
+        -> @MainActor () -> Void = ViewerRecogniseTableAdapter.watching(FrontApps.note,
+            subscribe: FrontApps.workspaceActivations, give: ViewerRecogniseTableAdapter.giveFront)
     /// The capture host is up (shown by `presentCaptureHost`) and how to give the front back when it goes (#973).
     private var captureHostUp = false
     private var giveFrontBack: (@MainActor () -> Void)?

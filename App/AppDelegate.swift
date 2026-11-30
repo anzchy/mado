@@ -125,7 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let uiTestFixtureRoot { viewer().openGrantedFolder(uiTestFixtureRoot) }
         #endif
         if !deferredViewer { NSApplication.shared.activate(ignoringOtherApps: true) }
-        // 截图并识别表格 (#878): the helper's requests, including one left before Mado was running.
+        // 截图并识别表格 (#878): the helper's requests, including one left before Mado was running. The app the user
+        // was in before the capture helper is followed from here on, for the give-back (#973 fix2).
+        FrontApps.start()
         CaptureTableReceiver.start()
         if !deferredViewer { startUpdatesOnce() }
     }
