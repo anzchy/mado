@@ -37,7 +37,7 @@ private func launcher878W(running: Bool, calls: Calls878W, helper: URL = helper8
     #expect(configuration.arguments == [CaptureTableHandoff.launchArgument])
 }
 
-@Test(.timeLimit(.minutes(2))) func issue878ImageRequestBringsMadoForwardAfterTheSelection() async throws {
+@Test(.timeLimit(.minutes(2))) func issue878ImageRequestLeavesARunningMadoInactiveAndNeedsTheContainingApp() async throws {
     let calls = Calls878W()
     try await launcher878W(running: true, calls: calls).deliverTableRequest(.image)
     #expect(calls.calls.isEmpty, "#967: a running Mado has the notification; the image request does not activate it")
