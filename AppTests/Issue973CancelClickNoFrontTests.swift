@@ -149,3 +149,39 @@ func issue973RetryKeepsTheHostUpAndCancelGivesTheFrontBackOnce() async throws {
     #expect(rig.hostEvents == ["remember", "show", "return"])
     #expect(rig.activations == 0)
 }
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue973AnAppActivatedWhileTheDialogIsUpGetsTheFrontBack() async throws {
+    // The dialog's host floats: the user can move to another app (Finder) and click Cancel there later. The front
+    // then goes back to Finder, the app the user left, not to the app noted when the host came up (#973 fix1).
+    let rig = Rig878Run(enabled: false)
+    defer { rig.close() }
+    try await rig.send(.setup)
+    let report = try #require(rig.activateOtherApp, "the host watches for other apps while it is up")
+    report { rig.hostEvents.append("return Finder") }
+    rig.answerGuide?(false)
+    try await rig.settle()
+    #expect(rig.hostEvents == ["remember", "show", "return Finder"])
+    #expect(rig.activateOtherApp == nil, "the watch ends with the host")
+
+    // A late report from the ended watch does not change the next host's note.
+    try await rig.send(.setup)
+    #expect(rig.activateOtherApp != nil)
+    report { rig.hostEvents.append("late") }
+    rig.answerGuide?(false)
+    try await rig.settle()
+    #expect(rig.hostEvents == ["remember", "show", "return Finder", "remember", "show", "return"])
+
+    // Set Up opens Settings on purpose: the watch stops there, so Continue Recognition or Cancel later stays in
+    // Mado even if the user visited another app meanwhile.
+    let settings = Rig878Run(enabled: false)
+    defer { settings.close() }
+    try await settings.send(.image, image: try png878())
+    #expect(settings.activateOtherApp != nil)
+    settings.answerGuide?(true)
+    #expect(settings.opened == [.turnOnCloudRecognition])
+    #expect(settings.activateOtherApp == nil, "opening Settings ends the watch")
+    settings.answerGuide?(false)
+    try await settings.settle()
+    #expect(!settings.hostEvents.contains("return"))
+}

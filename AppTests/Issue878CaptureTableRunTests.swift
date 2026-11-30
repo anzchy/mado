@@ -89,6 +89,8 @@ func png878() throws -> Data {
     var activations = 0
     /// The capture host's moments (#973): `remember` (the app in front noted), `show`, `return` (given back).
     var hostEvents: [String] = []
+    /// Reports another app becoming active while the host watches (#973 fix1); nil while nothing watches.
+    var activateOtherApp: (@MainActor (@escaping @MainActor () -> Void) -> Void)?
     var adapter: ViewerRecogniseTableAdapter { receiver.adapter }
 
     init(enabled: Bool = true, key: String? = "sk-test-0001", consent: Bool = true, content: String? = nil) {
@@ -112,6 +114,10 @@ func png878() throws -> Data {
         adapter.rememberFrontmostApp = { [unowned self] in
             hostEvents.append("remember")
             return { [unowned self] in hostEvents.append("return") }
+        }
+        adapter.watchFrontmostApps = { [unowned self] report in
+            activateOtherApp = report
+            return { [unowned self] in activateOtherApp = nil }
         }
         adapter.activateForResult = { [unowned self] in activations += 1 }
         adapter.makeFlow = { clipboard, onChange in
