@@ -74,11 +74,11 @@ final class CaptureTableHostWindow: NSPanel {
             return
         }
         var drop: CaptureTableHandoff.Drop?
-        let received = CaptureTableHandoff.receive(store, now: now(), dropped: { drop = $0 })
+        let taken = CaptureTableHandoff.take(store, now: now(), dropped: { drop = $0 })
         if let drop { log("capture table handoff outcome=dropped reason=\(drop.rawValue)") }
-        guard let received else { return }
-        switch received {
-        case .checkSetup: checkSetup()
+        guard let taken else { return }
+        switch taken.received {
+        case .checkSetup: checkSetup(frontApp: taken.frontApp)
         case .recognise(let png, let nonce):
             // A busy run ignores the image (startCaptured); its Recognise Text Only stays with its own request. The
             // drop is logged as the setup path's is (#879 fix1 WI-4): kind and reason only.
@@ -87,19 +87,23 @@ final class CaptureTableHostWindow: NSPanel {
                 return
             }
             claimTextOnly(nonce)
+            // The app the capture started over gets the front back if the run ends with no result (#973 fix2 r1).
+            adapter.handedOffFront = taken.frontApp
             adapter.startCaptured(png: png)
         }
     }
 
     /// Ready: the helper starts the region selection. Otherwise state 41 `setup` or `off`, before any selection.
     /// A request while a check is still running is used up and dropped (fix1 WI-4), so one press selects once.
-    private func checkSetup() {
+    /// `frontApp` is the app the request names (#973 fix2 r1); Continue Recognition's check names none.
+    private func checkSetup(frontApp: CaptureTableRequest.FrontApp? = nil) {
         let reason = setupTask != nil ? "checking" : setupSheet != nil ? "dialogShown"
             : adapter.flow?.isBusy == true ? "busy" : nil
         if let reason {
             log("capture table setup outcome=dropped reason=\(reason)")
             return
         }
+        adapter.handedOffFront = frontApp
         setupTask = Task { [weak self] in
             guard let self else { return }
             defer { setupTask = nil }

@@ -92,6 +92,13 @@ func png878() throws -> Data {
     /// Reports another app becoming active while the host watches (#973 fix1); nil while nothing watches.
     var activateOtherApp: (@MainActor (@escaping @MainActor () -> Void) -> Void)?
     var adapter: ViewerRecogniseTableAdapter { receiver.adapter }
+    /// Reports Mado's own activation while the adapter watches for it after a give-back (#973 fix2 r1).
+    var madoActivated: (@MainActor () -> Void)?
+    var isWatchingMado: Bool { madoActivated != nil }
+    /// The adapter's timers, run by the test (#973 fix2 r1).
+    var timers: [(delay: TimeInterval, body: @MainActor () -> Void)] = []
+    /// The adapter's public log lines (#973 fix2 r1).
+    var frontLog: [String] = []
 
     init(enabled: Bool = true, key: String? = "sk-test-0001", consent: Bool = true, content: String? = nil) {
         _ = NSApplication.shared
@@ -111,7 +118,7 @@ func png878() throws -> Data {
         let adapter = receiver.adapter
         adapter.pasteboard = board
         adapter.showHost = { [unowned self] _ in hostShown += 1; hostEvents.append("show") }
-        adapter.rememberFrontmostApp = { [unowned self] in
+        adapter.rememberFrontmostApp = { [unowned self] _ in
             hostEvents.append("remember")
             return { [unowned self] in hostEvents.append("return") }
         }
@@ -120,6 +127,12 @@ func png878() throws -> Data {
             return { [unowned self] in activateOtherApp = nil }
         }
         adapter.activateForResult = { [unowned self] in activations += 1 }
+        adapter.madoActivations = { [unowned self] report in
+            madoActivated = report
+            return { [unowned self] in madoActivated = nil }
+        }
+        adapter.afterDelay = { [unowned self] delay, body in timers.append((delay, body)) }
+        adapter.frontLog = { [unowned self] in frontLog.append($0) }
         adapter.makeFlow = { clipboard, onChange in
             RecogniseTableFlow(settings: settings, credentials: keys, transport: transport, clipboard: clipboard,
                 recordConsent: { host in
@@ -138,8 +151,11 @@ func png878() throws -> Data {
         adapter.presentFailure = { [unowned self] _, alert, answer in failures.append((alert, answer)) }
     }
 
-    func send(_ kind: CaptureTableRequest.Kind, image: Data? = nil, age: TimeInterval = 1) async throws {
-        store.write(CaptureTableRequest(kind: kind, createdAt: Date().addingTimeInterval(-age)), image: image)
+    /// `frontApp` is the app the request names (#973 fix2 r1).
+    func send(_ kind: CaptureTableRequest.Kind, image: Data? = nil, age: TimeInterval = 1,
+              frontApp: CaptureTableRequest.FrontApp? = nil) async throws {
+        store.write(CaptureTableRequest(kind: kind, createdAt: Date().addingTimeInterval(-age), frontApp: frontApp),
+                    image: image)
         receiver.receive()
         try await settle()
     }

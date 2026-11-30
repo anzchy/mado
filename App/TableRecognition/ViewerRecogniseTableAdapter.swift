@@ -96,51 +96,73 @@ import MadoInfrastructure
     var recogniseCapturedTextOnly: (@MainActor () -> Void)?
     /// The capture path's window for the sheets (#878); nil for a viewer's adapter.
     let captureHost: NSWindow?
-    /// Puts the capture host in front, key, with Mado active, so its sheet takes the keyboard (#878).
+    /// Puts the capture host in front and key, so its sheet takes the keyboard (#878). Mado's activation is asked for
+    /// only when no other app is in front (#973 fix2 r1): the host is a non-activating panel and its sheet took Space
+    /// and Esc with Warp active (device a1-w-warp-space), while a request honoured late left Mado in front after the
+    /// give-back.
     var showHost: @MainActor (NSWindow) -> Void = { host in
         host.center()
         host.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        let activates = hostActivatesMado(frontmost: FrontApps.frontmost().map(FrontApps.role))
+        FrontApps.logLine("capture host shown activates=\(activates)")
+        if activates { NSApp.activate() }
     }
     /// Brings Mado forward when the capture path's result panel appears (#967 fix1), so the panel is in front and
     /// takes the keyboard. The helper no longer activates a running Mado, and the cooperative `activate()` is
     /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined
     /// consent or a dismissed failure never comes here. Tests record it.
     var activateForResult: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+    /// Reports each time Mado itself becomes active; returns how to stop (#973 fix2 r1). Tests drive it.
+    var madoActivations: @MainActor (@escaping @MainActor () -> Void) -> @MainActor () -> Void = FrontApps.madoActivations
+    /// Runs `body` on the main actor after `delay` seconds (#973 fix2 r1). Tests drive it.
+    var afterDelay: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, body in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { body() } }
+    }
+    /// One public line per host moment (#973 fix2 r1): roles, paths and Booleans only. Tests record it.
+    var frontLog: @MainActor (String) -> Void = FrontApps.logLine
+    /// How long after a give-back Mado's own activation is taken back (#973 fix2 r1).
+    static let giveBackAgainWindow: TimeInterval = 1
+
+    /// Whether the host asks for Mado's activation as it comes up (#973 fix2 r1), given the role of the app in front.
+    static func hostActivatesMado(frontmost: FrontAppRole?) -> Bool {
+        guard let frontmost else { return true }
+        return frontmost == FrontAppRole.mado
+    }
     /// Notes the app in front as the capture host comes up and returns how to give it the front back; nil when Mado
     /// is in front (#973). The host panel is non-activating, but a sheet on it is the alert's own panel, which does
     /// not prevent activation: a mouse click on its buttons activates Mado and raises the viewer, while Esc and Space
     /// do not. Every exit that shows no result and opens no Settings gives the front back (a no-op when that app is
     /// still in front). Tests record it.
-    var rememberFrontmostApp: @MainActor () -> (@MainActor () -> Void)? = {
-        guard let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current else { return nil }
-        return ViewerRecogniseTableAdapter.giveFront(to: app)
-    }
+    /// The capture helper is never the noted app: with it in front, the app the user left for it is (#973 fix2).
+    /// The app a table request names is the one to give back when the helper is in front (#973 fix2 r1).
+    var rememberFrontmostApp: @MainActor (CaptureTableRequest.FrontApp?) -> (@MainActor () -> Void)? =
+        ViewerRecogniseTableAdapter.remembering(FrontApps.note, frontmost: { FrontApps.frontmost() },
+                                                resolve: FrontApps.resolve, give: { FrontApps.give($0) })
     /// While the capture host is up, reports each other app that becomes active, as how to give it the front back;
     /// returns how to stop (#973 fix1). The host floats over every app, so the user can move to another one before
-    /// answering its dialog; the front then goes back to the app the user left last. Tests drive it.
+    /// answering its dialog; the front then goes back to the app the user left last. The capture helper's activation
+    /// is not such a move (#973 fix2). Tests drive it.
     var watchFrontmostApps: @MainActor (@escaping @MainActor (@escaping @MainActor () -> Void) -> Void)
-        -> @MainActor () -> Void = { report in
-        let center = NSWorkspace.shared.notificationCenter
-        let token = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil,
-                                       queue: .main) { note in
-            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            MainActor.assumeIsolated {
-                guard let app, app != NSRunningApplication.current else { return }
-                report(ViewerRecogniseTableAdapter.giveFront(to: app))
-            }
-        }
-        return { center.removeObserver(token) }
-    }
+        -> @MainActor () -> Void = ViewerRecogniseTableAdapter.watching(FrontApps.note,
+            subscribe: FrontApps.workspaceActivations, give: { FrontApps.give($0) })
     /// The capture host is up (shown by `presentCaptureHost`) and how to give the front back when it goes (#973).
     private var captureHostUp = false
+    /// The app the table request being run names (#973 fix2 r1), set by the receiver; nil when it names none.
+    var handedOffFront: CaptureTableRequest.FrontApp?
     private var giveFrontBack: (@MainActor () -> Void)?
     /// The running watch of other apps (#973 fix1): its identity, so a late report from an ended one is ignored.
     private var frontWatch: (id: UUID, stop: @MainActor () -> Void)?
+    /// After a give-back, the watch for Mado's own activation within `giveBackAgainWindow` (#973 fix2 r1).
+    private var giveAgainWatch: (id: UUID, stop: @MainActor () -> Void)?
 
     /// How to give the front back to `app`, judged when it is given (#973 fix1).
     static func giveFront(to app: NSRunningApplication) -> @MainActor () -> Void {
-        { _ = restoreFront(isTerminated: app.isTerminated, isHidden: app.isHidden) { app.activate(options: []) } }
+        {
+            let accepted = restoreFront(isTerminated: app.isTerminated, isHidden: app.isHidden) {
+                app.activate(options: [])
+            }
+            FrontApps.logLine("capture host give-back accepted=\(accepted)")
+        }
     }
 
     /// Gives the front back to an app in the state it is in now; returns whether it took the front (#973 fix1). An
@@ -210,8 +232,9 @@ import MadoInfrastructure
     /// Shows the capture host, first noting the app in front (#973).
     func presentCaptureHost() {
         guard let captureHost, !captureHostUp else { return }
+        stopGiveAgainWatch()
         captureHostUp = true
-        giveFrontBack = rememberFrontmostApp()
+        giveFrontBack = rememberFrontmostApp(handedOffFront)
         let id = UUID()
         let stop = watchFrontmostApps { [weak self] back in
             guard let self, self.frontWatch?.id == id else { return }
@@ -234,13 +257,42 @@ import MadoInfrastructure
         let back = giveFrontBack
         captureHostUp = false
         giveFrontBack = nil
+        handedOffFront = nil
         stopFrontWatch()
-        if givingFrontBack { back?() }
+        frontLog("capture host down path=\(givingFrontBack ? "noResult" : "result") noted=\(back != nil)")
+        guard givingFrontBack, let back else { return }
+        back()
+        giveBackAgainIfMadoActivates(back)
+    }
+
+    /// Mado becoming active just after a give-back (a late activation request, or AppKit raising the viewer after the
+    /// host went) is not the user's choice: the front goes back once more. Later, it is (#973 fix2 r1).
+    private func giveBackAgainIfMadoActivates(_ back: @escaping @MainActor () -> Void) {
+        stopGiveAgainWatch()
+        let id = UUID()
+        let stop = madoActivations { [weak self] in
+            guard let self, self.giveAgainWatch?.id == id else { return }
+            self.stopGiveAgainWatch()
+            self.frontLog("capture host give-back again reason=madoActivated")
+            back()
+        }
+        giveAgainWatch = (id, stop)
+        afterDelay(Self.giveBackAgainWindow) { [weak self] in
+            guard let self, self.giveAgainWatch?.id == id else { return }
+            self.stopGiveAgainWatch()
+        }
+    }
+
+    private func stopGiveAgainWatch() {
+        let watch = giveAgainWatch
+        giveAgainWatch = nil
+        watch?.stop()
     }
 
     /// Settings is opened on purpose (Set Up, Open Settings): the host's end then stays in Mado (#973), even if the
     /// user visits another app before Continue Recognition or Cancel, so the watch stops too (#973 fix1).
     func keepMadoInFront() {
+        frontLog("capture host keep path=settings")
         giveFrontBack = nil
         stopFrontWatch()
     }
