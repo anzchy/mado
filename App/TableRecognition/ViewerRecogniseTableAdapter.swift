@@ -161,11 +161,14 @@ import MadoInfrastructure
     }
 
     /// The capture host shows only while one of the flow's sheets needs it (#878). A result keeps Mado in front;
-    /// any other end gives the front back (#973).
-    private func showCaptureHost(for state: RecogniseTableState) {
+    /// any other end gives the front back (#973). Retry restarts the run through `.idle` with its checks running
+    /// (`busy`): that is not an end, so the host stays up with its note (#973 fix1).
+    private func showCaptureHost(for state: RecogniseTableState, busy: Bool) {
         switch state {
         case .setupNeeded, .cloudOff, .awaitingSetup, .consent, .preparing, .working, .notSent, .failed:
             presentCaptureHost()
+        case .idle where busy:
+            break
         case .idle, .cancelled:
             dismissCaptureHost(givingFrontBack: true)
         case .result:
@@ -263,7 +266,7 @@ import MadoInfrastructure
             guideSheet = nil
             dismissGuide(window, guide.alert)
         }
-        showCaptureHost(for: flow.state)
+        showCaptureHost(for: flow.state, busy: flow.isBusy)
         switch flow.state {
         case .idle, .cancelled:
             break
