@@ -47,3 +47,9 @@ date: 2026-11-23
 - **The claim.** Mado names that request in the group's shared defaults: `captureTableTextOnlyClaim` holds the nonce of the request its latest capture run started on, a random UUID with no image, path or user data. It is replaced when the next run starts.
 
 Consequence: the list of what the group container holds now has three entries: the helper's lock, the Annotate hand-off file, and the Recognise Table request with its lock. A future payload in the group needs its own amendment, which states its retention rule.
+
+### Addition 2026-12-01: the app the user was in (#973)
+
+- **What else is sent.** The request record also carries an optional `frontApp`: the bundle identifier and process ID of the app that was frontmost when the user started the capture (never Mado, never the helper, never a non-regular app). The helper takes it so that, when the dialog ends with no result, Mado can give the front back to that app, including when Mado was not running and was launched by the hand-off. A request without it still decodes.
+- **Retention.** It is part of the request record and follows that record's retention rule above: it goes when Mado takes the request, when the helper empties it by nonce, or when its 60-second freshness ends. It holds no image, path, window title or user data, and neither app writes it to a log: the host's log lines name only a role (mado, helper, background, other, none) and booleans.
+- **No new entitlement.** The same group and container; nothing else changes.
