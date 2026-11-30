@@ -5,7 +5,7 @@ import MadoInfrastructure
 import MadoMacUI
 
 // #870 (EXT-06 T12, spec #866, state 35 settings.html as of PR #883): the 截图 page keeps one short hint per row;
-// the Capture Bar hint alone may take two lines (owner 2026-11-28 on #870: 「允许两行，修改验收」, as in #886).
+// the owner allows two lines, and three for the English cloud hint (2026-11-29 fix1 decision).
 // The long Capture Bar, Screen Recording and 文字识别 (Baidu) text moves to the help site (site/), reached by a
 // 「了解更多 ↗」 link that hands the page to the default browser through the Settings URL-open seam. Measured at the
 // Settings pane's only size (580 pt, it does not resize) with the real fonts, in both languages and appearances.
@@ -98,6 +98,61 @@ private let keysHint = [
 ]
 private let learnMore = ["zh-Hans": "了解更多 ↗", "en": "Learn More ↗"]
 
+/// #966 fix1: state 35 starts hints in the value column; the owner permits two lines.
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["zh-Hans", "en"], [false, true])
+func issue966CaptureHintsStayInValueColumnAt760Points(_ locale: String, dark: Bool) throws {
+    let f = try Fixture870(locale, dark: dark)
+    defer { f.panel.window.close() }
+    #expect(f.panel.window.frame.width == 760)
+    let formX = try f.view("settings.capture.login").frame.minX
+    let groupX = try f.view("settings.capture.table-host").frame.minX
+    let cloudX = try f.view("settings.capture.cloud", as: NSView.self)
+        .subviews.first { $0 is NSSwitch }!.frame.minX
+    let ocrX = try f.view("settings.capture.ocr-api-key").frame.minX
+    let hints: [(String, CGFloat)] = [
+        ("settings.capture.login-hint", formX),
+        ("settings.capture.filename-hint", formX),
+        ("settings.capture.cloud-hint", cloudX),
+        ("settings.capture.ocr-keys-hint", ocrX),
+        ("settings.capture.table-key-hint", groupX),
+        ("settings.capture.table-host-hint", groupX),
+        ("settings.capture.table-test-hint", groupX),
+        ("settings.capture.table-address-hint", groupX),
+        ("settings.capture.table-model-hint", groupX),
+        ("settings.capture.table-cost", groupX),
+    ]
+    for (id, expectedX) in hints {
+        let hint = try f.view(id, as: NSTextField.self)
+        #expect(abs(hint.frame.minX - expectedX) < 0.5, "\(locale) dark=\(dark) \(id) starts at \(hint.frame.minX), expected \(expectedX)")
+        let maxLines = id == "settings.capture.cloud-hint" && locale == "en" ? 3 : 2
+        #expect(lineCount(hint) <= maxLines,
+                "\(locale) dark=\(dark) \(id): \(lineCount(hint)) lines in \(hint.frame.width) pt")
+        expectLayoutFits(layoutLabelMeasure(hint.stringValue, font: hint.font!, frame: hint.frame.size),
+                         view: hint, shown: hint.stringValue, locale: locale, test: "i966-fix1-\(id)")
+    }
+    let fallback = try f.view("settings.capture.ocr-fallback-hint", as: NSTextField.self)
+    #expect(abs(fallback.frame.minX - ocrX) < 0.5)
+    if locale == "zh-Hans" { #expect(lineCount(fallback) <= 2) } // English copy is tracked separately.
+
+    func apart(_ upper: String, _ lower: String) throws {
+        let a = try f.view(upper), b = try f.view(lower)
+        let parent = try #require(a.superview)
+        let aRect = a.convert(a.bounds, to: parent)
+        let bRect = b.convert(b.bounds, to: parent)
+        #expect(!aRect.intersects(bRect), "\(locale) \(upper) overlaps \(lower)")
+    }
+    try apart("settings.capture.login-hint", "settings.capture.login-open-settings")
+    try apart("settings.capture.login-hint", "settings.capture.login-retry")
+    try apart("settings.capture.filename-hint", "settings.capture.after-save")
+    try apart("settings.capture.table-host-hint", "settings.capture.table-test-hint")
+    try apart("settings.capture.table-test-hint", "settings.capture.table-cost")
+    let restore = try f.view("settings.capture.shortcut-restore")
+    let system = try f.view("settings.capture.system-shortcuts-hint")
+    let restoreOffset: CGFloat = locale == "zh-Hans" ? 2 : -16
+    #expect(abs(restore.frame.minY - system.frame.minY - restoreOffset) < 0.5,
+            "#964 restore row keeps its previous position")
+}
+
 @MainActor @Test(.timeLimit(.minutes(3)), arguments: ["zh-Hans", "en"], [false, true])
 func issue870CaptureBarHintIsAtMostTwoLinesWithScreenRecordingHelpLink(_ locale: String, dark: Bool) throws {
     let f = try Fixture870(locale, dark: dark)
@@ -108,7 +163,7 @@ func issue870CaptureBarHintIsAtMostTwoLinesWithScreenRecordingHelpLink(_ locale:
     #expect(link.title == learnMore[locale])
     #expect(link.accessibilityRole() == .link)
     // Owner 2026-11-28: at most two lines, the link beside the first line, nothing clipped (state 35's zh sentence
-    // is 409 pt in a 384 pt column). Every other hint on the page stays one line.
+    // is 409 pt in a 384 pt column).
     expectLinkBesideHint(hint, link, maxX: 554, maxLines: 2, locale: locale, test: "i870-bar-hint")
     // The 登录时启动 row below keeps its place: the hint does not run into it.
     let login = try f.view("settings.capture.login")

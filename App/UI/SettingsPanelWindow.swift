@@ -26,6 +26,21 @@ enum SettingsSection: String, CaseIterable {
     var title: String { String(localized: String.LocalizationValue(titleKey)) }
 }
 
+/// Measure the text the same way an AppKit hint cell draws it, at the width of its value column.
+@MainActor enum SettingsHintFit {
+    static func height(_ cell: NSCell, text: String, width: CGFloat) -> CGFloat {
+        guard let measured = cell.copy() as? NSCell else { return 0 }
+        measured.stringValue = text
+        return measured.cellSize(forBounds: NSRect(x: 0, y: 0, width: width,
+                                                    height: .greatestFiniteMagnitude)).height.rounded(.up)
+    }
+
+    static func height(_ field: NSTextField, width: CGFloat) -> CGFloat {
+        guard let cell = field.cell else { return 0 }
+        return height(cell, text: field.stringValue, width: width)
+    }
+}
+
 actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
     private let defaults = UserDefaults(suiteName: CaptureBarIdentity.appGroupID)
 
@@ -398,6 +413,14 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         pane.addSubview(field)
     }
 
+    private func layoutLoginHint(valueX: CGFloat) {
+        guard let hint = captureLoginHint else { return }
+        let top = hint.frame.maxY
+        let width = 554 - valueX
+        let height = SettingsHintFit.height(hint, width: width)
+        hint.frame = NSRect(x: valueX, y: top - max(18, height), width: width, height: max(18, height))
+    }
+
     private func buildCapture() {
         let pane = panes[.capture]!
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 580, height: 420))
@@ -517,6 +540,7 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         captureLoginRetry = retry
         captureLoginHint = field(captureLocalize("When on, the Capture Bar appears when you log in to your Mac."),
                                  top: 151, height: 32, id: "settings.capture.login-hint", muted: true)
+        layoutLoginHint(valueX: valueX)
         field(captureLocalize("Screen & System Audio Recording"), top: 220, labelColumn: true)
         capturePermissionStatus = field(captureLocalize("Unknown"), top: 220, id: "settings.capture.permission-status", muted: true)
         if #available(macOS 15, *) {
@@ -664,6 +688,7 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
                 } ?? (login.removalFailed
                 ? captureLocalize("The login item could not be removed, so the capture helper may still start at login.")
                 : captureLocalize("When on, the Capture Bar appears when you log in to your Mac."))
+            if let hint = captureLoginHint { layoutLoginHint(valueX: hint.frame.minX) }
             captureFolderPath?.stringValue = folder.fellBack ? CaptureFolderRecord.downloads.display : folder.display
             captureFilenameHint?.stringValue = folder.fellBack
                 ? String(format: captureLocalize("The chosen folder %@ can't be opened, so captures go to ~/Downloads. Choose it again."),

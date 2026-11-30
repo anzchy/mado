@@ -327,6 +327,31 @@ private let ctrlOpt: NSEvent.ModifierFlags = [.control, .option]
     #expect(await login.unregisters == 1)
 }
 
+@MainActor @Test(.timeLimit(.minutes(3))) func issue966LoginHintReflowsWhenApprovalAppears() async throws {
+    let login = LoginItem(.notRegistered)
+    let fixture = Fixture(login: login, localize: { key in
+        key == "When on, the Capture Bar appears when you log in to your Mac." ? "Start" : key
+    })
+    defer { fixture.panel.window.close() }
+    let hint = try #require(fixture.view("settings.capture.login-hint") as? NSTextField)
+    let toggle = try #require(fixture.view("settings.capture.login") as? NSSwitch)
+    let approval = try #require(fixture.view("settings.capture.login-open-settings") as? NSButton)
+    let retry = try #require(fixture.view("settings.capture.login-retry") as? NSButton)
+    await eventually { toggle.isEnabled && hint.stringValue == "Start" }
+    let before = hint.frame
+    let approvalPosition = approval.frame.origin
+    let retryPosition = retry.frame.origin
+    #expect(abs(hint.frame.minX - toggle.frame.minX) < 0.5)
+    await login.approveLater()
+    toggle.performClick(nil)
+    await eventually { !approval.isHidden }
+    #expect(hint.frame.height > before.height, "runtime approval hint must be measured again")
+    #expect(abs(hint.frame.minX - toggle.frame.minX) < 0.5)
+    #expect(hint.frame.minY >= approval.frame.maxY + 2)
+    #expect(approval.frame.origin == approvalPosition)
+    #expect(retry.frame.origin == retryPosition)
+}
+
 @MainActor @Test(.timeLimit(.minutes(3))) func issue685CaptureBarOffGreysTheNewRows() async throws {
     let fixture = Fixture(bar: false, login: LoginItem(.requiresApproval))
     defer { fixture.panel.window.close() }

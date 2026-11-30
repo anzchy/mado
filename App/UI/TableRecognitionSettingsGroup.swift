@@ -81,7 +81,7 @@ struct TableRecognitionSettingsEnvironment {
     static let bothLanguages: [String: String] = [
         "No key yet?": "还没有密钥？",
         "Saved to Keychain": "已保存到钥匙串",
-        hostHint: "只在你点「识别表格」后，图片才发送到这里。",
+        hostHint: "开启「允许云识别」并点「识别表格」后，图片才会发送到这里。",
         costHint: "可能使用服务账户的余额，费用请到该服务查看。",
         addressHint: "换地址会移除已保存的密钥，需要重新保存并同意。",
         "A custom service needs an address and a model.": "自定义服务必须填写地址和模型。",
@@ -437,9 +437,7 @@ struct TableRecognitionSettingsEnvironment {
         let font = hint.font ?? DesignMetrics.font("uiSmall")
         let measure = hint.cell!.copy() as! NSCell
         func drawn(_ text: String, _ width: CGFloat) -> CGFloat {
-            measure.stringValue = text
-            return measure.cellSize(forBounds: NSRect(x: 0, y: 0, width: width,
-                                                      height: .greatestFiniteMagnitude)).height.rounded(.up)
+            SettingsHintFit.height(measure, text: text, width: width)
         }
         let line = drawn("X", .greatestFiniteMagnitude)
         let others = variants(hint.stringValue).dropFirst().map { text in

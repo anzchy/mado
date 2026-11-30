@@ -4,6 +4,19 @@ import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
 
+@Test(.timeLimit(.minutes(3))) func issue968ImageDestinationHintUsesState35ChineseWording() throws {
+    let catalog = try captureCatalog("zh-Hans")
+    #expect(catalog["Images are sent here only after you click Recognise Table."] ==
+            "开启「允许云识别」并点「识别表格」后，图片才会发送到这里。")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue968ImageDestinationSizingUsesTheShownChineseWording() throws {
+    let catalog = try captureCatalog("zh-Hans")
+    #expect(TableRecognitionSettingsGroup.bothLanguages[TableRecognitionSettingsGroup.hostHint] ==
+            catalog[TableRecognitionSettingsGroup.hostHint])
+}
+
 // #871 WI-5: Settings › 截图 › 表格识别 (state 35 `settings.html?section=capture&scroll=table&case=…`). The group sits
 // after 文字识别 with no switch of its own; key per configuration, the real host, the Test of the built-in sample
 // with one plain line per result, Advanced (address, model), Custom, and the consent dialog per host.
@@ -180,7 +193,7 @@ func issue871WI5DefaultCaseMatchesState35(_ locale: String) async throws {
     #expect(try f.text("settings.capture.table-key-hint") == (zh ? "还没有密钥？" : "No key yet?"))
     #expect(try f.view("settings.capture.table-key-help", as: NSButton.self).title == (zh ? "怎么获取 ↗" : "How to Get One ↗"))
     #expect(try f.text("settings.capture.table-host-hint")
-            == (zh ? "只在你点「识别表格」后，图片才发送到这里。" : "Images are sent here only after you click Recognise Table."))
+            == (zh ? "开启「允许云识别」并点「识别表格」后，图片才会发送到这里。" : "Images are sent here only after you click Recognise Table."))
     #expect(try f.view("settings.capture.table-privacy", as: NSButton.self).title == (zh ? "隐私说明 ↗" : "Privacy ↗"))
     let test = try f.view("settings.capture.table-test", as: NSButton.self)
     #expect(test.title == (zh ? "测试" : "Test") && !test.isEnabled)
@@ -822,14 +835,16 @@ func issue871Fix5HintLinksShareTheLineWhenTheShownTextFits(_ locale: String) asy
         try expectHintAndLinkLine871(f, locale, hint: "settings.capture.table-cost",
                                      link: "settings.capture.table-cost-link")
     }
-    // A Chinese window has the room (state 35): both links sit on their hint's line there.
+    // The Chinese host hint now starts in the value column. Its link follows on the next line; cost still fits inline.
     if locale == "zh-Hans" {
         let f = try fixture871App(locale)
         defer { f.panel.window.close() }
         try await waitUntil { try !f.text("settings.capture.table-host").isEmpty }
-        for (hintID, linkID) in [("settings.capture.table-host-hint", "settings.capture.table-privacy"),
-                                 ("settings.capture.table-cost", "settings.capture.table-cost-link")] {
-            #expect(try f.view(linkID).frame.minY == f.view(hintID).frame.minY, "zh-Hans: \(linkID) beside \(hintID)")
-        }
+        let hostHint = try f.view("settings.capture.table-host-hint")
+        let privacy = try f.view("settings.capture.table-privacy")
+        let host = try f.view("settings.capture.table-host")
+        #expect(hostHint.frame.minX == host.frame.minX)
+        #expect(privacy.frame.minX == hostHint.frame.minX && privacy.frame.minY >= hostHint.frame.maxY)
+        #expect(try f.view("settings.capture.table-cost-link").frame.minY == f.view("settings.capture.table-cost").frame.minY)
     }
 }
