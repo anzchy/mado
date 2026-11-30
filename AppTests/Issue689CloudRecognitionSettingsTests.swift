@@ -148,11 +148,12 @@ func issue886CloudIsFirstLevelBeforeEditableTextAndTable(_ locale: String) async
     #expect(toggle.superview === cloud && pill.superview === cloud && hint.superview === cloud && learn.superview === cloud)
     #expect(learn.title == (locale == "zh-Hans" ? "了解更多 ↗" : "Learn More ↗"))
     #expect(hint.stringValue == (locale == "zh-Hans" ? zhCloudGroupHint : enCloudGroupHint))
-    #expect(hint.maximumNumberOfLines == 2)
-    #expect(hint.frame.maxX + 8 <= learn.frame.minX + 0.5)
-    #expect(abs(hint.frame.minY - learn.frame.minY) < 0.5)
+    #expect(hint.maximumNumberOfLines == 0, "the value-column hint must show all its lines")
+    #expect(abs(hint.frame.minX - toggle.frame.minX) < 0.5)
+    #expect(abs(learn.frame.minX - hint.frame.minX) < 0.5 && learn.frame.minY >= hint.frame.maxY + 2)
     let oneLine = hint.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: CGFloat.greatestFiniteMagnitude)).height.rounded(.up)
-    #expect(hint.frame.height <= oneLine * 2 + 2, "hint must reserve at most two lines")
+    #expect(hint.frame.height <= oneLine * (locale == "en" ? 3 : 2) + 2,
+            "the owner allows three lines in English and two in Chinese")
     expectLayoutFits(layoutLabelMeasure(hint.stringValue, font: hint.font!, frame: hint.frame.size),
                      view: hint, shown: hint.stringValue, locale: locale, test: "i886-fix1-cloud-hint")
     #expect(try f.view("settings.capture.ocr-service").superview === text)
