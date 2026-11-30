@@ -437,9 +437,7 @@ struct TableRecognitionSettingsEnvironment {
         let font = hint.font ?? DesignMetrics.font("uiSmall")
         let measure = hint.cell!.copy() as! NSCell
         func drawn(_ text: String, _ width: CGFloat) -> CGFloat {
-            measure.stringValue = text
-            return measure.cellSize(forBounds: NSRect(x: 0, y: 0, width: width,
-                                                      height: .greatestFiniteMagnitude)).height.rounded(.up)
+            SettingsHintFit.height(measure, text: text, width: width)
         }
         let line = drawn("X", .greatestFiniteMagnitude)
         let others = variants(hint.stringValue).dropFirst().map { text in
@@ -451,13 +449,9 @@ struct TableRecognitionSettingsEnvironment {
     }
 
     /// Places a hint in the value column, at most two lines; returns its bottom.
-    private func place(_ hint: NSTextField, top: CGFloat, fullRowIfNeeded: Bool = false) -> CGFloat {
-        let font = hint.font ?? DesignMetrics.font("uiSmall")
-        let textWidth = (hint.stringValue as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 4
-        let useFullRow = fullRowIfNeeded && textWidth > valueWidth && textWidth <= rowWidth
-        let width = useFullRow ? rowWidth : valueWidth
-        let height = hint.stringValue.isEmpty ? 16 : height(of: hint, width: width)
-        hint.frame = NSRect(x: useFullRow ? 0 : valueX, y: top, width: width, height: height)
+    private func place(_ hint: NSTextField, top: CGFloat) -> CGFloat {
+        let height = hint.stringValue.isEmpty ? 16 : height(of: hint, width: valueWidth)
+        hint.frame = NSRect(x: valueX, y: top, width: valueWidth, height: height)
         return top + height
     }
 
@@ -467,11 +461,10 @@ struct TableRecognitionSettingsEnvironment {
     private func hintLine(_ hint: NSTextField, link: NSButton, top: CGFloat) -> CGFloat {
         let font = hint.font ?? DesignMetrics.font("uiSmall")
         let hintWidth = (hint.stringValue as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 4
-        if hintWidth + 2 + link.frame.width <= rowWidth {
-            let x: CGFloat = hintWidth + 2 + link.frame.width <= valueWidth ? valueX : 0
+        if hintWidth + 2 + link.frame.width <= valueWidth {
             let height = height(of: hint, width: hintWidth)
-            hint.frame = NSRect(x: x, y: top, width: hintWidth, height: height)
-            link.frame.origin = NSPoint(x: x + hintWidth + 2, y: top)
+            hint.frame = NSRect(x: valueX, y: top, width: hintWidth, height: height)
+            link.frame.origin = NSPoint(x: valueX + hintWidth + 2, y: top)
             return top + max(height, link.frame.height)
         }
         let bottom = place(hint, top: top)
@@ -535,7 +528,7 @@ struct TableRecognitionSettingsEnvironment {
             // Too long to sit beside the button (English): it goes under it in the value column, up to two lines.
             top = place(testStatus, top: top + 24 + 4) + 2
         }
-        top = place(testHint, top: top, fullRowIfNeeded: true) + 14
+        top = place(testHint, top: top) + 14
 
         advanced.frame.origin = NSPoint(x: valueX, y: top + 1)
         labels["advancedTitle"]!.frame = NSRect(x: valueX + 20, y: top, width: 160, height: 18)

@@ -11,9 +11,10 @@ import MadoMacUI
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
-func issue968ImageDestinationSizingUsesTheShownChineseWording() {
+func issue968ImageDestinationSizingUsesTheShownChineseWording() throws {
+    let catalog = try captureCatalog("zh-Hans")
     #expect(TableRecognitionSettingsGroup.bothLanguages[TableRecognitionSettingsGroup.hostHint] ==
-            "开启「允许云识别」并点「识别表格」后，图片才会发送到这里。")
+            catalog[TableRecognitionSettingsGroup.hostHint])
 }
 
 // #871 WI-5: Settings › 截图 › 表格识别 (state 35 `settings.html?section=capture&scroll=table&case=…`). The group sits
@@ -834,14 +835,16 @@ func issue871Fix5HintLinksShareTheLineWhenTheShownTextFits(_ locale: String) asy
         try expectHintAndLinkLine871(f, locale, hint: "settings.capture.table-cost",
                                      link: "settings.capture.table-cost-link")
     }
-    // A Chinese window has the room (state 35): both links sit on their hint's line there.
+    // The Chinese host hint now starts in the value column. Its link follows on the next line; cost still fits inline.
     if locale == "zh-Hans" {
         let f = try fixture871App(locale)
         defer { f.panel.window.close() }
         try await waitUntil { try !f.text("settings.capture.table-host").isEmpty }
-        for (hintID, linkID) in [("settings.capture.table-host-hint", "settings.capture.table-privacy"),
-                                 ("settings.capture.table-cost", "settings.capture.table-cost-link")] {
-            #expect(try f.view(linkID).frame.minY == f.view(hintID).frame.minY, "zh-Hans: \(linkID) beside \(hintID)")
-        }
+        let hostHint = try f.view("settings.capture.table-host-hint")
+        let privacy = try f.view("settings.capture.table-privacy")
+        let host = try f.view("settings.capture.table-host")
+        #expect(hostHint.frame.minX == host.frame.minX)
+        #expect(privacy.frame.minX == hostHint.frame.minX && privacy.frame.minY >= hostHint.frame.maxY)
+        #expect(try f.view("settings.capture.table-cost-link").frame.minY == f.view("settings.capture.table-cost").frame.minY)
     }
 }
