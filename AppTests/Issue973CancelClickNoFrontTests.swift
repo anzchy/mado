@@ -97,3 +97,55 @@ func issue973ResultAndOpenSettingsKeepMadoInFront() async throws {
     try await thumbnail.settle()
     #expect(!thumbnail.hostEvents.contains("return"))
 }
+
+/// #973 fix1: the first request finds no table; a retried one waits until it is cancelled.
+actor RetryTransport973: HTTPTransport {
+    private(set) var calls = 0
+    func send(_ request: URLRequest, to destination: HTTPDestination) async throws -> HTTPResponse {
+        try await send(request, to: destination, onStart: {}, onLoad: {})
+    }
+    func send(_ request: URLRequest, to destination: HTTPDestination,
+              onStart: @escaping @Sendable () async -> Void) async throws -> HTTPResponse {
+        try await send(request, to: destination, onStart: onStart, onLoad: {})
+    }
+    func send(_ request: URLRequest, to destination: HTTPDestination, onStart: @escaping @Sendable () async -> Void,
+              onLoad: @escaping @Sendable () -> Void) async throws -> HTTPResponse {
+        calls += 1
+        await onStart()
+        onLoad()
+        if calls > 1 { try await Task.sleep(for: .seconds(60)) }
+        let body = try JSONSerialization.data(withJSONObject: ["choices": [[
+            "index": 0, "message": ["role": "assistant", "content": "no table"], "finish_reason": "stop"]]])
+        return HTTPResponse(statusCode: 200, body: body)
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue973RetryKeepsTheHostUpAndCancelGivesTheFrontBackOnce() async throws {
+    // A clicked Retry on the failure dialog fronts Mado; the retried run must keep the host and its note, so that a
+    // clicked Cancel on the working sheet gives the front back once, to the app noted when the host first came up.
+    let rig = Rig878Run()
+    defer { rig.close() }
+    let transport = RetryTransport973()
+    let (settings, keys) = (rig.settings, rig.keys)
+    rig.adapter.makeFlow = { clipboard, onChange in
+        RecogniseTableFlow(settings: settings, credentials: keys, transport: transport, clipboard: clipboard,
+                           recordConsent: { _ in }, report: { _ in }, onChange: onChange)
+    }
+    var cancelWorking: (@MainActor () -> Void)?
+    rig.adapter.presentWorking = { _, _, onCancel in cancelWorking = onCancel }
+    try await rig.send(.image, image: try png878())
+    let (alert, answer) = try #require(rig.failures.first)
+    #expect(alert.buttons[1].title == "Retry")
+    #expect(rig.hostEvents == ["remember", "show"])
+    cancelWorking = nil // the first run's working sheet has ended; wait for the retried run's
+    answer(NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + 1))
+    for _ in 0..<300 where cancelWorking == nil { try await Task.sleep(for: .milliseconds(10)) }
+    let cancel = try #require(cancelWorking, "the retried run shows the working sheet")
+    #expect(rig.hostEvents == ["remember", "show"], "Retry keeps the host up: no give-back and no second note")
+    cancel()
+    try await rig.settle()
+    #expect(rig.adapter.flow?.state == .cancelled)
+    #expect(rig.hostEvents == ["remember", "show", "return"])
+    #expect(rig.activations == 0)
+}
