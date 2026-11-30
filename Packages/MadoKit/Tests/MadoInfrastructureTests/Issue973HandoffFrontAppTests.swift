@@ -58,3 +58,12 @@ private func folder973() throws -> URL {
     #expect(taken.received == .checkSetup)
     #expect(taken.frontApp == nil)
 }
+
+@Test func issue973R1TakeWithNoDropReportStillDrops() throws {
+    let directory = try folder973()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let store = FileCaptureTableHandoff(directory: directory)
+    store.write(CaptureTableRequest(kind: .setup, createdAt: now.addingTimeInterval(-61)), image: nil)
+    #expect(CaptureTableHandoff.take(store, now: now) == nil, "stale, with no one told why")
+}
