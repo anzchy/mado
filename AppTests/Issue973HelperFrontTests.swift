@@ -4,12 +4,13 @@ import MadoApplication
 
 // #973 fix2 (device run v003-batch-1201, signed main 7e981d05): the give-back failed intermittently on a mouse
 // Cancel, on Space, and on Retry → Cancel; Mado stayed in front. The capture helper ("Mado Capture Bar") is a
-// separate process and is in front while the region is selected. When the table request reached Mado before the
-// helper gave up the front, the host noted the helper as the app to give the front back to (b7.fw.log: Capture Bar →
-// Mado, the previous app Chrome never seen again); when the helper's activation arrived after the host came up, the
-// watch replaced the noted app with it. Giving the front to a windowless agent app leaves Mado in front. These tests
-// drive the production note and the adapter's remember/watch factories with stand-in apps; the NSWorkspace plumbing
-// around them (frontmostApplication, didActivateApplicationNotification) is not reachable from a unit test.
+// separate process and is in front while the region is selected. Shown for Retry → Cancel (b7.fw.log: Capture Bar
+// → Mado, then Capture Bar after Cancel, the previous app Chrome never seen again): the give-back went to the helper.
+// Hypothesis, not shown, for the two failed mouse Cancels (their attempts left no front-app log): the same, the
+// helper in front at host-up or its activation reported after. Not the cause of the Space failure (space-1 had no
+// selection; the helper was never in front): see Issue973SpaceLateActivationTests. These tests drive the production
+// note and the adapter's remember/watch factories with stand-in apps; Issue973HandOffFrontTests drives FrontApps
+// over real NSWorkspace notifications.
 
 final class App973: Sendable {
     let name: String
@@ -83,8 +84,8 @@ func issue973Fix2TheCaptureHelperIsKnownByItsBundleIdentifier() {
 
 @MainActor @Test(.timeLimit(.minutes(3)))
 func issue973Fix2CancelWithTheHelperStillInFrontGivesTheFrontToThePreviousApp() async throws {
-    // Space or a click on Cancel of the cloud-off dialog when the request beat the helper's own exit (space-1,
-    // click-b): the host comes up with the helper in front.
+    // A click on Cancel of the cloud-off dialog if the request beat the helper's own exit (the hypothesis for
+    // click-b / click-d): the host comes up with the helper in front.
     let rig = Rig878Run(enabled: false)
     defer { rig.close() }
     let front = Front973(rig)
