@@ -102,6 +102,9 @@ import MadoInfrastructure
         host.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
+    /// Brings Mado forward when the capture path's result panel appears (#967 fix1), so the panel is in front and
+    /// takes the keyboard; tests record it.
+    var activateForResult: @MainActor () -> Void = { fatalError("stub i967-fix1-WI-1") }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
