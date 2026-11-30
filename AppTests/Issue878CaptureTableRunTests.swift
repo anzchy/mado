@@ -111,7 +111,7 @@ func png878() throws -> Data {
         let adapter = receiver.adapter
         adapter.pasteboard = board
         adapter.showHost = { [unowned self] _ in hostShown += 1; hostEvents.append("show") }
-        adapter.rememberFrontmostApp = { [unowned self] in
+        adapter.rememberFrontmostApp = { [unowned self] _ in
             hostEvents.append("remember")
             return { [unowned self] in hostEvents.append("return") }
         }
@@ -138,8 +138,11 @@ func png878() throws -> Data {
         adapter.presentFailure = { [unowned self] _, alert, answer in failures.append((alert, answer)) }
     }
 
-    func send(_ kind: CaptureTableRequest.Kind, image: Data? = nil, age: TimeInterval = 1) async throws {
-        store.write(CaptureTableRequest(kind: kind, createdAt: Date().addingTimeInterval(-age)), image: image)
+    /// `frontApp` is the app the request names (#973 fix2 r1).
+    func send(_ kind: CaptureTableRequest.Kind, image: Data? = nil, age: TimeInterval = 1,
+              frontApp: CaptureTableRequest.FrontApp? = nil) async throws {
+        store.write(CaptureTableRequest(kind: kind, createdAt: Date().addingTimeInterval(-age), frontApp: frontApp),
+                    image: image)
         receiver.receive()
         try await settle()
     }

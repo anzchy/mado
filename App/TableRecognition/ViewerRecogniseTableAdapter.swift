@@ -113,18 +113,21 @@ import MadoInfrastructure
     /// do not. Every exit that shows no result and opens no Settings gives the front back (a no-op when that app is
     /// still in front). Tests record it.
     /// The capture helper is never the noted app: with it in front, the app the user left for it is (#973 fix2).
-    var rememberFrontmostApp: @MainActor () -> (@MainActor () -> Void)? = ViewerRecogniseTableAdapter.remembering(
-        FrontApps.note, frontmost: { NSWorkspace.shared.frontmostApplication },
-        give: ViewerRecogniseTableAdapter.giveFront)
+    /// The app a table request names is the one to give back when the helper is in front (#973 fix2 r1).
+    var rememberFrontmostApp: @MainActor (CaptureTableRequest.FrontApp?) -> (@MainActor () -> Void)? =
+        ViewerRecogniseTableAdapter.remembering(FrontApps.note, frontmost: { FrontApps.frontmost() },
+                                                resolve: FrontApps.resolve, give: { FrontApps.give($0) })
     /// While the capture host is up, reports each other app that becomes active, as how to give it the front back;
     /// returns how to stop (#973 fix1). The host floats over every app, so the user can move to another one before
     /// answering its dialog; the front then goes back to the app the user left last. The capture helper's activation
     /// is not such a move (#973 fix2). Tests drive it.
     var watchFrontmostApps: @MainActor (@escaping @MainActor (@escaping @MainActor () -> Void) -> Void)
         -> @MainActor () -> Void = ViewerRecogniseTableAdapter.watching(FrontApps.note,
-            subscribe: FrontApps.workspaceActivations, give: ViewerRecogniseTableAdapter.giveFront)
+            subscribe: FrontApps.workspaceActivations, give: { FrontApps.give($0) })
     /// The capture host is up (shown by `presentCaptureHost`) and how to give the front back when it goes (#973).
     private var captureHostUp = false
+    /// The app the table request being run names (#973 fix2 r1), set by the receiver; nil when it names none.
+    var handedOffFront: CaptureTableRequest.FrontApp?
     private var giveFrontBack: (@MainActor () -> Void)?
     /// The running watch of other apps (#973 fix1): its identity, so a late report from an ended one is ignored.
     private var frontWatch: (id: UUID, stop: @MainActor () -> Void)?
@@ -202,7 +205,7 @@ import MadoInfrastructure
     func presentCaptureHost() {
         guard let captureHost, !captureHostUp else { return }
         captureHostUp = true
-        giveFrontBack = rememberFrontmostApp()
+        giveFrontBack = rememberFrontmostApp(nil)
         let id = UUID()
         let stop = watchFrontmostApps { [weak self] back in
             guard let self, self.frontWatch?.id == id else { return }

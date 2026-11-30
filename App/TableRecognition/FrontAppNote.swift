@@ -6,9 +6,12 @@ enum FrontAppRole: Equatable {
     case mado
     /// The capture helper ("Mado Capture Bar"): a separate process that is briefly in front while a region is selected.
     case captureHelper
+    /// An app that is not a regular app (a menu-bar agent, Spotlight, a system prompt): never the noted app
+    /// (#973 fix2 r1).
+    case background
     case other
 
-    static func of(bundleIdentifier: String?, isCurrent: Bool) -> FrontAppRole {
+    static func of(bundleIdentifier: String?, isCurrent: Bool, isRegular: Bool = true) -> FrontAppRole {
         if isCurrent { return .mado }
         return bundleIdentifier == CaptureBarIdentity.bundleID ? .captureHelper : .other
     }
@@ -19,29 +22,30 @@ enum FrontAppRole: Equatable {
 /// the noted app (a windowless agent app does not take the front, so Mado stayed in front). The note follows every
 /// activation from Mado's launch on, so the app the user left for the helper is known when the host comes up.
 @MainActor final class FrontAppNote<App: AnyObject> {
-    let role: (App) -> FrontAppRole
+    let role: @MainActor (App) -> FrontAppRole
     /// The last app that became active other than the helper; nil when that was Mado or none was seen.
     private var beforeHelper: App?
 
-    init(role: @escaping (App) -> FrontAppRole) {
+    init(role: @escaping @MainActor (App) -> FrontAppRole) {
         self.role = role
     }
 
     /// An app became active.
     func activated(_ app: App) {
         switch role(app) {
-        case .captureHelper: break
+        case .captureHelper, .background: break
         case .mado: beforeHelper = nil
         case .other: beforeHelper = app
         }
     }
 
     /// The app to give the front back to, noted as the capture host comes up; nil when the user was in Mado.
-    func noteAtHostUp(frontmost: App?) -> App? {
+    /// `handedOff` is the app the table request names (#973 fix2 r1).
+    func noteAtHostUp(frontmost: App?, handedOff: App? = nil) -> App? {
         guard let frontmost else { return nil }
         switch role(frontmost) {
         case .mado: return nil
-        case .captureHelper: return beforeHelper
+        case .captureHelper, .background: return beforeHelper
         case .other: return frontmost
         }
     }
@@ -54,10 +58,22 @@ enum FrontAppRole: Equatable {
 
 /// Mado's own front-app note, following NSWorkspace from launch (#973 fix2).
 @MainActor enum FrontApps {
-    static let note = FrontAppNote<NSRunningApplication> { app in
+    /// What an app is to the note; tests replace it (#973 fix2 r1).
+    static var role: @MainActor (NSRunningApplication) -> FrontAppRole = systemRole
+    /// The app in front now; tests replace it (#973 fix2 r1).
+    static var frontmost: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
+    /// How to give the front back to an app; tests replace it (#973 fix2 r1).
+    static var give: @MainActor (NSRunningApplication) -> @MainActor () -> Void = ViewerRecogniseTableAdapter.giveFront
+    static let note = FrontAppNote<NSRunningApplication> { FrontApps.role($0) }
+    /// Whether launch started the note (#973 fix2 r1).
+    private(set) static var started = false
+
+    static func systemRole(_ app: NSRunningApplication) -> FrontAppRole {
         FrontAppRole.of(bundleIdentifier: app.bundleIdentifier, isCurrent: app == NSRunningApplication.current)
     }
-    private static var started = false
+
+    /// The running app a table request names (#973 fix2 r1); nil when it is not running.
+    static func resolve(_ front: CaptureTableRequest.FrontApp) -> NSRunningApplication? { nil }
 
     /// Starts following activations; called at launch. The app in front then is the first one noted. A Mado
     /// launched by a table hand-off starts with the helper in front, so it knows no app before it.
@@ -82,11 +98,19 @@ enum FrontAppRole: Equatable {
 }
 
 extension ViewerRecogniseTableAdapter {
-    /// `rememberFrontmostApp` over a note (#973 fix2).
+    /// `rememberFrontmostApp` over a note (#973 fix2); `resolve` finds the app a table request names (fix2 r1).
+    static func remembering<App>(_ note: FrontAppNote<App>, frontmost: @escaping @MainActor () -> App?,
+                                 resolve: @escaping @MainActor (CaptureTableRequest.FrontApp) -> App?,
+                                 give: @escaping @MainActor (App) -> @MainActor () -> Void)
+        -> @MainActor (CaptureTableRequest.FrontApp?) -> (@MainActor () -> Void)? {
+        { _ in note.noteAtHostUp(frontmost: frontmost()).map(give) }
+    }
+
+    /// `remembering` for a request that names no app.
     static func remembering<App>(_ note: FrontAppNote<App>, frontmost: @escaping @MainActor () -> App?,
                                  give: @escaping @MainActor (App) -> @MainActor () -> Void)
-        -> @MainActor () -> (@MainActor () -> Void)? {
-        { note.noteAtHostUp(frontmost: frontmost()).map(give) }
+        -> @MainActor (CaptureTableRequest.FrontApp?) -> (@MainActor () -> Void)? {
+        remembering(note, frontmost: frontmost, resolve: { _ in nil }, give: give)
     }
 
     /// `watchFrontmostApps` over a note (#973 fix2): `subscribe` reports every app that becomes active and returns
