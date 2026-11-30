@@ -1,4 +1,5 @@
 import AppKit
+import os
 import MadoApplication
 
 /// What an active app is to the capture host's give-back (#973 fix2).
@@ -12,7 +13,14 @@ enum FrontAppRole: Equatable {
     case other
 
     /// The role as the capture log names it (#973 fix2 r1).
-    var logName: String { "" }
+    var logName: String {
+        switch self {
+        case .mado: "mado"
+        case .captureHelper: "helper"
+        case .background: "background"
+        case .other: "other"
+        }
+    }
 
     static func of(bundleIdentifier: String?, isCurrent: Bool, isRegular: Bool = true) -> FrontAppRole {
         if isCurrent { return .mado }
@@ -102,10 +110,21 @@ enum FrontAppRole: Equatable {
     }
 
     /// Reports each time Mado itself becomes active; returns how to stop (#973 fix2 r1).
-    static func madoActivations(_ report: @escaping @MainActor () -> Void) -> @MainActor () -> Void { {} }
+    static func madoActivations(_ report: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+        let center = NotificationCenter.default
+        let token = center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                       queue: .main) { _ in
+            MainActor.assumeIsolated { report() }
+        }
+        return { center.removeObserver(token) }
+    }
 
-    /// Writes one public line for the capture host (#973 fix2 r1).
-    static func logLine(_ line: String) {}
+    private static let logger = Logger(subsystem: "io.github.anzchy.mado", category: "capture")
+
+    /// Writes one public line for the capture host (#973 fix2 r1): roles, paths and Booleans, never an app's name.
+    static func logLine(_ line: String) {
+        logger.notice("\(line, privacy: .public)")
+    }
 
     /// Reports each app NSWorkspace activates; returns how to stop.
     static func workspaceActivations(_ report: @escaping @MainActor (NSRunningApplication) -> Void)
@@ -127,7 +146,13 @@ extension ViewerRecogniseTableAdapter {
                                  give: @escaping @MainActor (App) -> @MainActor () -> Void,
                                  log: @escaping @MainActor (String) -> Void = FrontApps.logLine)
         -> @MainActor (CaptureTableRequest.FrontApp?) -> (@MainActor () -> Void)? {
-        { front in note.noteAtHostUp(frontmost: frontmost(), handedOff: front.flatMap(resolve)).map(give) }
+        { front in
+            let now = frontmost()
+            let noted = note.noteAtHostUp(frontmost: now, handedOff: front.flatMap(resolve))
+            log("capture host up front=\(now.map(note.role)?.logName ?? "none") handOff=\(front != nil) "
+                + "noted=\(noted != nil)")
+            return noted.map(give)
+        }
     }
 
     /// `remembering` for a request that names no app.
