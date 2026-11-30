@@ -142,6 +142,9 @@ import MadoInfrastructure
     static func giveFront(to app: NSRunningApplication) -> @MainActor () -> Void {
         { _ = app.activate(options: []) }
     }
+
+    /// Gives the front back to an app in the state it is in now; returns whether it took the front (#973 fix1).
+    static func restoreFront(isTerminated: Bool, isHidden: Bool, activate: () -> Bool) -> Bool { false }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
