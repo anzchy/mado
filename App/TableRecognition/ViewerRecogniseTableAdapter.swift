@@ -107,6 +107,19 @@ import MadoInfrastructure
     /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined
     /// consent or a dismissed failure never comes here. Tests record it.
     var activateForResult: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+    /// Reports each time Mado itself becomes active; returns how to stop (#973 fix2 r1). Tests drive it.
+    var madoActivations: @MainActor (@escaping @MainActor () -> Void) -> @MainActor () -> Void = FrontApps.madoActivations
+    /// Runs `body` on the main actor after `delay` seconds (#973 fix2 r1). Tests drive it.
+    var afterDelay: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, body in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { body() } }
+    }
+    /// One public line per host moment (#973 fix2 r1): roles, paths and Booleans only. Tests record it.
+    var frontLog: @MainActor (String) -> Void = FrontApps.logLine
+    /// How long after a give-back Mado's own activation is taken back (#973 fix2 r1).
+    static let giveBackAgainWindow: TimeInterval = 1
+
+    /// Whether the host asks for Mado's activation as it comes up (#973 fix2 r1), given the role of the app in front.
+    static func hostActivatesMado(frontmost: FrontAppRole?) -> Bool { true }
     /// Notes the app in front as the capture host comes up and returns how to give it the front back; nil when Mado
     /// is in front (#973). The host panel is non-activating, but a sheet on it is the alert's own panel, which does
     /// not prevent activation: a mouse click on its buttons activates Mado and raises the viewer, while Esc and Space

@@ -11,6 +11,9 @@ enum FrontAppRole: Equatable {
     case background
     case other
 
+    /// The role as the capture log names it (#973 fix2 r1).
+    var logName: String { "" }
+
     static func of(bundleIdentifier: String?, isCurrent: Bool, isRegular: Bool = true) -> FrontAppRole {
         if isCurrent { return .mado }
         if bundleIdentifier == CaptureBarIdentity.bundleID { return .captureHelper }
@@ -98,6 +101,12 @@ enum FrontAppRole: Equatable {
         _ = workspaceActivations { note.activated($0) }
     }
 
+    /// Reports each time Mado itself becomes active; returns how to stop (#973 fix2 r1).
+    static func madoActivations(_ report: @escaping @MainActor () -> Void) -> @MainActor () -> Void { {} }
+
+    /// Writes one public line for the capture host (#973 fix2 r1).
+    static func logLine(_ line: String) {}
+
     /// Reports each app NSWorkspace activates; returns how to stop.
     static func workspaceActivations(_ report: @escaping @MainActor (NSRunningApplication) -> Void)
         -> @MainActor () -> Void {
@@ -115,7 +124,8 @@ extension ViewerRecogniseTableAdapter {
     /// `rememberFrontmostApp` over a note (#973 fix2); `resolve` finds the app a table request names (fix2 r1).
     static func remembering<App>(_ note: FrontAppNote<App>, frontmost: @escaping @MainActor () -> App?,
                                  resolve: @escaping @MainActor (CaptureTableRequest.FrontApp) -> App?,
-                                 give: @escaping @MainActor (App) -> @MainActor () -> Void)
+                                 give: @escaping @MainActor (App) -> @MainActor () -> Void,
+                                 log: @escaping @MainActor (String) -> Void = FrontApps.logLine)
         -> @MainActor (CaptureTableRequest.FrontApp?) -> (@MainActor () -> Void)? {
         { front in note.noteAtHostUp(frontmost: frontmost(), handedOff: front.flatMap(resolve)).map(give) }
     }
