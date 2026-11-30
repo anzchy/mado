@@ -135,6 +135,7 @@ enum CaptureThumbnailText {
         case .copy: "Copy"
         case .annotate: "Annotate"
         case .openInMado: "Open in Mado"
+        case .recogniseTable: "Recognise Table"
         case .moveToTrash: "Move to Trash"
         }
     }
@@ -146,6 +147,7 @@ enum CaptureThumbnailText {
         case .annotate: "pencil"
         // capture-thumbnail.html:126: the box with an arrow out of its corner.
         case .openInMado: "arrow.up.forward.app"
+        case .recogniseTable: "tablecells"
         case .moveToTrash: "trash"
         }
     }
@@ -243,16 +245,15 @@ struct CaptureMadoLauncher: CaptureOpenPort {
         return configuration
     }
 
-    /// Gets Mado to take a table request the helper has written and announced. A `setup` request comes before the
-    /// region selection, so nothing comes forward: a running Mado has the notification, one that is not running is
-    /// launched in the background. An `image` request comes after it: Mado comes forward for its sheets.
+    /// Gets Mado to take a table request the helper has written and announced. A Mado that is not running is
+    /// launched in the background with the hand-off argument: no viewer, no activation until it has a sheet to show
+    /// (#878 fix1 WI-3; an `image` request from the thumbnail or the text panel can be the first contact, #879 fix1
+    /// WI-2). A running Mado has the notification; for an `image` request it also comes forward for its sheets.
     func deliverTableRequest(_ kind: CaptureTableRequest.Kind) async throws {
         try await logged("table") {
             guard let mado else { throw Failure.madoNotFound }
-            switch kind {
-            case .setup: if !isRunning(mado) { try await openInBackground(mado) }
-            case .image: try await openApp(mado)
-            }
+            guard isRunning(mado) else { return try await openInBackground(mado) }
+            if kind == .image { try await openApp(mado) }
         }
     }
 
@@ -530,6 +531,8 @@ private final class ThumbnailButton: NSButton {
     private let opener: any CaptureOpenPort
     /// #694: where 标注 leaves its one-shot record for Mado.
     private let handoff: any CaptureAnnotateHandoffPort
+    /// #879: 识别表格 hands the Capture's image and its display's visible frame to the helper's table request.
+    private let recogniseTable: (Data, NSRect) -> Void
     private var timer: Timer?
     /// The status line after an action that failed without changing the Capture's own status.
     private var failureLine: String?
@@ -538,10 +541,12 @@ private final class ThumbnailButton: NSButton {
          localize: @escaping (String) -> String = { String(localized: String.LocalizationValue($0)) },
          startsTimer: Bool = true, decodeImage: @escaping (Data) -> CGImage? = CaptureThumbnailController.decode,
          opener: any CaptureOpenPort = CaptureMadoLauncher(),
-         handoff: any CaptureAnnotateHandoffPort = CaptureAnnotateHandoffStores.shared()) {
+         handoff: any CaptureAnnotateHandoffPort = CaptureAnnotateHandoffStores.shared(),
+         recogniseTable: @escaping (Data, NSRect) -> Void = { _, _ in }) {
         image = decodeImage(model.state.png)
         self.opener = opener
         self.handoff = handoff
+        self.recogniseTable = recogniseTable
         self.model = model
         self.visibleFrame = visibleFrame
         self.now = now
@@ -622,6 +627,10 @@ private final class ThumbnailButton: NSButton {
                 }
                 // A failed save already shows in the status line (decision 3.5); only a failed open needs its own.
                 catch { if model.state.savedURL != nil { failureLine = localize("Couldn't open in Mado") } }
+            case .recogniseTable:
+                // The Capture's own image goes to Mado as a table request (#878's hand-off), with no new selection;
+                // the clipboard, the file and this thumbnail stay as they are.
+                recogniseTable(model.state.png, visibleFrame)
             case .moveToTrash:
                 do { try await model.moveToTrash() }
                 catch { failureLine = localize("Couldn't move to the Trash") }

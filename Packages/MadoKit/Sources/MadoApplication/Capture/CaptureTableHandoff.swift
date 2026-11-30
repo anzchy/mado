@@ -33,8 +33,8 @@ public enum CaptureTableHandoff {
     public enum Received: Equatable, Sendable {
         /// Check setup; ready → tell the helper to start the region selection, otherwise show the setup dialog.
         case checkSetup
-        /// Recognise this PNG through the T5 flow.
-        case recognise(Data)
+        /// Recognise this PNG through the T5 flow; `nonce` is its request's (#879 fix1 WI-1).
+        case recognise(Data, nonce: UUID)
     }
 
     /// As the Annotate hand-off: a minute covers a cold launch of Mado and keeps a request that was never taken
@@ -63,7 +63,7 @@ public enum CaptureTableHandoff {
         case .setup: return .checkSetup
         case .image:
             guard let image, !image.isEmpty else { dropped(.missingImage); return nil }
-            return .recognise(image)
+            return .recognise(image, nonce: request.nonce)
         }
     }
 }

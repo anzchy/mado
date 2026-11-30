@@ -236,12 +236,16 @@ enum RecogniseTextNoticeKind { case success, warning }
     let textView = RecogniseTextEditor(frame: .zero)
     let footerLabel = NSTextField(labelWithString: String(localized: "You can edit before copying again"))
     let copyButton = RecogniseTextKeyButton(frame: .zero)
+    /// #879: 按表格重新识别 (states 38, 40), shown only when the panel's owner can run Recognise Table on the original.
+    let recogniseTableButton = RecogniseTextKeyButton(frame: .zero)
     var onEdit: ((String) -> Void)?
     var onCopy: (() -> Void)?
     var onClose: (() -> Void)?
+    var onRecogniseTable: (() -> Void)?
 
-    init(text: String, engine: String, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?) {
-        self.onEdit = onEdit; self.onCopy = onCopy; self.onClose = onClose
+    init(text: String, engine: String, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?,
+         onRecogniseTable: (() -> Void)? = nil) {
+        self.onEdit = onEdit; self.onCopy = onCopy; self.onClose = onClose; self.onRecogniseTable = onRecogniseTable
         super.init(frame: NSRect(x: 0, y: 0, width: 380, height: 242))
         floatSurface(self, radius: 10)
         setAccessibilityIdentifier("recognise-text.panel")
@@ -304,7 +308,21 @@ enum RecogniseTextNoticeKind { case success, warning }
         copyButton.contentTintColor = DesignColor.onPrimary.nsColor
         copyButton.target = self; copyButton.action = #selector(copyPressed)
         copyButton.setAccessibilityIdentifier("recognise-text.copy")
-        for child in [titleLabel, engineTag, closeButton, scrollView, footerLabel, copyButton] { addSubview(child) }
+        // State 38 .btn: 26 high, 12 pt padding, a 1 pt --color-border edge on --color-bg, before the primary 拷贝.
+        recogniseTableButton.title = String(localized: "Recognise as Table")
+        recogniseTableButton.font = .systemFont(ofSize: 12)
+        recogniseTableButton.isBordered = false
+        recogniseTableButton.wantsLayer = true
+        recogniseTableButton.layer?.cornerRadius = 6
+        recogniseTableButton.layer?.borderWidth = 1
+        (recogniseTableButton.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingTail
+        recogniseTableButton.toolTip = recogniseTableButton.title
+        recogniseTableButton.target = self; recogniseTableButton.action = #selector(recogniseTablePressed)
+        recogniseTableButton.setAccessibilityIdentifier("recognise-text.recognise-table")
+        recogniseTableButton.isHidden = onRecogniseTable == nil
+        for child in [titleLabel, engineTag, closeButton, scrollView, footerLabel, recogniseTableButton, copyButton] {
+            addSubview(child)
+        }
         refreshInnerAppearance()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -321,6 +339,9 @@ enum RecogniseTextNoticeKind { case success, warning }
             textView.backgroundColor = DesignColor.inputBackground.nsColor
             copyButton.layer?.backgroundColor = DesignColor.primaryFill.nsColor.cgColor
             copyButton.contentTintColor = DesignColor.onPrimary.nsColor
+            recogniseTableButton.layer?.borderColor = DesignColor.divider.nsColor.cgColor
+            recogniseTableButton.layer?.backgroundColor = DesignColor.canvasBackground.nsColor.cgColor
+            recogniseTableButton.contentTintColor = DesignColor.textPrimary.nsColor
             titleLabel.textColor = DesignColor.textPrimary.nsColor
             textView.textColor = DesignColor.textPrimary.nsColor
             footerLabel.textColor = DesignColor.textSecondary.nsColor
@@ -344,15 +365,29 @@ enum RecogniseTextNoticeKind { case success, warning }
         textView.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
         let buttonWidth = max(48, ceil(copyButton.intrinsicContentSize.width) + 24)
         copyButton.frame = NSRect(x: width - 12 - buttonWidth, y: 12, width: buttonWidth, height: 26)
-        footerLabel.maximumNumberOfLines = narrow ? 2 : 1
-        footerLabel.usesSingleLineMode = !narrow
-        footerLabel.lineBreakMode = narrow ? .byWordWrapping : .byClipping
-        footerLabel.frame = NSRect(x: 12, y: narrow ? 44 : 17,
-                                   width: narrow ? width - 24 : ceil(footerLabel.intrinsicContentSize.width),
-                                   height: narrow ? 32 : 16)
+        // #879: 按表格重新识别 sits 8 pt before 拷贝 (state 38 .foot gap 8); at the narrowest width it takes the room
+        // left of 拷贝 and may truncate (the full name stays in its tooltip).
+        var buttonsMinX = copyButton.frame.minX
+        if !recogniseTableButton.isHidden {
+            let tableWidth = min(ceil(recogniseTableButton.intrinsicContentSize.width) + 24, max(0, buttonsMinX - 8 - 12))
+            recogniseTableButton.frame = NSRect(x: buttonsMinX - 8 - tableWidth, y: 12, width: tableWidth, height: 26)
+            buttonsMinX = recogniseTableButton.frame.minX
+        }
+        // The hint takes the room left of the buttons, on two lines when one is too short (English beside both
+        // buttons); a narrow panel puts it above them.
+        let room = buttonsMinX - 8 - 12
+        let hintWidth = ceil(footerLabel.intrinsicContentSize.width)
+        let twoLines = narrow || hintWidth > room
+        footerLabel.maximumNumberOfLines = twoLines ? 2 : 1
+        footerLabel.usesSingleLineMode = !twoLines
+        footerLabel.lineBreakMode = twoLines ? .byWordWrapping : .byClipping
+        footerLabel.frame = narrow ? NSRect(x: 12, y: 44, width: width - 24, height: 32)
+            : twoLines ? NSRect(x: 12, y: 9, width: max(0, room), height: 32)
+            : NSRect(x: 12, y: 17, width: hintWidth, height: 16)
     }
     @objc private func closePressed() { onClose?() }
     @objc private func copyPressed() { onCopy?() }
+    @objc private func recogniseTablePressed() { onRecogniseTable?() }
     func textDidChange(_ notification: Notification) { onEdit?(textView.string) }
     /// #687 fix r5 (F7): the editor's typing undo lives and ends with this panel.
     private let editorUndo = UndoManager()
@@ -458,10 +493,12 @@ struct RecogniseTextPlacement {
         onNoticeChange?()
         armDismissal()
     }
-    func showPanel(text: String, engine: String, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?) {
+    func showPanel(text: String, engine: String, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?,
+                   onRecogniseTable: (() -> Void)? = nil) {
         // Notice → panel: the editor takes focus next, so there is no handoff to the canvas in between.
         clear(handingOffFocus: false)
-        let view = RecogniseTextPanelView(text: text, engine: engine, onEdit: onEdit, onCopy: onCopy, onClose: onClose)
+        let view = RecogniseTextPanelView(text: text, engine: engine, onEdit: onEdit, onCopy: onCopy, onClose: onClose,
+                                          onRecogniseTable: onRecogniseTable)
         addSubview(view)
         panelView = view
         needsLayout = true

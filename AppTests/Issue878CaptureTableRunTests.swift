@@ -11,7 +11,7 @@ import MadoInfrastructure
 // `image` request recognises the captured region through the viewer's flow (T5: consent, working, result, failures).
 // Every sheet is recorded instead of shown, and the host window is never put on screen.
 
-private final class Store878: CaptureTableHandoffPort, @unchecked Sendable {
+final class Store878: CaptureTableHandoffPort, @unchecked Sendable {
     var held: (request: CaptureTableRequest, image: Data?)?
     func write(_ request: CaptureTableRequest, image: Data?) -> Bool { held = (request, image); return true }
     func discard(nonce: UUID) { if held?.request.nonce == nonce { held = nil } }
@@ -19,7 +19,7 @@ private final class Store878: CaptureTableHandoffPort, @unchecked Sendable {
     func take() -> (request: CaptureTableRequest, image: Data?)? { defer { held = nil }; return held }
 }
 
-private actor Keys878: TableRecognitionCredentialStore {
+actor Keys878: TableRecognitionCredentialStore {
     var key: String?
     init(_ key: String?) { self.key = key }
     func set(_ key: String?) { self.key = key }
@@ -27,7 +27,7 @@ private actor Keys878: TableRecognitionCredentialStore {
 }
 
 /// The service's reply: the content a model sends back.
-private actor Transport878: HTTPTransport {
+actor Transport878: HTTPTransport {
     private(set) var bodies: [Data] = []
     let content: String
     init(content: String = "| A | B |\n|---|---|\n| 1 | 2 |") { self.content = content }
@@ -60,7 +60,7 @@ private actor Transport878: HTTPTransport {
     }
 }
 
-private func png878() throws -> Data {
+func png878() throws -> Data {
     let data = NSMutableData()
     let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
     CGImageDestinationAddImage(destination, try picture874F(8, 5), nil)
@@ -68,7 +68,7 @@ private func png878() throws -> Data {
     return data as Data
 }
 
-@MainActor private final class Rig878Run {
+@MainActor final class Rig878Run {
     let store = Store878()
     let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 1), styleMask: [.borderless],
                         backing: .buffered, defer: true)

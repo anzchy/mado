@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import os
 import MadoApplication
@@ -33,16 +34,44 @@ import MadoInfrastructure
         self.wake = wake
     }
 
+    typealias HeldImage = (nonce: UUID, png: Data, visibleFrame: NSRect)
+    /// The image last sent for a table, with its request's nonce, for Recognise Text Only (#879 fix1 WI-1).
+    var heldImage: HeldImage? { held.last }
+    /// At most two images, each tied to the request it went with: the one Mado's capture run is on, and the newest.
+    private var held: [HeldImage] = []
+    /// The request Mado's capture run is on (Mado names it when the run starts); nil when there is none.
+    var currentRun: () -> UUID? = { nil }
+
+    /// Sends an image request and holds the image, tied to that request, for Recognise Text Only on its result. The
+    /// image of the request Mado's latest capture run started on stays when a later one is sent (a busy Mado drops
+    /// the later one); any other earlier image goes. An image whose send fails goes at once (#879 fix1 WI-3).
+    func sendImage(_ png: Data, visibleFrame: NSRect) async -> Failure? {
+        let nonce = UUID()
+        let run = currentRun()
+        held = held.filter { $0.nonce == run } + [(nonce, png, visibleFrame)]
+        let failure = await send(.image, image: png, nonce: nonce)
+        if failure != nil { held.removeAll { $0.nonce == nonce } }
+        return failure
+    }
+
+    /// The held image of the request `claim` names, released: the text panel keeps its own copy from here (#879
+    /// fix1 WI-3). Nil, never another request's image, for any other claim.
+    func takeForTextOnly(claim: UUID?) -> (png: Data, visibleFrame: NSRect)? {
+        guard let claim, let index = held.firstIndex(where: { $0.nonce == claim }) else { return nil }
+        let image = held.remove(at: index)
+        return (image.png, image.visibleFrame)
+    }
+
     /// Sends one request; nil when Mado was told and woken.
-    func send(_ kind: CaptureTableRequest.Kind, image: Data?) async -> Failure? {
-        let failure = await deliver(kind, image: image)
+    func send(_ kind: CaptureTableRequest.Kind, image: Data?, nonce: UUID = UUID()) async -> Failure? {
+        let failure = await deliver(kind, image: image, nonce: nonce)
         if let failure { log("capture table send outcome=failed kind=\(kind.rawValue) reason=\(failure)") }
         return failure
     }
 
-    private func deliver(_ kind: CaptureTableRequest.Kind, image: Data?) async -> Failure? {
+    private func deliver(_ kind: CaptureTableRequest.Kind, image: Data?, nonce: UUID) async -> Failure? {
         guard let store else { return .noContainer }
-        let request = CaptureTableRequest(kind: kind, createdAt: now())
+        let request = CaptureTableRequest(kind: kind, createdAt: now(), nonce: nonce)
         let written = await Task.detached { store.write(request, image: image) }.value
         guard written else { return .notWritten }
         post()

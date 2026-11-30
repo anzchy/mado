@@ -38,9 +38,10 @@ public protocol CaptureOpenPort: Sendable {
     func openInMado(_ url: URL) async throws
 }
 
-/// Thumbnail actions owned by #684, #686 (在 Mado 中打开) and #694 (标注). Recognise Text (#687) comes later.
+/// Thumbnail actions owned by #684, #686 (在 Mado 中打开), #694 (标注) and #879 (识别表格). Recognise Text (#687)
+/// comes later.
 public enum CaptureThumbnailAction: String, Equatable, Sendable {
-    case save, copy, annotate, openInMado, moveToTrash
+    case save, copy, annotate, openInMado, recogniseTable, moveToTrash
 }
 
 /// Where Mado is, seen from the helper (#686): the helper is embedded at `<Mado>.app/Contents/Library/LoginItems`.
@@ -83,10 +84,11 @@ public struct CaptureThumbnailState: Equatable, Sendable {
         self.saveFailed = saveFailed
     }
 
-    /// capture-thumbnail.html:19-20 and :125: 存储 only while there is no file, then 拷贝, 标注, 在 Mado 中打开, then
-    /// 移到废纸篓 only when a file exists.
+    /// capture-thumbnail.html:19-20 and :122-130: 存储 only while there is no file, then 拷贝, 标注, 在 Mado 中打开,
+    /// 识别表格 (#879; 识别文字 has no thumbnail entry yet), then 移到废纸篓 only when a file exists.
     public var actions: [CaptureThumbnailAction] {
-        savedURL == nil ? [.save, .copy, .annotate, .openInMado] : [.copy, .annotate, .openInMado, .moveToTrash]
+        savedURL == nil ? [.save, .copy, .annotate, .openInMado, .recogniseTable]
+            : [.copy, .annotate, .openInMado, .recogniseTable, .moveToTrash]
     }
 
     public var status: CaptureThumbnailStatus {
