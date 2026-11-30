@@ -115,15 +115,17 @@ final class CaptureTableHostWindow: NSPanel {
         let alert = ViewerRecogniseTableAdapter.setupAlert(step, waiting: waiting)
         setupSheet = alert
         // Waiting: Settings has just opened and keeps the keyboard; the dialog waits on the host, as on a viewer.
-        if !waiting { adapter.showHost(host) }
+        if !waiting { adapter.presentCaptureHost() }
         adapter.presentGuide(host, alert) { [weak self] first in
             guard let self, self.setupSheet === alert else { return }
             self.setupSheet = nil
-            guard first else { host.orderOut(nil); return }
+            // Cancel gives the front back to the app the host came up over (#973).
+            guard first else { self.adapter.dismissCaptureHost(givingFrontBack: true); return }
             if waiting {
-                host.orderOut(nil)
+                self.adapter.dismissCaptureHost(givingFrontBack: true)
                 self.checkSetup()
             } else {
+                self.adapter.keepMadoInFront()
                 self.adapter.openSettings(step)
                 self.showSetup(step, waiting: true)
             }

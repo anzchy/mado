@@ -107,6 +107,49 @@ import MadoInfrastructure
     /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined
     /// consent or a dismissed failure never comes here. Tests record it.
     var activateForResult: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+    /// Notes the app in front as the capture host comes up and returns how to give it the front back; nil when Mado
+    /// is in front (#973). The host panel is non-activating, but a sheet on it is the alert's own panel, which does
+    /// not prevent activation: a mouse click on its buttons activates Mado and raises the viewer, while Esc and Space
+    /// do not. Every exit that shows no result and opens no Settings gives the front back (a no-op when that app is
+    /// still in front). Tests record it.
+    var rememberFrontmostApp: @MainActor () -> (@MainActor () -> Void)? = {
+        guard let app = NSWorkspace.shared.frontmostApplication, app != NSRunningApplication.current else { return nil }
+        return ViewerRecogniseTableAdapter.giveFront(to: app)
+    }
+    /// While the capture host is up, reports each other app that becomes active, as how to give it the front back;
+    /// returns how to stop (#973 fix1). The host floats over every app, so the user can move to another one before
+    /// answering its dialog; the front then goes back to the app the user left last. Tests drive it.
+    var watchFrontmostApps: @MainActor (@escaping @MainActor (@escaping @MainActor () -> Void) -> Void)
+        -> @MainActor () -> Void = { report in
+        let center = NSWorkspace.shared.notificationCenter
+        let token = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil,
+                                       queue: .main) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let app, app != NSRunningApplication.current else { return }
+                report(ViewerRecogniseTableAdapter.giveFront(to: app))
+            }
+        }
+        return { center.removeObserver(token) }
+    }
+    /// The capture host is up (shown by `presentCaptureHost`) and how to give the front back when it goes (#973).
+    private var captureHostUp = false
+    private var giveFrontBack: (@MainActor () -> Void)?
+    /// The running watch of other apps (#973 fix1): its identity, so a late report from an ended one is ignored.
+    private var frontWatch: (id: UUID, stop: @MainActor () -> Void)?
+
+    /// How to give the front back to `app`, judged when it is given (#973 fix1).
+    static func giveFront(to app: NSRunningApplication) -> @MainActor () -> Void {
+        { _ = restoreFront(isTerminated: app.isTerminated, isHidden: app.isHidden) { app.activate(options: []) } }
+    }
+
+    /// Gives the front back to an app in the state it is in now; returns whether it took the front (#973 fix1). An
+    /// app that quit while the dialog was up is not asked, and one the user hid is not revived. Activation can be
+    /// refused (an app that cannot be activated); Mado then stays in front, as before #973, with no second try.
+    static func restoreFront(isTerminated: Bool, isHidden: Bool, activate: () -> Bool) -> Bool {
+        guard !isTerminated, !isHidden else { return false }
+        return activate()
+    }
     /// The image the run started on (#874 fix1 WI-1): the loader generation and the shown item and revision.
     private var runGeneration: UUID?
     private var runKey: RenderKey?
@@ -148,16 +191,60 @@ import MadoInfrastructure
         runTask = flow.start(image: source)
     }
 
-    /// The capture host shows only while one of the flow's sheets needs it (#878).
-    private func showCaptureHost(for state: RecogniseTableState) {
-        guard let captureHost else { return }
+    /// The capture host shows only while one of the flow's sheets needs it (#878). A result keeps Mado in front;
+    /// any other end gives the front back (#973). Retry restarts the run through `.idle` with its checks running
+    /// (`busy`): that is not an end, so the host stays up with its note (#973 fix1).
+    private func showCaptureHost(for state: RecogniseTableState, busy: Bool) {
         switch state {
         case .setupNeeded, .cloudOff, .awaitingSetup, .consent, .preparing, .working, .notSent, .failed:
-            if !captureHost.isVisible { showHost(captureHost) }
-        case .idle, .result, .cancelled:
-            captureHost.orderOut(nil)
+            presentCaptureHost()
+        case .idle where busy:
+            break
+        case .idle, .cancelled:
+            dismissCaptureHost(givingFrontBack: true)
+        case .result:
+            dismissCaptureHost(givingFrontBack: false)
         }
     }
+
+    /// Shows the capture host, first noting the app in front (#973).
+    func presentCaptureHost() {
+        guard let captureHost, !captureHostUp else { return }
+        captureHostUp = true
+        giveFrontBack = rememberFrontmostApp()
+        let id = UUID()
+        let stop = watchFrontmostApps { [weak self] back in
+            guard let self, self.frontWatch?.id == id else { return }
+            self.giveFrontBack = back
+        }
+        frontWatch = (id, stop)
+        showHost(captureHost)
+    }
+
+    private func stopFrontWatch() {
+        let watch = frontWatch
+        frontWatch = nil
+        watch?.stop()
+    }
+
+    /// Hides the capture host; unless Mado is to stay in front, the app noted when it came up gets the front back.
+    func dismissCaptureHost(givingFrontBack: Bool) {
+        captureHost?.orderOut(nil)
+        guard captureHostUp else { return }
+        let back = giveFrontBack
+        captureHostUp = false
+        giveFrontBack = nil
+        stopFrontWatch()
+        if givingFrontBack { back?() }
+    }
+
+    /// Settings is opened on purpose (Set Up, Open Settings): the host's end then stays in Mado (#973), even if the
+    /// user visits another app before Continue Recognition or Cancel, so the watch stops too (#973 fix1).
+    func keepMadoInFront() {
+        giveFrontBack = nil
+        stopFrontWatch()
+    }
+
     /// An image is shown, not in Annotate, and no run is waiting for consent or the service.
     var canStart: Bool {
         guard let controller, controller.window != nil, !controller.session.isAnnotating,
@@ -227,7 +314,7 @@ import MadoInfrastructure
             guideSheet = nil
             dismissGuide(window, guide.alert)
         }
-        showCaptureHost(for: flow.state)
+        showCaptureHost(for: flow.state, busy: flow.isBusy)
         switch flow.state {
         case .idle, .cancelled:
             break
@@ -298,6 +385,7 @@ import MadoInfrastructure
             if waiting {
                 if let task = flow.continueRecognition() { self.runTask = task }
             } else if let opened = flow.beginSetup() {
+                self.keepMadoInFront()
                 self.openSettings(opened)
             }
         }
@@ -561,6 +649,7 @@ import MadoInfrastructure
         guard alert.buttons.indices.contains(index) else { return }
         let action = alert.buttons[index].title
         if action == String(localized: "Open Settings") {
+            keepMadoInFront()
             openSettings(.connectService)
         } else if action == String(localized: "Retry"), let retryImage, let flow {
             runTask = flow.start(image: retryImage)
