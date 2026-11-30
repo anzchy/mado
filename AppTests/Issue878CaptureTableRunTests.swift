@@ -87,6 +87,8 @@ func png878() throws -> Data {
     var hostShown = 0
     /// Calls of the result panel's activation (#967 fix1).
     var activations = 0
+    /// The capture host's moments (#973): `remember` (the app in front noted), `show`, `return` (given back).
+    var hostEvents: [String] = []
     var adapter: ViewerRecogniseTableAdapter { receiver.adapter }
 
     init(enabled: Bool = true, key: String? = "sk-test-0001", consent: Bool = true, content: String? = nil) {
@@ -106,7 +108,11 @@ func png878() throws -> Data {
         board.setString("before", forType: .string)
         let adapter = receiver.adapter
         adapter.pasteboard = board
-        adapter.showHost = { [unowned self] _ in hostShown += 1 }
+        adapter.showHost = { [unowned self] _ in hostShown += 1; hostEvents.append("show") }
+        adapter.rememberFrontmostApp = { [unowned self] in
+            hostEvents.append("remember")
+            return { [unowned self] in hostEvents.append("return") }
+        }
         adapter.activateForResult = { [unowned self] in activations += 1 }
         adapter.makeFlow = { clipboard, onChange in
             RecogniseTableFlow(settings: settings, credentials: keys, transport: transport, clipboard: clipboard,
