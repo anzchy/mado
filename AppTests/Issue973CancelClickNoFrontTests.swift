@@ -185,3 +185,19 @@ func issue973AnAppActivatedWhileTheDialogIsUpGetsTheFrontBack() async throws {
     try await settings.settle()
     #expect(!settings.hostEvents.contains("return"))
 }
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func issue973TheFrontGoesBackOnlyToARunningShownAppAndOnce() {
+    // The noted app may quit or be hidden while the dialog is up (#973 fix1, gpt M2): a quit app is not asked, a
+    // hidden one is not revived, and a refused activation is left as it is, with no second try.
+    var asked = 0
+    let accept = { asked += 1; return true }
+    let refuse = { asked += 1; return false }
+    #expect(ViewerRecogniseTableAdapter.restoreFront(isTerminated: false, isHidden: false, activate: accept))
+    #expect(asked == 1)
+    #expect(!ViewerRecogniseTableAdapter.restoreFront(isTerminated: true, isHidden: false, activate: accept))
+    #expect(!ViewerRecogniseTableAdapter.restoreFront(isTerminated: false, isHidden: true, activate: accept))
+    #expect(asked == 1, "a quit or hidden app is not activated")
+    #expect(!ViewerRecogniseTableAdapter.restoreFront(isTerminated: false, isHidden: false, activate: refuse))
+    #expect(asked == 2, "a refused activation is asked once, not retried")
+}
