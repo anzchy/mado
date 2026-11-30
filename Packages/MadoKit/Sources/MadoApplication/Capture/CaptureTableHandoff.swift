@@ -28,7 +28,7 @@ public struct CaptureTableRequest: Codable, Equatable, Sendable {
         self.kind = kind
         self.createdAt = createdAt
         self.nonce = nonce
-        self.frontApp = nil
+        self.frontApp = frontApp
     }
 }
 
@@ -75,22 +75,22 @@ public enum CaptureTableHandoff {
     /// Mado's side, with the app the request names (#973 fix2 r1); dropped as `receive` drops.
     public static func take(_ store: any CaptureTableHandoffPort, now: Date,
                             dropped: (Drop) -> Void = { _ in }) -> Taken? {
-        receive(store, now: now, dropped: dropped).map { Taken(received: $0, frontApp: nil) }
+        guard let (request, image) = store.take() else { return nil }
+        let age = now.timeIntervalSince(request.createdAt)
+        guard age >= 0 else { dropped(.future); return nil }
+        guard age <= freshness else { dropped(.stale); return nil }
+        switch request.kind {
+        case .setup: return Taken(received: .checkSetup, frontApp: request.frontApp)
+        case .image:
+            guard let image, !image.isEmpty else { dropped(.missingImage); return nil }
+            return Taken(received: .recognise(image, nonce: request.nonce), frontApp: request.frontApp)
+        }
     }
 
     /// Mado's side: the request, used up. A stale one, one from the future, and an image request without its image
     /// are dropped, and `dropped` says why.
     public static func receive(_ store: any CaptureTableHandoffPort, now: Date,
                                dropped: (Drop) -> Void = { _ in }) -> Received? {
-        guard let (request, image) = store.take() else { return nil }
-        let age = now.timeIntervalSince(request.createdAt)
-        guard age >= 0 else { dropped(.future); return nil }
-        guard age <= freshness else { dropped(.stale); return nil }
-        switch request.kind {
-        case .setup: return .checkSetup
-        case .image:
-            guard let image, !image.isEmpty else { dropped(.missingImage); return nil }
-            return .recognise(image, nonce: request.nonce)
-        }
+        take(store, now: now, dropped: dropped)?.received
     }
 }
