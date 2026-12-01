@@ -368,7 +368,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                 let model = CaptureThumbnailModel(state: state, session: session, clipboard: clipboard,
                                                   trash: FileManagerCaptureTrash())
                 thumbnails.present(CaptureThumbnailController(model: model, visibleFrame: frame, opener: mado,
-                    recogniseTable: { [weak self] png, frame in self?.sendTableImage(png, visibleFrame: frame) }))
+                    recogniseTable: { [weak self] png, frame, _ in self?.sendTableImage(png, visibleFrame: frame) }))
             } catch {
                 report(error)
             }
