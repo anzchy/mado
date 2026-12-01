@@ -4,6 +4,29 @@ import os
 import MadoApplication
 import MadoInfrastructure
 
+/// The app a table request names, on the helper's side (#977 fix1).
+@MainActor final class CaptureFrontAppNote {
+    /// An app in front, as the note reads it.
+    struct Front: Equatable {
+        let bundleID: String?
+        let processID: Int32
+        let isHelper: Bool
+        let isRegular: Bool
+    }
+
+    /// The app the current Capture's table request names.
+    private(set) var atCapture: CaptureTableRequest.FrontApp?
+
+    /// An app became active.
+    func activated(_ front: Front?) {}
+
+    /// A Capture, selection or table request starts with `front` in front.
+    func captureStarted(front: Front?) {}
+
+    /// An image goes to Mado with `front` in front; `capturedFrom` is the app a thumbnail's Capture started in.
+    func tableSent(front: Front?, capturedFrom: CaptureTableRequest.FrontApp?) {}
+}
+
 /// The helper's side of 截图并识别表格's hand-off (#878 fix1 WI-2). The request goes into the App Group, a running
 /// Mado is told, and Mado is woken (launched when it is not running). A captured region never stays behind: a request
 /// that could not be written tells nobody, one Mado cannot be reached for is discarded at once, and one Mado never
