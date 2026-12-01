@@ -349,6 +349,10 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private func capture(request: (@MainActor () -> CaptureRequest)?, selectedDisplay: UInt32?,
                          keepingAlive overlays: [NSWindow] = []) {
         let pointer = NSEvent.mouseLocation
+        // The app the user was in, for the thumbnail's 识别表格 (#977): ⌃⌥3 and the bar's 截图 start here with that app
+        // still in front; a region or window Capture keeps the note its selection took.
+        noteFrontApp()
+        let capturedFrom = frontAtCapture
         Task { [weak self] in
             guard let self else { return }
             defer { withExtendedLifetime(overlays) {} }
@@ -368,7 +372,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                 let model = CaptureThumbnailModel(state: state, session: session, clipboard: clipboard,
                                                   trash: FileManagerCaptureTrash())
                 thumbnails.present(CaptureThumbnailController(model: model, visibleFrame: frame, opener: mado,
-                    recogniseTable: { [weak self] png, frame, _ in self?.sendTableImage(png, visibleFrame: frame) }))
+                    frontApp: capturedFrom, recogniseTable: { [weak self] png, frame, front in
+                        self?.sendTableImage(png, visibleFrame: frame, capturedFrom: front) }))
             } catch {
                 report(error)
             }
@@ -428,7 +433,10 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
 
     /// An image for Recognise Table goes to Mado: a selected region (#878), the Capture Thumbnail's image or the
     /// recognised-text panel's original (#879). The sender holds it, tied to its request, for Recognise Text Only.
-    private func sendTableImage(_ png: Data, visibleFrame: NSRect) {
+    /// `capturedFrom` is the app a thumbnail's Capture started in (#977): with the helper in front at the click, the
+    /// request names it, not the note of an earlier Capture.
+    private func sendTableImage(_ png: Data, visibleFrame: NSRect, capturedFrom: CaptureTableRequest.FrontApp? = nil) {
+        if let capturedFrom { frontAtCapture = capturedFrom }
         noteFrontApp()
         sendToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
     }

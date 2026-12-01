@@ -637,7 +637,7 @@ private final class ThumbnailButton: NSButton {
             case .recogniseTable:
                 // The Capture's own image goes to Mado as a table request (#878's hand-off), with no new selection;
                 // the clipboard, the file and this thumbnail stay as they are.
-                recogniseTable(model.state.png, visibleFrame, nil)
+                recogniseTable(model.state.png, visibleFrame, frontApp)
             case .moveToTrash:
                 do { try await model.moveToTrash() }
                 catch { failureLine = localize("Couldn't move to the Trash") }
