@@ -46,9 +46,9 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private var bar: CaptureBarView?
     private var folderPanel: NSOpenPanel?
     private var recordingGeneration = 0
-    /// The app the user was in when the capture started (#973 fix2 r1), named in every table request: noted before
-    /// the selection takes the front, and kept while the helper itself is in front.
-    private var frontAtCapture: CaptureTableRequest.FrontApp?
+    /// The app the user was in when the capture started (#973 fix2 r1, #977 fix1), named in every table request. It
+    /// follows activations from launch, so a Capture started with the helper in front names that app.
+    private let frontNote = CaptureFrontAppNote()
     private let thumbnails = CaptureThumbnailPresenter()
     /// 截图并识别文字's notice and panel (#687); its window exists from launch, so every Capture can leave it out.
     private let textPresenter = CaptureRecogniseTextPresenter()
@@ -64,7 +64,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         let sender = CaptureTableSender(store: FileCaptureTableHandoff.shared(),
                                         wake: { [mado] in try await mado.deliverTableRequest($0) })
         sender.currentRun = { [tableTextOnlyClaim] in tableTextOnlyClaim?.current() }
-        sender.frontApp = { [weak self] in self?.frontAtCapture }
+        sender.frontApp = { [weak self] in self?.frontNote.atCapture }
         return sender
     }()
     /// Which request Mado's Recognise Text Only is for (#879 fix1 WI-1); the image is held by `tableSender`.
@@ -148,6 +148,13 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         NotificationCenter.default.addObserver(self, selector: #selector(barMoved(_:)), name: NSWindow.didMoveNotification,
                                                object: panel)
         Task { await restoreLayout(of: panel) }
+        // The app the user is in, followed from launch (#977 fix1); the helper process keeps the observer for life.
+        frontNote.activated(Self.front(NSWorkspace.shared.frontmostApplication))
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                          object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated { if let app { self?.frontNote.activated(Self.front(app)) } }
+        }
         // A table request left from an earlier run that Mado never took (#878 fix1 WI-2).
         Task { await tableSender.sweepStale() }
         // #879: the recognised-text panel's 按表格重新识别 sends that run's image, as the thumbnail does.
@@ -283,6 +290,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     }
 
     @objc private func capture() {
+        noteFrontApp()
         thumbnails.dismiss()
         textPresenter.dismiss()
         capture(request: nil, selectedDisplay: nil)
@@ -349,6 +357,9 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private func capture(request: (@MainActor () -> CaptureRequest)?, selectedDisplay: UInt32?,
                          keepingAlive overlays: [NSWindow] = []) {
         let pointer = NSEvent.mouseLocation
+        // The app the user was in, for the thumbnail's 识别表格 (#977): noted when ⌃⌥3, the bar's 截图 or the
+        // selection started.
+        let capturedFrom = frontNote.atCapture
         Task { [weak self] in
             guard let self else { return }
             defer { withExtendedLifetime(overlays) {} }
@@ -368,7 +379,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                 let model = CaptureThumbnailModel(state: state, session: session, clipboard: clipboard,
                                                   trash: FileManagerCaptureTrash())
                 thumbnails.present(CaptureThumbnailController(model: model, visibleFrame: frame, opener: mado,
-                    recogniseTable: { [weak self] png, frame in self?.sendTableImage(png, visibleFrame: frame) }))
+                    frontApp: capturedFrom, recogniseTable: { [weak self] png, frame, front in
+                        self?.sendTableImage(png, visibleFrame: frame, capturedFrom: front) }))
             } catch {
                 report(error)
             }
@@ -428,8 +440,10 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
 
     /// An image for Recognise Table goes to Mado: a selected region (#878), the Capture Thumbnail's image or the
     /// recognised-text panel's original (#879). The sender holds it, tied to its request, for Recognise Text Only.
-    private func sendTableImage(_ png: Data, visibleFrame: NSRect) {
-        noteFrontApp()
+    /// `capturedFrom` is the app a thumbnail's Capture started in (#977): with the helper in front at the click, the
+    /// request names it, not the note of an earlier Capture.
+    private func sendTableImage(_ png: Data, visibleFrame: NSRect, capturedFrom: CaptureTableRequest.FrontApp? = nil) {
+        frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: capturedFrom)
         sendToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
     }
 
@@ -454,14 +468,16 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         }
     }
 
-    /// Notes the app in front for the next table request (#973 fix2 r1); the helper itself keeps the earlier one.
+    /// A Capture, selection or table request starts: notes the app the user was in (#973 fix2 r1, #977 fix1).
     private func noteFrontApp() {
-        let front = NSWorkspace.shared.frontmostApplication
-        frontAtCapture = CaptureTableSender.noting(bundleID: front?.bundleIdentifier,
-                                                   processID: front?.processIdentifier ?? 0,
-                                                   isHelper: front == nil || front == NSRunningApplication.current,
-                                                   isRegular: front?.activationPolicy == .regular,
-                                                   previous: frontAtCapture)
+        frontNote.captureStarted(front: Self.front(NSWorkspace.shared.frontmostApplication))
+    }
+
+    /// An app as the front-app note reads it; nil for no app.
+    private static func front(_ app: NSRunningApplication?) -> CaptureFrontAppNote.Front? {
+        app.map { CaptureFrontAppNote.Front(bundleID: $0.bundleIdentifier, processID: $0.processIdentifier,
+                                            isHelper: $0 == NSRunningApplication.current,
+                                            isRegular: $0.activationPolicy == .regular) }
     }
 
     /// The bar's 打开 Mado (#686): Mado comes to the front with a new or existing window, as its own reopen does.

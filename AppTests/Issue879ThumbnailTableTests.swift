@@ -68,7 +68,7 @@ private func chinese879(_ key: String) throws -> String {
         weak var weakSelf: Rig879Thumb?
         controller = CaptureThumbnailController(model: model, visibleFrame: visible879, localize: { $0 },
                                                 startsTimer: false,
-                                                recogniseTable: { png, frame in weakSelf?.sent.append((png, frame)) })
+                                                recogniseTable: { png, frame, _ in weakSelf?.sent.append((png, frame)) })
         weakSelf = self
     }
 

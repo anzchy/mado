@@ -534,7 +534,10 @@ private final class ThumbnailButton: NSButton {
     /// #694: where 标注 leaves its one-shot record for Mado.
     private let handoff: any CaptureAnnotateHandoffPort
     /// #879: 识别表格 hands the Capture's image and its display's visible frame to the helper's table request.
-    private let recogniseTable: (Data, NSRect) -> Void
+    /// #977: with them goes the app the user was in when this Capture started.
+    private let recogniseTable: (Data, NSRect, CaptureTableRequest.FrontApp?) -> Void
+    /// The app in front when this Capture started (#977), noted by the helper; nil when none could be named.
+    private let frontApp: CaptureTableRequest.FrontApp?
     private var timer: Timer?
     /// The status line after an action that failed without changing the Capture's own status.
     private var failureLine: String?
@@ -544,8 +547,10 @@ private final class ThumbnailButton: NSButton {
          startsTimer: Bool = true, decodeImage: @escaping (Data) -> CGImage? = CaptureThumbnailController.decode,
          opener: any CaptureOpenPort = CaptureMadoLauncher(),
          handoff: any CaptureAnnotateHandoffPort = CaptureAnnotateHandoffStores.shared(),
-         recogniseTable: @escaping (Data, NSRect) -> Void = { _, _ in }) {
+         frontApp: CaptureTableRequest.FrontApp? = nil,
+         recogniseTable: @escaping (Data, NSRect, CaptureTableRequest.FrontApp?) -> Void = { _, _, _ in }) {
         image = decodeImage(model.state.png)
+        self.frontApp = frontApp
         self.opener = opener
         self.handoff = handoff
         self.recogniseTable = recogniseTable
@@ -632,7 +637,7 @@ private final class ThumbnailButton: NSButton {
             case .recogniseTable:
                 // The Capture's own image goes to Mado as a table request (#878's hand-off), with no new selection;
                 // the clipboard, the file and this thumbnail stay as they are.
-                recogniseTable(model.state.png, visibleFrame)
+                recogniseTable(model.state.png, visibleFrame, frontApp)
             case .moveToTrash:
                 do { try await model.moveToTrash() }
                 catch { failureLine = localize("Couldn't move to the Trash") }

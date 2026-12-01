@@ -4,6 +4,51 @@ import os
 import MadoApplication
 import MadoInfrastructure
 
+/// The app a table request names, on the helper's side (#977 fix1). It follows every activation, as Mado's own note
+/// does (#973 fix2): a click on the bar's or the thumbnail's non-activating panel can bring the helper to the front
+/// (a3-thumb-warp-click-2.fw.log), so the app in front when a Capture starts is not always the app the user was in.
+/// With the helper, a non-regular app or no app in front, a Capture names the last regular app that became active,
+/// never what an earlier Capture noted.
+@MainActor final class CaptureFrontAppNote {
+    /// An app in front, as the note reads it.
+    struct Front: Equatable {
+        let bundleID: String?
+        let processID: Int32
+        let isHelper: Bool
+        let isRegular: Bool
+    }
+
+    /// The last regular app other than the helper that became active (or was in front at a Capture's start).
+    private var userApp: CaptureTableRequest.FrontApp?
+    /// The app the current Capture's table request names.
+    private(set) var atCapture: CaptureTableRequest.FrontApp?
+
+    private static func noting(_ front: Front?, previous: CaptureTableRequest.FrontApp?)
+        -> CaptureTableRequest.FrontApp? {
+        guard let front else { return previous }
+        return CaptureTableSender.noting(bundleID: front.bundleID, processID: front.processID,
+                                         isHelper: front.isHelper, isRegular: front.isRegular, previous: previous)
+    }
+
+    /// An app became active.
+    func activated(_ front: Front?) {
+        userApp = Self.noting(front, previous: userApp)
+    }
+
+    /// A Capture, selection or table request starts with `front` in front.
+    func captureStarted(front: Front?) {
+        userApp = Self.noting(front, previous: userApp)
+        atCapture = userApp
+    }
+
+    /// An image goes to Mado with `front` in front; `capturedFrom` is the app a thumbnail's Capture started in. A
+    /// regular app other than the helper in front at the click wins; otherwise the Capture's app, then the current
+    /// Capture's note.
+    func tableSent(front: Front?, capturedFrom: CaptureTableRequest.FrontApp?) {
+        atCapture = Self.noting(front, previous: capturedFrom ?? atCapture)
+    }
+}
+
 /// The helper's side of 截图并识别表格's hand-off (#878 fix1 WI-2). The request goes into the App Group, a running
 /// Mado is told, and Mado is woken (launched when it is not running). A captured region never stays behind: a request
 /// that could not be written tells nobody, one Mado cannot be reached for is discarded at once, and one Mado never
