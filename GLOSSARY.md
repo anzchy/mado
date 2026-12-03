@@ -133,6 +133,16 @@ _Avoid_: edit mode, markup, editor
 A new image file, next to the original and named with "-annotated", holding the original with the marks merged in.
 _Avoid_: edited image, overwrite, project file
 
+### Editing
+
+**Crop**（裁剪）:
+A non-destructive change to what part of the current image is kept, made in the viewer; the original file is never changed.
+_Avoid_: trim, edit mode
+
+**Cut-out**（删中段拼接）:
+A kind of **Crop** in which the user drags a full-width horizontal band across the image to remove it; the part above and the part below join into one image, and the lower part is shifted sideways so the table borders line up. Meant for a table split across pages, where the band holds the page footer, the page gap and the next page's header.
+_Avoid_: stitch, remove band, edit
+
 ## Relationships
 
 - The **Home** has no **Bottom Bar**; every window with a folder open shows it, including the **Reading State**, an empty folder, a failed read and **Lost Access**.
@@ -163,6 +173,9 @@ _Avoid_: edited image, overwrite, project file
 - Opening a **Capture** in Mado gives a **File Grant** for that one file; browsing the other Captures needs the **Capture Folder** to be an **Access Root**.
 - Any image open in Mado can enter **Annotate Mode**, not only a **Capture**.
 - Saving in **Annotate Mode** always produces an **Annotated Copy**; the original image is never replaced, and the marks cannot be edited again after saving.
+- A **Cut-out** is chosen by dragging a band by hand; one image can have several. It is part of the non-destructive **Crop** and, like the other **Crop** changes, is undoable until saved, and saving never replaces the original.
+- Where the borders above and below a **Cut-out** cannot be lined up, Mado joins the parts where they are and says so; it never guesses.
+- After a **Cut-out** the user stays in the viewer and can ask to recognise the table on the joined image.
 
 ## Example dialogue
 
