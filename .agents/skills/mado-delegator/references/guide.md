@@ -494,26 +494,35 @@ The helper fills `references/agy-auditor-permissions.json` with real paths into
 `~/.mado/herdr/agy-auditor/agy-auditor-settings.json`, creates `rounds/` and `reports/` there, and runs
 `herdr agent start agy-auditor --kind agy --pane w1:pF --timeout 120000 -- --model gemini-4-neon-medium --effort medium --settings <that file>`.
 The list applies to the whole session: read `rounds/`, write `reports/`, and deny (no prompt) every command, URL,
-download and MCP call and writes to `rounds/` or the pane workspace. agy matches rules against real paths, so the
-helper never writes the `~/.mado` symlink spelling. Interactive agy asks on any other action and waits: its
-permission prompt highlights Yes, so Enter approves it. Restart the pane with the helper after any change to the
+download and MCP call and writes to `rounds/`, the pane workspace and the roots that never hold a report: the
+`picsee-wt` parent (every task worktree), the main checkout, `<mado>/herdr/delegator` (the dispatch records `--check`
+trusts) and the settings file itself. agy matches rules against real paths, so the helper never writes the `~/.mado`
+symlink spelling. Interactive agy asks on any other action and waits: its permission prompt highlights Yes, so Enter
+or a typed 1 approves it. Restart the pane with the helper after any change to the
 template, and never with the skip-permissions flag. A mode in the footer (`auto`, `accept-edits`, `plan`, from
 Shift+Tab) lifts the list: Shift+Tab back until the footer shows only the model.
 
 Before anything is written the dispatcher checks the pane (read-only): an agy agent, idle or done, named agy-auditor
-(a lost name is restored with `herdr agent rename`), running with the helper's `--settings` file whose content is
-the filled list, a viewport of at least 10 rows (agy cannot draw its input box in a smaller pane; enlarge it with
-`herdr pane resize`), no mode in the footer, no permission prompt, an empty input box. It sends `/clear` + Enter and
-refuses when the conversation does not empty. Attempt n then copies every input under
+(a lost name is restored with `herdr agent rename`), running with exactly the start helper's argv (`agy --model <m>
+--effort <e> --settings <file>`, nothing more) and that settings file's content the filled list, a viewport of at least 10 rows (agy cannot draw its input box in a smaller pane; enlarge it with
+`herdr pane resize`), no mode in the footer, no permission prompt, an empty input box. It types `/clear`, presses
+Enter and refuses when the conversation does not empty. Attempt n then copies every input under
 `~/.mado/herdr/agy-auditor/rounds/<round>-agy<n>/`: the filled synthesis request
 (`references/templates/agy-synthesis-request.md`), both stage-1 reports and requests, the diff of `base..head`, and
 `tree/`, the head's tracked files from `git archive` (no untracked file, no `.git`). The report goes to
-`reports/<round>-agy<n>.md`. It sends the prompt with `herdr agent prompt agy-auditor`, which submits it (agy draws it a moment
-later; seen on the live pane 2026-12-03), presses Enter only when the input box still holds exactly that prompt after
-a short settle time, and acknowledges only when herdr shows `working` and the conversation shows the
-prompt. Exit 0 prints `report:` and `report-task: <round>-agy<n>`; attach `--poll report ` to them. Exit 1 `NOT DONE`:
-not acknowledged (the reason names a prompt that never reached the input box, a permission prompt, or no `working`);
-read the pane before the retry, which is refused while agy still works.
+`reports/<round>-agy<n>.md`. It types the prompt with `herdr pane send-text`, presses Enter once, and acknowledges
+only when herdr shows `working` and the conversation shows the prompt; never `herdr agent prompt`, which presses Enter
+whatever the screen shows, and whose `blocked` refusal does not help because herdr shows the file read and write cards
+as `done` (only the command card as `blocked`; fix2 probe, agy 1.5.23, herdr 0.9.5). Every keystroke
+(typing `/clear`, its Enter, typing the prompt, its Enter) is guarded: right before it the dispatcher reads `herdr
+agent get` (idle or done) and then, last, the visible screen, which must show no card and the input box holding
+exactly the expected text with only the footer under it (for the `/clear` Enter, the slash menu with `/clear`
+highlighted). On a card nothing more is sent: `NOT DONE`, not counted at the `/clear` step, attempt n after it. herdr
+has no conditional send, so a card drawn in the few milliseconds between that read and the keystroke is not caught.
+Exit 0 prints `report:` and `report-task: <round>-agy<n>`; attach `--poll report ` to them. Exit 1 `NOT DONE`: not
+acknowledged (the reason names a card, a prompt that never reached the input box, no `working`, or a write failure
+after `/clear`, which is recorded as attempt n so the next run is attempt n+1); read the pane before the retry, which
+is refused while agy still works.
 agy-auditor marks every finding CONFIRMED, REFUTED or UNVERIFIABLE with its own evidence, sets severity by
 `docs/agents/audit-dimensions.md`, adds its own findings and ends with VERDICT, a `STAGE1` line and COUNT.
 Stage 3: `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]` validates the latest attempt's report and prints `final <round> @ <head7>: <COUNT line>`.
