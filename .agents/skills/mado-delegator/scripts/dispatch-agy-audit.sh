@@ -22,7 +22,8 @@
 #   (`pane read --source recent`), so a prompt agy output pushed off the screen still counts.
 #   Then a lost name is restored (`herdr agent rename <pane> agy-auditor`) and the conversation is cleared (`/clear`,
 #   Enter); refused when the screen still shows a conversation within MADO_DISPATCH_CLEAR_SECS. None of these counts.
-# Then attempt n (1 + attempts recorded for this head; a record for another head is replaced) writes
+# Then attempt n (1 + attempts recorded for this head; a record for another head is replaced; from here every outcome,
+# including a write failure, is recorded as attempt n) writes
 # <agy dir>/rounds/<round>-agy<n>/{request.md,diff.patch,prompt.txt,tree/,stage1/{gpt,opus}-{report,request}/<name>}
 # (tree/ is `git archive <head>`: the head's tracked files only); the report goes to <agy dir>/reports/<round>-agy<n>.md.
 # A round folder or report left by an attempt of another head is moved aside (<path>.<head7>.prev), never deleted.
@@ -607,26 +608,33 @@ def main():
               f"Report-Task: {task}.")
 
     clear(pane, rename)
-    if leftovers:
-        move_aside(leftovers, tag)
-    os.makedirs(os.path.join(directory, "reports"), exist_ok=True)
-    snapshot_tree(wt, head, paths["tree"])
-    for src, dest in copies.values():
-        copy(src, dest)
-    write(paths["diff"], patch)
-    write(paths["request"], request_text)
-    write(paths["prompt"], prompt)
-
-    since = int(time.time())
     entry = {"head": head, "report": paths["report"], "report_task": task,
              "stage1": {"gpt": stage1_reports["gpt"], "opus": stage1_reports["opus"]},
              "round_dir": paths["round"], "request": paths["request"], "diff": paths["diff"], "tree": paths["tree"],
-             "prompt": paths["prompt"], "pane": pane, "dispatched_at": iso(since), "acked": False}
+             "prompt": paths["prompt"], "pane": pane, "acked": False}
+    # From here on every outcome is attempt n in the record (#1005 fix2, opus M3): a write failure after /clear is
+    # NOT DONE with its reason, and the partial round folder belongs to that recorded attempt.
     try:
-        send(pane, prompt)
-        entry.update(acked=True, acked_at=iso(int(time.time())))
-    except NotAcked as exc:
-        entry["reason"] = str(exc).replace("\n", " ")
+        if leftovers:
+            move_aside(leftovers, tag)
+        os.makedirs(os.path.join(directory, "reports"), exist_ok=True)
+        snapshot_tree(wt, head, paths["tree"])
+        for src, dest in copies.values():
+            copy(src, dest)
+        write(paths["diff"], patch)
+        write(paths["request"], request_text)
+        write(paths["prompt"], prompt)
+    except (OSError, Refused) as exc:
+        detail = (f"{exc.strerror or exc}: {exc.filename}" if isinstance(exc, OSError) and exc.filename else str(exc))
+        entry.update(dispatched_at=iso(int(time.time())),
+                     reason=f"writing the round inputs failed after /clear, nothing was typed ({detail})".replace("\n", " "))
+    else:
+        entry["dispatched_at"] = iso(int(time.time()))
+        try:
+            send(pane, prompt)
+            entry.update(acked=True, acked_at=iso(int(time.time())))
+        except NotAcked as exc:
+            entry["reason"] = str(exc).replace("\n", " ")
     record = {"task": rnd, "head": head, "worktree": wt, "branch": opts["--branch"], "attempts": attempts + [entry]}
     os.makedirs(record_dir, exist_ok=True)
     write(final_path, json.dumps(record, indent=2) + "\n")
