@@ -72,6 +72,9 @@ if ! prompt=$(cat "$prompt_file"); then
   finish 2
 fi
 task_line=$(printf '%s\n' "$prompt" | grep -m1 -E '^Report-Task: [^[:space:]]+$' || true)
+# Create the log before .started: once .started is visible, every file of this run except the report and .exit
+# exists, so a refusal snapshot never sees a late runner add one (gate run D10(b)). tee then appends to it.
+: > "$report.log"
 {
   printf '%s\n' "$task_line"
   printf 'pid: %s\n' "$$"
@@ -80,7 +83,7 @@ task_line=$(printf '%s\n' "$prompt" | grep -m1 -E '^Report-Task: [^[:space:]]+$'
 
 (
   "${MADO_AGY_BIN:-agy}" --model "${MADO_AGY_MODEL:-gemini-4-neon-medium}" --settings "$settings" --print-timeout 45m \
-    -p "$prompt" 2>&1 | tee "$report.log"
+    -p "$prompt" 2>&1 | tee -a "$report.log"
   exit "${PIPESTATUS[0]}"
 ) <&0 &
 job=$!
