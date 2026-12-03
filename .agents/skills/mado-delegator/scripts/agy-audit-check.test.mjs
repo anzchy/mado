@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 // Issue 1005 WI-4: stage 3 of the audit pipeline. `dispatch-agy-audit.sh <round> --check --head <sha>` reads only the
@@ -14,9 +13,12 @@ import { fileURLToPath } from 'node:url';
 // (same second counts), has exactly one `Report-Task: <round>-agyN`, exactly one VERDICT line naming head7, exactly one
 // valid COUNT line, and a STAGE1 line naming the two stored stage-1 basenames (gpt= then opus=).
 // Matrix: .claude/tdd-guardian/tests-20261203-031238-i1005.md (C1-C11, addendum A7, A8).
-// Never the real herdr or agy: bin/ with the fakes comes first on PATH and MADO_AGY_BIN names the fake.
+// fix1 (persistent pane): the report lies in <agy dir>/reports/, the round inputs in <agy dir>/rounds/<round>-agyN/; there
+// is no runner, so no .started, .exit or .log: stray files with those names next to the report are ignored.
+// Never the real herdr or agy: bin/herdr is the fake interactive pane (fake-herdr-pane.cjs), which records every call.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const helper = path.join(here, 'dispatch-agy-audit.sh');
+const starter = path.join(here, 'start-agy-auditor.sh');
 const fakeDir = path.join(here, 'fixtures', 'dispatch-agy-audit');
 const ROUND = 'i1005-r1';
 const BRANCH = 'task/1005-demo';
@@ -40,12 +42,6 @@ const git = (cwd, ...args) => {
 const underTmp = p => ['/tmp', '/private/tmp'].some(t => p === t || p.startsWith(t + '/'));
 const out = r => `exit ${r.status}${r.signal ? ` signal ${r.signal}` : ''}\n--- stdout\n${r.stdout}--- stderr\n${r.stderr}`;
 const isoSecs = secs => new Date(secs * 1000).toISOString().replace('.000Z', 'Z');
-const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-async function waitFor(pred, ms) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { if (pred()) return true; await sleep(20); }
-  return pred();
-}
 function mulberry32(seed) {
   let a = seed;
   return () => {
@@ -86,14 +82,13 @@ function round(t, { stage1Names = ['i1005-r1.md', 'i1005-r1.md'] } = {}) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
-  fs.symlinkSync(path.join(fakeDir, 'fake-herdr.cjs'), path.join(bin, 'herdr'));
-  fs.symlinkSync(path.join(fakeDir, 'fake-agy.cjs'), path.join(bin, 'agy'));
+  fs.symlinkSync(path.join(fakeDir, 'fake-herdr-pane.cjs'), path.join(bin, 'herdr'));
   const statePath = path.join(dir, 'herdr-state.json');
-  fs.writeFileSync(statePath, JSON.stringify({ calls: [], pids: [] }));
+  fs.writeFileSync(statePath, JSON.stringify({ calls: [], panes: {}, scenario: {} }));
   const herdrDir = path.join(dir, 'herdr');
   const agyDir = path.join(herdrDir, 'agy-auditor');
   const records = path.join(dir, 'records');
-  for (const d of [agyDir, records, path.join(herdrDir, 'delegator'), ...AUDITORS.map(a => path.join(herdrDir, a))]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [path.join(agyDir, 'reports'), path.join(agyDir, 'rounds'), records, path.join(herdrDir, 'delegator'), ...AUDITORS.map(a => path.join(herdrDir, a))]) fs.mkdirSync(d, { recursive: true });
   const T = Math.floor(Date.now() / 1000) - 120;
   const stage1 = { gpt: path.join(herdrDir, 'gpt-auditor', stage1Names[0]), opus: path.join(herdrDir, 'opus-auditor', stage1Names[1]) };
   const stage1Path = path.join(records, `${ROUND}-dispatch.json`);
@@ -105,14 +100,15 @@ function round(t, { stage1Names = ['i1005-r1.md', 'i1005-r1.md'] } = {}) {
     'opus-auditor': { request: path.join(herdrDir, 'delegator', 'req-opus.md'), report: stage1.opus, dispatched_at: isoSecs(T - 600), acked: true } } }, null, 2));
   const finalPath = path.join(records, `${ROUND}-final-dispatch.json`);
   const files = n => {
-    const stem = path.join(agyDir, `${ROUND}-agy${n}`);
-    return { report: `${stem}.md`, exit: `${stem}.md.exit`, log: `${stem}.md.log`, started: `${stem}.md.started`,
-      request: `${stem}-request.md`, settings: `${stem}-settings.json`, diff: `${stem}-diff.patch`, prompt: `${stem}-prompt.txt` };
+    const round = path.join(agyDir, 'rounds', `${ROUND}-agy${n}`);
+    const report = path.join(agyDir, 'reports', `${ROUND}-agy${n}.md`);
+    return { report, round, request: path.join(round, 'request.md'), diff: path.join(round, 'diff.patch'), prompt: path.join(round, 'prompt.txt'),
+      tree: path.join(round, 'tree'), strayExit: `${report}.exit`, strayStarted: `${report}.started`, strayLog: `${report}.log` };
   };
   const entry = (n, head = HEAD) => {
     const f = files(n);
-    return { head, report: f.report, report_task: `${ROUND}-agy${n}`, stage1: { ...stage1 }, request: f.request, settings: f.settings,
-      diff: f.diff, prompt: f.prompt, pane: PANE, dispatched_at: isoSecs(T), acked: true, acked_at: isoSecs(T + 1) };
+    return { head, report: f.report, report_task: `${ROUND}-agy${n}`, stage1: { ...stage1 }, round_dir: f.round, request: f.request,
+      diff: f.diff, tree: f.tree, prompt: f.prompt, pane: PANE, dispatched_at: isoSecs(T), acked: true, acked_at: isoSecs(T + 1) };
   };
   const writeRecord = attempts => fs.writeFileSync(finalPath, JSON.stringify({ task: ROUND, head: attempts.at(-1)?.head ?? HEAD,
     worktree: path.join(dir, '1005-demo'), branch: BRANCH, attempts }, null, 2) + '\n');
@@ -124,20 +120,20 @@ function round(t, { stage1Names = ['i1005-r1.md', 'i1005-r1.md'] } = {}) {
     fs.writeFileSync(f.report, text);
     fs.utimesSync(f.report, mtime, mtime);
   };
-  const finishRun = (n, code = 0) => {
+  // Files the removed runner used to write; --check must not read them (fix1).
+  const strayRunFiles = (n, code = 3) => {
     const f = files(n);
-    fs.writeFileSync(f.started, `Report-Task: ${ROUND}-agy${n}\npid: 4242\nstarted: ${isoSecs(T + 1)}\n`);
-    fs.writeFileSync(f.log, 'agy-out\n');
-    fs.writeFileSync(f.exit, `${code}\n`);
+    fs.writeFileSync(f.strayStarted, `Report-Task: ${ROUND}-agy${n}\npid: 4242\nstarted: ${isoSecs(T + 1)}\n`);
+    fs.writeFileSync(f.strayLog, 'agy-out\n');
+    if (code !== null) fs.writeFileSync(f.strayExit, `${code}\n`);
   };
-  const env = { ...env0, HOME: path.join(dir, 'home'), PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_AGY: '{}', MADO_FIXTURE_AGY_STATE: statePath,
-    MADO_FAKE_AGY: '{}', MADO_FAKE_AGY_LOG: path.join(dir, 'agy-log.jsonl'), MADO_AGY_BIN: path.join(bin, 'agy') };
+  const env = { ...env0, HOME: path.join(dir, 'home'), PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_AGY_STATE: statePath };
   const runArgs = list => spawnSync('/bin/bash', [helper, ...list], { env, encoding: 'utf8', timeout: 30000 });
   const check = (head = HEAD) => runArgs([ROUND, '--check', '--head', head, '--record-dir', records]);
   const herdrCalls = () => JSON.parse(fs.readFileSync(statePath, 'utf8')).calls;
-  // C1: one valid acknowledged attempt with a finished run.
-  const valid = () => { writeRecord([entry(1)]); writeReport(1, reportText(1)); finishRun(1, 0); };
-  return { dir, agyDir, records, T, stage1, stage1Path, finalPath, files, entry, writeRecord, reportText, writeReport, finishRun, check, runArgs, herdrCalls, valid };
+  // C1: one valid acknowledged attempt.
+  const valid = () => { writeRecord([entry(1)]); writeReport(1, reportText(1)); };
+  return { dir, agyDir, records, T, stage1, stage1Path, finalPath, files, entry, writeRecord, reportText, writeReport, strayRunFiles, check, runArgs, herdrCalls, valid };
 }
 const same = (a, b, label) => assert.deepEqual([a.status, a.stdout, a.stderr], [b.status, b.stdout, b.stderr], label);
 
@@ -149,19 +145,13 @@ test('i1005 C1 a valid final report: exit 0, exactly the final COUNT line and th
   assert.equal(r.stdout, finalLines(HEAD), out(r));
 });
 
-test('i1005 C1b --check after a real dispatch agrees with the record dispatch wrote', async t => {
+test('i1005 C1b --check after a real dispatch to the pane agrees with the record dispatch wrote', t => {
   const dir = realTmpDir('mado-i1005-acd-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const statePath = path.join(dir, 'herdr-state.json');
-  t.after(async () => {
-    let pids = [];
-    try { pids = JSON.parse(fs.readFileSync(statePath, 'utf8')).pids.filter(p => Number.isInteger(p) && p > 1); } catch { pids = []; }
-    for (const pid of pids) if (!(await waitFor(() => !alive(pid), 20000))) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } }
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
-  fs.symlinkSync(path.join(fakeDir, 'fake-herdr.cjs'), path.join(bin, 'herdr'));
-  fs.symlinkSync(path.join(fakeDir, 'fake-agy.cjs'), path.join(bin, 'agy'));
+  fs.symlinkSync(path.join(fakeDir, 'fake-herdr-pane.cjs'), path.join(bin, 'herdr'));
   const repo = path.join(dir, 'home-repo');
   fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
   git(repo, 'init', '-q', '-b', 'main');
@@ -178,7 +168,8 @@ test('i1005 C1b --check after a real dispatch agrees with the record dispatch wr
   const herdrDir = path.join(dir, 'herdr');
   const agyDir = path.join(herdrDir, 'agy-auditor');
   const records = path.join(dir, 'records');
-  for (const d of [agyDir, records, path.join(herdrDir, 'delegator'), ...AUDITORS.map(a => path.join(herdrDir, a))]) fs.mkdirSync(d, { recursive: true });
+  const paneHome = path.join(dir, 'picsee-wt', 'agy-auditor');
+  for (const d of [agyDir, records, paneHome, path.join(herdrDir, 'delegator'), ...AUDITORS.map(a => path.join(herdrDir, a))]) fs.mkdirSync(d, { recursive: true });
   const T = Math.floor(Date.now() / 1000) - 120;
   const auditors = {};
   for (const name of AUDITORS) {
@@ -190,17 +181,24 @@ test('i1005 C1b --check after a real dispatch agrees with the record dispatch wr
     auditors[name] = { pane: 'w1:p5', request, report, head, dispatched_at: isoSecs(T), acked: true };
   }
   fs.writeFileSync(path.join(records, `${ROUND}-dispatch.json`), JSON.stringify({ task: ROUND, head, done: true, auditors }));
-  fs.writeFileSync(statePath, JSON.stringify({ calls: [], pids: [] }));
-  const env = { ...env0, HOME: path.join(dir, 'home'), PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_AGY: '{}', MADO_FIXTURE_AGY_STATE: statePath,
-    MADO_FAKE_AGY: '{}', MADO_FAKE_AGY_LOG: path.join(dir, 'agy-log.jsonl'), MADO_AGY_BIN: path.join(bin, 'agy'),
-    MADO_DISPATCH_START_SECS: '0.8', MADO_DISPATCH_POLL_SECS: '0.02' };
-  const run = list => spawnSync('/bin/bash', [helper, ...list], { env, encoding: 'utf8', timeout: 60000 });
-  const dispatched = run([ROUND, '--worktree', wt, '--branch', BRANCH, '--head', head, '--base', base, '--agy-pane', PANE,
+  fs.writeFileSync(statePath, JSON.stringify({ calls: [], scenario: {}, panes: { [PANE]: { cwd: paneHome, agent: null, argv: [], mode: '', input: '', conversation: [], prompt: null } } }));
+  const env = { ...env0, HOME: path.join(dir, 'home'), PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_AGY_STATE: statePath,
+    MADO_DISPATCH_START_SECS: '0.8', MADO_DISPATCH_CLEAR_SECS: '0.8', MADO_DISPATCH_POLL_SECS: '0.02' };
+  const run = (script, list) => spawnSync('/bin/bash', [script, ...list], { env, encoding: 'utf8', timeout: 60000 });
+  const started = run(starter, [PANE, '--agy-dir', agyDir]);
+  assert.equal(started.status, 0, out(started));
+  const dispatched = run(helper, [ROUND, '--worktree', wt, '--branch', BRANCH, '--head', head, '--base', base, '--agy-pane', PANE,
     '--agy-dir', agyDir, '--record-dir', records]);
   assert.equal(dispatched.status, 0, out(dispatched));
-  const report = path.join(agyDir, `${ROUND}-agy1.md`);
-  assert.ok(await waitFor(() => fs.existsSync(`${report}.exit`), 20000), 'the runner never finished');
-  const r = run([ROUND, '--check', '--head', head, '--record-dir', records]);
+  const report = path.join(agyDir, 'reports', `${ROUND}-agy1.md`);
+  assert.ok(dispatched.stdout.includes(`report: agy-auditor ${report}`), out(dispatched));
+  const before = run(helper, [ROUND, '--check', '--head', head, '--record-dir', records]);
+  assert.equal(before.status, 1, out(before));
+  assert.match(before.stderr, NOT_DONE(RETRY));
+  // What agy writes at the end of its turn.
+  fs.writeFileSync(report, [`VERDICT APPROVE @ ${head.slice(0, 7)}`, `Report-Task: ${ROUND}-agy1`, `STAGE1 gpt=${ROUND}.md opus=${ROUND}.md`,
+    'COUNT C0 H0 M0 L0 BLOCKING C0 H0', ''].join('\n'));
+  const r = run(helper, [ROUND, '--check', '--head', head, '--record-dir', records]);
   assert.equal(r.status, 0, out(r));
   assert.equal(r.stdout, finalLines(head, 'COUNT C0 H0 M0 L0 BLOCKING C0 H0', `VERDICT APPROVE @ ${head.slice(0, 7)}`), out(r));
 });
@@ -285,15 +283,12 @@ for (const [label, offset, ok] of [['(a) exactly dispatched_at', 0, true], ['(b)
 test('i1005 C5 the NOT DONE advice depends on the attempt: retry once after 1, ask the owner after 2', t => {
   const one = round(t);
   one.writeRecord([one.entry(1)]);
-  one.finishRun(1, 0);
   const r1 = one.check();
   assert.equal(r1.status, 1, out(r1));
   assert.match(r1.stderr, NOT_DONE(RETRY));
 
   const two = round(t);
   two.writeRecord([two.entry(1), two.entry(2)]);
-  two.finishRun(1, 0);
-  two.finishRun(2, 0);
   const r2 = two.check();
   assert.equal(r2.status, 1, out(r2));
   assert.match(r2.stderr, NOT_DONE(ASK));
@@ -313,32 +308,28 @@ test('i1005 C6 STAGE1 must name the stored gpt and opus basenames in that order 
   assert.match(swapped.stderr, /STAGE1/);
 });
 
-test('i1005 C7 a run that exited non-zero without a valid report names the exit code and the log', t => {
-  const s = round(t);
-  s.writeRecord([s.entry(1)]);
-  s.finishRun(1, 3);
-  const r = s.check();
-  assert.equal(r.status, 1, out(r));
-  assert.match(r.stderr, NOT_DONE(RETRY));
-  assert.ok(r.stderr.includes('exit 3'), out(r));
-  assert.ok(r.stderr.includes(s.files(1).log), out(r));
-});
-
-test('i1005 A7 a valid report whose run exited non-zero is final, with a note naming the exit and the log', t => {
-  const s = round(t);
-  s.valid();
-  fs.writeFileSync(s.files(1).exit, '3\n');
-  const r = s.check();
+test('i1005 C7 stray runner files (.started, .exit, .log) next to the report are ignored: valid stays clean, invalid gets the usual advice', t => {
+  const ok = round(t);
+  ok.valid();
+  ok.strayRunFiles(1, 3);
+  const r = ok.check();
   assert.equal(r.status, 0, out(r));
-  assert.equal(r.stdout, `${finalLines(HEAD)}note: agy-auditor exited 3 (log ${s.files(1).log})\n`, out(r));
+  assert.equal(r.stdout, finalLines(HEAD), out(r));
+  assert.equal(r.stderr, '', out(r));
+
+  const bad = round(t);
+  bad.writeRecord([bad.entry(1)]);
+  bad.strayRunFiles(1, 3);
+  const rb = bad.check();
+  assert.equal(rb.status, 1, out(rb));
+  assert.match(rb.stderr, NOT_DONE(RETRY));
+  assert.doesNotMatch(rb.stderr, /exit 3|\.log|still running/, out(rb));
 });
 
 test('i1005 C8 only the latest attempt counts (no fallback to an earlier valid report, no stale invalid one)', t => {
   const a = round(t);
   a.writeRecord([a.entry(1), a.entry(2)]);
   a.writeReport(1, a.reportText(1));
-  a.finishRun(1, 0);
-  a.finishRun(2, 0);
   const ra = a.check();
   assert.equal(ra.status, 1, out(ra));
   assert.match(ra.stderr, NOT_DONE(ASK));
@@ -348,8 +339,6 @@ test('i1005 C8 only the latest attempt counts (no fallback to an earlier valid r
   b.writeRecord([b.entry(1), b.entry(2)]);
   b.writeReport(1, b.reportText(1).replace(/^COUNT .*\n/m, ''));
   b.writeReport(2, b.reportText(2, { count: 'COUNT C0 H1 M0 L0 BLOCKING C0 H1' }));
-  b.finishRun(1, 0);
-  b.finishRun(2, 0);
   const rb = b.check();
   assert.equal(rb.status, 0, out(rb));
   assert.equal(rb.stdout, finalLines(HEAD, 'COUNT C0 H1 M0 L0 BLOCKING C0 H1'), out(rb));
@@ -421,39 +410,26 @@ test('i1005 C11 guards: usage errors, no record for the round, no attempt for th
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// Review fix round 1 (Issue 1005): a run still in progress, and the ack flag never judged.
-const notReady = n => `NOT DONE ${ROUND}: agy-auditor report not ready (attempt ${n} still running); wait for the listener\n`;
-const startOnly = (s, n) => fs.writeFileSync(s.files(n).started, `Report-Task: ${ROUND}-agy${n}\npid: 4242\nstarted: ${isoSecs(s.T + 1)}\n`);
+// fix1: there is no runner state, so a missing report is never "still running": the listener reports when the pane's
+// turn ends, and --check then judges the report alone.
 
-test('i1005 C12 the latest attempt still running without a report: not ready, wait for the listener', t => {
+test('i1005 C12 a missing report with a stray .started is NOT DONE with the retry or ask-owner advice, never "still running"', t => {
   const one = round(t);
   one.writeRecord([one.entry(1)]);
-  startOnly(one, 1);
+  one.strayRunFiles(1, null);
   const r1 = one.check();
   assert.equal(r1.status, 1, out(r1));
   assert.equal(r1.stdout, '', out(r1));
-  assert.equal(r1.stderr, notReady(1), out(r1));
-  assert.doesNotMatch(r1.stderr, /retry once|ask the owner/);
+  assert.match(r1.stderr, NOT_DONE(RETRY));
+  assert.doesNotMatch(r1.stderr, /still running|not ready/);
 
   const two = round(t);
   two.writeRecord([two.entry(1), two.entry(2)]);
-  two.finishRun(1, 1);
-  startOnly(two, 2);
+  two.strayRunFiles(2, null);
   const r2 = two.check();
   assert.equal(r2.status, 1, out(r2));
-  assert.equal(r2.stdout, '', out(r2));
-  assert.equal(r2.stderr, notReady(2), out(r2));
-  assert.doesNotMatch(r2.stderr, /retry once|ask the owner/);
-});
-
-test('i1005 C12(b) a valid report wins over a run still in progress', t => {
-  const s = round(t);
-  s.writeRecord([s.entry(1)]);
-  s.writeReport(1, s.reportText(1));
-  startOnly(s, 1);
-  const r = s.check();
-  assert.equal(r.status, 0, out(r));
-  assert.equal(r.stdout, finalLines(HEAD), out(r));
+  assert.match(r2.stderr, NOT_DONE(ASK));
+  assert.doesNotMatch(r2.stderr, /still running|not ready/);
 });
 
 test('i1005 C13 a valid report on an unacknowledged attempt is final (the ack flag is never judged)', t => {
@@ -463,7 +439,6 @@ test('i1005 C13 a valid report on an unacknowledged attempt is final (the ack fl
   delete e.acked_at;
   s.writeRecord([e]);
   s.writeReport(1, s.reportText(1));
-  s.finishRun(1, 0);
   const r = s.check();
   assert.equal(r.status, 0, out(r));
   assert.equal(r.stdout, finalLines(HEAD), out(r));
