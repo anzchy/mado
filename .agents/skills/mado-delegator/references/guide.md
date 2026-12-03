@@ -269,6 +269,10 @@ Use these as arguments to the same `listen-notify.py start` command, not as a se
 both `--thread` and a Claude pane. The destination is part of the immutable event identity, so changing host,
 terminal or pane requires a new event ID. Old schema-1 event config and receipts keep their Codex format.
 
+Use `--poll report-file` for agy-auditor (#1005): the same arguments as report mode, but the poll never asks herdr
+(herdr lists agy as idle for its whole run). It is done once the report is fresh with exactly one `Report-Task:` line,
+`missing-handoff` once a fresh `<report>.exit` shows agy ended without one, otherwise `timeout`.
+
 Use `--poll handoff` for Kimi/Claude and add `--handoff-marker '## Fix round 1'` when a report is appended or
 reused. `--poll idle` remains available where no unique report can be required. Report mode checks the expected
 file's modification time against listener registration and requires exactly one line formatted
@@ -359,16 +363,17 @@ Risk tier decides the audits:
 
 | Tier | Typical scope | Audit |
 |---|---|---|
-| Low | docs, ledger wording, mechanical renames, tiny scripts, Low audit follow-ups | gpt-auditor and opus-auditor, blind and in parallel, one round; apply the shared severity policy in §5.5 to every finding |
-| Medium | ordinary features, UI states, navigation, scanning | gpt-auditor and opus-auditor, blind and in parallel; one fix round for user-visible/AC Mediums, no confirm |
-| High | FileAccess/sandbox/bookmarks, entitlements, concurrency core, anything that can lose data or access | gpt-auditor and opus-auditor, blind and in parallel; every C/H gets a fresh-context confirm; at most 2 auditor rounds, then the user decides |
+| Low | docs, ledger wording, mechanical renames, tiny scripts, Low audit follow-ups | three stages: gpt-auditor and opus-auditor blind and in parallel, then agy-auditor's final report, one round; apply the shared severity policy in §5.5 to every finding |
+| Medium | ordinary features, UI states, navigation, scanning | three stages: gpt-auditor and opus-auditor blind and in parallel, then agy-auditor's final report; one fix round for user-visible/AC Mediums, no confirm |
+| High | FileAccess/sandbox/bookmarks, entitlements, concurrency core, anything that can lose data or access | three stages: gpt-auditor and opus-auditor blind and in parallel, then agy-auditor's final report; every C/H gets a fresh-context confirm; at most 2 auditor rounds, then the user decides |
 
 Raise the tier if a change touches FileAccess, AccessIntent, the loader, entitlements, Info.plist or signing.
 Every tier gets both auditors, at most 2 rounds per item. History: a 2026-10-24 GPT-only override
 (「目前opus auditor qouta 不够用了，暂时停用opus-auditor，只由gpt-auditor 来审」) was replaced on the morning of 2026-10-25 by an
 Opus-only override (「Opus单审，gpt暂停」). The user lifted that the same afternoon ("audit now has gpt-auditor +
-opus-auditor at the same time, audit cap is two"), restoring dual audit. Only the user changes the route; never infer a
-change from quota availability.
+opus-auditor at the same time, audit cap is two"), restoring dual audit. Since 2026-12-03 (#1005) the audit runs in
+three stages: the two blind audits, then agy-auditor's synthesis into one final report, then the delegator applies
+that report (§5.4). Only the user changes the route; never infer a change from quota availability.
 
 ### 5.1 Issue
 
@@ -476,6 +481,21 @@ sandbox's only writable root here) and refuses a report outside the writable roo
 `/tmp`, in a missing folder or already present. Give the listener the `report: <auditor> <path>` line it prints, not
 the `~/.mado` spelling; six reports went to `/tmp` before this rule.
 
+**The three stages** (owner decision 2026-12-03, #1005). Stage 1 is the blind dual audit above. Stage 2:
+`$SK/scripts/dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> [--agy-dir <dir>] [--record-dir <dir>]` sends agy-auditor both stage-1 reports. It refuses (exit 2, nothing written, no pane touched)
+until the stage-1 record for this round and head is done and each report is fresh, has exactly one `Report-Task: <round>`
+line, one valid COUNT line, a VERDICT and the head. It writes the diff of `base..head`, the filled synthesis request
+(`references/templates/agy-synthesis-request.md`), the round's settings (`references/agy-auditor-permissions.json` with
+real paths: `read_file` on the request, the stage-1 audit request(s), both reports and the diff, `write_file` on the
+final report, nothing else) and the prompt, then runs `agy-audit-run.sh` in the agy-auditor pane. Exit 0 prints
+`report:` and `report-task: <round>-agy<n>`; attach `--poll report-file` to them. Exit 1 `NOT DONE`: agy did not start.
+agy-auditor marks every finding CONFIRMED, REFUTED or UNVERIFIABLE with its own evidence, sets severity by
+`docs/agents/audit-dimensions.md`, adds its own findings and ends with VERDICT, a `STAGE1` line and COUNT.
+Stage 3: `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]` validates the latest attempt's report and prints `final <round> @ <head7>: <COUNT line>`.
+The delegator receives the final report and does not re-judge, merge or re-rank it: the fix and cap rules (§5.5) apply to that COUNT line mechanically. An invalid or missing report prints
+`NOT DONE`: retry once with a new `dispatch-agy-audit.sh` run (attempt 2 of 2), then stop and ask the owner. A
+stage-1 report is never used instead. A confirm round runs the same three stages.
+
 **opus-auditor runs no builds or tests unless the request asks for a lane re-run** (its agent file). Tell it which owner
 gate logs to judge. Neither auditor runs Swift tests; the delegator reruns the gates with `scripts/owner-gates.sh` and
 points both at the same summary.
@@ -492,21 +512,21 @@ Every request carries:
 - for a new implementer, ask the auditor for an "Implementer assessment" paragraph.
 
 Round-one requests are blind: neither auditor sees the other's report or earlier conclusions. For a C/H confirm,
-reset each auditor again so the confirmation begins in fresh context, then provide the earlier finding, the merged
-verdict, the fix range and the counter-proof inputs required to judge closure.
+reset each auditor again so the confirmation begins in fresh context, then provide the earlier finding, the final
+agy-auditor report, the fix range and the counter-proof inputs required to judge closure.
 
 **Confirm requests** (`opus-<item>-confirm-r<n>.md`; template `p2-02-confirm-gpt.md`) list each finding in scope
 with its requested fix, the fix diff range, any rebase, and "Still open (do not re-judge)". They ask for
 CLOSED/PARTIAL/OPEN per finding plus any new C/H.
 
-**Challenge mode** (one auditor rules on a finding only the other raised) is available again; prefer counter-proof or
+**Challenge mode** (one auditor rules on a finding only the other raised): since #1005 agy-auditor settles disagreements in stage 2 and the delegator sends no challenge on its own; when the owner asks for one, it is available; prefer counter-proof or
 a fix, then the fresh-context confirm, inside the 2-round cap.
 
 ### 5.5 Applying the verdict and severity policy
 
 A CI flake or test-fix ticket closes only after `.agents/skills/mado-delegator/scripts/main-ci-status.sh --two-green` passes.
 
-- **Critical/High** blocks. Fix round, then a fresh-context confirm from opus-auditor. At most **2 auditor rounds** per
+- **Critical/High** blocks. Fix round, then a fresh-context confirm round (the same three stages). At most **2 auditor rounds** per
   item: round 1 is the blind audit, round 2 the confirm. If any Critical/High is still open (or newly raised) after
   round 2, do not brief another fix or confirm: report the open findings, their traces and the options to the user, who
   decides whether to continue (user decision 2026-10-25: 「opus auditor 最多2个round，之后如果还有critical/high，交给user来抉择是否继续」).
@@ -1001,7 +1021,8 @@ Codex delegator doesn't see it, which is one reason this guide and the handoff l
 - **Merge authority and policies:** the delegator merges when there is no blocking C/H and CI is green. The Medium policy and C/H confirm rounds are as in §5.5.
 - **Implementers:** Codex implementers run with `-s danger-full-access` and use `$tdd-guardian-workflow` (from P1
   wave 3). Kimi is admitted; it always runs K3.1 Pro at effort high (2026-10-24).
-- **Auditors:** every tier gets gpt-auditor and opus-auditor, blind and in parallel, at most 2 rounds per item;
+- **Auditors:** every tier runs three stages (#1005): gpt-auditor and opus-auditor blind and in parallel, then
+  agy-auditor's final report through `dispatch-agy-audit.sh`, which the delegator applies as written; at most 2 rounds per item;
   send every audit and C/H confirm through `dispatch-audit.sh` (it `/clear`s opus-auditor, starts gpt-auditor through
   `start-fresh-codex.sh` and is done only when both acknowledged the head, #930). History: the 2026-10-25 morning
   decision 「Opus单审，gpt暂停」 (replacing the 2026-10-24 GPT-only override) was lifted the same afternoon ("audit now

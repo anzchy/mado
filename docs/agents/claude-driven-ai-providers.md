@@ -161,6 +161,15 @@ worktree；rebase、Device-Smoke 也在这里跑；合并后由清理任务删�
 请求文件与 opus-auditor 完全相同（`audit-request-template.md`），只换报告路径 `~/.mado/herdr/codex-auditor/<item>-r<round>.md`。
 它读 `~/.mado/herdr/delegator/audit-brief.md` 与 main 上的 `docs/agents/audit-dimensions.md`，读屏障、三种模式、报告格式不变。
 
+### 5.5 agy-auditor（#1005，owner 2026-12-03）
+审计分三个阶段。第一阶段：gpt-auditor 与 opus-auditor 盲审（`dispatch-audit.sh`）。第二阶段：agy-auditor
+（agy CLI，`gemini-4-neon-medium`）读两份报告，逐条标 CONFIRMED / REFUTED / UNVERIFIABLE，按 `audit-dimensions.md`
+定级，补充自己的发现，写出唯一的最终报告（`dispatch-agy-audit.sh`）。第三阶段：delegator 只收最终报告，不再合并、不重新评级，
+也不重新判定，按它的 COUNT 机械地套用修复与轮数上限规则。确认轮同样走三个阶段。agy 报告无效或缺失：重试一次，然后问 owner。
+agy 在 agy-auditor pane 里无头运行（`agy -p`，由 `agy-audit-run.sh` 启动），权限只来自每轮的 `--settings`
+（`references/agy-auditor-permissions.json`：`"agentMode": ""`、`"toolPermission": "request-review"`，只读指定文件、只写最终报告，
+不允许任何命令）。herdr 对 agy 一直显示 idle，所以 listener 用 `--poll report-file` 只看报告文件。
+
 ## 6. 审计配对（跨厂商）
 
 | 实现者 | 审计者 |
@@ -168,7 +177,8 @@ worktree；rebase、Device-Smoke 也在这里跑；合并后由清理任务删�
 | opus-imple-*、kimi-imple-* | codex-auditor（或原生 gpt-auditor） |
 | codex-imple-*、gpt-imple-* | opus-auditor |
 
-双审时 codex-auditor 取代 gpt-auditor，按上表跨厂商配对；探针 P1–P7 通过后才切换（见第 11 节）。
+双审时 codex-auditor 取代 gpt-auditor，按上表跨厂商配对；探针 P1–P7 通过后才切换（见第 11 节）。配对只决定第一阶段的
+两位审计者；第二阶段固定为 agy-auditor（见 5.5）。
 轮数上限、Medium 政策、C/H 阻断、owner gates、gardener、CI 不变。
 
 ## 7. 一个工作项的完整流程

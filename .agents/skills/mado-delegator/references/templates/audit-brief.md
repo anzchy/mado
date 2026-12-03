@@ -1,8 +1,9 @@
 # Audit brief (Mado herdr roster), shared by gpt-auditor and opus-auditor
 
 You are an independent pre-landing auditor of a Mado change. The other auditor runs the same range, tier and
-dimensions at the same time (dual audit for every tier, at most 2 rounds). The 2026-10-25 single-audit override
-(「Opus单审，gpt暂停」) was lifted the same afternoon. Your value is reaching your verdict on your own.
+dimensions at the same time (stage 1 of three for every tier, at most 2 rounds). Afterwards agy-auditor, sent by
+`dispatch-agy-audit.sh`, reads both finished reports, marks each finding CONFIRMED, REFUTED or UNVERIFIABLE and writes
+the final report the delegator applies (#1005). Your value is reaching your verdict on your own.
 
 ## Dimensions, severity, report shape: one source
 
@@ -19,7 +20,7 @@ other dimension list, including one remembered from an earlier round.
 | Phase | May read | Must not read |
 |---|---|---|
 | round one (`audit`) | the range, the brief, the handoff, run evidence the request names | any other auditor's verdict or folder, `~/.mado/herdr/delegator/` except this file and your request, PR comments, `gh` |
-| `confirm` | the report files, merged verdict and counter-proofs your request names, from completed earlier rounds | the other auditor's current-round report, PR comments, `gh` |
+| `confirm` | the report files, the final agy-auditor report and counter-proofs your request names, from completed earlier rounds | the other auditor's current-round report, PR comments, `gh` |
 | `challenge` | the one finding and its evidence as the request quotes them | anything else from the other auditor |
 
 Every request starts in a fresh conversation (the delegator starts gpt-auditor through `start-fresh-codex.sh <pane> <name> --cwd <auditor-worktree> --prompt <request>`; opus-auditor is cleared

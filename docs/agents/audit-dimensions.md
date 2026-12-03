@@ -83,13 +83,15 @@ cap is two"); see `docs/plans/20261021-herdr-roster-migration-plan.md`.
 Round one is blind:
 - neither auditor reads the other's report folder, the delegator's notes, or PR comments;
 - both get the same range, tier and AC list at the same time;
-- the delegator merges the two verdicts.
+- `agy-auditor` (stage 2, sent by `dispatch-agy-audit.sh`) then reads both reports, marks each finding CONFIRMED,
+  REFUTED or UNVERIFIABLE with its own evidence, applies the severity table, adds its own findings and writes the one
+  final report; the delegator applies that report and does not re-judge, merge or re-rank it (#1005, owner 2026-12-03).
 
 (Historical; gpt-imple-3 is retired.) A Low item from `gpt-imple-3` had one blind auditor, `opus-auditor`, with no merge or
 challenge step; if that auditor raised the tier above Low, the item returned to two auditors.
 
-When the auditors disagree on a finding, the delegator sends it as a `challenge` to the auditor that
-did not raise it. That auditor confirms the finding with its own trace or refutes it with a
+Since #1005 agy-auditor settles a disagreement between the two auditors in stage 2; the delegator sends no
+`challenge` on its own. When the owner asks for one, the finding goes to the auditor that did not raise it, which confirms the finding with its own trace or refutes it with a
 reproduction or a counter-proof. "Unlikely" is not a refutation.
 
 ## Report shape
