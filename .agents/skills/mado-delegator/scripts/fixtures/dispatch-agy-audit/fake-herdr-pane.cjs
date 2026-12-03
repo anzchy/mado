@@ -11,6 +11,7 @@
 //   startFails   `agent start` exits 1
 //   readFails    `pane read` exits 1
 //   promptSubmits `agent prompt` also submits (not what real herdr does with agy)
+//   promptDrops  `agent prompt` exits 0 but the text never reaches the input box
 // The screen (`pane read`) is rendered from the state the way agy 1.5.23 draws it: shell line, banner, conversation
 // (`> <prompt>` lines), an optional permission card, the input box between two rules, and the footer
 // (`? for shortcuts` or `esc to cancel`, then `[<mode> · ]Gemini 4 Neon · medium`). Unknown commands exit 90.
@@ -131,7 +132,7 @@ switch (action) {
     break;
   case 'agent prompt': {
     const [, p] = target(args[2]);
-    p.input = (p.input || '') + args[3];
+    if (!scenario.promptDrops) p.input = (p.input || '') + args[3];
     if (scenario.promptSubmits) submit(p);
     ok('cli:agent:prompt', { type: 'ok' });
     break;
