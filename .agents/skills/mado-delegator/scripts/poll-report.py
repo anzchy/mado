@@ -70,6 +70,10 @@ def watch(agent, report, created_at, marker, interval, max_minutes, idle_grace_s
         sleep(min(interval, max_minutes * 60 - (now - started)))
 
 
+def watch_file(report, created_at, marker, interval, max_minutes, sleep=time.sleep, monotonic=time.monotonic):
+    raise NotImplementedError("i1005 WI-5 stub")
+
+
 if __name__ == "__main__":
     agent, path, config_path, marker, seconds, minutes, grace = sys.argv[1:]
     created = json.loads(Path(config_path).read_text())["created_at"]

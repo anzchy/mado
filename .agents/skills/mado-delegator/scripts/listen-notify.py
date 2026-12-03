@@ -893,7 +893,7 @@ def _build_parser():
     start.add_argument("--cwd", help="absolute Claude delegator repo cwd from herdr pane list")
     start.add_argument("--agent", required=True)
     start.add_argument("--handoff", required=True, help="absolute expected handoff or report path")
-    start.add_argument("--poll", required=True, choices=("idle", "handoff", "report"))
+    start.add_argument("--poll", required=True, choices=("idle", "handoff", "report", "report-file"))
     start.add_argument("--interval", type=_positive_int, default=120, help="poll-idle interval seconds")
     start.add_argument("--max-minutes", type=_positive_int, default=600)
     start.add_argument("--handoff-marker", help="fresh round marker required in a handoff")
@@ -921,6 +921,8 @@ def _build_parser():
 def _config_from_args(args):
     script_dir = Path(__file__).resolve().parent
     handoff = str(Path(args.handoff).expanduser().resolve())
+    if args.poll == "report-file":
+        raise NotImplementedError("i1005 WI-5 stub")
     if args.poll == "idle":
         poll = [str(script_dir / "poll-idle.sh"), args.agent, str(args.interval), str(args.max_minutes)]
     elif args.poll == "handoff":
