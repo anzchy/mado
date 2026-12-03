@@ -833,3 +833,69 @@ test('i1005 R8 a missing agy binary still leaves .started and .exit 127', t => {
   assert.ok(fs.existsSync(`${c.report}.started`), `.started missing\n${out(r)}`);
   assert.equal(readText(`${c.report}.exit`, 'the .exit file').trim(), '127');
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Review fix round 1 (Issue 1005): the runner on a signal, and the synthesis request naming both stage-1 requests.
+// ESM hoists this import; it sits here so no recorded line above changes.
+import { spawn } from 'node:child_process';
+
+// Every live descendant of `root` as [pid, args], from one `ps` listing.
+function descendants(root) {
+  const r = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' });
+  assert.equal(r.status, 0, `ps failed: ${r.stderr}`);
+  const rows = r.stdout.split('\n').map(line => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter(Boolean).map(m => [Number(m[1]), Number(m[2]), m[3]]);
+  const found = [];
+  const queue = [root];
+  while (queue.length) {
+    const parent = queue.shift();
+    for (const [pid, ppid, args] of rows) if (ppid === parent && pid !== parent) { found.push([pid, args]); queue.push(pid); }
+  }
+  return found;
+}
+
+for (const [signal, code] of [['SIGTERM', 143], ['SIGHUP', 129]]) {
+  test(`i1005 R9 a ${signal} to the runner while agy runs still writes .exit ${code} and leaves no agy behind`, async t => {
+    const rs = runnerScenario(t);
+    const hold = path.join(rs.dir, 'agy-hold');
+    const c = rs.make(PROMPT, { holdUntil: hold, report: 'none' });
+    const agyBin = path.join(rs.bin, 'agy');
+    const env = { ...env0, HOME: path.join(rs.dir, 'home'), PATH: `${rs.bin}:${process.env.PATH}`, MADO_AGY_BIN: agyBin,
+      MADO_FAKE_AGY: JSON.stringify(c.agy), MADO_FAKE_AGY_LOG: c.log };
+    const child = spawn('/bin/bash', [runner, c.settings, c.prompt, rs.wt, c.report], { env, stdio: ['ignore', 'ignore', 'ignore'] });
+    const exited = new Promise(resolve => child.once('exit', (status, sig) => resolve({ status, sig })));
+    let seen = [];
+    t.after(async () => {
+      // Release the fake agy, then make sure nothing this test started outlives it.
+      try { fs.writeFileSync(hold, ''); } catch { /* fixture already gone */ }
+      for (const [pid] of [[child.pid], ...seen]) {
+        if (!(await waitFor(() => !alive(pid), 5000))) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+      }
+    });
+    assert.ok(await waitFor(() => rs.log(c).length === 1, 15000), 'the fake agy never started');
+    assert.ok(await waitFor(() => descendants(child.pid).some(([, args]) => args.includes(agyBin)), 5000), 'no agy process under the runner');
+    seen = descendants(child.pid);
+    const agyPids = seen.filter(([, args]) => args.includes(agyBin)).map(([pid]) => pid);
+    assert.ok(agyPids.length >= 1, `agy pids: ${JSON.stringify(seen)}`);
+    assert.equal(fs.existsSync(`${c.report}.exit`), false, '.exit was written before the signal');
+
+    process.kill(child.pid, signal);
+    const done = await Promise.race([exited, sleep(10000).then(() => null)]);
+    assert.ok(done, `the runner did not exit within 10 s of ${signal}`);
+    assert.ok(await waitFor(() => fs.existsSync(`${c.report}.exit`), 2000), `.exit was not written after ${signal}`);
+    assert.equal(fs.readFileSync(`${c.report}.exit`, 'utf8').trim(), String(code));
+    assert.ok(await waitFor(() => agyPids.every(pid => !alive(pid)), 3000),
+      `agy outlived the runner after ${signal}: ${agyPids.filter(alive).join(' ')}`);
+    assert.equal(fs.existsSync(hold), false, 'the hold was released, so agy did not just finish on its own');
+  });
+}
+
+test('i1005 D18(b) one shared stage-1 request: the filled synthesis request names it, no placeholder left', async t => {
+  const s = scenario(t);
+  const rec = s.stage1Record();
+  rec.auditors['opus-auditor'].request = s.requests['gpt-auditor'];
+  s.writeStage1(rec);
+  await dispatchAndFinish(s, 1);
+  const filled = readText(s.attempt(1).request, 'the filled synthesis request');
+  assert.ok(!filled.includes('{{'), 'a placeholder was left unfilled');
+  assert.ok(filled.includes(fs.realpathSync(s.requests['gpt-auditor'])), 'the filled request does not name the shared request');
+});
