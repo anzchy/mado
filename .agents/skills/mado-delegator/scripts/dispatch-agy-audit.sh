@@ -1,8 +1,9 @@
 #!/bin/bash
 # dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX>
 #   [--agy-dir <dir>] [--record-dir <dir>]
+# dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]
 # #1005 stage 2 of the three-stage audit: send agy-auditor both stage-1 reports of a round (dispatch-audit.sh, stage 1)
-# and have it write the one final report. Check mode (`--check`, stage 3) lands with WI-4.
+# and have it write the one final report. Stage 3 is `--check` (below).
 # Refused (exit 2, `dispatch-agy-audit: refused: <reason>`) before any write or state-changing herdr call:
 #   arguments; worktree-preconditions.sh (branch, head); a base that is not a commit or not an ancestor of the head;
 #   the stage-1 record <record-dir>/<round>-dispatch.json missing, unreadable, for another task or head, or not done;
@@ -20,7 +21,18 @@
 # Exit 0 prints `dispatched <round> @ <head>: agy-auditor acknowledged (attempt n of 2)`, `report: agy-auditor <path>`
 # and `report-task: <round>-agy<n>`; exit 1 prints `NOT DONE <round>: agy-auditor not acknowledged (<reason>)`.
 # Every attempt is kept in <record-dir>/<round>-final-dispatch.json. Stage-1 verdicts and COUNT lines are never printed.
-MADO_DISPATCH_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 - "$@" <<'PY'
+# --check (#1005 WI-4, read-only, no herdr): judges only the latest attempt recorded for --head and its report, never a
+# stage-1 record or report, and never the attempt's ack flag. Valid = the report exists, its mtime is not before the
+# attempt's dispatched_at (same second counts), exactly one `Report-Task: <round>-agy<n>` line, exactly one VERDICT line
+# and it names head7, exactly one valid COUNT line, exactly one STAGE1 line `STAGE1 gpt=<basename> opus=<basename>` of
+# the stored stage-1 reports. Exit 0: `final <round> @ <head7>: <COUNT line>` and `verdict: <VERDICT line>` (plus
+# `note: agy-auditor exited <n> (log <path>)` when the run's .exit is non-zero). Exit 1 on stderr:
+# `NOT DONE <round>: agy-auditor report <reason>; retry once with dispatch-agy-audit.sh` after attempt 1, `...; stop and
+# ask the owner` after attempt 2 (a non-zero .exit names `exit <n>` and the log), or `NOT DONE <round>: agy-auditor
+# report not ready (attempt <n> still running); wait for the listener`. Exit 2: usage, or no attempt for that head
+# (`refused: no agy-auditor dispatch for <round> at <head>`).
+# python3 -B writes no bytecode cache (Xcode's python3 would write one under $HOME/Library/Caches), so --check writes nothing.
+MADO_DISPATCH_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 -B - "$@" <<'PY'
 import calendar
 import json
 import os
@@ -36,7 +48,8 @@ RUNNER = os.path.join(HERE, "agy-audit-run.sh")
 REQUEST_TEMPLATE = os.path.join(SKILL, "references", "templates", "agy-synthesis-request.md")
 SETTINGS_TEMPLATE = os.path.join(SKILL, "references", "agy-auditor-permissions.json")
 USAGE = ("usage: dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> "
-         "[--agy-dir <dir>] [--record-dir <dir>]")
+         "[--agy-dir <dir>] [--record-dir <dir>]\n"
+         "usage: dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]")
 REQUIRED = ["--worktree", "--branch", "--head", "--base", "--agy-pane"]
 OPTIONAL = ["--agy-dir", "--record-dir"]
 SAFE_ROUND = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -72,7 +85,18 @@ def parse(argv):
         usage()
     rnd, rest, opts = argv[0], argv[1:], {}
     if not SAFE_ROUND.fullmatch(rnd):
-        usage(f"dispatch-agy-audit: invalid round {rnd!r}; {USAGE}")
+        usage(f"dispatch-agy-audit: invalid round {rnd!r}\n{USAGE}")
+    if "--check" in rest:
+        rest = list(rest)
+        rest.remove("--check")
+        while rest:
+            key = rest[0]
+            if key not in ("--head", "--record-dir") or key in opts or len(rest) < 2 or not rest[1] or rest[1].startswith("-"):
+                usage()
+            opts[key], rest = rest[1], rest[2:]
+        if "--head" not in opts:
+            usage()
+        return rnd, opts, True
     while rest:
         key = rest[0]
         if key not in REQUIRED + OPTIONAL or key in opts or len(rest) < 2 or not rest[1]:
@@ -80,7 +104,7 @@ def parse(argv):
         opts[key], rest = rest[1], rest[2:]
     if any(key not in opts for key in REQUIRED) or not PANE.fullmatch(opts["--agy-pane"]):
         usage()
-    return rnd, opts
+    return rnd, opts, False
 
 
 def iso(secs):
@@ -273,8 +297,88 @@ def write(path, text):
     os.replace(tmp, path)
 
 
+def report_problem(attempt, rnd, head):
+    """None when the attempt's report is valid, else the reason it is not."""
+    report, task = attempt.get("report") or "", attempt.get("report_task") or ""
+    if not os.path.isfile(report):
+        return f"{report or '(no report path)'} is missing"
+    try:
+        since = calendar.timegm(time.strptime(attempt.get("dispatched_at", ""), "%Y-%m-%dT%H:%M:%SZ"))
+    except (TypeError, ValueError):
+        return "has no valid dispatched_at in the record"
+    if int(os.stat(report).st_mtime) < since:
+        return f"{report} is older than its dispatch ({attempt.get('dispatched_at')})"
+    with open(report, encoding="utf-8", errors="replace") as handle:
+        lines = handle.read().splitlines()
+    tasks = sum(1 for line in lines if re.fullmatch(rf"Report-Task: {re.escape(task)}\s*", line))
+    if tasks != 1:
+        return f"{report} has {tasks} `Report-Task: {task}` lines, not exactly one"
+    verdicts = [line for line in lines if re.match(r"VERDICT\b", line)]
+    if len(verdicts) != 1:
+        return f"{report} has {len(verdicts)} VERDICT lines, not exactly one"
+    if head[:7] not in verdicts[0]:
+        return f"{report} VERDICT line does not name the head {head[:7]}"
+    counts = [line for line in lines if re.match(r"COUNT\b", line)]
+    if len(counts) != 1 or not COUNT.match(counts[0]):
+        return f"{report} does not have exactly one valid COUNT line ({len(counts)} COUNT lines)"
+    stage1 = attempt.get("stage1") if isinstance(attempt.get("stage1"), dict) else {}
+    gpt, opus = (os.path.basename(stage1.get(k) or "") for k in ("gpt", "opus"))
+    stage_lines = [line for line in lines if re.match(r"STAGE1\b", line)]
+    want = f"STAGE1 gpt={gpt} opus={opus}"
+    if len(stage_lines) != 1 or not gpt or not opus or stage_lines[0].rstrip() != want:
+        return f"{report} does not have exactly one STAGE1 line `{want}`"
+    return None
+
+
+def check(rnd, opts):
+    head = opts["--head"]
+    record_dir = opts.get("--record-dir") or os.path.join(mado_root(), "herdr", "delegator", "dispatch")
+    final_path = os.path.join(record_dir, f"{rnd}-final-dispatch.json")
+    missing = f"no agy-auditor dispatch for {rnd} at {head}"
+    try:
+        with open(final_path, encoding="utf-8") as handle:
+            record = json.load(handle)
+    except FileNotFoundError as exc:
+        raise Refused(missing) from exc
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        raise Refused(f"{missing}: {final_path} is not readable JSON ({type(exc).__name__})") from exc
+    attempts = record.get("attempts") if isinstance(record, dict) and isinstance(record.get("attempts"), list) else []
+    attempts = [a for a in attempts if isinstance(a, dict) and a.get("head") == head]
+    if not attempts:
+        raise Refused(missing)
+    latest, n = attempts[-1], len(attempts)
+    report = latest.get("report") or ""
+    status = None
+    try:
+        with open(f"{report}.exit", encoding="utf-8") as handle:
+            status = int(handle.read().strip())
+    except (OSError, ValueError):
+        status = None
+    problem = report_problem(latest, rnd, head)
+    if problem is None:
+        with open(report, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().splitlines()
+        count = next(line for line in lines if re.match(r"COUNT\b", line)).rstrip()
+        verdict = next(line for line in lines if re.match(r"VERDICT\b", line)).rstrip()
+        print(f"final {rnd} @ {head[:7]}: {count}")
+        print(f"verdict: {verdict}")
+        if status not in (None, 0):
+            print(f"note: agy-auditor exited {status} (log {report}.log)")
+        return 0
+    if os.path.lexists(f"{report}.started") and not os.path.lexists(f"{report}.exit"):
+        print(f"NOT DONE {rnd}: agy-auditor report not ready (attempt {n} still running); wait for the listener", file=sys.stderr)
+        return 1
+    if status not in (None, 0):
+        problem += f"; the run ended with exit {status} (log {report}.log)"
+    tail = "retry once with dispatch-agy-audit.sh" if n < MAX_ATTEMPTS else "stop and ask the owner"
+    print(f"NOT DONE {rnd}: agy-auditor report {problem.replace(chr(10), ' ')}; {tail}", file=sys.stderr)
+    return 1
+
+
 def main():
-    rnd, opts = parse(sys.argv[1:])
+    rnd, opts, check_mode = parse(sys.argv[1:])
+    if check_mode:
+        return check(rnd, opts)
     wt, pane = opts["--worktree"], opts["--agy-pane"]
     pre = subprocess.run(["bash", os.path.join(HERE, "worktree-preconditions.sh"), wt, "--branch", opts["--branch"],
                           "--head", opts["--head"]], text=True, capture_output=True)
