@@ -127,13 +127,29 @@ test('W6: the existing delegator doc tests stay green', () => {
   assert.equal(run.status, 0, (run.stdout + run.stderr).slice(-3000));
 });
 
-test('W7: no owned doc keeps the removed per-round runner or the file-only listener for agy-auditor', () => {
+// The agy-auditor paragraphs of a doc: blank-line separated blocks that name agy, with each table row on its own (a
+// table that lists agy-auditor next to other agents must not drag their rows in).
+function agyBlocks(key) {
+  const blocks = [];
+  for (const block of read(key).split(/\n\s*\n/)) {
+    const lines = block.split('\n');
+    const parts = lines.every((line) => line.trim().startsWith('|')) ? lines : [block];
+    for (const part of parts) if (/\bagy\b|agy-auditor|dispatch-agy-audit/.test(part)) blocks.push(normalize(part));
+  }
+  return blocks;
+}
+
+test('W7: no owned doc keeps the removed per-round runner, and no agy paragraph keeps the old pane or listener words', () => {
   for (const key of Object.keys(FILES)) {
     const text = norm(key);
-    for (const gone of ['agy-audit-run.sh', '--print-timeout', 'herdr pane run', '--poll report-file', 'is busy']) {
-      assert.ok(!text.includes(gone), `${FILES[key]} still names ${gone}`);
+    for (const gone of ['agy-audit-run.sh', '--print-timeout']) assert.ok(!text.includes(gone), `${FILES[key]} still names ${gone}`);
+    for (const block of agyBlocks(key)) {
+      for (const gone of ['herdr pane run', 'is busy', '--poll report-file', 'agy -p', SKIP_FLAG]) {
+        assert.ok(!block.includes(gone), `${FILES[key]}: an agy-auditor paragraph still names ${gone}: ${block.slice(0, 160)}`);
+      }
     }
   }
+  assert.ok(agyBlocks('skill').length > 0 && agyBlocks('guide').length > 0, 'the agy-auditor paragraphs were found');
 });
 
 test('W8: the start command in the docs is the one start-agy-auditor.sh runs', () => {
@@ -143,6 +159,5 @@ test('W8: the start command in the docs is the one start-agy-auditor.sh runs', (
     const text = norm(key);
     assert.ok(text.includes('start-agy-auditor.sh w1:pF'), `${FILES[key]}: start-agy-auditor.sh w1:pF`);
     assert.ok(text.includes('herdr agent start agy-auditor --kind agy --pane w1:pF'), `${FILES[key]}: the herdr agent start line`);
-    assert.ok(!text.includes(SKIP_FLAG), `${FILES[key]} carries the skip flag`);
   }
 });
