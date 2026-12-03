@@ -1,5 +1,7 @@
 // #1005 WI-6: the skill, templates and agent docs describe the three-stage audit (gpt + opus blind, agy-auditor
 // synthesis, the delegator applies the final report) and no longer tell the delegator to merge two verdicts.
+// fix1 (owner, 2026-12-03): agy-auditor is a persistent interactive pane (w1:pF), started with start-agy-auditor.sh;
+// the round goes to it with /clear and a prompt, and its listener is the status poll `--poll report`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -51,14 +53,14 @@ function occurrences(text, needle) {
 
 const REQUIRED = {
   skill: [PINNED, 'three stages', 'dispatch-audit.sh', 'dispatch-agy-audit.sh', '--check', 'retry once',
-    'ask the owner', '--poll report-file'],
+    'ask the owner', '--poll report ', 'start-agy-auditor.sh', 'persistent', '/clear'],
   guide: [PINNED, 'three stages', 'dispatch-audit.sh', 'dispatch-agy-audit.sh', '--check', 'retry once',
-    'ask the owner', '--poll report-file'],
+    'ask the owner', '--poll report ', 'start-agy-auditor.sh', 'persistent', '/clear', 'permission prompt'],
   confirmFix: ['findings come from the final agy report', 'a confirm round runs the same three stages',
     'dispatch-agy-audit.sh'],
   auditRequest: ['agy-auditor', 'dispatch-agy-audit.sh'],
   auditBrief: ['agy-auditor', 'dispatch-agy-audit.sh'],
-  providers: ['agy-auditor', 'dispatch-agy-audit.sh', '三个阶段', '不再合并、不重新评级'],
+  providers: ['agy-auditor', 'dispatch-agy-audit.sh', '三个阶段', '不再合并、不重新评级', 'start-agy-auditor.sh', 'w1:pF'],
   dimensions: ['agy-auditor', 'dispatch-agy-audit.sh', 'CONFIRMED', 'REFUTED', 'UNVERIFIABLE'],
 };
 
@@ -80,10 +82,10 @@ test('W2: forbidden merge wording is gone from every owned doc; the rebase-verif
   assert.equal(occurrences(read('guide'), KEPT), 1, 'guide.md keeps the rebase-verify sentence once');
 });
 
-test('W3: SKILL.md has one agy-auditor roster row with the runner, model and narrow settings', () => {
+test('W3: SKILL.md has one agy-auditor roster row with the pane, start command, model and session list', () => {
   const rows = read('skill').split('\n').filter((line) => line.startsWith('|') && line.includes('agy-auditor'));
-  const tokens = ['agy-audit-run.sh', 'gemini-4-neon-medium', '--settings', '--print-timeout 45m', 'request-review',
-    'read_file', 'write_file'];
+  const tokens = ['w1:pF', 'start-agy-auditor.sh', 'gemini-4-neon-medium', '--effort medium', '--settings',
+    'agy-auditor-settings.json', 'request-review', 'read_file', 'write_file', 'deny'];
   const matching = rows.filter((row) => tokens.every((token) => row.includes(token))
     && (row.includes('agentMode ""') || row.includes('"agentMode": ""')));
   assert.equal(matching.length, 1, 'exactly one complete agy-auditor roster row:\n' + rows.join('\n'));
@@ -96,10 +98,10 @@ test('W4: the docs agree with the scripts (poll choices and usage lines)', () =>
   const choices = normalize(help.stdout).match(/--poll \{([^}]+)\}/);
   assert.ok(choices, 'listen-notify start --help lists --poll choices');
   const allowed = choices[1].split(',');
-  assert.ok(allowed.includes('report-file'), allowed.join(','));
+  assert.ok(allowed.includes('report'), allowed.join(','));
   const skill = norm('skill');
   const mentioned = [...skill.matchAll(/--poll ([a-z-]+)/g)].map((m) => m[1]);
-  assert.ok(mentioned.includes('report-file'));
+  assert.ok(mentioned.includes('report'));
   for (const mode of mentioned) assert.ok(allowed.includes(mode), `SKILL.md names --poll ${mode}`);
 
   const usage = spawnSync('bash', [join(HERE, 'dispatch-agy-audit.sh')], { encoding: 'utf8' });
@@ -123,4 +125,24 @@ test('W6: the existing delegator doc tests stay green', () => {
   const run = spawnSync(process.execPath, ['--test', join(HERE, 'gates-background-docs.test.mjs'),
     join(HERE, 'owner-gates-skill.test.mjs')], { encoding: 'utf8', timeout: 300000 });
   assert.equal(run.status, 0, (run.stdout + run.stderr).slice(-3000));
+});
+
+test('W7: no owned doc keeps the removed per-round runner or the file-only listener for agy-auditor', () => {
+  for (const key of Object.keys(FILES)) {
+    const text = norm(key);
+    for (const gone of ['agy-audit-run.sh', '--print-timeout', 'herdr pane run', '--poll report-file', 'is busy']) {
+      assert.ok(!text.includes(gone), `${FILES[key]} still names ${gone}`);
+    }
+  }
+});
+
+test('W8: the start command in the docs is the one start-agy-auditor.sh runs', () => {
+  const helper = readFileSync(join(HERE, 'start-agy-auditor.sh'), 'utf8');
+  assert.match(helper, /"--kind", "agy", "--pane", pane/);
+  for (const key of ['skill', 'guide']) {
+    const text = norm(key);
+    assert.ok(text.includes('start-agy-auditor.sh w1:pF'), `${FILES[key]}: start-agy-auditor.sh w1:pF`);
+    assert.ok(text.includes('herdr agent start agy-auditor --kind agy --pane w1:pF'), `${FILES[key]}: the herdr agent start line`);
+    assert.ok(!text.includes(SKIP_FLAG), `${FILES[key]} carries the skip flag`);
+  }
 });
