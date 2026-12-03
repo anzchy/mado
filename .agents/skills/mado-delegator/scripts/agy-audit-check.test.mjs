@@ -217,6 +217,8 @@ const INVALID = [
   { name: 'VERDICT without head7', edit: x => x.split(HEAD.slice(0, 7)).join(OTHER.slice(0, 7)) },
   { name: 'A8 VERDICT names another head, head7 only in a finding row', reason: /VERDICT|head/,
     edit: x => replaceLine(x.split(HEAD.slice(0, 7)).join(OTHER.slice(0, 7)), /^\| 1 .*$/m, `| 1 | both | Critical | CONFIRMED | seen at ${HEAD.slice(0, 7)} |`) },
+  { name: 'fix2 VERDICT head field is another head; head7 only in its range field', reason: /VERDICT|head/,
+    edit: x => replaceLine(x, /^VERDICT .*$/m, `VERDICT APPROVE @ ${OTHER.slice(0, 7)} (range ${OTHER.slice(0, 7)}..${HEAD.slice(0, 7)})`) },
   { name: 'zero COUNT lines', edit: x => replaceLine(x, /^COUNT .*\n/m, '') },
   { name: 'two COUNT lines', edit: x => `${x}COUNT C0 H0 M0 L0 BLOCKING C0 H0\n` },
   { name: 'malformed COUNT', edit: x => replaceLine(x, /^COUNT .*$/m, 'COUNT C1 H0 M2 L3') },

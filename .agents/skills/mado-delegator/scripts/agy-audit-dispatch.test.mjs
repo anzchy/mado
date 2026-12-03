@@ -392,6 +392,14 @@ const REFUSALS = [
     { name: `${name}: two COUNT lines`, prep: s => { editReport(s, name, x => `${x}COUNT C0 H0 M0 L0 BLOCKING C0 H0\n`); return {}; }, reason: new RegExp(`${name}.*COUNT`) },
     { name: `${name}: no VERDICT line`, prep: s => { editReport(s, name, x => x.replace(/^VERDICT .*\n/m, '')); return {}; }, reason: new RegExp(`${name}.*VERDICT`) },
     { name: `${name}: head7 absent`, prep: s => { editReport(s, name, x => x.split(s.head.slice(0, 7)).join(s.base.slice(0, 7))); return {}; }, reason: new RegExp(`${name}.*(head|VERDICT)`) },
+    // fix2 (gpt F1): one VERDICT line, and its head field (after `@`) is the requested head; head7 elsewhere does not count.
+    { name: `${name}: two VERDICT lines`, prep: s => { editReport(s, name, x => `${x}VERDICT STAGE1TOKEN-${name} @ ${s.head.slice(0, 7)}\n`); return {}; }, reason: new RegExp(`${name}.*VERDICT`) },
+    { name: `${name}: VERDICT names another head; head7 only in its range field and a finding row`, prep: s => {
+      const h7 = s.head.slice(0, 7), b7 = s.base.slice(0, 7);
+      editReport(s, name, x => x.replace(/^VERDICT .*$/m, `VERDICT   audit · ${ROUND} @ ${b7}   (range ${b7}..${h7})   tier High`)
+        .replace(/^\| 1 \|.*$/m, `| 1 | Critical | seen at ${h7} |`));
+      return {};
+    }, reason: new RegExp(`${name}.*(VERDICT|head)`) },
   ]),
   { name: 'agy-dir: relative', prep: () => ({ over: { agyDir: 'herdr/agy-auditor' } }), reason: /absolute/ },
   { name: 'agy-dir: missing', prep: s => ({ over: { agyDir: path.join(s.dir, 'nope', 'agy-auditor') } }), reason: /not a directory|does not exist|missing/ },
@@ -656,4 +664,16 @@ test('i1005 D19 a submitted prompt that agy draws late is acknowledged, with no 
   assertDispatched(s, s.run(), 1);
   const c = s.changing();
   assert.deepEqual(c.at(-1).slice(0, 3), ['agent', 'prompt', 'agy-auditor'], `something followed the prompt: ${JSON.stringify(c)}`);
+});
+
+// fix2 (gpt F1): the stage-1 auditors' real VERDICT layout (`VERDICT   audit · <round> @ <head7>   (range <base7>..<head7>)
+// tier …`) is accepted: the head field is the token after `@`.
+test('i1005 D20 stage-1 VERDICT lines in the auditors\' real layout are accepted', t => {
+  const s = scenario(t);
+  for (const name of AUDITORS) {
+    const text = s.stage1Text(name).replace(/^VERDICT .*$/m,
+      `VERDICT   audit · ${ROUND} @ ${s.head.slice(0, 7)}   (range ${s.base.slice(0, 7)}..${s.head.slice(0, 7)})   tier High — STAGE1TOKEN-${name}`);
+    s.writeReport(name, text);
+  }
+  assertDispatched(s, s.run(), 1);
 });
