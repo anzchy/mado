@@ -570,6 +570,61 @@
       ],
       "coverage": "none",
       "timeoutMs": 180000
+    },
+    {
+      "name": "agy-perm-node",
+      "description": "Manual #1005 WI-1 RED receipts: the agy-auditor permission template is read-only except the report path.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-audit-permissions.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
+    },
+    {
+      "name": "agy-dispatch-node",
+      "description": "Manual #1005 WI-3 RED receipts: dispatch-agy-audit.sh refuses until both stage-1 reports are valid for the round and head, writes the round files, launches agy-audit-run.sh in the agy-auditor pane.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
+    },
+    {
+      "name": "agy-check-node",
+      "description": "Manual #1005 WI-4 RED receipts: dispatch-agy-audit.sh --check validates the final report only, never a stage-1 report; retry once, then ask the owner.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-audit-check.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
+    },
+    {
+      "name": "agy-listen-py",
+      "description": "Manual #1005 WI-5 RED receipts: poll-report.py file-only watch and listen-notify --poll report-file (no herdr status for agy).",
+      "command": "python3 .agents/skills/mado-delegator/scripts/test_poll_report_file.py",
+      "probeCommand": "python3 --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 300000
+    },
+    {
+      "name": "agy-docs-node",
+      "description": "Manual #1005 WI-6 RED receipts: the three-stage audit text in the delegator skill, templates and roster docs.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-docs.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 180000
     }
   ],
   "coverageThresholds": {
