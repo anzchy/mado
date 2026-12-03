@@ -33,12 +33,10 @@
 # stage-1 record or report, and never the attempt's ack flag. Valid = the report exists, its mtime is not before the
 # attempt's dispatched_at (same second counts), exactly one `Report-Task: <round>-agy<n>` line, exactly one VERDICT line
 # and it names head7, exactly one valid COUNT line, exactly one STAGE1 line `STAGE1 gpt=<basename> opus=<basename>` of
-# the stored stage-1 reports. Exit 0: `final <round> @ <head7>: <COUNT line>` and `verdict: <VERDICT line>` (plus
-# `note: agy-auditor exited <n> (log <path>)` when the run's .exit is non-zero). Exit 1 on stderr:
-# `NOT DONE <round>: agy-auditor report <reason>; retry once with dispatch-agy-audit.sh` after attempt 1, `...; stop and
-# ask the owner` after attempt 2 (a non-zero .exit names `exit <n>` and the log), or `NOT DONE <round>: agy-auditor
-# report not ready (attempt <n> still running); wait for the listener`. Exit 2: usage, or no attempt for that head
-# (`refused: no agy-auditor dispatch for <round> at <head>`).
+# the stored stage-1 reports. Run it after the listener reports the pane's turn ended. Exit 0: `final <round> @ <head7>:
+# <COUNT line>` and `verdict: <VERDICT line>`. Exit 1 on stderr: `NOT DONE <round>: agy-auditor report <reason>; retry
+# once with dispatch-agy-audit.sh` after attempt 1, `...; stop and ask the owner` after attempt 2. Exit 2: usage, or no
+# attempt for that head (`refused: no agy-auditor dispatch for <round> at <head>`).
 # python3 -B writes no bytecode cache (Xcode's python3 would write one under $HOME/Library/Caches), so --check writes nothing.
 MADO_DISPATCH_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 -B - "$@" <<'PY'
 import calendar
@@ -491,12 +489,6 @@ def check(rnd, opts):
         raise Refused(missing)
     latest, n = attempts[-1], len(attempts)
     report = latest.get("report") or ""
-    status = None
-    try:
-        with open(f"{report}.exit", encoding="utf-8") as handle:
-            status = int(handle.read().strip())
-    except (OSError, ValueError):
-        status = None
     problem = report_problem(latest, rnd, head)
     if problem is None:
         with open(report, encoding="utf-8", errors="replace") as handle:
@@ -505,14 +497,7 @@ def check(rnd, opts):
         verdict = next(line for line in lines if re.match(r"VERDICT\b", line)).rstrip()
         print(f"final {rnd} @ {head[:7]}: {count}")
         print(f"verdict: {verdict}")
-        if status not in (None, 0):
-            print(f"note: agy-auditor exited {status} (log {report}.log)")
         return 0
-    if os.path.lexists(f"{report}.started") and not os.path.lexists(f"{report}.exit"):
-        print(f"NOT DONE {rnd}: agy-auditor report not ready (attempt {n} still running); wait for the listener", file=sys.stderr)
-        return 1
-    if status not in (None, 0):
-        problem += f"; the run ended with exit {status} (log {report}.log)"
     tail = "retry once with dispatch-agy-audit.sh" if n < MAX_ATTEMPTS else "stop and ask the owner"
     print(f"NOT DONE {rnd}: agy-auditor report {problem.replace(chr(10), ' ')}; {tail}", file=sys.stderr)
     return 1
