@@ -161,3 +161,28 @@ test('W8: the start command in the docs is the one start-agy-auditor.sh runs', (
     assert.ok(text.includes('herdr agent start agy-auditor --kind agy --pane w1:pF'), `${FILES[key]}: the herdr agent start line`);
   }
 });
+
+// fix2 (audit i1005-audit1 gpt F2, opus M1, M6, M3): the dispatcher types with `pane send-text` and guards each
+// keystroke (herdr shows the file read and write cards as done, and `herdr agent prompt` presses Enter whatever the
+// screen shows); the session list also denies writes to the roots that never hold reports; the pane argv is compared
+// exactly; a write failure after /clear is a recorded attempt.
+test('W9: the agy docs describe the guarded keystrokes, the extra deny roots, the exact argv and recorded write failures', () => {
+  const NEED = {
+    skill: ['never `herdr agent prompt`', 'nothing more is sent', 'the main checkout', 'exactly the start helper\'s argv'],
+    guide: ['`herdr pane send-text`', 'never `herdr agent prompt`', 'shows the file read and write cards as `done`',
+      'nothing more is sent', 'the main checkout', '`<mado>/herdr/delegator`', 'the settings file',
+      'exactly the start helper\'s argv', 'a write failure after `/clear`'],
+    providers: ['不用 `herdr agent prompt`', '主仓库', '不再发送任何按键'],
+  };
+  for (const [key, needles] of Object.entries(NEED)) {
+    const text = norm(key);
+    for (const needle of needles) assert.ok(text.includes(normalize(needle)), `${FILES[key]}: ${needle}`);
+  }
+  for (const key of ['skill', 'guide', 'providers']) {
+    for (const block of agyBlocks(key)) {
+      for (const gone of ['herdr agent prompt agy-auditor', 'herdr submits it', 'settle time', '会直接提交提示', '稍等之后']) {
+        assert.ok(!block.includes(gone), `${FILES[key]}: an agy-auditor paragraph still says ${gone}: ${block.slice(0, 160)}`);
+      }
+    }
+  }
+});
