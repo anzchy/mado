@@ -16,7 +16,9 @@
 #   list` failing, no agy agent on it, agy not idle or done, the name agy-auditor on another pane, agy not running with
 #   --settings <agy dir>/agy-auditor-settings.json or with the skip-permissions flag, that file not the session list
 #   start-agy-auditor.sh writes (references/agy-auditor-permissions.json filled with real paths for the pane's
-#   workspace), a mode in the footer (auto, accept-edits, plan), a permission prompt on screen, or text in the input box.
+#   workspace), a viewport under 10 rows (`pane get` scroll.viewport_rows; resize the pane), a mode in the footer (auto,
+#   accept-edits, plan), a permission prompt on screen, or text in the input box. Later reads use the recent buffer
+#   (`pane read --source recent`), so a prompt agy output pushed off the screen still counts.
 #   Then a lost name is restored (`herdr agent rename <pane> agy-auditor`) and the conversation is cleared (`/clear`,
 #   Enter); refused when the screen still shows a conversation within MADO_DISPATCH_CLEAR_SECS. None of these counts.
 # Then attempt n (1 + attempts recorded for this head; a record for another head is replaced) writes
@@ -271,8 +273,11 @@ class Screen:
         return any(CARD.search(line) for line in self.lines)
 
 
-def screen(pane, error):
-    return Screen(run_herdr(["pane", "read", pane, "--source", "visible"], error))
+def screen(pane, error, source="recent"):
+    """`visible` is what the pane shows now; `recent` adds the scrollback, where a long prompt or agy's first output
+    lines may have scrolled to (/clear empties both)."""
+    extra = ["--lines", str(RECENT_LINES)] if source == "recent" else []
+    return Screen(run_herdr(["pane", "read", pane, "--source", source, *extra], error))
 
 
 def expected_settings(directory, workspace):
@@ -326,7 +331,12 @@ def check_pane(pane, directory):
     if current != expected_settings(directory, os.path.realpath(cwd)):
         raise Refused(f"the agy-auditor settings {settings} are not the session list start-agy-auditor.sh writes for "
                       f"{os.path.realpath(cwd)}; quit agy and start it again with start-agy-auditor.sh {pane}")
-    view = screen(pane, Refused)
+    rows = (info.get("scroll") or {}).get("viewport_rows")
+    if isinstance(rows, int) and rows < MIN_ROWS:
+        raise Refused(f"pane {pane} shows {rows} rows; agy needs at least {MIN_ROWS} to draw its input box and a permission "
+                      f"prompt. Enlarge it, e.g. herdr pane resize --pane {pane} --direction up --amount 0.3, or herdr pane "
+                      f"zoom {pane}")
+    view = screen(pane, Refused, "visible")
     if view.mode():
         raise Refused(f"agy on {pane} is in {view.mode()} mode (footer `{view.footer.strip()}`); press Shift+Tab until the "
                       "footer shows no mode, so the session list applies")
@@ -610,6 +620,8 @@ def main():
 START = timer("MADO_DISPATCH_START_SECS", "45")
 CLEAR = timer("MADO_DISPATCH_CLEAR_SECS", "20")
 POLL = timer("MADO_DISPATCH_POLL_SECS", "0.25")
+MIN_ROWS = 10
+RECENT_LINES = 400
 try:
     sys.exit(main())
 except Refused as exc:
