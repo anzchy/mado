@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // #1005 offline agy for agy-audit-run.sh. Never the real agy: tests set MADO_AGY_BIN to this file (or a bin/agy link).
 // MADO_FAKE_AGY (JSON scenario) and MADO_FAKE_AGY_LOG (JSON lines). At start it appends
-// {argv, cwd, startedExisted, startedText} for the report the settings allow it to write (`write_file(<report>)` in
+// {argv, cwd, startedExisted, startedText, logExisted} for the report the settings allow it to write (`write_file(<report>)` in
 // the --settings file; scenario.reportPath otherwise). Then, after `holdUntil` (a file) exists, it writes the report
 // per `report` ('valid' by default, 'none', or literal text), prints agy-out / agy-err and exits with `exit` (0).
 // A 'valid' report takes its Report-Task from the prompt (-p), the head from `head7` or the first 40-hex sha in the
@@ -18,7 +18,8 @@ const target = action => allow.map(e => new RegExp(`^${action}\\((.*)\\)$`).exec
 const report = target('write_file')[0] || scenario.reportPath;
 const started = report ? `${report}.started` : undefined;
 const startedExisted = Boolean(started && fs.existsSync(started));
-const entry = { argv, cwd: process.cwd(), startedExisted, startedText: startedExisted ? fs.readFileSync(started, 'utf8') : null };
+const entry = { argv, cwd: process.cwd(), startedExisted, startedText: startedExisted ? fs.readFileSync(started, 'utf8') : null,
+  logExisted: Boolean(report && fs.existsSync(`${report}.log`)) };
 if (process.env.MADO_FAKE_AGY_LOG) fs.appendFileSync(process.env.MADO_FAKE_AGY_LOG, JSON.stringify(entry) + '\n');
 
 if (scenario.holdUntil) {

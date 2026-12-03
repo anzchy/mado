@@ -899,3 +899,20 @@ test('i1005 D18(b) one shared stage-1 request: the filled synthesis request name
   assert.ok(!filled.includes('{{'), 'a placeholder was left unfilled');
   assert.ok(filled.includes(fs.realpathSync(s.requests['gpt-auditor'])), 'the filled request does not name the shared request');
 });
+
+test('i1005 R10 the runner\'s .log exists before .started is visible, even when tee starts late (gates D10(b) race)', t => {
+  const rs = runnerScenario(t);
+  // A tee that starts a second late: before the fix the runner's .log appeared only when tee ran, after .started,
+  // so a refusal snapshot could see the late runner create a file. The log must already be there.
+  const tee = path.join(rs.bin, 'tee');
+  fs.writeFileSync(tee, '#!/bin/bash\nsleep 1\nexec /usr/bin/tee "$@"\n', { mode: 0o755 });
+  const c = rs.make(PROMPT);
+  const r = rs.run(c);
+  const log = rs.log(c);
+  assert.equal(log.length, 1, out(r));
+  assert.equal(log[0].startedExisted, true, '.started existed before agy started');
+  assert.equal(log[0].logExisted, true, 'the .log did not exist yet when agy started (it must exist before .started)');
+  assert.equal(readText(`${c.report}.exit`, 'the .exit file').trim(), '0');
+  const agyOut = readText(`${c.report}.log`, 'the .log file');
+  assert.ok(agyOut.includes('agy-out') && agyOut.includes('agy-err'), agyOut);
+});
