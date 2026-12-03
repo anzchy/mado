@@ -1,26 +1,35 @@
 #!/usr/bin/env node
-// #1005 fix1 offline herdr with one simulated interactive agy pane. Never the real herdr: tests put this file first on
+// #1005 offline herdr with one simulated interactive agy pane. Never the real herdr: tests put this file first on
 // PATH as `herdr`. MADO_FIXTURE_AGY_STATE names a JSON state file the test seeds and reads back:
 //   { calls: [{argv}], panes: { <id>: { cwd, agent: null | {agent, name, status}, argv: [...], mode: '', input: '',
-//     conversation: [text], prompt: null | 'command' | 'file' } }, scenario: {...} }
+//     conversation: [text], prompt: null | 'file' | 'write' | 'command', approved: 0, denied: 0 } }, scenario: {...} }
+// `prompt` is a waiting permission card. The cards are drawn from live agy 1.5.23 captures (#1005 fix2 probe): a card
+// replaces the input box; its default answer is Yes, so Enter or typed text whose first digit 1-4 is a 1 or 2 approves
+// it (approved += 1), a 3/4 or Escape declines it (denied += 1), any other typed text is lost. herdr shows `done` for
+// the file read and write cards and `blocked` only for the command card.
 // Scenario keys (state.scenario):
 //   onEnter      what a submitted prompt does: 'work' (default: status working), 'ignore' (stays idle),
-//                'permission' (a file-access prompt appears, status done, as real agy 1.5.23 + herdr show it)
+//                'permission' (a file read card appears, status done)
+//   cardOn       {after, kind, calls}: draw a `kind` card (default 'file') just before the `calls`-th herdr call (default
+//                1) after the event `after`: 'clear-typed' (send-text /clear), 'cleared' (Enter submits /clear) or
+//                'prompt-typed' (send-text of other text). It models a card drawn between a check and a keystroke.
+//   menuFirst    the slash menu highlights this command instead of the typed one
 //   clearFails   `/clear` + Enter leaves the conversation in place
 //   listFails    `agent list` exits 1
 //   startFails   `agent start` exits 1
 //   readFails    `pane read` exits 1
-//   promptSubmits `agent prompt` also submits (not what real herdr does with agy)
-//   promptDrops  `agent prompt` exits 0 but the text never reaches the input box
+//   promptDrops  `pane send-text` of text other than /clear exits 0 but the text never reaches the input box
 //   workLines    lines agy prints under a submitted prompt (default 1), to push it off a short screen
-//   renderLag    with promptSubmits: the next N `pane read` calls after `agent prompt` show an empty input box and not
-//                yet the prompt in the conversation (the fix1 live run: herdr 0.x `agent prompt` does submit for agy,
-//                and agy draws the submitted prompt a moment later)
+//   renderLag    the next N `pane read` calls after Enter submits a prompt show an empty input box and not yet the
+//                prompt in the conversation (agy draws a submitted prompt a moment later, fix1 live run)
+// `agent prompt` behaves as the live herdr 0.9.5 does with agy: it types the text and presses Enter, whatever is on the
+// screen (on a card that Enter approves it; fix2 probe).
 // A pane's `rows` (default 40) is its viewport: `pane get` reports it as scroll.viewport_rows and `pane read --source
 // visible` returns only the last `rows` lines; the default source (recent) returns the whole screen.
 // The screen (`pane read`) is rendered from the state the way agy 1.5.23 draws it: shell line, banner, conversation
-// (`> <prompt>` lines), an optional permission card, the input box between two rules, and the footer
-// (`? for shortcuts` or `esc to cancel`, then `[<mode> · ]Gemini 4 Neon · medium`). Unknown commands exit 90.
+// (`> <prompt>` lines), then either a permission card or the input box between two rules with the slash menu under it
+// while the box text starts with `/`, and the footer (`? for shortcuts` or `esc to cancel`, then `[<mode> · ]Gemini 4
+// Neon · medium`). Unknown commands exit 90.
 const fs = require('node:fs');
 
 const statePath = process.env.MADO_FIXTURE_AGY_STATE;
@@ -44,6 +53,34 @@ const target = t => (state.panes[t] ? [t, state.panes[t]] : byName(t)) || fail('
 const entry = (id, p) => ({ agent: p.agent.agent, name: p.agent.name, agent_status: p.agent.status, pane_id: id, cwd: p.cwd,
   terminal_id: `term_${id.replace(/\W/g, '')}`, tab_id: 'w1:t2', workspace_id: 'w1' });
 
+const WIDE = '────────────────────────────────────────────';
+// Live agy 1.5.23 cards (fix2 probe captures, paths replaced): each replaces the input box.
+const CARDS = {
+  file: ['File access', WIDE, 'Read: /x/b.txt', 'Reason: outside workspace', 'Allow access to this file?', '> 1. Yes, allow access',
+    '  2. Yes, and always allow non-workspace access', '  3. No, deny access', '  ↑/↓ Navigate'],
+  write: ['Create file', WIDE, '/x/c.txt  +1', '  1  +  hi', 'Reason: outside workspace', 'Allow creation of this file?',
+    '> 1. Yes, allow creation', '  2. Yes, and always allow non-workspace access', '  3. No, deny creation', '  ↑/↓ Navigate · f full diff'],
+  command: ['Command', WIDE, 'Requesting permission for:', '   touch /x', 'Run this command?', '> 1. Yes, run command',
+    "  2. Yes, and always allow in this conversation for commands that start with 'touch'",
+    "  3. Yes, and always allow for commands that start with 'touch' (Persist to settings.json)", '  4. No, cancel',
+    '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command'],
+};
+const drawCard = (p, kind) => { p.prompt = kind; if (p.agent) p.agent.status = kind === 'command' ? 'blocked' : 'done'; };
+const answer = (p, yes) => {
+  if (yes) { p.approved = (p.approved || 0) + 1; if (p.agent) p.agent.status = 'working'; }
+  else p.denied = (p.denied || 0) + 1;
+  p.prompt = null;
+};
+// cardOn: arm the card at the event; it is drawn just before the `calls`-th later herdr call.
+const event = (id, name) => {
+  const on = scenario.cardOn;
+  if (on && on.after === name && !state.cardFired) { state.cardFired = true; state.cardArm = { pane: id, kind: on.kind || 'file', left: on.calls || 1 }; }
+};
+if (state.cardArm) {
+  state.cardArm.left -= 1;
+  if (state.cardArm.left <= 0) { drawCard(state.panes[state.cardArm.pane], state.cardArm.kind); delete state.cardArm; }
+}
+
 function screen(id, p) {
   const lines = [`user@host ws % ${(p.argv || []).join(' ')}`];
   if (p.agent && p.agent.agent === 'agy') {
@@ -53,25 +90,48 @@ function screen(id, p) {
       lines.push('────────────────────────────', `> ${text}`);
       for (let i = 0; i < (scenario.workLines ?? 1); i++) lines.push(`  (agy works on it ${i})`);
     }
-    if (p.prompt === 'command') lines.push('Requesting permission for:', '   touch /x', 'Run this command?', '> 1. Yes, run command', '  4. No, cancel');
-    if (p.prompt === 'file') lines.push('File access', 'Read: /x/b.txt', 'Allow access to this file?', '> 1. Yes, allow access', '  3. No, deny access');
-    lines.push('────────────────────────────────────────────', `> ${p.input || ''}`, '────────────────────────────────────────────');
-    const busy = p.agent.status === 'working' || p.prompt;
+    if (p.prompt) lines.push(...CARDS[p.prompt]);
+    else {
+      lines.push(WIDE, `> ${p.input || ''}`, WIDE);
+      if ((p.input || '').startsWith('/')) {
+        const first = scenario.menuFirst || '/clear';
+        const rest = ['/clear', '/config', '/compact'].filter(c => c !== first);
+        lines.push(`> ${first.padEnd(16)}${first === '/clear' ? 'Clear conversation and start a new one' : 'Another command'}`,
+          ...rest.map(c => `  ${c.padEnd(16)}Another command`), '  ↑/↓ Navigate · enter Select · tab Complete');
+      }
+    }
+    const busy = p.agent.status === 'working' || p.prompt || (p.input || '').startsWith('/');
     lines.push(`${busy ? 'esc to cancel' : '? for shortcuts'}                    ${p.mode ? `${p.mode} · ` : ''}Gemini 4 Neon · medium`);
   } else lines.push('user@host ws % ');
   return lines.join('\n') + '\n';
 }
 
-function submit(p) {
-  const text = p.input || '';
+function submit(id, p) {
+  if (p.prompt) { answer(p, true); return; }
+  let text = p.input || '';
+  if (text.startsWith('/') && scenario.menuFirst) text = scenario.menuFirst;
   p.input = '';
   if (!p.agent || p.agent.agent !== 'agy') return;
-  if (text === '/clear') { if (!scenario.clearFails) p.conversation = []; p.agent.status = 'idle'; return; }
+  if (text === '/clear') { if (!scenario.clearFails) p.conversation = []; p.agent.status = 'idle'; event(id, 'cleared'); return; }
+  if (text.startsWith('/')) return;
   if (!text) return;
   p.conversation = [...(p.conversation || []), text];
+  p.lag = scenario.renderLag || 0;
   const mode = scenario.onEnter || 'work';
   if (mode === 'work') p.agent.status = 'working';
-  if (mode === 'permission') { p.prompt = 'file'; p.agent.status = 'done'; }
+  if (mode === 'permission') drawCard(p, 'file');
+}
+// Typed text on a card: the card reads it key by key, so the first digit 1-4 in it answers the card (1/2 Yes, 3/4 No;
+// a typed 3 declined a live card) and the rest is lost.
+function type(id, p, text) {
+  if (p.prompt) {
+    const d = (text.match(/[1-4]/) || [])[0];
+    if (d === '1' || d === '2') answer(p, true);
+    else if (d === '3' || d === '4') answer(p, false);
+    return;
+  }
+  if (text !== '/clear' && scenario.promptDrops) return;
+  p.input = (p.input || '') + text;
 }
 
 const [a0, a1] = args;
@@ -146,23 +206,26 @@ switch (action) {
     ok('cli:pane:rename', { type: 'ok' });
     break;
   case 'agent prompt': {
-    const [, p] = target(args[2]);
-    if (!scenario.promptDrops) p.input = (p.input || '') + args[3];
-    if (scenario.promptSubmits) { submit(p); p.lag = scenario.renderLag || 0; }
+    const [id, p] = target(args[2]);
+    if (p.agent && p.agent.status === 'blocked') fail('agent_blocked', 'agent is blocked');
+    type(id, p, args[3]);
+    submit(id, p);
     ok('cli:agent:prompt', { type: 'ok' });
     break;
   }
   case 'pane send-text': {
     const p = pane(args[2]);
-    p.input = (p.input || '') + args[3];
+    const typed = !p.prompt;
+    type(args[2], p, args[3]);
+    if (typed) event(args[2], args[3] === '/clear' ? 'clear-typed' : 'prompt-typed');
     ok('cli:pane:send_text', { type: 'ok' });
     break;
   }
   case 'pane send-keys': {
     const p = pane(args[2]);
     for (const key of args.slice(3)) {
-      if (key === 'Enter') { if (p.prompt) { p.prompt = null; } else submit(p); }
-      else if (key === 'Escape') { if (p.prompt) p.prompt = null; }
+      if (key === 'Enter') submit(args[2], p);
+      else if (key === 'esc' || key === 'Escape') { if (p.prompt) answer(p, false); }
       else if (key === 'C-u') p.input = '';
     }
     ok('cli:pane:send_keys', { type: 'ok' });

@@ -300,9 +300,11 @@ test('i1005 D1 happy path: round files, /clear, the prompt with Enter, the ackno
   assert.equal(fs.existsSync(a.report), false, 'the dispatcher wrote the report');
   const prompt = promptFor(s, 1);
   assert.equal(readText(a.prompt, 'the prompt file'), prompt);
-  // Exactly: /clear + Enter, the prompt typed, then Enter.
+  // Exactly: /clear typed, Enter, the prompt typed, Enter; never herdr agent prompt (it presses Enter whatever is on
+  // the screen, and approves a card herdr shows as done; fix2 probe).
   assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear'], ['pane', 'send-keys', PANE, 'Enter'],
-    ['agent', 'prompt', 'agy-auditor', prompt], ['pane', 'send-keys', PANE, 'Enter']]);
+    ['pane', 'send-text', PANE, prompt], ['pane', 'send-keys', PANE, 'Enter']]);
+  assert.ok(!s.calls().some(a => a[0] === 'agent' && a[1] === 'prompt'), 'herdr agent prompt was used');
   const p = s.herdrState().panes[PANE];
   assert.deepEqual(p.conversation, [prompt], 'the earlier conversation was not cleared, or the prompt was not submitted');
   assert.equal(p.agent.status, 'working');
@@ -453,7 +455,6 @@ test('i1005 D6 /clear that leaves the conversation is refused: no round file, no
   assertRefused(r, /clear/, { label: 'D6' });
   assert.deepEqual(listing(s.agyDir), before, 'a refused dispatch wrote round files');
   assert.equal(fs.existsSync(s.finalPath), false);
-  assert.ok(!s.changing().some(a => a[0] === 'agent' && a[1] === 'prompt'), 'a prompt was typed into an uncleared conversation');
   assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear'], ['pane', 'send-keys', PANE, 'Enter']]);
   s.setScenario({});
   dispatchAndFinish(s, 1);
@@ -545,6 +546,7 @@ test('i1005 D9(b) a permission prompt after Enter: NOT DONE naming it, and Enter
   const enters = s.changing().filter(a => a[1] === 'send-keys');
   assert.equal(enters.length, 2, `Enter pressed ${enters.length} times (an Enter on the card would approve it): ${JSON.stringify(s.changing())}`);
   assert.equal(s.herdrState().panes[PANE].prompt, 'file', 'the permission card was answered');
+  assert.equal(s.herdrState().panes[PANE].approved ?? 0, 0, 'the permission card was approved');
 });
 
 test('i1005 D9(c) the prompt never reaches the input box: NOT DONE, and no Enter after the prompt', t => {
@@ -553,16 +555,22 @@ test('i1005 D9(c) the prompt never reaches the input box: NOT DONE, and no Enter
   assert.equal(r.status, 1, out(r));
   assert.match(NOT_DONE.exec(r.stderr)?.[1] ?? '', /input box/);
   const c = s.changing();
-  const at = c.findIndex(a => a[0] === 'agent' && a[1] === 'prompt');
+  const at = c.findIndex(a => a[1] === 'send-text' && a[3] === promptFor(s, 1));
   assert.ok(at >= 0, JSON.stringify(c));
   assert.deepEqual(c.slice(at + 1), [], `something was sent after the prompt: ${JSON.stringify(c.slice(at + 1))}`);
 });
 
-test('i1005 D9(d) herdr agent prompt that already submits is acknowledged without an extra Enter', t => {
-  const s = scenario(t, { scenario: { promptSubmits: true } });
+test('i1005 D9(d) the prompt is submitted by exactly one Enter, sent only once the box holds exactly the prompt', t => {
+  const s = scenario(t);
   assertDispatched(s, s.run(), 1);
   const c = s.changing();
-  assert.deepEqual(c.at(-1).slice(0, 3), ['agent', 'prompt', 'agy-auditor'], `an Enter followed a submitted prompt: ${JSON.stringify(c)}`);
+  const at = c.findIndex(a => a[1] === 'send-text' && a[3] === promptFor(s, 1));
+  assert.deepEqual(c.slice(at + 1), [['pane', 'send-keys', PANE, 'Enter']], JSON.stringify(c));
+  // The Enter's own guard read came after the typing and showed the prompt in the box.
+  const all = s.calls();
+  const typed = all.findIndex(a => a[1] === 'send-text' && a[3] === promptFor(s, 1));
+  const enter = all.findIndex((a, i) => i > typed && a[1] === 'send-keys');
+  assert.ok(all.slice(typed + 1, enter).some(a => a[0] === 'pane' && a[1] === 'read'), `no pane read between the prompt and its Enter: ${JSON.stringify(all.slice(typed))}`);
 });
 
 test('i1005 D10 a lost agent name is restored with herdr agent rename before the prompt', t => {
@@ -571,7 +579,7 @@ test('i1005 D10 a lost agent name is restored with herdr agent rename before the
   assertDispatched(s, s.run(), 1);
   const c = s.changing();
   const rename = c.findIndex(a => a[0] === 'agent' && a[1] === 'rename');
-  const prompt = c.findIndex(a => a[0] === 'agent' && a[1] === 'prompt');
+  const prompt = c.findIndex(a => a[1] === 'send-text' && a[3] !== '/clear');
   assert.deepEqual(c[rename], ['agent', 'rename', PANE, 'agy-auditor']);
   assert.ok(rename < prompt, JSON.stringify(c));
   assert.equal(s.herdrState().panes[PANE].agent.name, 'agy-auditor');
@@ -590,7 +598,7 @@ test('i1005 D11 a working pane after an unacknowledged attempt blocks the next o
 test('i1005 D12 paths with a space, a quote and a $ survive the prompt', t => {
   const s = scenario(t, { wtParent: "w t'1$x", agyParent: "a b'c$d" });
   dispatchAndFinish(s, 1);
-  const prompt = s.changing().find(a => a[1] === 'prompt')[3];
+  const prompt = s.changing().find(a => a[1] === 'send-text' && a[3] !== '/clear')[3];
   assert.equal(prompt, promptFor(s, 1));
   assert.ok(prompt.includes(s.attempt(1).report));
   for (const stray of ['a', "b'c$d", 'w', "t'1$x", '1$x']) assert.equal(fs.existsSync(path.join(s.dir, stray)), false, `stray ${stray}`);
@@ -662,13 +670,14 @@ test('i1005 D18 a prompt that agy output pushed off a 12-row screen is still ack
   assert.equal(s.finalRecord().attempts[0].acked, true);
 });
 
-// fix1 live run (2026-12-03): herdr `agent prompt` submitted the prompt itself and agy drew it a moment later; a single
-// screen read in between saw neither the box text nor the conversation and the dispatcher gave up.
-test('i1005 D19 a submitted prompt that agy draws late is acknowledged, with no Enter after the prompt', t => {
-  const s = scenario(t, { scenario: { promptSubmits: true, renderLag: 4 } });
+// fix1 live run (2026-12-03): agy draws a submitted prompt a moment later; reads in between show neither the box text
+// nor the conversation. The dispatcher waits for the acknowledgment and never sends a second Enter.
+test('i1005 D19 a submitted prompt that agy draws late is acknowledged, with no second Enter', t => {
+  const s = scenario(t, { scenario: { renderLag: 4 } });
   assertDispatched(s, s.run(), 1);
   const c = s.changing();
-  assert.deepEqual(c.at(-1).slice(0, 3), ['agent', 'prompt', 'agy-auditor'], `something followed the prompt: ${JSON.stringify(c)}`);
+  assert.equal(c.filter(a => a[1] === 'send-keys').length, 2, JSON.stringify(c));
+  assert.deepEqual(c.at(-1), ['pane', 'send-keys', PANE, 'Enter'], `something followed the prompt's Enter: ${JSON.stringify(c)}`);
 });
 
 // fix2 (gpt F1): the stage-1 auditors' real VERDICT layout (`VERDICT   audit · <round> @ <head7>   (range <base7>..<head7>)
@@ -718,4 +727,81 @@ test('i1005 D22 a copy failing after the tree snapshot: NOT DONE attempt 1 recor
   fs.chmodSync(req, 0o644);
   s.editPane(p => { p.agent.status = 'done'; });
   assertDispatched(s, s.run(), 2);
+});
+
+// fix2 (gpt F2): a permission card's default answer is Yes, so an Enter (or a typed 1/2) that lands on it approves it.
+// herdr shows the live file read and write cards as `done` (only the command card as `blocked`), so its status alone
+// does not reveal them. A card drawn after a keystroke, before the next one, must stop the next one: the dispatcher
+// reads the pane right before each keystroke and sends nothing more when a card shows. The card stays pending, nothing
+// is approved. A card at the /clear step is NOT DONE without an attempt (no round file, no record); a card after the
+// prompt was typed is NOT DONE attempt 1.
+const EVENTS = [
+  { after: 'clear-typed', last: ['pane', 'send-text', PANE, '/clear'], attempt: false },
+  { after: 'cleared', last: ['pane', 'send-keys', PANE, 'Enter'], attempt: false },
+  { after: 'prompt-typed', last: null, attempt: true },
+];
+for (const ev of EVENTS) {
+  for (const kind of ['file', 'write', 'command']) {
+    test(`i1005 D23 a ${kind} card drawn right after ${ev.after} stops the next keystroke: NOT DONE, nothing approved`, t => {
+      const s = scenario(t, { scenario: { cardOn: { after: ev.after, kind } } });
+      const r = s.run();
+      assert.equal(r.status, 1, out(r));
+      assert.match(NOT_DONE.exec(r.stderr)?.[1] ?? '', /permission prompt/, out(r));
+      assert.match(r.stderr, /nothing more (was )?sent/, out(r));
+      const p = s.herdrState().panes[PANE];
+      assert.equal(p.approved ?? 0, 0, `the ${kind} card was approved: ${JSON.stringify(s.changing())}`);
+      assert.equal(p.denied ?? 0, 0, `the ${kind} card was answered`);
+      assert.equal(p.prompt, kind, 'the card is no longer pending');
+      const c = s.changing();
+      const last = ev.last ?? ['pane', 'send-text', PANE, promptFor(s, 1)];
+      assert.deepEqual(c.at(-1), last, `something was sent after ${ev.after}: ${JSON.stringify(c)}`);
+      assert.equal(c.filter(a => a.join(' ') === last.join(' ')).length, 1, JSON.stringify(c));
+      if (ev.attempt) {
+        const at = s.finalRecord().attempts;
+        assert.equal(at.length, 1);
+        assert.equal(at[0].acked, false);
+        assert.match(at[0].reason, /permission prompt/);
+      } else {
+        assert.equal(fs.existsSync(s.finalPath), false, 'a card at the /clear step was recorded as an attempt');
+        assert.equal(fs.existsSync(s.attempt(1).round), false, 'round files were written after a card at the /clear step');
+      }
+    });
+  }
+}
+
+// The guard reads herdr's status, then the screen, then sends. A write card (status done) drawn after the status read
+// must still stop the keystroke, so the screen read is the last call before each send.
+test('i1005 D23b a write card drawn after the status read, before the screen read, still stops the keystroke', t => {
+  for (const after of ['clear-typed', 'prompt-typed']) {
+    const s = scenario(t, { scenario: { cardOn: { after, kind: 'write', calls: 2 } } });
+    const r = s.run();
+    assert.equal(r.status, 1, `${after}\n${out(r)}`);
+    const p = s.herdrState().panes[PANE];
+    assert.equal(p.approved ?? 0, 0, `${after}: the card was approved: ${JSON.stringify(s.calls().slice(-6))}`);
+    assert.equal(p.prompt, 'write', after);
+  }
+});
+
+test('i1005 D24 the slash menu highlighting another command: Enter is not sent, nothing counted', t => {
+  const s = scenario(t, { scenario: { menuFirst: '/config' } });
+  const r = s.run();
+  assertRefused(r, /\/clear/, { label: 'D24' });
+  assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear']], 'Enter was sent on another highlighted command');
+  assert.equal(fs.existsSync(s.finalPath), false);
+});
+
+test('i1005 D25 the fake pane draws live cards in place of the box, and a typed 1 or Enter approves them', t => {
+  // Fixture check the D23 rows rely on (fix2 probe: a typed digit and herdr's Enter answered live cards).
+  const s = scenario(t);
+  s.editPane(p => { p.prompt = 'write'; p.agent.status = 'done'; });
+  const fake = path.join(s.bin, 'herdr');
+  const call = (...a) => spawnSync(fake, a, { env: s.env, encoding: 'utf8' });
+  const view = call('pane', 'read', PANE, '--source', 'visible').stdout;
+  assert.match(view, /Allow creation of this file\?/);
+  assert.doesNotMatch(view.split('\n').slice(-3).join('\n'), /^> $/m, 'the card should replace the input box');
+  call('pane', 'send-text', PANE, 'i910');
+  assert.equal(s.herdrState().panes[PANE].approved, 1, 'a typed 1 did not approve the card');
+  s.editPane(p => { p.prompt = 'file'; });
+  call('pane', 'send-keys', PANE, 'Enter');
+  assert.equal(s.herdrState().panes[PANE].approved, 2, 'Enter did not approve the card');
 });
