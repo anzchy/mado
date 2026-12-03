@@ -2,22 +2,30 @@
 # dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX>
 #   [--agy-dir <dir>] [--record-dir <dir>]
 # dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]
-# #1005 stage 2 of the three-stage audit: send agy-auditor both stage-1 reports of a round (dispatch-audit.sh, stage 1)
-# and have it write the one final report. Stage 3 is `--check` (below).
-# Refused (exit 2, `dispatch-agy-audit: refused: <reason>`) before any write or state-changing herdr call:
+# #1005 stage 2 of the three-stage audit: send the persistent agy-auditor pane (an interactive agy started by
+# start-agy-auditor.sh) both stage-1 reports of a round (dispatch-audit.sh, stage 1) and have it write the one final
+# report. Stage 3 is `--check` (below).
+# Refused (exit 2, `dispatch-agy-audit: refused: <reason>`) before any file is written or anything is typed into the pane:
 #   arguments; worktree-preconditions.sh (branch, head); a base that is not a commit or not an ancestor of the head;
 #   the stage-1 record <record-dir>/<round>-dispatch.json missing, unreadable, for another task or head, or not done;
 #   for gpt-auditor and opus-auditor: no entry, no report path, no report file, a report older than its dispatched_at
 #   (same second counts as fresh), not exactly one `Report-Task: <round>` line, not exactly one valid COUNT line, no
 #   VERDICT line, or the head's 7-character prefix absent; an agy dir that is not an absolute, existing, writable
-#   directory or that lies under /tmp; an attempt of this head still running (.started without .exit); two attempts
-#   already made for this head (ask the owner); a .started without .exit at the new attempt's path (orphaned run); the
-#   new attempt's report already present; `herdr agent list` failing; any agent on the agy-auditor pane (busy).
-# Then attempt n (1 + attempts recorded for this head; a record for another head is replaced) writes, in the agy dir,
-# <round>-agy<n>-{diff.patch,request.md,settings.json,prompt.txt}; finished files of an older run with the same names
-# are moved aside (<file>.<head7>.prev), never deleted. The pane is renamed agy-auditor and runs agy-audit-run.sh.
-# Acknowledged = <report>.started appears within MADO_DISPATCH_START_SECS, with exactly the line
-# `Report-Task: <round>-agy<n>` and an mtime not before this attempt's dispatched_at.
+#   directory or that lies under /tmp; two attempts already made for this head (ask the owner); the attempt's round
+#   folder or report already there without a record of another head; the pane (read-only herdr calls): `herdr agent
+#   list` failing, no agy agent on it, agy not idle or done, the name agy-auditor on another pane, agy not running with
+#   --settings <agy dir>/agy-auditor-settings.json or with the skip-permissions flag, that file not the session list
+#   start-agy-auditor.sh writes (references/agy-auditor-permissions.json filled with real paths for the pane's
+#   workspace), a mode in the footer (auto, accept-edits, plan), a permission prompt on screen, or text in the input box.
+#   Then a lost name is restored (`herdr agent rename <pane> agy-auditor`) and the conversation is cleared (`/clear`,
+#   Enter); refused when the screen still shows a conversation within MADO_DISPATCH_CLEAR_SECS. None of these counts.
+# Then attempt n (1 + attempts recorded for this head; a record for another head is replaced) writes
+# <agy dir>/rounds/<round>-agy<n>/{request.md,diff.patch,prompt.txt,tree/,stage1/{gpt,opus}-{report,request}/<name>}
+# (tree/ is `git archive <head>`: the head's tracked files only); the report goes to <agy dir>/reports/<round>-agy<n>.md.
+# A round folder or report left by an attempt of another head is moved aside (<path>.<head7>.prev), never deleted.
+# The prompt is typed with `herdr agent prompt agy-auditor`; Enter is sent only when the input box holds exactly the
+# prompt (Enter on a permission card would approve it). Acknowledged = within MADO_DISPATCH_START_SECS herdr shows the
+# agent `working` and the conversation shows the prompt (round, head, request, report, Report-Task).
 # Exit 0 prints `dispatched <round> @ <head>: agy-auditor acknowledged (attempt n of 2)`, `report: agy-auditor <path>`
 # and `report-task: <round>-agy<n>`; exit 1 prints `NOT DONE <round>: agy-auditor not acknowledged (<reason>)`.
 # Every attempt is kept in <record-dir>/<round>-final-dispatch.json. Stage-1 verdicts and COUNT lines are never printed.
@@ -37,16 +45,21 @@ import calendar
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
 
 HERE = os.environ["MADO_DISPATCH_DIR"]
 SKILL = os.path.dirname(HERE)
-RUNNER = os.path.join(HERE, "agy-audit-run.sh")
 REQUEST_TEMPLATE = os.path.join(SKILL, "references", "templates", "agy-synthesis-request.md")
 SETTINGS_TEMPLATE = os.path.join(SKILL, "references", "agy-auditor-permissions.json")
+SETTINGS_NAME = "agy-auditor-settings.json"
+AGENT = "agy-auditor"
+SKIP_FLAG = "--dangerously-" + "skip-permissions"
+RULE = re.compile(r"^\s*─{3,}\s*$")
+MODE = re.compile(r"(?:^|\s)(auto|accept-edits|plan) · ")
+CARD = re.compile(r"^\s*(?:>\s*)?[0-9]\.\s+(?:Yes|No)\b|Requesting permission|Allow access to|Run this command\?")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 USAGE = ("usage: dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> "
          "[--agy-dir <dir>] [--record-dir <dir>]\n"
          "usage: dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]")
@@ -198,40 +211,197 @@ def agy_dir(given):
 
 
 def names(directory, rnd, n):
-    stem = os.path.join(directory, f"{rnd}-agy{n}")
-    report = f"{stem}.md"
-    return {"report": report, "started": f"{report}.started", "exit": f"{report}.exit", "log": f"{report}.log",
-            "diff": f"{stem}-diff.patch", "request": f"{stem}-request.md", "settings": f"{stem}-settings.json",
-            "prompt": f"{stem}-prompt.txt"}
+    rounds = os.path.join(directory, "rounds", f"{rnd}-agy{n}")
+    return {"round": rounds, "request": os.path.join(rounds, "request.md"), "diff": os.path.join(rounds, "diff.patch"),
+            "prompt": os.path.join(rounds, "prompt.txt"), "tree": os.path.join(rounds, "tree"),
+            "report": os.path.join(directory, "reports", f"{rnd}-agy{n}.md")}
 
 
-def busy_check(pane):
+def run_herdr(args, error, timeout=20):
     try:
-        result = subprocess.run(["herdr", "agent", "list"], text=True, capture_output=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise Refused(f"herdr agent list unavailable ({type(exc).__name__}); cannot tell whether {pane} is busy") from exc
+        result = subprocess.run(["herdr", *args], text=True, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
+        raise error(f"herdr {' '.join(args[:2])} unavailable ({type(exc).__name__})") from exc
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip().replace("\n", " ")[:120]
-        raise Refused(f"herdr agent list failed ({detail or result.returncode}); cannot tell whether {pane} is busy")
+        detail = (result.stderr or result.stdout).strip().replace("\n", " ")[:160]
+        raise error(f"herdr {' '.join(args[:2])} failed ({detail or result.returncode})")
+    return result.stdout
+
+
+def herdr_json(args, error=Refused):
     try:
-        agents = json.loads(result.stdout)["result"]["agents"]
-        on_pane = [a for a in agents if isinstance(a, dict) and a.get("pane_id") == pane]
+        return json.loads(run_herdr(args, error))["result"]
     except (KeyError, TypeError, ValueError) as exc:
-        raise Refused(f"herdr agent list output is not readable; cannot tell whether {pane} is busy") from exc
-    if on_pane:
-        agent = on_pane[0]
-        raise Refused(f"pane {pane} is busy: agent {agent.get('agent')} ({agent.get('name')}) runs there; "
-                      "it does not count as an attempt")
+        raise error(f"herdr {' '.join(args[:2])} output is not readable") from exc
 
 
-def herdr(*args):
+class Screen:
+    """The visible agy screen: conversation lines above the input box, the input box text, the footer line."""
+
+    def __init__(self, text):
+        lines = [line.rstrip() for line in ANSI.sub("", text).splitlines()]
+        while lines and not lines[-1].strip():
+            lines.pop()
+        self.lines = lines
+        self.footer = lines[-1] if lines else ""
+        rules = [i for i, line in enumerate(lines) if RULE.match(line)]
+        if len(rules) >= 2:
+            top, bottom = rules[-2], rules[-1]
+            self.above = lines[:top]
+            box = " ".join(line.strip() for line in lines[top + 1:bottom]).strip()
+            self.input = box[1:].strip() if box.startswith(">") else box
+            self.has_box = True
+        else:
+            self.above, self.input, self.has_box = lines, "", False
+
+    def prompts(self):
+        return [line for line in self.above if line.lstrip().startswith(">")]
+
+    def conversation(self):
+        """Everything from the first `> ` line above the input box on, whitespace removed (agy wraps long prompts)."""
+        idx = next((i for i, line in enumerate(self.above) if line.lstrip().startswith(">")), None)
+        return "" if idx is None else re.sub(r"\s+", "", "".join(self.above[idx:]))
+
+    def mode(self):
+        m = MODE.search(self.footer)
+        return m.group(1) if m else None
+
+    def busy(self):
+        return "esc to cancel" in self.footer
+
+    def card(self):
+        return any(CARD.search(line) for line in self.lines)
+
+
+def screen(pane, error):
+    return Screen(run_herdr(["pane", "read", pane, "--source", "visible"], error))
+
+
+def expected_settings(directory, workspace):
+    with open(SETTINGS_TEMPLATE, encoding="utf-8") as handle:
+        template = json.load(handle)
+    values = {"ROUNDS_DIR": os.path.join(directory, "rounds"), "REPORTS_DIR": os.path.join(directory, "reports"), "WORKSPACE": workspace}
+    return {"agentMode": template["agentMode"], "toolPermission": template["toolPermission"],
+            "permissions": {k: [fill(e, values, "the permission template") for e in v] for k, v in template["permissions"].items()}}
+
+
+def check_pane(pane, directory):
+    """Read-only: the pane holds an idle agy-auditor started by start-agy-auditor.sh with the session list unchanged.
+    Returns whether the name must be restored."""
+    agents = herdr_json(["agent", "list"]).get("agents")
+    if not isinstance(agents, list):
+        raise Refused("herdr agent list output is not readable")
+    on_pane = [a for a in agents if isinstance(a, dict) and a.get("pane_id") == pane]
+    if not on_pane:
+        raise Refused(f"pane {pane} has no agy agent; start it with start-agy-auditor.sh {pane}")
+    entry = on_pane[0]
+    if entry.get("agent") != "agy":
+        raise Refused(f"pane {pane} runs {entry.get('agent')} ({entry.get('name')}), not agy; it is not the agy-auditor pane")
+    status = entry.get("agent_status")
+    if status not in ("idle", "done"):
+        raise Refused(f"agy-auditor on {pane} is {status}, not idle; wait for its turn to end (it does not count as an attempt)")
+    others = [a.get("pane_id") for a in agents if isinstance(a, dict) and a.get("name") == AGENT and a.get("pane_id") != pane]
+    if others:
+        raise Refused(f"the agent name {AGENT} is on {others[0]}, not on {pane}; fix the names first")
     try:
-        result = subprocess.run(["herdr", *args], text=True, capture_output=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise NotAcked(f"herdr {args[0]} {args[1]} unavailable: {type(exc).__name__}") from exc
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip().replace("\n", " ")[:120]
-        raise NotAcked(f"herdr {args[0]} {args[1]} failed: {detail or result.returncode}")
+        argv = herdr_json(["pane", "process-info", "--pane", pane])["process_info"]["foreground_processes"][0]["argv"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise Refused(f"herdr pane process-info has no argv for {pane}") from exc
+    argv = [str(a) for a in argv]
+    if SKIP_FLAG in argv:
+        raise Refused(f"agy on {pane} runs with {SKIP_FLAG}; quit it and start it with start-agy-auditor.sh {pane}")
+    settings = os.path.join(directory, SETTINGS_NAME)
+    given = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--settings"]
+    if given != [settings]:
+        raise Refused(f"agy on {pane} does not run with --settings {settings} ({' '.join(argv)}); quit it and start it with "
+                      f"start-agy-auditor.sh {pane}")
+    info = herdr_json(["pane", "get", pane]).get("pane") or {}
+    cwd = info.get("foreground_cwd") or info.get("cwd")
+    if not isinstance(cwd, str) or not os.path.isabs(cwd):
+        raise Refused(f"pane {pane} has no absolute working directory")
+    try:
+        with open(settings, encoding="utf-8") as handle:
+            current = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        raise Refused(f"the agy-auditor settings {settings} are not readable ({type(exc).__name__}); restart with "
+                      f"start-agy-auditor.sh {pane}") from exc
+    if current != expected_settings(directory, os.path.realpath(cwd)):
+        raise Refused(f"the agy-auditor settings {settings} are not the session list start-agy-auditor.sh writes for "
+                      f"{os.path.realpath(cwd)}; quit agy and start it again with start-agy-auditor.sh {pane}")
+    view = screen(pane, Refused)
+    if view.mode():
+        raise Refused(f"agy on {pane} is in {view.mode()} mode (footer `{view.footer.strip()}`); press Shift+Tab until the "
+                      "footer shows no mode, so the session list applies")
+    if view.card():
+        raise Refused(f"a permission prompt is waiting on {pane}; answer it by hand (never with Enter here)")
+    if not view.has_box:
+        raise Refused(f"no agy input box on the {pane} screen")
+    if view.input:
+        raise Refused(f"the agy input box on {pane} has text ({view.input[:40]!r}); clear it by hand")
+    return entry.get("name") != AGENT
+
+
+def wait(pane, deadline, done):
+    while True:
+        view = screen(pane, NotAcked)
+        status = herdr_json(["agent", "get", AGENT], NotAcked).get("agent", {}).get("agent_status")
+        if done(view, status):
+            return view, status, True
+        if time.monotonic() >= deadline:
+            return view, status, False
+        time.sleep(POLL)
+
+
+def clear(pane, rename):
+    try:
+        if rename:
+            run_herdr(["agent", "rename", pane, AGENT], NotAcked)
+        run_herdr(["pane", "send-text", pane, "/clear"], NotAcked)
+        run_herdr(["pane", "send-keys", pane, "Enter"], NotAcked)
+        _, status, ok = wait(pane, time.monotonic() + CLEAR, lambda v, st: not v.prompts() and not v.input and not v.busy()
+                             and v.has_box and st in ("idle", "done"))
+    except NotAcked as exc:
+        raise Refused(f"cannot clear the agy-auditor conversation on {pane}: {exc}") from exc
+    if not ok:
+        raise Refused(f"/clear did not empty the agy-auditor conversation on {pane} within {CLEAR:g}s (status {status}); "
+                      "nothing was sent")
+
+
+def send(pane, prompt):
+    want = re.sub(r"\s+", "", prompt)
+    run_herdr(["agent", "prompt", AGENT, prompt], NotAcked)
+    view = screen(pane, NotAcked)
+    if want not in view.conversation():
+        if view.card():
+            raise NotAcked(f"a permission prompt appeared on {pane} before Enter; nothing submitted")
+        if re.sub(r"\s+", "", view.input) != want:
+            raise NotAcked(f"the prompt did not reach the agy input box on {pane}; Enter not sent")
+        run_herdr(["pane", "send-keys", pane, "Enter"], NotAcked)
+    view, status, ok = wait(pane, time.monotonic() + START, lambda v, st: st == "working" and want in v.conversation())
+    if ok:
+        return
+    if view.card():
+        raise NotAcked(f"a permission prompt is waiting on {pane} (status {status}); answer it by hand or press Escape")
+    if want not in view.conversation():
+        raise NotAcked(f"the conversation on {pane} does not show the prompt within {START:g}s (status {status})")
+    raise NotAcked(f"agy-auditor did not reach working within {START:g}s (status {status})")
+
+
+def snapshot_tree(wt, head, dest):
+    os.makedirs(dest)
+    archive = subprocess.Popen(["git", "-C", wt, "archive", "--format=tar", head], stdout=subprocess.PIPE, env=GIT_ENV)
+    extract = subprocess.run(["tar", "-x", "-f", "-", "-C", dest], stdin=archive.stdout, capture_output=True)
+    archive.stdout.close()
+    if archive.wait() != 0 or extract.returncode != 0:
+        raise Refused(f"git archive {head} into {dest} failed: {extract.stderr.decode(errors='replace').strip()[:120]}")
+
+
+def copy(src, dest):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(src, "rb") as handle:
+        data = handle.read()
+    with open(dest, "wb") as handle:
+        handle.write(data)
 
 
 def fill(template, values, what):
@@ -240,18 +410,6 @@ def fill(template, values, what):
             raise Refused(f"{what} has an unknown placeholder {match.group(0)}")
         return values[match.group(1)]
     return re.sub(r"\{\{([A-Z_]+)\}\}", one, template)
-
-
-def settings_for(values, same_request):
-    with open(SETTINGS_TEMPLATE, encoding="utf-8") as handle:
-        template = json.load(handle)
-    settings = {k: v for k, v in template.items() if k != "$comment"}
-    permissions = {}
-    for key, entries in template.get("permissions", {}).items():
-        kept = [e for e in entries if not (same_request and e == "read_file({{OPUS_AUDIT_REQUEST}})")]
-        permissions[key] = [fill(e, values, "the permission template") for e in kept]
-    settings["permissions"] = permissions
-    return json.dumps(settings, indent=2) + "\n"
 
 
 def diff_text(wt, base, head):
@@ -263,21 +421,6 @@ def diff_text(wt, base, head):
             raise Refused(f"git {args[0]} {base}..{head} failed in {wt}: {result.stderr.strip()[:120]}")
         parts.append(result.stdout)
     return "".join(parts)
-
-
-def acked(started, task, since, deadline):
-    while True:
-        try:
-            if int(os.stat(started).st_mtime) >= since:
-                with open(started, encoding="utf-8", errors="replace") as handle:
-                    lines = handle.read().splitlines()
-                if lines.count(f"Report-Task: {task}") == 1:
-                    return True
-        except OSError:
-            pass
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(POLL)
 
 
 def move_aside(paths, tag):
@@ -416,57 +559,54 @@ def main():
     old_attempts = old.get("attempts", []) if isinstance(old, dict) and isinstance(old.get("attempts"), list) else []
     old_attempts = [a for a in old_attempts if isinstance(a, dict)]
     attempts = [a for a in old_attempts if a.get("head") == head]
-    for prior in attempts:
-        report = prior.get("report") or ""
-        if os.path.lexists(f"{report}.started") and not os.path.lexists(f"{report}.exit"):
-            raise Refused(f"attempt {prior.get('report_task')} at {head} is still running ({report}.started has no .exit); "
-                          f"wait for it to end; if no agy-audit-run.sh process is left, move {report}.started aside "
-                          "and dispatch again")
     if len(attempts) >= MAX_ATTEMPTS:
         raise Refused(f"{MAX_ATTEMPTS} agy-auditor attempts already made for {rnd} at {head}; stop and ask the owner")
     n = len(attempts) + 1
     task = f"{rnd}-agy{n}"
     paths = names(directory, rnd, n)
-    started, exited = os.path.lexists(paths["started"]), os.path.lexists(paths["exit"])
-    if started and not exited:
-        raise Refused(f"{paths['started']} exists without {os.path.basename(paths['exit'])}: a run is still running or "
-                      "orphaned at this attempt's path; check the agy-auditor pane, then move it aside")
-    if os.path.lexists(paths["report"]) and not (started and exited):
-        raise Refused(f"agy-auditor report {paths['report']} already exists; a new attempt writes a new report")
-    leftovers = [p for p in paths.values() if os.path.lexists(p)]
-    busy_check(pane)
+    leftovers = [paths[k] for k in ("round", "report") if os.path.lexists(paths[k])]
+    tag = next((str(a.get("head", ""))[:7] for a in old_attempts if a.get("report_task") == task and a.get("head") != head), "")
+    if leftovers and not tag:
+        raise Refused(f"{leftovers[0]} already exists and no attempt of another head recorded it; a new attempt writes a "
+                      "new round folder and report, so move it aside by hand")
+    rename = check_pane(pane, directory)
 
-    # Everything below is computed before the first write, so a template error writes nothing.
-    values = {"ROUND": rnd, "HEAD": head, "BASE": base, "WORKTREE": wt, "AUDIT_REQUEST": requests["gpt"],
-              "OPUS_AUDIT_REQUEST": requests["opus"], "GPT_REPORT": stage1_reports["gpt"], "OPUS_REPORT": stage1_reports["opus"],
-              "DIFF": paths["diff"], "REPORT": paths["report"], "REPORT_TASK": task, "REQUEST": paths["request"]}
+    # Everything below the pane check is computed before the first write, so a template error writes nothing.
+    values = {"ROUND": rnd, "HEAD": head, "BASE": base, "TREE": paths["tree"], "DIFF": paths["diff"],
+              "REPORT": paths["report"], "REPORT_TASK": task}
+    copies = {}
+    for short in ("gpt", "opus"):
+        copies[f"{short}-report"] = (stage1_reports[short], os.path.join(paths["round"], "stage1", f"{short}-report",
+                                                                         os.path.basename(stage1_reports[short])))
+        copies[f"{short}-request"] = (requests[short], os.path.join(paths["round"], "stage1", f"{short}-request",
+                                                                    os.path.basename(requests[short])))
+    values.update(GPT_REPORT=copies["gpt-report"][1], OPUS_REPORT=copies["opus-report"][1],
+                  AUDIT_REQUEST=copies["gpt-request"][1], OPUS_AUDIT_REQUEST=copies["opus-request"][1])
     with open(REQUEST_TEMPLATE, encoding="utf-8") as handle:
         request_text = fill(handle.read(), values, "the synthesis template")
-    settings_text = settings_for(values, requests["gpt"] == requests["opus"])
     patch = diff_text(wt, base, head)
     prompt = (f"Final audit round {rnd} at head {head}: read and follow {paths['request']} with the file read tool "
               f"(no shell commands). Write your report only to {paths['report']}, with exactly one line "
-              f"`Report-Task: {task}`.\nReport-Task: {task}")
+              f"Report-Task: {task}.")
 
+    clear(pane, rename)
     if leftovers:
-        tag = next((str(a.get("head", ""))[:7] for a in old_attempts if a.get("report_task") == task and a.get("head") != head), "") or "old"
         move_aside(leftovers, tag)
+    os.makedirs(os.path.join(directory, "reports"), exist_ok=True)
+    snapshot_tree(wt, head, paths["tree"])
+    for src, dest in copies.values():
+        copy(src, dest)
     write(paths["diff"], patch)
     write(paths["request"], request_text)
-    write(paths["settings"], settings_text)
     write(paths["prompt"], prompt)
 
     since = int(time.time())
     entry = {"head": head, "report": paths["report"], "report_task": task,
              "stage1": {"gpt": stage1_reports["gpt"], "opus": stage1_reports["opus"]},
-             "request": paths["request"], "settings": paths["settings"], "diff": paths["diff"], "prompt": paths["prompt"],
-             "pane": pane, "dispatched_at": iso(since), "acked": False}
-    command = "bash " + " ".join(shlex.quote(p) for p in (RUNNER, paths["settings"], paths["prompt"], wt, paths["report"]))
+             "round_dir": paths["round"], "request": paths["request"], "diff": paths["diff"], "tree": paths["tree"],
+             "prompt": paths["prompt"], "pane": pane, "dispatched_at": iso(since), "acked": False}
     try:
-        herdr("pane", "rename", pane, "agy-auditor")
-        herdr("pane", "run", pane, command)
-        if not acked(paths["started"], task, since, time.monotonic() + START):
-            raise NotAcked(f"{paths['started']} did not appear with `Report-Task: {task}` within {START:g}s")
+        send(pane, prompt)
         entry.update(acked=True, acked_at=iso(int(time.time())))
     except NotAcked as exc:
         entry["reason"] = str(exc).replace("\n", " ")
@@ -483,6 +623,7 @@ def main():
 
 
 START = timer("MADO_DISPATCH_START_SECS", "45")
+CLEAR = timer("MADO_DISPATCH_CLEAR_SECS", "20")
 POLL = timer("MADO_DISPATCH_POLL_SECS", "0.25")
 try:
     sys.exit(main())
