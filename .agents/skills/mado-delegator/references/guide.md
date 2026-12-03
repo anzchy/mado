@@ -269,9 +269,11 @@ Use these as arguments to the same `listen-notify.py start` command, not as a se
 both `--thread` and a Claude pane. The destination is part of the immutable event identity, so changing host,
 terminal or pane requires a new event ID. Old schema-1 event config and receipts keep their Codex format.
 
-Use `--poll report-file` for agy-auditor (#1005): the same arguments as report mode, but the poll never asks herdr
-(herdr lists agy as idle for its whole run). It is done once the report is fresh with exactly one `Report-Task:` line,
-`missing-handoff` once a fresh `<report>.exit` shows agy ended without one, otherwise `timeout`.
+Use `--poll report ` for agy-auditor too (#1005 fix1), with `--agent agy-auditor`: the persistent interactive agy shows
+`working` in herdr while it runs and `done` when its turn ends (checked on agy 1.5.23, 2026-12-03). A turn stuck on a
+permission prompt also shows `done` (not `blocked`) without a report, so the listener reports `missing-handoff` after
+the idle grace rather than waiting for the timeout. The file-only report mode (the report file alone, no herdr)
+stays for a run without herdr status; the agy-auditor pane does not use it.
 
 Use `--poll handoff` for Kimi/Claude and add `--handoff-marker '## Fix round 1'` when a report is appended or
 reused. `--poll idle` remains available where no unique report can be required. Report mode checks the expected
@@ -482,15 +484,34 @@ sandbox's only writable root here) and refuses a report outside the writable roo
 the `~/.mado` spelling; six reports went to `/tmp` before this rule.
 
 **The three stages** (owner decision 2026-12-03, #1005). Stage 1 is the blind dual audit above. Stage 2:
-`$SK/scripts/dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> [--agy-dir <dir>] [--record-dir <dir>]` sends agy-auditor both stage-1 reports. It refuses (exit 2, nothing written, no pane touched)
+`$SK/scripts/dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> [--agy-dir <dir>] [--record-dir <dir>]` sends the persistent agy-auditor pane both stage-1 reports. It refuses (exit 2, nothing written, nothing typed)
 until the stage-1 record for this round and head is done and each report is fresh, has exactly one `Report-Task: <round>`
-line, one valid COUNT line, a VERDICT and the head. It writes the diff of `base..head`, the filled synthesis request
-(`references/templates/agy-synthesis-request.md`), the round's settings (`references/agy-auditor-permissions.json` with
-real paths: `read_file` on the request, the stage-1 audit request(s), both reports and the diff, `write_file` on the
-final report, nothing else) and the prompt, then runs `agy-audit-run.sh` in the agy-auditor pane. Exit 0 prints
-`report:` and `report-task: <round>-agy<n>`; attach `--poll report-file` to them. Exit 1 `NOT DONE`: agy was not
-acknowledged; a late runner may still start, and the next attempt is refused until its `.exit` exists. The listener
-reads the attempt's `.started` time, so a run that ends before the listener registers still counts.
+line, one valid COUNT line, a VERDICT and the head.
+
+The agy-auditor pane (w1:pF, home worktree `picsee-wt/agy-auditor`) is a persistent interactive agy, like
+gpt-auditor and opus-auditor. Start it once, at the pane's shell prompt, with `$SK/scripts/start-agy-auditor.sh w1:pF`.
+The helper fills `references/agy-auditor-permissions.json` with real paths into
+`~/.mado/herdr/agy-auditor/agy-auditor-settings.json`, creates `rounds/` and `reports/` there, and runs
+`herdr agent start agy-auditor --kind agy --pane w1:pF --timeout 120000 -- --model gemini-4-neon-medium --effort medium --settings <that file>`.
+The list applies to the whole session: read `rounds/`, write `reports/`, and deny (no prompt) every command, URL,
+download and MCP call and writes to `rounds/` or the pane workspace. agy matches rules against real paths, so the
+helper never writes the `~/.mado` symlink spelling. Interactive agy asks on any other action and waits: its
+permission prompt highlights Yes, so Enter approves it. Restart the pane with the helper after any change to the
+template, and never with the skip-permissions flag. A mode in the footer (`auto`, `accept-edits`, `plan`, from
+Shift+Tab) lifts the list: Shift+Tab back until the footer shows only the model.
+
+Before anything is written the dispatcher checks the pane (read-only): an agy agent, idle or done, named agy-auditor
+(a lost name is restored with `herdr agent rename`), running with the helper's `--settings` file whose content is
+the filled list, no mode in the footer, no permission prompt, an empty input box. It sends `/clear` + Enter and
+refuses when the conversation does not empty. Attempt n then copies every input under
+`~/.mado/herdr/agy-auditor/rounds/<round>-agy<n>/`: the filled synthesis request
+(`references/templates/agy-synthesis-request.md`), both stage-1 reports and requests, the diff of `base..head`, and
+`tree/`, the head's tracked files from `git archive` (no untracked file, no `.git`). The report goes to
+`reports/<round>-agy<n>.md`. It types the prompt with `herdr agent prompt agy-auditor`, presses Enter only when the
+input box holds exactly that prompt, and acknowledges only when herdr shows `working` and the conversation shows the
+prompt. Exit 0 prints `report:` and `report-task: <round>-agy<n>`; attach `--poll report ` to them. Exit 1 `NOT DONE`:
+not acknowledged (the reason names a prompt that never reached the input box, a permission prompt, or no `working`);
+read the pane before the retry, which is refused while agy still works.
 agy-auditor marks every finding CONFIRMED, REFUTED or UNVERIFIABLE with its own evidence, sets severity by
 `docs/agents/audit-dimensions.md`, adds its own findings and ends with VERDICT, a `STAGE1` line and COUNT.
 Stage 3: `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]` validates the latest attempt's report and prints `final <round> @ <head7>: <COUNT line>`.

@@ -71,7 +71,7 @@ def watch(agent, report, created_at, marker, interval, max_minutes, idle_grace_s
 
 
 def _fresh_exit(report, created_at):
-    """A `<report>.exit` written by agy-audit-run.sh for this run means agy has finished."""
+    """A fresh `<report>.exit` from a headless runner means the run has finished (the #1005 runner was removed in fix1)."""
     try:
         return Path(str(report) + ".exit").stat().st_mtime >= created_at
     except FileNotFoundError:
@@ -79,7 +79,7 @@ def _fresh_exit(report, created_at):
 
 
 def watch_file(report, created_at, marker, interval, max_minutes, sleep=time.sleep, monotonic=time.monotonic):
-    """Watch the report file alone; herdr shows agy as idle for the whole run, so its status is no signal."""
+    """Watch the report file alone, for a run herdr has no status for (the agy-auditor pane uses `watch`)."""
     report = Path(report)
     started = monotonic()
     while True:

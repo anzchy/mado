@@ -45,7 +45,7 @@ a successful guarded dry-run before a remote write (see `scripts/codex-rules/REA
 | w1:p3 | gpt-imple-2 | Codex `gpt-6-sol`, effort `medium` | `$SK/scripts/start-fresh-codex.sh <pane> <name> --cwd <pane-home> --task-worktree <task-worktree> --prompt '<task>'` (the line `new-task-worktree.sh --codex` prints) |
 | w1:p5 | gpt-auditor | Codex `gpt-6-sol`, effort `medium`; for a device run only, restart it with `-s danger-full-access` (its sandbox cannot run `pgrep`) and restart without it afterwards | `$SK/scripts/start-fresh-codex.sh <pane> <name> --cwd <worktree> --prompt '<audit request>'` |
 | w1:p6 | opus-auditor | Claude `--agent mado-opus-auditor --model opus` | send `/clear` + Enter, confirm `Context 0%` |
-| its own pane (named by the dispatcher) | agy-auditor | agy (Antigravity CLI), headless, one `agy -p` session per round: `dispatch-agy-audit.sh` runs `bash $SK/scripts/agy-audit-run.sh <settings> <prompt> <worktree> <report>` in the pane, which runs `agy --model gemini-4-neon-medium --settings <round settings> --print-timeout 45m -p <prompt>`. Settings from `$SK/references/agy-auditor-permissions.json`: `"agentMode": ""`, `"toolPermission": "request-review"`, allow only `read_file` on the synthesis request, the stage-1 audit request(s), both stage-1 reports and the diff, and `write_file` on the final report; no command, URL or MCP rule (anything else is auto-denied and ends the run) | nothing: every round is a new session |
+| w1:pF | agy-auditor | agy (Antigravity CLI), a persistent interactive pane like the Claude and Codex auditors (owner, 2026-12-03), model `gemini-4-neon-medium`, effort medium, home worktree `picsee-wt/agy-auditor`. Start it at the pane's shell prompt with `$SK/scripts/start-agy-auditor.sh w1:pF`, which writes `~/.mado/herdr/agy-auditor/agy-auditor-settings.json` (real path) from `$SK/references/agy-auditor-permissions.json` and runs `herdr agent start agy-auditor --kind agy --pane w1:pF --timeout 120000 -- --model gemini-4-neon-medium --effort medium --settings <that file>`. The session list: `"agentMode": ""`, `"toolPermission": "request-review"`, allow `read_file` on `rounds/` and `write_file` on `reports/`; deny every command, URL, download and MCP call and writes to `rounds/` and the pane workspace. agy asks on anything else and waits (its highlighted answer is Yes): never press Enter on such a card | `dispatch-agy-audit.sh` sends `/clear` + Enter and checks the conversation is empty |
 | w1:p9 | opus-imple-1 | Claude Opus implementer (added 2026-10-25) | `/clear` + Enter |
 
 Any implementer pane may take Medium/High work (user 2026-10-25: "now codex usage is sufficient, fire up all gpt-imple-*
@@ -133,9 +133,12 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    `Report-Task: <round ID>` (for example, `Report-Task: issue90-implementation-r1`), with an exact ID match.
    This uses report freshness and
    `herdr` idle/done, independent of the scrolled pane viewport. Never infer the target from cached herdr state.
-   For agy-auditor use `--poll report-file` with the `report:` path and the `report-task:` ID that
-   `dispatch-agy-audit.sh` prints: herdr shows agy as idle for its whole run, so this mode watches the report file
-   alone and ends early when `<report>.exit` appears without a valid report.
+
+   For agy-auditor use `--poll report --agent agy-auditor` with the `report:` path and the `report-task:` ID that
+   `dispatch-agy-audit.sh` prints: herdr shows the interactive agy `working`, then `done` when its turn ends. A turn
+   stuck on a permission prompt also shows `done` without a report, so the listener reports missing-handoff after the
+   idle grace; read the pane, answer the card by hand or press Escape.
+
    See [the listener procedure](references/guide.md#durable-listener-notification). Scope stops → approve minimal hunks in an amendment file.
    Fixture-only test mistakes → approve. Network hang → `herdr pane send-keys <pane> Escape`, then "resume…".
    Codex sub-agent question → `herdr pane send-keys <pane> shift+left`, choose, Enter.
@@ -172,8 +175,11 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    the listeners to those real paths. Stage 2 starts when both stage-1 reports are in:
    `$SK/scripts/dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> [--agy-dir <dir>] [--record-dir <dir>]` (#1005). It refuses (exit 2) until both stage-1 reports exist for this round and head with
    exactly one `Report-Task: <round>` line and one valid COUNT line, and it never falls back to a stage-1 report. Exit 0
-   prints the `report:` and `report-task:` lines for the `--poll report-file` listener; exit 1 `NOT DONE` means agy was
-   not acknowledged (a late runner may still start; its `.exit` must exist before the retry). When that listener fires, stage 3 begins with `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]`: exit 0 prints
+   prints the `report:` and `report-task:` lines for the `--poll report ` listener. It sends the round to the persistent
+   agy-auditor pane: refused while agy works, shows a mode in the footer (Shift+Tab back to the default mode), shows a
+   permission prompt, or does not run with the start helper's settings; then `/clear`, the prompt, and Enter only when
+   the input box holds the prompt. Exit 1 `NOT DONE` means agy was not acknowledged (it did not reach `working` on the
+   prompt); check the pane before the retry. When that listener fires, stage 3 begins with `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]`: exit 0 prints
    `final <round> @ <head7>: <COUNT line>` and `verdict: <VERDICT line>`. An invalid or missing agy report (`NOT DONE`):
    retry once with a new `dispatch-agy-audit.sh` run, then stop and ask the owner; never use a stage-1 report instead.
    Neither stage-1 auditor runs Swift tests, so the delegator

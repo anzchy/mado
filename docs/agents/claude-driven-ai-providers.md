@@ -166,9 +166,17 @@ worktree；rebase、Device-Smoke 也在这里跑；合并后由清理任务删�
 （agy CLI，`gemini-4-neon-medium`）读两份报告，逐条标 CONFIRMED / REFUTED / UNVERIFIABLE，按 `audit-dimensions.md`
 定级，补充自己的发现，写出唯一的最终报告（`dispatch-agy-audit.sh`）。第三阶段：delegator 只收最终报告，不再合并、不重新评级，
 也不重新判定，按它的 COUNT 机械地套用修复与轮数上限规则。确认轮同样走三个阶段。agy 报告无效或缺失：重试一次，然后问 owner。
-agy 在 agy-auditor pane 里无头运行（`agy -p`，由 `agy-audit-run.sh` 启动），权限只来自每轮的 `--settings`
-（`references/agy-auditor-permissions.json`：`"agentMode": ""`、`"toolPermission": "request-review"`，只读指定文件、只写最终报告，
-不允许任何命令）。herdr 对 agy 一直显示 idle，所以 listener 用 `--poll report-file` 只看报告文件。
+agy-auditor 是常驻的交互式 pane，和 gpt-auditor、opus-auditor 一样（owner 2026-12-03）：pane w1:pF，herdr 名字
+`agy-auditor`，模型 `gemini-4-neon-medium`、effort medium，主目录 `picsee-wt/agy-auditor`。在该 pane 的 shell 提示符下用
+`start-agy-auditor.sh w1:pF` 启动：它把 `references/agy-auditor-permissions.json` 按真实路径填好，写到
+`~/.mado/herdr/agy-auditor/agy-auditor-settings.json`，再运行 `herdr agent start agy-auditor --kind agy --pane w1:pF`
+（参数 `--model gemini-4-neon-medium --effort medium --settings <该文件>`）。这份权限对整个会话生效：
+`"agentMode": ""`、`"toolPermission": "request-review"`，只读 `rounds/`、只写 `reports/`，命令、网址、下载、MCP 以及写
+`rounds/` 和 pane 工作目录一律 deny（不弹提示）；其他操作 agy 会弹权限提示并等待，默认选项是 Yes，所以不要在提示上按 Enter。
+`dispatch-agy-audit.sh` 先只读检查 pane，再发 `/clear` 并确认对话已清空，把本轮全部输入（含 head 的 `git archive` 快照）
+复制到 `rounds/<round>-agy<n>/`，输入提示后只在输入框正好是这段提示时按 Enter，herdr 显示 `working` 才算确认。
+listener 用 `--poll report`（herdr 对交互式 agy 显示 working → done；卡在权限提示时显示 done 且无报告，
+空闲宽限后报 missing-handoff）。
 
 ## 6. 审计配对（跨厂商）
 

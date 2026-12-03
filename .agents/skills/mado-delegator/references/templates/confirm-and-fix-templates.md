@@ -12,7 +12,7 @@ re-rank them. A confirm round runs the same three stages: `dispatch-audit.sh` to
 Branch <branch> @ <head7>, in the task worktree ~/Documents/mac-app/picsee-wt/<issue>-<slug> (the fix round continues there; the delegator re-runs mark-target.mjs for the new Report-Task). <Step 0: rebase onto origin/main — expected conflicts only in xcstrings / ledger md /
 ledger html (regenerate); never pipe git rebase; a conflict elsewhere: stop and report.> Reports (unblinded for you):
 ~/.mado/herdr/gpt-auditor/<item>-r1.md and ~/.mado/herdr/opus-auditor/<item>-r1.md; the findings below come from the
-final report ~/.picsee/herdr/agy-auditor/<round>-agy<n>.md.
+final report ~/.picsee/herdr/agy-auditor/reports/<round>-agy<n>.md.
 
 ## Must fix (blocking; confirm round follows)
 F1 [High] <one-paragraph trace> Fix: <direction, not code>. Tests: <continuation-gated / deterministic cases>.

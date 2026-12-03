@@ -919,7 +919,7 @@ def _build_parser():
 
 
 def _attempt_started_at(report, task, default):
-    """#1005: agy-audit-run.sh writes <report>.started before agy runs; agy may end before the listener registers."""
+    """#1005: a headless runner writes <report>.started before it runs; it may end before the listener registers."""
     started = Path(report + ".started")
     try:
         identities = [line for line in started.read_text(errors="replace").splitlines()
@@ -951,7 +951,7 @@ def _config_from_args(args):
                 config_path, args.handoff_marker, str(args.interval),
                 str(args.max_minutes), str(args.idle_grace_seconds)]
         if args.poll == "report-file":
-            # agy-auditor: herdr has no status for agy, so the poll watches the report file alone.
+            # A run herdr has no status for: the poll watches the report file alone (agy-auditor uses report).
             poll.append("file-only")
     created_at = time.time()
     if args.poll == "report-file":
