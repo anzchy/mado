@@ -50,6 +50,8 @@ import sys
 import time
 
 HERE = os.environ["MADO_DISPATCH_DIR"]
+sys.path.insert(0, HERE)
+import agy_settings  # noqa: E402  (scripts/agy_settings.py, shared with start-agy-auditor.sh)
 SKILL = os.path.dirname(HERE)
 REQUEST_TEMPLATE = os.path.join(SKILL, "references", "templates", "agy-synthesis-request.md")
 SETTINGS_TEMPLATE = os.path.join(SKILL, "references", "agy-auditor-permissions.json")
@@ -292,11 +294,10 @@ def screen(pane, error, source="recent"):
 
 
 def expected_settings(directory, workspace):
-    with open(SETTINGS_TEMPLATE, encoding="utf-8") as handle:
-        template = json.load(handle)
-    values = {"ROUNDS_DIR": os.path.join(directory, "rounds"), "REPORTS_DIR": os.path.join(directory, "reports"), "WORKSPACE": workspace}
-    return {"agentMode": template["agentMode"], "toolPermission": template["toolPermission"],
-            "permissions": {k: [fill(e, values, "the permission template") for e in v] for k, v in template["permissions"].items()}}
+    try:
+        return agy_settings.fill_settings(SETTINGS_TEMPLATE, directory, workspace)
+    except ValueError as exc:
+        raise Refused(str(exc)) from exc
 
 
 def check_pane(pane, directory):

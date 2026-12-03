@@ -9,8 +9,8 @@
 # The default agy dir is realpath(~/.mado)/herdr/agy-auditor. Never the skip-permissions flag.
 # Exit 0 prints `started agy-auditor on <pane>: settings <file>` and `argv: <agy argv>`; exit 1 `NOT STARTED agy-auditor
 # on <pane>: <reason>`; exit 2 `start-agy-auditor: refused: <reason>` (or usage) before anything is written or started:
-# a bad pane or argument, an agy dir that is not absolute, missing, under /tmp or inside the pane workspace (the
-# workspace write deny would cover the reports), `herdr agent list`/`pane get` failing, or an agent already on the pane.
+# a bad pane or argument, an agy dir that is not absolute, missing, under /tmp, inside the pane workspace, its parent
+# (the worktrees) or its main checkout (their write deny would cover the reports), `herdr agent list`/`pane get` failing, or an agent already on the pane.
 MADO_START_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 -B - "$@" <<'PY'
 import json
 import os
@@ -19,6 +19,8 @@ import subprocess
 import sys
 
 HERE = os.environ["MADO_START_DIR"]
+sys.path.insert(0, HERE)
+import agy_settings  # noqa: E402  (scripts/agy_settings.py, shared with dispatch-agy-audit.sh)
 TEMPLATE = os.path.join(os.path.dirname(HERE), "references", "agy-auditor-permissions.json")
 USAGE = "usage: start-agy-auditor.sh <pane wN:pX> [--agy-dir <dir>]"
 PANE = re.compile(r"w[0-9]+:p[0-9A-Za-z]+")
@@ -57,20 +59,11 @@ def herdr_json(*args):
         raise Refused(f"herdr {' '.join(args[:2])} output is not readable") from exc
 
 
-def settings_for(agy, workspace):
-    with open(TEMPLATE, encoding="utf-8") as handle:
-        template = json.load(handle)
-    values = {"ROUNDS_DIR": os.path.join(agy, "rounds"), "REPORTS_DIR": os.path.join(agy, "reports"), "WORKSPACE": workspace}
-
-    def fill(entry):
-        def one(match):
-            if match.group(1) not in values:
-                raise Refused(f"the permission template has an unknown placeholder {match.group(0)}")
-            return values[match.group(1)]
-        return re.sub(r"\{\{([A-Z_]+)\}\}", one, entry)
-
-    return {"agentMode": template["agentMode"], "toolPermission": template["toolPermission"],
-            "permissions": {k: [fill(e) for e in v] for k, v in template["permissions"].items()}}
+def settings_for(agy, workspace, values):
+    try:
+        return agy_settings.fill_settings(TEMPLATE, agy, workspace, values)
+    except ValueError as exc:
+        raise Refused(str(exc)) from exc
 
 
 def main():
@@ -82,8 +75,7 @@ def main():
         if rest[0] != "--agy-dir" or "--agy-dir" in opts or len(rest) < 2 or not rest[1]:
             usage()
         opts["--agy-dir"], rest = rest[1], rest[2:]
-    model = os.environ.get("MADO_AGY_MODEL") or "gemini-4-neon-medium"
-    effort = os.environ.get("MADO_AGY_EFFORT") or "medium"
+    model, effort = agy_settings.model_effort()
     if not SAFE_ARG.fullmatch(model) or not SAFE_ARG.fullmatch(effort):
         raise Refused("MADO_AGY_MODEL and MADO_AGY_EFFORT must be single plain words")
     given = opts.get("--agy-dir") or os.path.join(os.path.realpath(os.path.expanduser("~/.mado")), "herdr", "agy-auditor")
@@ -112,8 +104,13 @@ def main():
         raise Refused(f"agy dir {agy} and the pane workspace {workspace} overlap; the workspace write deny would cover "
                       "the reports (or the rounds would be the workspace)")
 
-    settings = settings_for(agy, workspace)
-    path = os.path.join(agy, "agy-auditor-settings.json")
+    values = agy_settings.values(agy, workspace)
+    for key in ("WORKTREES_DIR", "MAIN_CHECKOUT"):
+        if inside(agy, values[key]):
+            raise Refused(f"agy dir {agy} is inside {key} {values[key]} (the worktrees parent or the main checkout), whose "
+                          "write deny would cover the reports; use the agy-auditor folder")
+    settings = settings_for(agy, workspace, values)
+    path = agy_settings.settings_path(agy)
     for sub in ("rounds", "reports"):
         os.makedirs(os.path.join(agy, sub), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
@@ -121,7 +118,7 @@ def main():
         handle.write(json.dumps(settings, indent=2) + "\n")
     os.replace(tmp, path)
 
-    agy_args = ["--model", model, "--effort", effort, "--settings", path]
+    agy_args = agy_settings.expected_argv(agy)[1:]
     assert SKIP_FLAG not in agy_args
     try:
         result = subprocess.run(["herdr", "agent", "start", "agy-auditor", "--kind", "agy", "--pane", pane, "--timeout", "120000",
