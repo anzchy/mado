@@ -1,16 +1,20 @@
 {
-  "$comment": "#1005 agy-auditor permission template for `agy --settings` (one session, never saved). dispatch-agy-audit.sh replaces each placeholder with the round's real absolute path: REQUEST is the synthesis request, AUDIT_REQUEST and OPUS_AUDIT_REQUEST the stage-1 audit requests (the OPUS_AUDIT_REQUEST entry is dropped when it is the same file as AUDIT_REQUEST), GPT_REPORT and OPUS_REPORT the stage-1 reports, DIFF the range's log and diff written by the dispatcher, REPORT the final report. agentMode \"\" and toolPermission request-review turn off agy's default auto mode, so every action without a rule here is denied in headless mode. No shell command, URL, MCP or unsandboxed rule: the task worktree (agy's cwd) is readable by default, everything else is not.",
+  "$comment": "#1005 agy-auditor session permission list for `agy --settings` (never saved to the owner's settings). start-agy-auditor.sh fills it once per pane start with real paths (agy compares rules against real paths, so a symlinked path never matches): ROUNDS_DIR is <agy dir>/rounds, where dispatch-agy-audit.sh puts every round's inputs (synthesis request, stage-1 report and request copies, diff, tracked-file snapshot of the head); REPORTS_DIR is <agy dir>/reports, where each final report goes; WORKSPACE is the pane's own working directory. Interactive agy asks on any action without a rule and waits at the prompt (its highlighted answer is Yes), so everything the auditor must never do is in deny, which blocks at once without a prompt (deny > ask > allow): every command, URL, download and MCP call, and writes to the round inputs and the workspace. agentMode \"\" and toolPermission request-review keep agy out of its default auto mode, where an allow list restricts nothing.",
   "agentMode": "",
   "toolPermission": "request-review",
   "permissions": {
     "allow": [
-      "read_file({{REQUEST}})",
-      "read_file({{AUDIT_REQUEST}})",
-      "read_file({{OPUS_AUDIT_REQUEST}})",
-      "read_file({{GPT_REPORT}})",
-      "read_file({{OPUS_REPORT}})",
-      "read_file({{DIFF}})",
-      "write_file({{REPORT}})"
+      "read_file({{ROUNDS_DIR}})",
+      "write_file({{REPORTS_DIR}})"
+    ],
+    "deny": [
+      "command(*)",
+      "read_url(*)",
+      "execute_url(*)",
+      "download_url(*)",
+      "mcp(*)",
+      "write_file({{ROUNDS_DIR}})",
+      "write_file({{WORKSPACE}})"
     ]
   }
 }
