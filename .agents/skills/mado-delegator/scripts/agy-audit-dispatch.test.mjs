@@ -422,6 +422,11 @@ const REFUSALS = [
   { name: 'pane: agy runs without --settings', prep: s => { s.editPane(p => { p.argv = ['agy', '--model', 'gemini-4-neon-medium']; }); return {}; }, reason: /settings.*start-agy-auditor\.sh/ },
   { name: 'pane: agy runs with another settings file', prep: s => { s.editPane(p => { p.argv = ['agy', '--settings', path.join(s.dir, 'other.json')]; }); return {}; }, reason: /settings/ },
   { name: 'pane: agy runs with the skip-permissions flag', prep: s => { s.editPane(p => { p.argv.push(SKIP_FLAG); }); return {}; }, reason: /skip-permissions/ },
+  // fix2 (opus M6): the argv must be exactly the start helper's [agy, --model, m, --effort, e, --settings, S].
+  { name: 'fix2 pane: agy runs with an extra flag after the start helper\'s argv', prep: s => { s.editPane(p => { p.argv.push('--sandbox=none'); }); return {}; }, reason: /argv|start-agy-auditor\.sh/ },
+  { name: 'fix2 pane: agy runs with an extra flag before --settings', prep: s => { s.editPane(p => { p.argv.splice(1, 0, '--approval-mode', 'yolo'); }); return {}; }, reason: /argv|start-agy-auditor\.sh/ },
+  { name: 'fix2 pane: agy runs another model', prep: s => { s.editPane(p => { p.argv[2] = 'gemini-4-carbon'; }); return {}; }, reason: /argv|start-agy-auditor\.sh/ },
+  { name: 'fix2 pane: agy runs with a second --settings= list', prep: s => { s.editPane(p => { p.argv.push(`--settings=${path.join(s.dir, 'other.json')}`); }); return {}; }, reason: /argv|start-agy-auditor\.sh/ },
   { name: 'pane: the settings file was widened (command allowed)', prep: s => { editSettings(s, j => { j.permissions.allow.push('command(*)'); }); return {}; }, reason: /settings/ },
   { name: 'pane: the settings file names another workspace', prep: s => { editSettings(s, j => { j.permissions.deny = j.permissions.deny.map(e => e.replace(s.paneHome, s.dir)); }); return {}; }, reason: /settings/ },
   { name: 'pane: the settings file is missing', prep: s => { fs.rmSync(settingsPath(s)); return {}; }, reason: /settings/ },
