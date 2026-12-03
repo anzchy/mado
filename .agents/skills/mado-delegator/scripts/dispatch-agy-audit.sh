@@ -420,7 +420,8 @@ def main():
         report = prior.get("report") or ""
         if os.path.lexists(f"{report}.started") and not os.path.lexists(f"{report}.exit"):
             raise Refused(f"attempt {prior.get('report_task')} at {head} is still running ({report}.started has no .exit); "
-                          "wait for it to end")
+                          f"wait for it to end; if no agy-audit-run.sh process is left, move {report}.started aside "
+                          "and dispatch again")
     if len(attempts) >= MAX_ATTEMPTS:
         raise Refused(f"{MAX_ATTEMPTS} agy-auditor attempts already made for {rnd} at {head}; stop and ask the owner")
     n = len(attempts) + 1
