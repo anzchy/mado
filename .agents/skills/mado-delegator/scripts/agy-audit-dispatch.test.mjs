@@ -682,3 +682,40 @@ test('i1005 D20 stage-1 VERDICT lines in the auditors\' real layout are accepted
   }
   assertDispatched(s, s.run(), 1);
 });
+
+// fix2 (opus M3): a failure while writing the round inputs after /clear is attempt n, not acknowledged, with the
+// reason in the record and a NOT DONE line (no traceback); nothing is typed after /clear, and the next run is attempt
+// n+1 (the partial round folder belongs to a recorded attempt, so it is not "already there").
+function assertWriteFailure(s, r, why) {
+  assert.equal(r.status, 1, out(r));
+  assert.doesNotMatch(r.stderr, /Traceback|Error:/, out(r));
+  assert.match(NOT_DONE.exec(r.stderr)?.[1] ?? '', why, out(r));
+  assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear'], ['pane', 'send-keys', PANE, 'Enter']], 'something was typed after /clear');
+  const rec = s.finalRecord();
+  assert.equal(rec.attempts.length, 1);
+  assert.equal(rec.attempts[0].acked, false);
+  assert.equal(rec.attempts[0].report_task, `${ROUND}-agy1`);
+  assert.match(rec.attempts[0].reason, why);
+}
+test('i1005 D21 rounds/ unusable after /clear: NOT DONE attempt 1 recorded; the next run is attempt 2', t => {
+  const s = scenario(t);
+  const rounds = path.join(s.agyDir, 'rounds');
+  fs.rmSync(rounds, { recursive: true, force: true });
+  fs.writeFileSync(rounds, 'not a folder\n');
+  assertWriteFailure(s, s.run(), /round inputs/);
+  fs.rmSync(rounds);
+  fs.mkdirSync(rounds);
+  s.editPane(p => { p.agent.status = 'done'; });
+  assertDispatched(s, s.run(), 2);
+});
+test('i1005 D22 a copy failing after the tree snapshot: NOT DONE attempt 1 recorded; the partial folder does not block attempt 2', t => {
+  const s = scenario(t);
+  const req = s.requests['opus-auditor'];
+  fs.chmodSync(req, 0o000);
+  s.cleanup(() => fs.chmodSync(req, 0o644));
+  assertWriteFailure(s, s.run(), /round inputs/);
+  assert.ok(fs.existsSync(s.attempt(1).tree), 'the scenario should fail after the snapshot');
+  fs.chmodSync(req, 0o644);
+  s.editPane(p => { p.agent.status = 'done'; });
+  assertDispatched(s, s.run(), 2);
+});
