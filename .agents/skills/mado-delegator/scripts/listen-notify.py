@@ -143,7 +143,7 @@ def _validate_config(config):
                 or not isinstance(marker, str) or not marker.strip()
                 or "\n" in marker or "\r" in marker):
             raise ValueError("report polling requires non-empty, single-line task and handoff_marker")
-        if marker != task or len(poll) < 8 or poll[4] != task:
+        if marker != task or len(poll) < 8 or poll[4] != task or poll[8:] not in ([], ["file-only"]):
             raise ValueError("report polling requires handoff_marker and poll identity equal to task")
         if poll[1] != config["agent"] or Path(poll[2]) != handoff:
             raise ValueError("report polling requires the poll agent and report path to match config")
@@ -921,8 +921,6 @@ def _build_parser():
 def _config_from_args(args):
     script_dir = Path(__file__).resolve().parent
     handoff = str(Path(args.handoff).expanduser().resolve())
-    if args.poll == "report-file":
-        raise NotImplementedError("i1005 WI-5 stub")
     if args.poll == "idle":
         poll = [str(script_dir / "poll-idle.sh"), args.agent, str(args.interval), str(args.max_minutes)]
     elif args.poll == "handoff":
@@ -941,6 +939,9 @@ def _config_from_args(args):
         poll = [str(script_dir / "poll-report.py"), args.agent, handoff,
                 config_path, args.handoff_marker, str(args.interval),
                 str(args.max_minutes), str(args.idle_grace_seconds)]
+        if args.poll == "report-file":
+            # agy-auditor: herdr has no status for agy, so the poll watches the report file alone.
+            poll.append("file-only")
     created_at = time.time()
     if args.route is None:
         if not args.thread or any((args.pane, args.terminal_id, args.cwd)):
@@ -968,7 +969,7 @@ def _config_from_args(args):
         "handoff": handoff,
         "handoff_marker": args.handoff_marker,
         "poll": poll,
-        "poll_deadline_seconds": args.max_minutes * 60 + (args.interval if args.poll in ("idle", "report") else 60) + 10,
+        "poll_deadline_seconds": args.max_minutes * 60 + (args.interval if args.poll in ("idle", "report", "report-file") else 60) + 10,
         "created_at": created_at,
         "max_delivery_attempts": args.max_delivery_attempts,
         "initial_backoff_seconds": args.initial_backoff_seconds,

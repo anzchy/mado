@@ -70,12 +70,41 @@ def watch(agent, report, created_at, marker, interval, max_minutes, idle_grace_s
         sleep(min(interval, max_minutes * 60 - (now - started)))
 
 
+def _fresh_exit(report, created_at):
+    """A `<report>.exit` written by agy-audit-run.sh for this run means agy has finished."""
+    try:
+        return Path(str(report) + ".exit").stat().st_mtime >= created_at
+    except FileNotFoundError:
+        return False
+
+
 def watch_file(report, created_at, marker, interval, max_minutes, sleep=time.sleep, monotonic=time.monotonic):
-    raise NotImplementedError("i1005 WI-5 stub")
+    """Watch the report file alone; herdr shows agy as idle for the whole run, so its status is no signal."""
+    report = Path(report)
+    started = monotonic()
+    while True:
+        now = monotonic()
+        if _fresh_report(report, created_at, marker):
+            return "done"
+        if _fresh_exit(report, created_at):
+            return "missing-handoff"
+        if now - started >= max_minutes * 60:
+            return "timeout"
+        sleep(min(interval, max_minutes * 60 - (now - started)))
+
+
+USAGE = "usage: poll-report.py <agent> <report> <config> <marker> <interval> <max-minutes> <idle-grace> [file-only]"
 
 
 if __name__ == "__main__":
-    agent, path, config_path, marker, seconds, minutes, grace = sys.argv[1:]
+    arguments = sys.argv[1:]
+    if len(arguments) not in (7, 8) or (len(arguments) == 8 and arguments[7] != "file-only"):
+        print(USAGE, file=sys.stderr)
+        sys.exit(2)
+    agent, path, config_path, marker, seconds, minutes, grace = arguments[:7]
     created = json.loads(Path(config_path).read_text())["created_at"]
-    outcome = watch(agent, path, float(created), marker, float(seconds), float(minutes), float(grace))
+    if len(arguments) == 8:
+        outcome = watch_file(path, float(created), marker, float(seconds), float(minutes))
+    else:
+        outcome = watch(agent, path, float(created), marker, float(seconds), float(minutes), float(grace))
     print(agent + " " + outcome, flush=True)
