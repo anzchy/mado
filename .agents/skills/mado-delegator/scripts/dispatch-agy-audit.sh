@@ -25,8 +25,8 @@
 # <agy dir>/rounds/<round>-agy<n>/{request.md,diff.patch,prompt.txt,tree/,stage1/{gpt,opus}-{report,request}/<name>}
 # (tree/ is `git archive <head>`: the head's tracked files only); the report goes to <agy dir>/reports/<round>-agy<n>.md.
 # A round folder or report left by an attempt of another head is moved aside (<path>.<head7>.prev), never deleted.
-# The prompt is typed with `herdr agent prompt agy-auditor`; Enter is sent only when the input box holds exactly the
-# prompt (Enter on a permission card would approve it). Acknowledged = within MADO_DISPATCH_START_SECS herdr shows the
+# The prompt goes in with `herdr agent prompt agy-auditor`, which submits it (seen live); Enter is sent only when the
+# input box still holds exactly the prompt after a settle time (Enter on a permission card would approve it). Acknowledged = within MADO_DISPATCH_START_SECS herdr shows the
 # agent `working` and the conversation shows the prompt (round, head, request, report, Report-Task).
 # Exit 0 prints `dispatched <round> @ <head>: agy-auditor acknowledged (attempt n of 2)`, `report: agy-auditor <path>`
 # and `report-task: <round>-agy<n>`; exit 1 prints `NOT DONE <round>: agy-auditor not acknowledged (<reason>)`.
@@ -378,13 +378,25 @@ def clear(pane, rename):
 def send(pane, prompt):
     want = re.sub(r"\s+", "", prompt)
     run_herdr(["agent", "prompt", AGENT, prompt], NotAcked)
-    view = screen(pane, NotAcked)
-    if want not in view.conversation():
+    # herdr's `agent prompt` submits for agy (fix1 live run) and agy draws the prompt a moment later; a herdr that only
+    # types leaves it in the box. Wait for one of: the prompt in the conversation (no Enter), the prompt unchanged in
+    # the box for SETTLE seconds (Enter), a permission card (nothing more is sent).
+    deadline, typed_since = time.monotonic() + START, None
+    while True:
+        view = screen(pane, NotAcked)
+        if want in view.conversation():
+            break
         if view.card():
             raise NotAcked(f"a permission prompt appeared on {pane} before Enter; nothing submitted")
-        if re.sub(r"\s+", "", view.input) != want:
-            raise NotAcked(f"the prompt did not reach the agy input box on {pane}; Enter not sent")
-        run_herdr(["pane", "send-keys", pane, "Enter"], NotAcked)
+        now = time.monotonic()
+        typed_since = (typed_since or now) if re.sub(r"\s+", "", view.input) == want else None
+        if typed_since is not None and now - typed_since >= SETTLE:
+            run_herdr(["pane", "send-keys", pane, "Enter"], NotAcked)
+            break
+        if now >= deadline:
+            raise NotAcked(f"the prompt did not reach the agy input box or the conversation on {pane} within {START:g}s; "
+                           "Enter not sent")
+        time.sleep(POLL)
     view, status, ok = wait(pane, time.monotonic() + START, lambda v, st: st == "working" and want in v.conversation())
     if ok:
         return
@@ -620,6 +632,7 @@ def main():
 START = timer("MADO_DISPATCH_START_SECS", "45")
 CLEAR = timer("MADO_DISPATCH_CLEAR_SECS", "20")
 POLL = timer("MADO_DISPATCH_POLL_SECS", "0.25")
+SETTLE = min(1.5, START / 4)
 MIN_ROWS = 10
 RECENT_LINES = 400
 try:
