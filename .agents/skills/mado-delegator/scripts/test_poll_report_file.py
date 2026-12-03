@@ -372,6 +372,26 @@ class ReportFileStartedBaselineTests(unittest.TestCase):
         self.assertGreaterEqual(config["created_at"], before)
 
 
+
+class LetteredPaneIdTests(unittest.TestCase):
+    """i1005-fix1: herdr pane IDs run p1..p9 then pA, pB, ... (w1:pB opus-imple-2, w1:pF agy-auditor)."""
+
+    def destination_config(self, pane):
+        config = dict(parse("report-file"), created_at=CREATED, schema=2)
+        config.pop("thread", None)
+        config["destination"] = {"kind": "claude-pane", "pane": pane, "terminal_id": "term_6600a2e0eab6d4",
+                                 "cwd": "/Users/example/picsee-wt/opus-imple-2"}
+        return config
+
+    def test_lettered_and_numbered_pane_ids_are_explicit_pane_ids(self):
+        for pane in ("w1:p1", "w1:p9", "w1:pB", "w1:pF", "w2:pZ", "w1:p1a", "w12:pAb3"):
+            listen_notify._validate_config(self.destination_config(pane))
+
+    def test_malformed_pane_ids_are_still_refused(self):
+        for pane in ("w1:p", "p7", "wA:p1", "w1:p-1", "w1:p_1", "w1:pB ", " w1:pB", "w1:pB\n", "w1:pB;x", "W1:pB", ""):
+            with self.assertRaisesRegex(ValueError, "explicit herdr pane ID", msg=repr(pane)):
+                listen_notify._validate_config(self.destination_config(pane))
+
 if __name__ == "__main__":
     # The agy-listen-py receipt lane runs this file directly; the summary line is the count the receipt parses.
     outcome = unittest.main(exit=False).result
