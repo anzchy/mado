@@ -33,12 +33,13 @@ function runWizard({ args = ['--migrate'], input, sparkle = 'match', identity = 
     mkdirSync(join(home, '.mado/release'), { recursive: true });
     writeFileSync(join(home, '.mado/release/sparkle-public-ed-key.txt'), `${SHIPPED_KEY}\n`);
   }
-  // gh writes the whole name list at once, as the real gh does: one echo per name lets has_secret's grep -q close the pipe
-  // early, and pipefail then reads SIGPIPE as "not there" (#910 fix3).
+  // The fake writes the whole name list in one write() (cat of a small file). Any write after has_secret's grep -q has
+  // matched and exited gets SIGPIPE, and under pipefail that reads as "not there" (#910 fix3; bash printf can split
+  // "%s\n" into two writes). Whether the real gh writes in one call is not verified.
   fake(bin, 'gh', `printf 'gh %s | GH_REPO=%s\\n' "$*" "$GH_REPO" >> "$LOG/calls.log"
 case "$1 $2" in
   "auth status"|"variable set") exit 0 ;;
-  "secret list") [[ " $* " == *" --json "* && -n "$FAKE_EXISTING" ]] && { list=$(printf '%s\\n' $FAKE_EXISTING); printf '%s\\n' "$list"; }; exit 0 ;;
+  "secret list") [[ " $* " == *" --json "* && -n "$FAKE_EXISTING" ]] && { printf '%s\\n' $FAKE_EXISTING > "$LOG/names"; cat "$LOG/names"; }; exit 0 ;;
   "secret set") value=$(cat); printf '%s=%s\\n' "$3" "$value" >> "$LOG/secrets.txt" ;;
   "release view") echo 2.10.0 ;;
   "release download") while (( $# )); do [[ "$1" == --dir ]] && cp "$TARBALL" "$2/Sparkle-2.10.0.tar.xz"; shift; done ;;
