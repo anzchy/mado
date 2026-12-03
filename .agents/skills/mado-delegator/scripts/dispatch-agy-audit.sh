@@ -9,8 +9,8 @@
 #   arguments; worktree-preconditions.sh (branch, head); a base that is not a commit or not an ancestor of the head;
 #   the stage-1 record <record-dir>/<round>-dispatch.json missing, unreadable, for another task or head, or not done;
 #   for gpt-auditor and opus-auditor: no entry, no report path, no report file, a report older than its dispatched_at
-#   (same second counts as fresh), not exactly one `Report-Task: <round>` line, not exactly one valid COUNT line, no
-#   VERDICT line, or the head's 7-character prefix absent; an agy dir that is not an absolute, existing, writable
+#   (same second counts as fresh), not exactly one `Report-Task: <round>` line, not exactly one valid COUNT line, not
+#   exactly one VERDICT line, or that line's head field (the hex token after `@`) not the head (at least 7 characters); an agy dir that is not an absolute, existing, writable
 #   directory or that lies under /tmp; two attempts already made for this head (ask the owner); the attempt's round
 #   folder or report already there without a record of another head; the pane (read-only herdr calls): `herdr agent
 #   list` failing, no agy agent on it, agy not idle or done, the name agy-auditor on another pane, agy not running with
@@ -34,7 +34,7 @@
 # --check (#1005 WI-4, read-only, no herdr): judges only the latest attempt recorded for --head and its report, never a
 # stage-1 record or report, and never the attempt's ack flag. Valid = the report exists, its mtime is not before the
 # attempt's dispatched_at (same second counts), exactly one `Report-Task: <round>-agy<n>` line, exactly one VERDICT line
-# and it names head7, exactly one valid COUNT line, exactly one STAGE1 line `STAGE1 gpt=<basename> opus=<basename>` of
+# whose head field (after `@`) is the head, exactly one valid COUNT line, exactly one STAGE1 line `STAGE1 gpt=<basename> opus=<basename>` of
 # the stored stage-1 reports. Run it after the listener reports the pane's turn ended. Exit 0: `final <round> @ <head7>:
 # <COUNT line>` and `verdict: <VERDICT line>`. Exit 1 on stderr: `NOT DONE <round>: agy-auditor report <reason>; retry
 # once with dispatch-agy-audit.sh` after attempt 1, `...; stop and ask the owner` after attempt 2. Exit 2: usage, or no
@@ -156,6 +156,18 @@ def check_base(wt, base, head):
     return full
 
 
+def verdict_problem(lines, head):
+    """Exactly one VERDICT line whose head field (the hex token after the first `@`) is a prefix of the head, at least
+    seven characters; head7 elsewhere on the line (a range field) or in the report does not count. None when valid."""
+    verdicts = [line for line in lines if re.match(r"VERDICT\b", line)]
+    if len(verdicts) != 1:
+        return f"has {len(verdicts)} VERDICT lines, not exactly one"
+    field = re.search(r"@\s*([0-9a-f]+)", verdicts[0])
+    if not field or len(field.group(1)) < 7 or not head.startswith(field.group(1)):
+        return f"VERDICT line does not name the head {head[:7]} in its head field (`@ <head7>`)"
+    return None
+
+
 def stage1_report(rnd, head, name, entry):
     """The stage-1 report of one auditor, valid for this round and head; returns (report, request) real paths."""
     if not isinstance(entry, dict):
@@ -180,10 +192,9 @@ def stage1_report(rnd, head, name, entry):
     count_lines = [line for line in lines if re.match(r"COUNT\b", line)]
     if len(count_lines) != 1 or not COUNT.match(count_lines[0]):
         raise Refused(f"{name} report {report} does not have exactly one valid COUNT line ({len(count_lines)} COUNT lines)")
-    if not any(re.match(r"VERDICT\b", line) for line in lines):
-        raise Refused(f"{name} report {report} has no VERDICT line")
-    if not any(head[:7] in line for line in lines):
-        raise Refused(f"{name} report {report} does not name the head {head[:7]}")
+    problem = verdict_problem(lines, head)
+    if problem:
+        raise Refused(f"{name} report {report} {problem}")
     request = entry.get("request")
     if not isinstance(request, str) or not os.path.isabs(request) or not os.path.isfile(request):
         raise Refused(f"{name} audit request {request} in the stage-1 record is not a file (absolute path)")
@@ -476,11 +487,9 @@ def report_problem(attempt, rnd, head):
     tasks = sum(1 for line in lines if re.fullmatch(rf"Report-Task: {re.escape(task)}\s*", line))
     if tasks != 1:
         return f"{report} has {tasks} `Report-Task: {task}` lines, not exactly one"
-    verdicts = [line for line in lines if re.match(r"VERDICT\b", line)]
-    if len(verdicts) != 1:
-        return f"{report} has {len(verdicts)} VERDICT lines, not exactly one"
-    if head[:7] not in verdicts[0]:
-        return f"{report} VERDICT line does not name the head {head[:7]}"
+    problem = verdict_problem(lines, head)
+    if problem:
+        return f"{report} {problem}"
     counts = [line for line in lines if re.match(r"COUNT\b", line)]
     if len(counts) != 1 or not COUNT.match(counts[0]):
         return f"{report} does not have exactly one valid COUNT line ({len(counts)} COUNT lines)"
