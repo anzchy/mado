@@ -918,6 +918,17 @@ def _build_parser():
     return parser
 
 
+def _attempt_started_at(report, task, default):
+    """#1005: agy-audit-run.sh writes <report>.started before agy runs; agy may end before the listener registers."""
+    started = Path(report + ".started")
+    try:
+        identities = [line for line in started.read_text(errors="replace").splitlines()
+                      if line.startswith("Report-Task:")]
+        return started.stat().st_mtime if identities == ["Report-Task: " + task] else default
+    except OSError:
+        return default
+
+
 def _config_from_args(args):
     script_dir = Path(__file__).resolve().parent
     handoff = str(Path(args.handoff).expanduser().resolve())
@@ -943,6 +954,8 @@ def _config_from_args(args):
             # agy-auditor: herdr has no status for agy, so the poll watches the report file alone.
             poll.append("file-only")
     created_at = time.time()
+    if args.poll == "report-file":
+        created_at = min(created_at, _attempt_started_at(handoff, args.task, created_at))
     if args.route is None:
         if not args.thread or any((args.pane, args.terminal_id, args.cwd)):
             raise ValueError("legacy Codex route requires --thread only")
