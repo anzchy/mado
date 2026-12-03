@@ -573,7 +573,7 @@
     },
     {
       "name": "agy-perm-node",
-      "description": "Manual #1005 WI-1 RED receipts: the agy-auditor permission template is read-only except the report path.",
+      "description": "Manual #1005 WI-1 RED receipts: the agy-auditor session permission list (read rounds/, write reports/, deny the rest) and start-agy-auditor.sh.",
       "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-audit-permissions.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
@@ -584,7 +584,7 @@
     },
     {
       "name": "agy-dispatch-node",
-      "description": "Manual #1005 WI-3 RED receipts: dispatch-agy-audit.sh refuses until both stage-1 reports are valid for the round and head, writes the round files, launches agy-audit-run.sh in the agy-auditor pane.",
+      "description": "Manual #1005 WI-3 RED receipts: dispatch-agy-audit.sh refuses until both stage-1 reports are valid for the round and head, copies the round inputs, clears the persistent agy-auditor pane and sends the prompt (fix1).",
       "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
@@ -606,7 +606,7 @@
     },
     {
       "name": "agy-listen-py",
-      "description": "Manual #1005 WI-5 RED receipts: poll-report.py file-only watch and listen-notify --poll report-file (no herdr status for agy).",
+      "description": "Manual #1005 WI-5 RED receipts: poll-report.py file-only watch, listen-notify --poll report-file and lettered pane IDs; agy-auditor itself uses --poll report (fix1).",
       "command": "python3 .agents/skills/mado-delegator/scripts/test_poll_report_file.py",
       "probeCommand": "python3 --version",
       "gateOn": [
