@@ -419,3 +419,53 @@ test('i1005 C11 guards: usage errors, no record for the round, no attempt for th
   assert.equal(noRecord.stderr.trim(), `dispatch-agy-audit: refused: no agy-auditor dispatch for ${ROUND} at ${HEAD}`);
   assert.equal(noRecord.stdout, '');
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Review fix round 1 (Issue 1005): a run still in progress, and the ack flag never judged.
+const notReady = n => `NOT DONE ${ROUND}: agy-auditor report not ready (attempt ${n} still running); wait for the listener\n`;
+const startOnly = (s, n) => fs.writeFileSync(s.files(n).started, `Report-Task: ${ROUND}-agy${n}\npid: 4242\nstarted: ${isoSecs(s.T + 1)}\n`);
+
+test('i1005 C12 the latest attempt still running without a report: not ready, wait for the listener', t => {
+  const one = round(t);
+  one.writeRecord([one.entry(1)]);
+  startOnly(one, 1);
+  const r1 = one.check();
+  assert.equal(r1.status, 1, out(r1));
+  assert.equal(r1.stdout, '', out(r1));
+  assert.equal(r1.stderr, notReady(1), out(r1));
+  assert.doesNotMatch(r1.stderr, /retry once|ask the owner/);
+
+  const two = round(t);
+  two.writeRecord([two.entry(1), two.entry(2)]);
+  two.finishRun(1, 1);
+  startOnly(two, 2);
+  const r2 = two.check();
+  assert.equal(r2.status, 1, out(r2));
+  assert.equal(r2.stdout, '', out(r2));
+  assert.equal(r2.stderr, notReady(2), out(r2));
+  assert.doesNotMatch(r2.stderr, /retry once|ask the owner/);
+});
+
+test('i1005 C12(b) a valid report wins over a run still in progress', t => {
+  const s = round(t);
+  s.writeRecord([s.entry(1)]);
+  s.writeReport(1, s.reportText(1));
+  startOnly(s, 1);
+  const r = s.check();
+  assert.equal(r.status, 0, out(r));
+  assert.equal(r.stdout, finalLines(HEAD), out(r));
+});
+
+test('i1005 C13 a valid report on an unacknowledged attempt is final (the ack flag is never judged)', t => {
+  const s = round(t);
+  const e = s.entry(1);
+  e.acked = false;
+  delete e.acked_at;
+  s.writeRecord([e]);
+  s.writeReport(1, s.reportText(1));
+  s.finishRun(1, 0);
+  const r = s.check();
+  assert.equal(r.status, 0, out(r));
+  assert.equal(r.stdout, finalLines(HEAD), out(r));
+  assert.equal(r.stderr, '', out(r));
+});
