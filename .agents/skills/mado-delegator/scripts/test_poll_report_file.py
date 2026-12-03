@@ -321,6 +321,57 @@ class ExistingListenerSuiteTests(unittest.TestCase):
         self.assertEqual(suite.returncode, 0, suite.stderr[-3000:])
 
 
+
+class ReportFileStartedBaselineTests(unittest.TestCase):
+    """#1005 review M1: agy can fail (or finish) before the listener is registered; the attempt's .started is the baseline."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.report = self.root / "i1005-r1-agy1.md"
+        self.started = Path(str(self.report) + ".started")
+
+    def config(self, mode="report-file"):
+        before = time.time()
+        config = parse(mode, handoff=str(self.report), state_root=str(self.root / "events"))
+        return config, before
+
+    def test_created_at_is_the_started_time_of_this_attempt(self):
+        write(self.started, "Report-Task: i1005-r1-agy1\npid: 1\nstarted: x\n", 1_700_000_000)
+        config, _ = self.config()
+        self.assertEqual(config["created_at"], 1_700_000_000)
+        listen_notify._validate_config(config)
+
+    def test_a_fast_failure_before_registration_is_missing_handoff_not_timeout(self):
+        write(self.started, "Report-Task: i1005-r1-agy1\n", 1_700_000_000)
+        write(exit_file(self.report), "1\n", 1_700_000_002)
+        config, _ = self.config()
+        outcome, _ = watch(self.report, "i1005-r1-agy1", created=config["created_at"], max_minutes=0.05)
+        self.assertEqual(outcome, "missing-handoff")
+
+    def test_a_report_written_before_registration_is_done_and_ready(self):
+        write(self.started, "Report-Task: i1005-r1-agy1\n", 1_700_000_000)
+        write(self.report, "Report-Task: i1005-r1-agy1\n", 1_700_000_005)
+        config, _ = self.config()
+        self.assertEqual(watch(self.report, "i1005-r1-agy1", created=config["created_at"])[0], "done")
+        self.assertEqual(poll_report.report_evidence(self.report, config["created_at"], "i1005-r1-agy1"), "ready")
+
+    def test_a_started_file_of_another_attempt_or_mode_does_not_move_the_baseline(self):
+        for label, text, mode in (("other attempt", "Report-Task: i1005-r1-agy2\n", "report-file"),
+                                  ("prefix", "Report-Task: i1005-r1-agy10\n", "report-file"),
+                                  ("duplicate", "Report-Task: i1005-r1-agy1\nReport-Task: i1005-r1-agy1\n", "report-file"),
+                                  ("report mode", "Report-Task: i1005-r1-agy1\n", "report")):
+            with self.subTest(label):
+                write(self.started, text, 1_700_000_000)
+                config, before = self.config(mode)
+                self.assertGreaterEqual(config["created_at"], before)
+
+    def test_no_started_file_keeps_the_registration_time(self):
+        config, before = self.config()
+        self.assertGreaterEqual(config["created_at"], before)
+
+
 if __name__ == "__main__":
     # The agy-listen-py receipt lane runs this file directly; the summary line is the count the receipt parses.
     outcome = unittest.main(exit=False).result
