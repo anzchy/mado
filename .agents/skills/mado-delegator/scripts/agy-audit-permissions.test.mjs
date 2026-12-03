@@ -23,9 +23,12 @@ const load = () => JSON.parse(fs.readFileSync(templatePath, 'utf8'));
 const SKIP_FLAG = '--dangerously-' + 'skip-permissions';
 
 const EXPECTED_ALLOW = ['read_file({{ROUNDS_DIR}})', 'write_file({{REPORTS_DIR}})'];
+// fix2 (opus M1): writes are also denied to the roots that never hold a report: the worktrees parent (every task
+// worktree), the main checkout, the delegator's dispatch records and the settings file itself.
+const DENY_ROOTS = ['WORKTREES_DIR', 'MAIN_CHECKOUT', 'DELEGATOR_DIR', 'SETTINGS'];
 const EXPECTED_DENY = ['command(*)', 'read_url(*)', 'execute_url(*)', 'download_url(*)', 'mcp(*)',
-  'write_file({{ROUNDS_DIR}})', 'write_file({{WORKSPACE}})'];
-const PLACEHOLDERS = ['ROUNDS_DIR', 'REPORTS_DIR', 'WORKSPACE'];
+  'write_file({{ROUNDS_DIR}})', 'write_file({{WORKSPACE}})', ...DENY_ROOTS.map(r => `write_file({{${r}}})`)];
+const PLACEHOLDERS = ['ROUNDS_DIR', 'REPORTS_DIR', 'WORKSPACE', ...DENY_ROOTS];
 const DENY_ALL = ['command', 'read_url', 'execute_url', 'download_url', 'mcp'];
 
 // The one scanner the cases below use: returns every reason the settings object is not the narrow session list.
@@ -49,7 +52,7 @@ function scan(settings) {
   for (const action of DENY_ALL) {
     if (!(perms.deny ?? []).includes(`${action}(*)`)) findings.push(`deny lacks ${action}(*)`);
   }
-  for (const target of ['{{ROUNDS_DIR}}', '{{WORKSPACE}}']) {
+  for (const target of ['{{ROUNDS_DIR}}', '{{WORKSPACE}}', ...DENY_ROOTS.map(r => `{{${r}}}`)]) {
     if (!(perms.deny ?? []).includes(`write_file(${target})`)) findings.push(`deny lacks write_file(${target})`);
   }
   for (const entry of perms.deny ?? []) {
@@ -77,7 +80,7 @@ test('#1005 fix1 deny blocks every command, URL, download and MCP call, and writ
   assert.deepEqual(writes, ['write_file({{REPORTS_DIR}})']);
 });
 
-test('#1005 fix1 only the three folder placeholders, never a concrete path, /tmp or ~', () => {
+test('#1005 fix2 only the named placeholders, never a concrete path, /tmp or ~', () => {
   const settings = load();
   assert.deepEqual(scan(settings), []);
   const used = new Set(JSON.stringify(settings.permissions).match(/\{\{[A-Z_]+\}\}/g).map(p => p.slice(2, -2)));
@@ -115,6 +118,7 @@ test('#1005 WI-1 the scanner flags every single forbidden mutation of the templa
     noDownloadDeny: s => { s.permissions.deny = s.permissions.deny.filter(e => e !== 'download_url(*)'); },
     noWorkspaceWriteDeny: s => { s.permissions.deny = s.permissions.deny.filter(e => e !== 'write_file({{WORKSPACE}})'); },
     noRoundsWriteDeny: s => { s.permissions.deny = s.permissions.deny.filter(e => e !== 'write_file({{ROUNDS_DIR}})'); },
+    ...Object.fromEntries(DENY_ROOTS.map(r => [`no${r}WriteDeny`, s => { s.permissions.deny = s.permissions.deny.filter(e => e !== `write_file({{${r}}})`); }])),
     writeRounds: s => s.permissions.allow.push('write_file({{ROUNDS_DIR}})'),
     readEverything: s => s.permissions.allow.push('read_file(*)'),
     concretePath: s => s.permissions.allow.push('read_file(/Users/x/picsee-wt)'),
@@ -216,9 +220,11 @@ function startScenario(t, { agent = null, scenario = {}, linkMado = false } = {}
   return { dir, home, agyDir, ws, run, state, changing, settingsPath: path.join(agyDir, 'agy-auditor-settings.json') };
 }
 const startOut = r => `exit ${r.status}\n--- stdout\n${r.stdout}--- stderr\n${r.stderr}`;
-function expectedSettings(agyDir, ws) {
+function expectedSettings(agyDir, ws, main = ws) {
   const fill = s => s.replaceAll('{{ROUNDS_DIR}}', path.join(agyDir, 'rounds')).replaceAll('{{REPORTS_DIR}}', path.join(agyDir, 'reports'))
-    .replaceAll('{{WORKSPACE}}', ws);
+    .replaceAll('{{WORKSPACE}}', ws).replaceAll('{{WORKTREES_DIR}}', path.dirname(ws)).replaceAll('{{MAIN_CHECKOUT}}', main)
+    .replaceAll('{{DELEGATOR_DIR}}', path.join(path.dirname(agyDir), 'delegator'))
+    .replaceAll('{{SETTINGS}}', path.join(agyDir, 'agy-auditor-settings.json'));
   const t = load();
   return { agentMode: t.agentMode, toolPermission: t.toolPermission,
     permissions: Object.fromEntries(Object.entries(t.permissions).map(([k, v]) => [k, v.map(fill)])) };
@@ -267,6 +273,8 @@ const START_REFUSALS = [
   { name: 'agy dir under /tmp', argv: () => [START_PANE, '--agy-dir', '/tmp'], reason: /under \/tmp/ },
   { name: 'agy dir relative', argv: () => [START_PANE, '--agy-dir', 'agy'], reason: /absolute/ },
   { name: 'agy dir inside the pane workspace', argv: s => { const d = path.join(s.ws, 'agy'); fs.mkdirSync(d); return [START_PANE, '--agy-dir', d]; }, reason: /workspace/ },
+  { name: 'fix2 agy dir inside the worktrees parent (its write deny would cover the reports)',
+    argv: s => { const d = path.join(path.dirname(s.ws), 'agy-state'); fs.mkdirSync(d); return [START_PANE, '--agy-dir', d]; }, reason: /worktrees|deny/ },
   { name: 'herdr agent list fails', prep: () => ({ scenario: { listFails: true } }), reason: /agent list/ },
 ];
 for (const row of START_REFUSALS) {
@@ -288,4 +296,36 @@ test('#1005 fix1 S5 agent start failing is NOT STARTED (exit 1), the settings st
   assert.equal(r.status, 1, startOut(r));
   assert.match(r.stderr, /^NOT STARTED agy-auditor on w1:pF: herdr agent start failed/m);
   assert.ok(fs.existsSync(s.settingsPath));
+});
+
+// fix2 (opus M1): the $comment no longer claims that everything forbidden is denied; it names the ask with Yes highlighted.
+test('#1005 fix2 the $comment is honest about what is denied and what still asks', () => {
+  const comment = load().$comment;
+  assert.doesNotMatch(comment, /everything[^.]*(is )?in deny/i);
+  assert.match(comment, /Yes/);
+  assert.match(comment, /ask/i);
+  for (const r of DENY_ROOTS) assert.match(comment, new RegExp(r));
+});
+
+// fix2 (opus M1): a pane workspace that is a linked git worktree gets its main checkout's real path as MAIN_CHECKOUT.
+test('#1005 fix2 S6 MAIN_CHECKOUT is the main checkout of a linked-worktree workspace (real path)', t => {
+  const s = startScenario(t);
+  const main = path.join(s.dir, 'main-checkout');
+  const g = (cwd, ...a) => {
+    const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', ...a], { cwd, encoding: 'utf8',
+      env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))), GIT_AUTHOR_NAME: 't',
+        GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  fs.mkdirSync(main);
+  g(main, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(main, 'x'), 'x\n');
+  g(main, 'add', 'x');
+  g(main, 'commit', '-q', '-m', 'x');
+  fs.rmdirSync(s.ws);
+  g(main, 'worktree', 'add', '-q', '--detach', s.ws);
+  const r = s.run([START_PANE, '--agy-dir', s.agyDir]);
+  assert.equal(r.status, 0, startOut(r));
+  const settings = JSON.parse(fs.readFileSync(s.settingsPath, 'utf8'));
+  assert.deepEqual(settings, expectedSettings(s.agyDir, s.ws, fs.realpathSync(main)));
 });
