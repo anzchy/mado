@@ -33,10 +33,12 @@ function runWizard({ args = ['--migrate'], input, sparkle = 'match', identity = 
     mkdirSync(join(home, '.mado/release'), { recursive: true });
     writeFileSync(join(home, '.mado/release/sparkle-public-ed-key.txt'), `${SHIPPED_KEY}\n`);
   }
+  // gh writes the whole name list at once, as the real gh does: one echo per name lets has_secret's grep -q close the pipe
+  // early, and pipefail then reads SIGPIPE as "not there" (#910 fix3).
   fake(bin, 'gh', `printf 'gh %s | GH_REPO=%s\\n' "$*" "$GH_REPO" >> "$LOG/calls.log"
 case "$1 $2" in
   "auth status"|"variable set") exit 0 ;;
-  "secret list") [[ " $* " == *" --json "* ]] && for n in $FAKE_EXISTING; do echo "$n"; done; exit 0 ;;
+  "secret list") [[ " $* " == *" --json "* && -n "$FAKE_EXISTING" ]] && { list=$(printf '%s\\n' $FAKE_EXISTING); printf '%s\\n' "$list"; }; exit 0 ;;
   "secret set") value=$(cat); printf '%s=%s\\n' "$3" "$value" >> "$LOG/secrets.txt" ;;
   "release view") echo 2.10.0 ;;
   "release download") while (( $# )); do [[ "$1" == --dir ]] && cp "$TARBALL" "$2/Sparkle-2.10.0.tar.xz"; shift; done ;;
@@ -156,15 +158,63 @@ test('fix2 (gpt F3): migration checks the Sparkle key even when the environment 
   has(run.output, /does not match SUPublicEDKey/);
 });
 
-test('fix2: migration keeps an existing matching Sparkle secret after checking it', () => {
-  const run = runWizard({ existing: ['SPARKLE_ED_PRIVATE_KEY'], publicFile: true,
-    input: ['', '', '', '', P12_PASSWORD, '', 'owner@example.invalid', APP_PASSWORD, '', 'y', '', '', ''].join('\n') + '\n' });
+const ALL_SIX = ['APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_ID', 'DEVELOPER_ID_P12_BASE64', 'DEVELOPER_ID_P12_PASSWORD', 'KEYCHAIN_PASSWORD',
+  'SPARKLE_ED_PRIVATE_KEY'];
+const KEEP_WORDING = [/Keep (it|them) and skip/, /Kept the existing/];
+
+// #910 fix3 (gpt confirm2 H1): an environment secret's value is opaque, so a kept SPARKLE_ED_PRIVATE_KEY was never shown to
+// match SUPublicEDKey. Migration offers no keep choice for any secret and overwrites all six from the values it just checked.
+test('fix3 (gpt H1): migration overwrites an existing Sparkle secret with the checked local key and offers no keep choice', () => {
+  const run = runWizard({ existing: ALL_SIX, publicFile: true });
   assert.equal(run.status, 0, tail(run.output));
-  assert.ok(run.calls.some((c) => /^generate_keys --account picsee -p$/.test(c)), 'the existing key was not checked');
-  assert.ok(!run.calls.some((c) => / -x /.test(c)), 'the kept key was exported again');
-  assert.equal(run.secrets.SPARKLE_ED_PRIVATE_KEY, undefined);
-  assert.deepEqual(Object.keys(run.secrets).sort(), ['APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_ID', 'DEVELOPER_ID_P12_BASE64',
-    'DEVELOPER_ID_P12_PASSWORD', 'KEYCHAIN_PASSWORD']);
+  for (const pattern of KEEP_WORDING) lacks(run.output, pattern);
+  const check = run.calls.findIndex((c) => /^generate_keys --account picsee -p$/.test(c));
+  const exported = run.calls.findIndex((c) => / -x /.test(c));
+  const stored = run.calls.findIndex((c) => /^gh secret set SPARKLE_ED_PRIVATE_KEY /.test(c));
+  assert.ok(check >= 0 && check < exported && exported < stored, 'the existing Sparkle secret was not overwritten from the checked key');
+  assert.ok(run.secrets.SPARKLE_ED_PRIVATE_KEY === SPARKLE_PRIVATE, 'the stored Sparkle secret is not the exported local key');
+  assert.deepEqual(Object.keys(run.secrets).sort(), ALL_SIX);
+  for (const value of [P12_PASSWORD, APP_PASSWORD, SPARKLE_PRIVATE, 'KEYCHAIN-RANDOM']) {
+    assert.ok(!run.output.includes(value), 'a secret value was printed');
+  }
+});
+
+test('fix3 (gpt H1): answering yes at every migration prompt still overwrites all six secrets', () => {
+  const run = runWizard({ existing: ALL_SIX, publicFile: true, input: 'y\n'.repeat(20) });
+  assert.equal(run.status, 0, tail(run.output));
+  assert.deepEqual(Object.keys(run.secrets).sort(), ALL_SIX, 'a yes answer kept an existing secret');
+  assert.ok(run.secrets.SPARKLE_ED_PRIVATE_KEY === SPARKLE_PRIVATE, 'the stored Sparkle secret is not the exported local key');
+  assert.ok(!run.output.includes(SPARKLE_PRIVATE), 'the Sparkle private key was printed');
+});
+
+for (const [name, opts] of [['the plist key is missing', { plistText: null }], ['no local Sparkle key exists', { sparkle: 'absent' }],
+  ['the local key does not match', { sparkle: 'mismatch' }]]) {
+  test(`fix3: with all six already in the environment, migration stores nothing when ${name}`, () => {
+    const run = runWizard({ ...opts, existing: ALL_SIX, publicFile: true, input: 'y\n'.repeat(20) });
+    assert.notEqual(run.status, 0);
+    assert.deepEqual(secretSetCalls(run.calls), []);
+    assert.ok(!run.calls.some((c) => / -x /.test(c)), 'the private key was exported');
+  });
+}
+
+test('fix3: first-time mode still offers to keep secrets the environment already holds', () => {
+  const run = runWizard({ args: [], existing: ALL_SIX, publicFile: true, input: 'y\n'.repeat(20) });
+  assert.equal(run.status, 0, tail(run.output));
+  has(run.output, /The certificate is already in the release-signing environment\. Keep it and skip this stage\?/);
+  has(run.output, /Notarisation credentials are already in the release-signing environment\. Keep them and skip this stage\?/);
+  has(run.output, /A Sparkle key is already in the release-signing environment\. Keep it and skip this stage\?/);
+  assert.deepEqual(secretSetCalls(run.calls), []);
+  assert.ok(!run.calls.some((c) => c.startsWith('generate_keys')), 'a kept Sparkle key was regenerated');
+});
+
+test('fix3: first-time mode without existing secrets creates and stores all six', () => {
+  const run = runWizard({ args: [] });
+  assert.equal(run.status, 0, tail(run.output));
+  assert.deepEqual(Object.keys(run.secrets).sort(), ALL_SIX);
+  assert.ok(run.calls.some((c) => /^generate_keys --account picsee$/.test(c)), 'first-time mode did not create the Sparkle key');
+  for (const value of [P12_PASSWORD, APP_PASSWORD, SPARKLE_PRIVATE, 'KEYCHAIN-RANDOM']) {
+    assert.ok(!run.output.includes(value), 'a secret value was printed');
+  }
 });
 
 test('migration mode requires the existing Developer ID certificate and does not tell the owner to create one', () => {
