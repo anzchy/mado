@@ -488,7 +488,9 @@ line, one valid COUNT line, a VERDICT and the head. It writes the diff of `base.
 (`references/templates/agy-synthesis-request.md`), the round's settings (`references/agy-auditor-permissions.json` with
 real paths: `read_file` on the request, the stage-1 audit request(s), both reports and the diff, `write_file` on the
 final report, nothing else) and the prompt, then runs `agy-audit-run.sh` in the agy-auditor pane. Exit 0 prints
-`report:` and `report-task: <round>-agy<n>`; attach `--poll report-file` to them. Exit 1 `NOT DONE`: agy did not start.
+`report:` and `report-task: <round>-agy<n>`; attach `--poll report-file` to them. Exit 1 `NOT DONE`: agy was not
+acknowledged; a late runner may still start, and the next attempt is refused until its `.exit` exists. The listener
+reads the attempt's `.started` time, so a run that ends before the listener registers still counts.
 agy-auditor marks every finding CONFIRMED, REFUTED or UNVERIFIABLE with its own evidence, sets severity by
 `docs/agents/audit-dimensions.md`, adds its own findings and ends with VERDICT, a `STAGE1` line and COUNT.
 Stage 3: `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]` validates the latest attempt's report and prints `final <round> @ <head7>: <COUNT line>`.

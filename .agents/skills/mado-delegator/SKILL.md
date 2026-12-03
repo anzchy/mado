@@ -172,8 +172,8 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    the listeners to those real paths. Stage 2 starts when both stage-1 reports are in:
    `$SK/scripts/dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> [--agy-dir <dir>] [--record-dir <dir>]` (#1005). It refuses (exit 2) until both stage-1 reports exist for this round and head with
    exactly one `Report-Task: <round>` line and one valid COUNT line, and it never falls back to a stage-1 report. Exit 0
-   prints the `report:` and `report-task:` lines for the `--poll report-file` listener; exit 1 `NOT DONE` means agy did
-   not start. When that listener fires, stage 3 begins with `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]`: exit 0 prints
+   prints the `report:` and `report-task:` lines for the `--poll report-file` listener; exit 1 `NOT DONE` means agy was
+   not acknowledged (a late runner may still start; its `.exit` must exist before the retry). When that listener fires, stage 3 begins with `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]`: exit 0 prints
    `final <round> @ <head7>: <COUNT line>` and `verdict: <VERDICT line>`. An invalid or missing agy report (`NOT DONE`):
    retry once with a new `dispatch-agy-audit.sh` run, then stop and ask the owner; never use a stage-1 report instead.
    Neither stage-1 auditor runs Swift tests, so the delegator
