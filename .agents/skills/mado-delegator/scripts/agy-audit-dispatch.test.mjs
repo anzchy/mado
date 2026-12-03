@@ -648,3 +648,12 @@ test('i1005 D18 a prompt that agy output pushed off a 12-row screen is still ack
   assertDispatched(s, s.run(), 1);
   assert.equal(s.finalRecord().attempts[0].acked, true);
 });
+
+// fix1 live run (2026-12-03): herdr `agent prompt` submitted the prompt itself and agy drew it a moment later; a single
+// screen read in between saw neither the box text nor the conversation and the dispatcher gave up.
+test('i1005 D19 a submitted prompt that agy draws late is acknowledged, with no Enter after the prompt', t => {
+  const s = scenario(t, { scenario: { promptSubmits: true, renderLag: 4 } });
+  assertDispatched(s, s.run(), 1);
+  const c = s.changing();
+  assert.deepEqual(c.at(-1).slice(0, 3), ['agent', 'prompt', 'agy-auditor'], `something followed the prompt: ${JSON.stringify(c)}`);
+});

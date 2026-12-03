@@ -13,6 +13,9 @@
 //   promptSubmits `agent prompt` also submits (not what real herdr does with agy)
 //   promptDrops  `agent prompt` exits 0 but the text never reaches the input box
 //   workLines    lines agy prints under a submitted prompt (default 1), to push it off a short screen
+//   renderLag    with promptSubmits: the next N `pane read` calls after `agent prompt` show an empty input box and not
+//                yet the prompt in the conversation (the fix1 live run: herdr 0.x `agent prompt` does submit for agy,
+//                and agy draws the submitted prompt a moment later)
 // A pane's `rows` (default 40) is its viewport: `pane get` reports it as scroll.viewport_rows and `pane read --source
 // visible` returns only the last `rows` lines; the default source (recent) returns the whole screen.
 // The screen (`pane read`) is rendered from the state the way agy 1.5.23 draws it: shell line, banner, conversation
@@ -102,9 +105,11 @@ switch (action) {
   case 'pane read': {
     if (scenario.readFails) fail('pane_read_failed', 'cannot read');
     const p = pane(args[2]);
+    const lagging = p.lag > 0;
+    if (lagging) p.lag -= 1;
     save();
     const at = args.indexOf('--source');
-    const text = screen(args[2], p);
+    const text = screen(args[2], lagging ? { ...p, input: '', conversation: (p.conversation || []).slice(0, -1) } : p);
     if (at >= 0 && args[at + 1] === 'visible') process.stdout.write(text.split('\n').slice(-(p.rows ?? 40) - 1).join('\n'));
     else process.stdout.write(text);
     process.exit(0);
@@ -143,7 +148,7 @@ switch (action) {
   case 'agent prompt': {
     const [, p] = target(args[2]);
     if (!scenario.promptDrops) p.input = (p.input || '') + args[3];
-    if (scenario.promptSubmits) submit(p);
+    if (scenario.promptSubmits) { submit(p); p.lag = scenario.renderLag || 0; }
     ok('cli:agent:prompt', { type: 'ok' });
     break;
   }
