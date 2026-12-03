@@ -20,15 +20,23 @@
 #   workspace), a viewport under 10 rows (`pane get` scroll.viewport_rows; resize the pane), a mode in the footer (auto,
 #   accept-edits, plan), a permission prompt on screen, or text in the input box. Later reads use the recent buffer
 #   (`pane read --source recent`), so a prompt agy output pushed off the screen still counts.
-#   Then a lost name is restored (`herdr agent rename <pane> agy-auditor`) and the conversation is cleared (`/clear`,
-#   Enter); refused when the screen still shows a conversation within MADO_DISPATCH_CLEAR_SECS. None of these counts.
+#   Then a lost name is restored (`herdr agent rename <pane> agy-auditor`) and the conversation is cleared (`/clear`
+#   typed, then Enter); refused when the screen still shows a conversation within MADO_DISPATCH_CLEAR_SECS. None of
+#   these counts.
+# Every keystroke (typing /clear, its Enter, typing the prompt, its Enter) is guarded (#1005 fix2): right before it,
+# `herdr agent get` must show idle or done and then the visible screen (read last) must show no permission card and
+# the input box holding exactly the expected text with only the footer under it (for the /clear Enter, the slash
+# menu with /clear highlighted). A card's default answer is Yes, so an Enter or a typed 1/2 on it approves it, and
+# herdr shows file cards as done, not blocked. A card or a non-idle agy stops the dispatch with nothing more sent:
+# NOT DONE, not counted when it shows at the /clear step, attempt n when it shows later. herdr has no conditional
+# send, so the time one herdr call takes to start remains between the last read and the keystroke.
 # Then attempt n (1 + attempts recorded for this head; a record for another head is replaced; from here every outcome,
 # including a write failure, is recorded as attempt n) writes
 # <agy dir>/rounds/<round>-agy<n>/{request.md,diff.patch,prompt.txt,tree/,stage1/{gpt,opus}-{report,request}/<name>}
 # (tree/ is `git archive <head>`: the head's tracked files only); the report goes to <agy dir>/reports/<round>-agy<n>.md.
 # A round folder or report left by an attempt of another head is moved aside (<path>.<head7>.prev), never deleted.
-# The prompt goes in with `herdr agent prompt agy-auditor`, which submits it (seen live); Enter is sent only when the
-# input box still holds exactly the prompt after a settle time (Enter on a permission card would approve it). Acknowledged = within MADO_DISPATCH_START_SECS herdr shows the
+# The prompt is typed with `herdr pane send-text` and submitted with one guarded Enter (never `herdr agent prompt`,
+# which presses Enter whatever the screen shows). Acknowledged = within MADO_DISPATCH_START_SECS herdr shows the
 # agent `working` and the conversation shows the prompt (round, head, request, report, Report-Task).
 # Exit 0 prints `dispatched <round> @ <head>: agy-auditor acknowledged (attempt n of 2)`, `report: agy-auditor <path>`
 # and `report-task: <round>-agy<n>`; exit 1 prints `NOT DONE <round>: agy-auditor not acknowledged (<reason>)`.
@@ -61,7 +69,10 @@ AGENT = "agy-auditor"
 SKIP_FLAG = "--dangerously-" + "skip-permissions"
 RULE = re.compile(r"^\s*─{3,}\s*$")
 MODE = re.compile(r"(?:^|\s)(auto|accept-edits|plan) · ")
-CARD = re.compile(r"^\s*(?:>\s*)?[0-9]\.\s+(?:Yes|No)\b|Requesting permission|Allow access to|Run this command\?")
+# Permission cards as live agy 1.5.23 draws them (fix2 probe): file read, file write, command. The slash menu's own
+# `↑/↓ Navigate · enter Select` line is not a card.
+CARD = re.compile(r"^\s*(?:>\s*)?[0-9]\.\s+(?:Yes|No)\b|Requesting permission|Allow (?:access to|creation of) this file\?"
+                  r"|Run this command\?|↑/↓ Navigate(?! · enter Select)|Navigate · tab Amend|· f full diff")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 USAGE = ("usage: dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> "
          "[--agy-dir <dir>] [--record-dir <dir>]\n"
@@ -82,6 +93,10 @@ class Refused(Exception):
 
 class NotAcked(Exception):
     pass
+
+
+class Stopped(NotAcked):
+    """A permission card (or a non-idle agy) seen right before a keystroke: nothing more is sent."""
 
 
 def usage(message=USAGE):
@@ -265,11 +280,13 @@ class Screen:
             box = " ".join(line.strip() for line in lines[top + 1:bottom]).strip()
             self.input = box[1:].strip() if box.startswith(">") else box
             self.has_box = True
+            self.below = lines[bottom + 1:]
         else:
-            self.above, self.input, self.has_box = lines, "", False
+            self.above, self.input, self.has_box, self.below = lines, "", False, []
 
     def prompts(self):
-        return [line for line in self.above if line.lstrip().startswith(">")]
+        """`> ` lines above the input box, except a card's highlighted `> 1. Yes, …` option."""
+        return [line for line in self.above if line.lstrip().startswith(">") and not CARD.search(line)]
 
     def conversation(self):
         """Everything from the first `> ` line above the input box on, whitespace removed (agy wraps long prompts)."""
@@ -285,6 +302,18 @@ class Screen:
 
     def card(self):
         return any(CARD.search(line) for line in self.lines)
+
+    def ready(self, want):
+        """The input box holds exactly `want` (whitespace aside: agy wraps) and nothing is under it but the footer, or,
+        for a typed slash command, agy's slash menu with that command highlighted. A card replaces the box, so any other
+        line under the box means it is not safe to press a key."""
+        if not self.has_box or not self.below or re.sub(r"\s+", "", self.input) != re.sub(r"\s+", "", want):
+            return False
+        menu = self.below[:-1]
+        if not menu:
+            return not self.busy()
+        return (want.startswith("/") and re.match(rf"\s*>\s*{re.escape(want)}\s", menu[0]) is not None
+                and "· enter Select" in menu[-1] and all(re.match(r"\s+/\S", line) for line in menu[1:-1]))
 
 
 def screen(pane, error, source="recent"):
@@ -373,48 +402,65 @@ def wait(pane, deadline, done):
         time.sleep(POLL)
 
 
+def guarded(pane, keys, want, timeout, what):
+    """Send one herdr keystroke call (`pane send-text`/`send-keys`) only when reads made right before it show agy idle
+    or done (`agent get`) and then, read last, the visible screen with the input box holding exactly `want` and nothing
+    under it but the footer (or the slash menu with `want` highlighted). A permission card or a non-idle agy stops it:
+    Stopped, nothing more is sent. herdr has no conditional send, so the time one herdr call takes to start remains
+    between the screen read and the keystroke (#1005 fix2)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        status = herdr_json(["agent", "get", AGENT], NotAcked).get("agent", {}).get("agent_status")
+        view = screen(pane, NotAcked, "visible")
+        if view.card():
+            raise Stopped(f"a permission prompt appeared on {pane} before {what}; nothing more sent (answer it by hand, "
+                          "never with Enter)")
+        if status not in ("idle", "done"):
+            raise Stopped(f"agy-auditor on {pane} turned {status} before {what}; nothing more sent")
+        if view.ready(want):
+            run_herdr(["pane", *keys], NotAcked)
+            return
+        if time.monotonic() >= deadline:
+            shown = f"`{want}`" + (" with it highlighted in the slash menu" if want.startswith("/") else "") if want else "empty"
+            raise NotAcked(f"the agy input box on {pane} was not {shown} with only the footer under it within {timeout:g}s; "
+                           f"{what} not sent")
+        time.sleep(POLL)
+
+
 def clear(pane, rename):
     try:
         if rename:
             run_herdr(["agent", "rename", pane, AGENT], NotAcked)
-        run_herdr(["pane", "send-text", pane, "/clear"], NotAcked)
-        run_herdr(["pane", "send-keys", pane, "Enter"], NotAcked)
-        _, status, ok = wait(pane, time.monotonic() + CLEAR, lambda v, st: not v.prompts() and not v.input and not v.busy()
-                             and v.has_box and st in ("idle", "done"))
+        guarded(pane, ["send-text", pane, "/clear"], "", CLEAR, "typing /clear")
+        guarded(pane, ["send-keys", pane, "Enter"], "/clear", CLEAR, "the /clear Enter")
+        # Cleared = no prompt left in the recent buffer (/clear empties it, so an old card above an old prompt is gone).
+        view, status, ok = wait(pane, time.monotonic() + CLEAR, lambda v, st: not v.prompts() and (
+            v.card() or (not v.input and not v.busy() and v.has_box and st in ("idle", "done"))))
+    except Stopped:
+        raise
     except NotAcked as exc:
         raise Refused(f"cannot clear the agy-auditor conversation on {pane}: {exc}") from exc
+    if ok and view.card():
+        raise Stopped(f"a permission prompt appeared on {pane} after /clear; nothing more sent (answer it by hand, never "
+                      "with Enter)")
     if not ok:
         raise Refused(f"/clear did not empty the agy-auditor conversation on {pane} within {CLEAR:g}s (status {status}); "
                       "nothing was sent")
 
 
 def send(pane, prompt):
+    """Type the prompt and press Enter, each keystroke guarded (never `herdr agent prompt`: it presses Enter whatever
+    the screen shows, and herdr shows a file card as done, so its blocked check does not see it; fix2 probe)."""
     want = re.sub(r"\s+", "", prompt)
-    run_herdr(["agent", "prompt", AGENT, prompt], NotAcked)
-    # herdr's `agent prompt` submits for agy (fix1 live run) and agy draws the prompt a moment later; a herdr that only
-    # types leaves it in the box. Wait for one of: the prompt in the conversation (no Enter), the prompt unchanged in
-    # the box for SETTLE seconds (Enter), a permission card (nothing more is sent).
-    deadline, typed_since = time.monotonic() + START, None
-    while True:
-        view = screen(pane, NotAcked)
-        if want in view.conversation():
-            break
-        if view.card():
-            raise NotAcked(f"a permission prompt appeared on {pane} before Enter; nothing submitted")
-        now = time.monotonic()
-        typed_since = (typed_since or now) if re.sub(r"\s+", "", view.input) == want else None
-        if typed_since is not None and now - typed_since >= SETTLE:
-            run_herdr(["pane", "send-keys", pane, "Enter"], NotAcked)
-            break
-        if now >= deadline:
-            raise NotAcked(f"the prompt did not reach the agy input box or the conversation on {pane} within {START:g}s; "
-                           "Enter not sent")
-        time.sleep(POLL)
-    view, status, ok = wait(pane, time.monotonic() + START, lambda v, st: st == "working" and want in v.conversation())
+    guarded(pane, ["send-text", pane, prompt], "", START, "typing the prompt")
+    guarded(pane, ["send-keys", pane, "Enter"], prompt, START, "the prompt's Enter")
+    view, status, ok = wait(pane, time.monotonic() + START,
+                            lambda v, st: v.card() or (st == "working" and want in v.conversation()))
+    if view.card():
+        raise NotAcked(f"a permission prompt is waiting on {pane} (status {status}); answer it by hand (never with Enter) "
+                       "or press Escape")
     if ok:
         return
-    if view.card():
-        raise NotAcked(f"a permission prompt is waiting on {pane} (status {status}); answer it by hand or press Escape")
     if want not in view.conversation():
         raise NotAcked(f"the conversation on {pane} does not show the prompt within {START:g}s (status {status})")
     raise NotAcked(f"agy-auditor did not reach working within {START:g}s (status {status})")
@@ -607,7 +653,13 @@ def main():
               f"(no shell commands). Write your report only to {paths['report']}, with exactly one line "
               f"Report-Task: {task}.")
 
-    clear(pane, rename)
+    try:
+        clear(pane, rename)
+    except Stopped as exc:
+        # Before attempt n: no round file, no record; the pane needs a human (#1005 fix2).
+        print(f"NOT DONE {rnd}: agy-auditor not acknowledged ({exc}; not counted as an attempt)".replace("\n", " "),
+              file=sys.stderr)
+        return 1
     entry = {"head": head, "report": paths["report"], "report_task": task,
              "stage1": {"gpt": stage1_reports["gpt"], "opus": stage1_reports["opus"]},
              "round_dir": paths["round"], "request": paths["request"], "diff": paths["diff"], "tree": paths["tree"],
@@ -650,7 +702,6 @@ def main():
 START = timer("MADO_DISPATCH_START_SECS", "45")
 CLEAR = timer("MADO_DISPATCH_CLEAR_SECS", "20")
 POLL = timer("MADO_DISPATCH_POLL_SECS", "0.25")
-SETTLE = min(1.5, START / 4)
 MIN_ROWS = 10
 RECENT_LINES = 400
 try:
