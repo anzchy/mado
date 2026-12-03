@@ -199,7 +199,7 @@ function startScenario(t, { agent = null, scenario = {}, linkMado = false } = {}
   fs.symlinkSync(fakeHerdr, path.join(bin, 'herdr'));
   const home = path.join(dir, 'home');
   fs.mkdirSync(home);
-  const realMado = path.join(dir, 'picsee-state');
+  const realMado = path.join(dir, 'real-state');
   fs.mkdirSync(path.join(realMado, 'herdr', 'agy-auditor'), { recursive: true });
   if (linkMado) fs.symlinkSync(realMado, path.join(home, '.mado'));
   const agyDir = path.join(realMado, 'herdr', 'agy-auditor');
