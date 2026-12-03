@@ -174,7 +174,9 @@ agy-auditor 是常驻的交互式 pane，和 gpt-auditor、opus-auditor 一样�
 `"agentMode": ""`、`"toolPermission": "request-review"`，只读 `rounds/`、只写 `reports/`，命令、网址、下载、MCP 以及写
 `rounds/` 和 pane 工作目录一律 deny（不弹提示）；其他操作 agy 会弹权限提示并等待，默认选项是 Yes，所以不要在提示上按 Enter。
 `dispatch-agy-audit.sh` 先只读检查 pane，再发 `/clear` 并确认对话已清空，把本轮全部输入（含 head 的 `git archive` 快照）
-复制到 `rounds/<round>-agy<n>/`，输入提示后只在输入框正好是这段提示时按 Enter，herdr 显示 `working` 才算确认。
+复制到 `rounds/<round>-agy<n>/`。pane 至少要有 10 行，否则 agy 画不出输入框，先用 `herdr pane resize` 放大。
+`herdr agent prompt` 会直接提交提示（2026-12-03 真机所见），只有稍等之后输入框里仍正好是这段提示时才补按 Enter；
+herdr 显示 `working` 且对话里出现这段提示才算确认。
 listener 用 `--poll report`（herdr 对交互式 agy 显示 working → done；卡在权限提示时显示 done 且无报告，
 空闲宽限后报 missing-handoff）。
 

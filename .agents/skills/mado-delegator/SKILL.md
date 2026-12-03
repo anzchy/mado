@@ -177,8 +177,8 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    exactly one `Report-Task: <round>` line and one valid COUNT line, and it never falls back to a stage-1 report. Exit 0
    prints the `report:` and `report-task:` lines for the `--poll report ` listener. It sends the round to the persistent
    agy-auditor pane: refused while agy works, shows a mode in the footer (Shift+Tab back to the default mode), shows a
-   permission prompt, or does not run with the start helper's settings; then `/clear`, the prompt, and Enter only when
-   the input box holds the prompt. Exit 1 `NOT DONE` means agy was not acknowledged (it did not reach `working` on the
+   permission prompt, has fewer than 10 rows, or does not run with the start helper's settings; then `/clear`, the
+   prompt (herdr submits it), and Enter only when the input box still holds the prompt. Exit 1 `NOT DONE` means agy was not acknowledged (it did not reach `working` on the
    prompt); check the pane before the retry. When that listener fires, stage 3 begins with `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]`: exit 0 prints
    `final <round> @ <head7>: <COUNT line>` and `verdict: <VERDICT line>`. An invalid or missing agy report (`NOT DONE`):
    retry once with a new `dispatch-agy-audit.sh` run, then stop and ask the owner; never use a stage-1 report instead.

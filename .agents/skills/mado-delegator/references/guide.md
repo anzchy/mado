@@ -502,13 +502,15 @@ Shift+Tab) lifts the list: Shift+Tab back until the footer shows only the model.
 
 Before anything is written the dispatcher checks the pane (read-only): an agy agent, idle or done, named agy-auditor
 (a lost name is restored with `herdr agent rename`), running with the helper's `--settings` file whose content is
-the filled list, no mode in the footer, no permission prompt, an empty input box. It sends `/clear` + Enter and
+the filled list, a viewport of at least 10 rows (agy cannot draw its input box in a smaller pane; enlarge it with
+`herdr pane resize`), no mode in the footer, no permission prompt, an empty input box. It sends `/clear` + Enter and
 refuses when the conversation does not empty. Attempt n then copies every input under
 `~/.mado/herdr/agy-auditor/rounds/<round>-agy<n>/`: the filled synthesis request
 (`references/templates/agy-synthesis-request.md`), both stage-1 reports and requests, the diff of `base..head`, and
 `tree/`, the head's tracked files from `git archive` (no untracked file, no `.git`). The report goes to
-`reports/<round>-agy<n>.md`. It types the prompt with `herdr agent prompt agy-auditor`, presses Enter only when the
-input box holds exactly that prompt, and acknowledges only when herdr shows `working` and the conversation shows the
+`reports/<round>-agy<n>.md`. It sends the prompt with `herdr agent prompt agy-auditor`, which submits it (agy draws it a moment
+later; seen on the live pane 2026-12-03), presses Enter only when the input box still holds exactly that prompt after
+a short settle time, and acknowledges only when herdr shows `working` and the conversation shows the
 prompt. Exit 0 prints `report:` and `report-task: <round>-agy<n>`; attach `--poll report ` to them. Exit 1 `NOT DONE`:
 not acknowledged (the reason names a prompt that never reached the input box, a permission prompt, or no `working`);
 read the pane before the retry, which is refused while agy still works.
