@@ -13,8 +13,9 @@
 #   exactly one VERDICT line, or that line's head field (the hex token after `@`) not the head (at least 7 characters); an agy dir that is not an absolute, existing, writable
 #   directory or that lies under /tmp; two attempts already made for this head (ask the owner); the attempt's round
 #   folder or report already there without a record of another head; the pane (read-only herdr calls): `herdr agent
-#   list` failing, no agy agent on it, agy not idle or done, the name agy-auditor on another pane, agy not running with
-#   --settings <agy dir>/agy-auditor-settings.json or with the skip-permissions flag, that file not the session list
+#   list` failing, no agy agent on it, agy not idle or done, the name agy-auditor on another pane, agy running with the
+#   skip-permissions flag or with any argv other than exactly start-agy-auditor.sh's `agy --model <m> --effort <e>
+#   --settings <agy dir>/agy-auditor-settings.json` (m and e: MADO_AGY_MODEL/MADO_AGY_EFFORT or their defaults), that file not the session list
 #   start-agy-auditor.sh writes (references/agy-auditor-permissions.json filled with real paths for the pane's
 #   workspace), a viewport under 10 rows (`pane get` scroll.viewport_rows; resize the pane), a mode in the footer (auto,
 #   accept-edits, plan), a permission prompt on screen, or text in the input box. Later reads use the recent buffer
@@ -55,7 +56,6 @@ import agy_settings  # noqa: E402  (scripts/agy_settings.py, shared with start-a
 SKILL = os.path.dirname(HERE)
 REQUEST_TEMPLATE = os.path.join(SKILL, "references", "templates", "agy-synthesis-request.md")
 SETTINGS_TEMPLATE = os.path.join(SKILL, "references", "agy-auditor-permissions.json")
-SETTINGS_NAME = "agy-auditor-settings.json"
 AGENT = "agy-auditor"
 SKIP_FLAG = "--dangerously-" + "skip-permissions"
 RULE = re.compile(r"^\s*─{3,}\s*$")
@@ -325,11 +325,11 @@ def check_pane(pane, directory):
     argv = [str(a) for a in argv]
     if SKIP_FLAG in argv:
         raise Refused(f"agy on {pane} runs with {SKIP_FLAG}; quit it and start it with start-agy-auditor.sh {pane}")
-    settings = os.path.join(directory, SETTINGS_NAME)
-    given = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--settings"]
-    if given != [settings]:
-        raise Refused(f"agy on {pane} does not run with --settings {settings} ({' '.join(argv)}); quit it and start it with "
-                      f"start-agy-auditor.sh {pane}")
+    settings = agy_settings.settings_path(directory)
+    want = agy_settings.expected_argv(directory)
+    if argv != want:
+        raise Refused(f"agy on {pane} does not run with exactly the start helper's argv ({' '.join(want)}; it runs "
+                      f"{' '.join(argv)}); quit it and start it with start-agy-auditor.sh {pane}")
     info = herdr_json(["pane", "get", pane]).get("pane") or {}
     cwd = info.get("foreground_cwd") or info.get("cwd")
     if not isinstance(cwd, str) or not os.path.isabs(cwd):
