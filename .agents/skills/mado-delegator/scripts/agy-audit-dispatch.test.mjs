@@ -630,3 +630,21 @@ test('i1005 D16 the old per-round runner path is gone: no agy-audit-run.sh, no h
   dispatchAndFinish(s, 1);
   assert.ok(!s.calls().some(a => a[0] === 'pane' && a[1] === 'run'), 'herdr pane run was called');
 });
+
+// fix1 dry run (2026-12-03): the live w1:pF had a 2-row viewport, where agy cannot draw its input box.
+test('i1005 D17 a pane too short for agy (2 rows) is refused with the rows and the fix; nothing written or typed', t => {
+  const s = scenario(t);
+  s.editPane(p => { p.rows = 2; });
+  const r = assertConserved(s, () => s.run(), /2 rows.*at least 10|at least 10.*2 rows/, { label: 'D17' });
+  assert.match(r.stderr, /herdr pane resize|zoom/);
+  assert.equal(fs.existsSync(s.finalPath), false);
+  s.editPane(p => { p.rows = 10; });
+  dispatchAndFinish(s, 1);
+});
+
+test('i1005 D18 a prompt that agy output pushed off a 12-row screen is still acknowledged (recent buffer)', t => {
+  const s = scenario(t, { scenario: { workLines: 30 } });
+  s.editPane(p => { p.rows = 12; });
+  assertDispatched(s, s.run(), 1);
+  assert.equal(s.finalRecord().attempts[0].acked, true);
+});

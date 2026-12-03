@@ -12,6 +12,9 @@
 //   readFails    `pane read` exits 1
 //   promptSubmits `agent prompt` also submits (not what real herdr does with agy)
 //   promptDrops  `agent prompt` exits 0 but the text never reaches the input box
+//   workLines    lines agy prints under a submitted prompt (default 1), to push it off a short screen
+// A pane's `rows` (default 40) is its viewport: `pane get` reports it as scroll.viewport_rows and `pane read --source
+// visible` returns only the last `rows` lines; the default source (recent) returns the whole screen.
 // The screen (`pane read`) is rendered from the state the way agy 1.5.23 draws it: shell line, banner, conversation
 // (`> <prompt>` lines), an optional permission card, the input box between two rules, and the footer
 // (`? for shortcuts` or `esc to cancel`, then `[<mode> · ]Gemini 4 Neon · medium`). Unknown commands exit 90.
@@ -43,7 +46,10 @@ function screen(id, p) {
   if (p.agent && p.agent.agent === 'agy') {
     lines.push('      ▄▀▀▄        Antigravity CLI 1.5.23', '     ▀▀▀▀▀▀       user@example.invalid',
       '    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (Medium)', `   ▄▀▀    ▀▀▄     ${p.cwd}`, '  ▄▀▀      ▀▀▄');
-    for (const text of p.conversation || []) lines.push('────────────────────────────', `> ${text}`, '  (agy works on it)');
+    for (const text of p.conversation || []) {
+      lines.push('────────────────────────────', `> ${text}`);
+      for (let i = 0; i < (scenario.workLines ?? 1); i++) lines.push(`  (agy works on it ${i})`);
+    }
     if (p.prompt === 'command') lines.push('Requesting permission for:', '   touch /x', 'Run this command?', '> 1. Yes, run command', '  4. No, cancel');
     if (p.prompt === 'file') lines.push('File access', 'Read: /x/b.txt', 'Allow access to this file?', '> 1. Yes, allow access', '  3. No, deny access');
     lines.push('────────────────────────────────────────────', `> ${p.input || ''}`, '────────────────────────────────────────────');
@@ -81,7 +87,8 @@ switch (action) {
   case 'pane get': {
     const p = pane(args[2]);
     ok('cli:pane:get', { type: 'pane_info', pane: { pane_id: args[2], cwd: p.cwd, foreground_cwd: p.cwd,
-      agent: p.agent ? p.agent.agent : undefined, agent_status: p.agent ? p.agent.status : 'unknown' } });
+      agent: p.agent ? p.agent.agent : undefined, agent_status: p.agent ? p.agent.status : 'unknown',
+      scroll: { viewport_rows: p.rows ?? 40, offset_from_bottom: 0 } } });
     break;
   }
   case 'pane process-info': {
@@ -96,7 +103,10 @@ switch (action) {
     if (scenario.readFails) fail('pane_read_failed', 'cannot read');
     const p = pane(args[2]);
     save();
-    process.stdout.write(screen(args[2], p));
+    const at = args.indexOf('--source');
+    const text = screen(args[2], p);
+    if (at >= 0 && args[at + 1] === 'visible') process.stdout.write(text.split('\n').slice(-(p.rows ?? 40) - 1).join('\n'));
+    else process.stdout.write(text);
     process.exit(0);
     break;
   }
