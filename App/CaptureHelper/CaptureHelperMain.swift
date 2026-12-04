@@ -2,6 +2,7 @@ import AppKit
 import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
+import os
 import ServiceManagement
 
 @MainActor private final class HelperExit: CaptureBarExitPort {
@@ -27,6 +28,12 @@ private struct HelperLoginItem: CaptureLoginItemPort {
     func unregister() async throws { try await service.unregister() }
 
     func openLoginItemsSettings() async { SMAppService.openSystemSettingsLoginItems() }
+
+    /// One line, the error type only (fix2 F1): Quit could not remove the login item; the helper still exits.
+    static func logRemovalFailed(_ error: any Error) {
+        Logger(subsystem: "io.github.anzchy.mado.capture-helper", category: "capture")
+            .error("Quit Capture Bar could not remove the login item: \(String(describing: type(of: error)), privacy: .public)")
+    }
 }
 
 @main enum CaptureHelperMain {
@@ -71,7 +78,7 @@ private struct HelperLoginItem: CaptureLoginItemPort {
     /// 退出截图工具条 in the collapsed icon's menu (#1011): the shared switch goes off, the login item is removed
     /// (fix1 F2), then the helper exits.
     private let quitBar = CaptureBarQuit(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit(),
-                                         loginItem: HelperLoginItem())
+                                         loginItem: HelperLoginItem(), removalFailed: HelperLoginItem.logRemovalFailed)
     /// Held for the process lifetime; the kernel drops it when the helper exits.
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
