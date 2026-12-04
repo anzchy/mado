@@ -3,15 +3,6 @@ import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
 
-private actor HelperSwitchPreferences: CaptureBarPreferencePort {
-    func isCaptureBarEnabled() -> Bool {
-        let defaults = UserDefaults(suiteName: CaptureBarIdentity.appGroupID)
-        defaults?.synchronize()
-        return defaults?.bool(forKey: CaptureBarIdentity.enabledKey) == true
-    }
-    func setCaptureBarEnabled(_ enabled: Bool) {}
-}
-
 @MainActor private final class HelperExit: CaptureBarExitPort {
     func exitCaptureBar() { NSApp.terminate(nil) }
 }
@@ -54,7 +45,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private let textPresenter = CaptureRecogniseTextPresenter()
     /// Read at every Capture, so a Settings change applies without restarting the helper.
     private let outputPreferences = UserDefaultsCaptureOutputPreferences.shared()
-    private let lifecycle = CaptureHelperLifecycle(preferences: HelperSwitchPreferences(), exit: HelperExit())
+    private let lifecycle = CaptureHelperLifecycle(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit())
     /// Held for the process lifetime; the kernel drops it when the helper exits.
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
@@ -193,14 +184,11 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
 
     /// The saved origin for this display arrangement, clamped on screen; then the collapsed state.
     private func restoreLayout(of panel: NSPanel) async {
-        let key = CaptureBarPlacement.arrangementKey(NSScreen.screens.map(\.frame))
-        if let saved = await layout.origin(forArrangement: key) {
-            let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
-            panel.setFrameOrigin(CaptureBarPlacement.origin(saved: saved, barSize: panel.frame.size,
-                                                            visibleFrames: NSScreen.screens.map(\.visibleFrame),
-                                                            pointerVisibleFrame: pointer?.visibleFrame ?? panel.frame))
-        }
-        if await layout.isCollapsed() { collapse?.collapse() } else { panel.orderFrontRegardless() }
+        let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        await CaptureBarLaunchLayout.restore(panel: panel, layout: layout, collapse: collapse,
+                                             arrangement: CaptureBarPlacement.arrangementKey(NSScreen.screens.map(\.frame)),
+                                             visibleFrames: NSScreen.screens.map(\.visibleFrame),
+                                             pointerVisibleFrame: pointer?.visibleFrame ?? panel.frame)
     }
 
     @objc private func barMoved(_ notification: Notification) {

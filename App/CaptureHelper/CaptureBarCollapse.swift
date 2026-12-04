@@ -1,4 +1,5 @@
 import AppKit
+import MadoApplication
 import os
 
 /// The menu bar icon shown while the Capture Bar is collapsed.
@@ -225,5 +226,35 @@ import os
                   let bounds = CGRect(dictionaryRepresentation: raw) else { return nil }
             return (id, layer, bounds)
         }
+    }
+}
+
+/// The helper's side of the shared Capture Bar switch: the App Group value Settings reads.
+actor CaptureHelperSwitchPreferences: CaptureBarPreferencePort {
+    private let defaults: UserDefaults?
+
+    init(suiteName: String = CaptureBarIdentity.appGroupID) {
+        defaults = UserDefaults(suiteName: suiteName)
+    }
+
+    func isCaptureBarEnabled() -> Bool {
+        defaults?.synchronize()
+        return defaults?.bool(forKey: CaptureBarIdentity.enabledKey) == true
+    }
+
+    func setCaptureBarEnabled(_ enabled: Bool) {}
+}
+
+/// The bar as the helper launches it: the saved origin for this display arrangement, clamped on screen; then the
+/// collapsed state.
+@MainActor enum CaptureBarLaunchLayout {
+    static func restore(panel: NSWindow, layout: any CaptureBarLayoutPort, collapse: CaptureBarCollapseController?,
+                        arrangement: String, visibleFrames: [CGRect], pointerVisibleFrame: CGRect) async {
+        if let saved = await layout.origin(forArrangement: arrangement) {
+            panel.setFrameOrigin(CaptureBarPlacement.origin(saved: saved, barSize: panel.frame.size,
+                                                            visibleFrames: visibleFrames,
+                                                            pointerVisibleFrame: pointerVisibleFrame))
+        }
+        if await layout.isCollapsed() { collapse?.collapse() } else { panel.orderFrontRegardless() }
     }
 }
