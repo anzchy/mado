@@ -9,10 +9,20 @@ import os
     var isOnScreen: Bool { get }
 }
 
+/// The collapsed icon's menu (#1011).
+struct CaptureStatusMenu: Equatable {
+    enum Action: Equatable { case show, openMado, quit }
+    enum Entry: Equatable { case item(String, Action), separator }
+    let entries: [Entry]
+
+    static func make(localize: (String) -> String) -> CaptureStatusMenu { CaptureStatusMenu(entries: []) }
+}
+
 /// Collapse to the menu bar and restore (#685, grilling 2.2): the bar hides and a menu bar icon appears; clicking the
 /// icon, or the show / collapse shortcut, brings the bar back. There is no menu-bar menu (capture-bar.html:19-20).
 @MainActor final class CaptureBarCollapseController {
-    typealias StatusItemFactory = @MainActor (_ toolTip: String, _ label: String, _ action: @escaping () -> Void)
+    typealias StatusItemFactory = @MainActor (_ toolTip: String, _ label: String, _ menu: CaptureStatusMenu,
+                                              _ perform: @escaping (CaptureStatusMenu.Action) -> Void)
         -> CaptureStatusItemHandle
 
     private let bar: NSWindow
@@ -25,7 +35,8 @@ import os
 
     init(bar: NSWindow, localize: @escaping (String) -> String = { String(localized: String.LocalizationValue($0)) },
          makeStatusItem: @escaping StatusItemFactory = SystemCaptureStatusItem.make,
-         changed: @escaping (Bool) -> Void = { _ in }, iconPoll: Duration = .milliseconds(16),
+         changed: @escaping (Bool) -> Void = { _ in }, openMado: @escaping () -> Void = {},
+         quit: @escaping () -> Void = {}, iconPoll: Duration = .milliseconds(16),
          iconSettle: Duration = .milliseconds(300),
          sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
          iconNeverLeft: @escaping @MainActor () -> Void = CaptureBarCollapseController.logIconNeverLeft) {
@@ -44,7 +55,8 @@ import os
         bar.orderOut(nil)
         // capture-bar.html:99: title 点按显示截图工具条, label Mado 截图：点按显示截图工具条.
         item = makeStatusItem(localize("Click to show the Capture Bar"),
-                              localize("Mado Capture: click to show the Capture Bar")) { [weak self] in self?.restore() }
+                              localize("Mado Capture: click to show the Capture Bar"),
+                              CaptureStatusMenu.make(localize: localize)) { [weak self] in self?.perform($0) }
         if captures > 0 { item?.setHidden(true) }  // collapsed mid-Capture: keep it out of this image too
         changed(true)
     }
@@ -55,6 +67,10 @@ import os
         self.item = nil
         bar.orderFrontRegardless()
         changed(false)
+    }
+
+    private func perform(_ action: CaptureStatusMenu.Action) {
+        restore()
     }
 
     func toggle() {
@@ -142,12 +158,12 @@ import os
     private var item: NSStatusItem?
     private let toolTip: String
     private let label: String
-    private let action: () -> Void
+    private let action: (CaptureStatusMenu.Action) -> Void
     private var removed = false
     /// The window-server windows that drew the icon when it was hidden (on macOS 26 they belong to Control Center).
     private var hiddenWindowIDs: Set<CGWindowID> = []
 
-    private init(toolTip: String, label: String, action: @escaping () -> Void) {
+    private init(toolTip: String, label: String, action: @escaping (CaptureStatusMenu.Action) -> Void) {
         self.toolTip = toolTip
         self.label = label
         self.action = action
@@ -155,9 +171,15 @@ import os
         item = makeItem()
     }
 
-    static func make(toolTip: String, label: String, action: @escaping () -> Void) -> CaptureStatusItemHandle {
-        SystemCaptureStatusItem(toolTip: toolTip, label: label, action: action)
+    static func make(toolTip: String, label: String, menu: CaptureStatusMenu,
+                     perform: @escaping (CaptureStatusMenu.Action) -> Void) -> CaptureStatusItemHandle {
+        SystemCaptureStatusItem(toolTip: toolTip, label: label, action: perform)
     }
+
+    /// The menu a click on the icon shows; nil when the item is hidden or has none.
+    var menu: NSMenu? { item?.menu }
+    /// What a click on the icon calls directly; nil when the click shows the menu.
+    var clickAction: Selector? { item?.button?.action }
 
     private func makeItem() -> NSStatusItem {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -172,7 +194,7 @@ import os
         return item
     }
 
-    @objc private func clicked() { action() }
+    @objc private func clicked() { action(.show) }
 
     func remove() {
         removed = true

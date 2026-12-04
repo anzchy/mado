@@ -64,7 +64,7 @@ private let controlKeyFlag = 1 << 12, shiftKeyFlag = 1 << 9, cmdKeyFlag = 1 << 8
 @MainActor private final class FakeStatusItem: CaptureStatusItemHandle {
     let toolTip: String
     let label: String
-    let action: () -> Void
+    let action: (CaptureStatusMenu.Action) -> Void
     var removed = false
     /// What happened to the icon, in order, shared with the Capture body (fix r2 F1).
     var log: (String) -> Void = { _ in }
@@ -73,7 +73,7 @@ private let controlKeyFlag = 1 << 12, shiftKeyFlag = 1 << 9, cmdKeyFlag = 1 << 8
     /// Called on the first read that reports the hidden icon gone (fix r4: the settle starts there).
     var gone: () -> Void = {}
     private var hidden = false
-    init(_ toolTip: String, _ label: String, _ action: @escaping () -> Void) {
+    init(_ toolTip: String, _ label: String, _ action: @escaping (CaptureStatusMenu.Action) -> Void) {
         self.toolTip = toolTip
         self.label = label
         self.action = action
@@ -96,7 +96,7 @@ private let controlKeyFlag = 1 << 12, shiftKeyFlag = 1 << 9, cmdKeyFlag = 1 << 8
     bar.orderFrontRegardless()
     var items: [FakeStatusItem] = []
     var changes: [Bool] = []
-    let controller = CaptureBarCollapseController(bar: bar, localize: { $0 }, makeStatusItem: { tip, label, action in
+    let controller = CaptureBarCollapseController(bar: bar, localize: { $0 }, makeStatusItem: { tip, label, _, action in
         let item = FakeStatusItem(tip, label, action)
         items.append(item)
         return item
@@ -110,7 +110,7 @@ private let controlKeyFlag = 1 << 12, shiftKeyFlag = 1 << 9, cmdKeyFlag = 1 << 8
     // capture-bar.html:99 title 点按显示截图工具条, aria-label Mado 截图：点按显示截图工具条.
     #expect(items[0].toolTip == "Click to show the Capture Bar")
     #expect(items[0].label == "Mado Capture: click to show the Capture Bar")
-    items[0].action()  // clicking the icon
+    items[0].action(.show)  // Show Capture Bar in the icon's menu (#1011; a click shows the menu)
     #expect(!controller.isCollapsed)
     #expect(bar.isVisible)
     #expect(items[0].removed)
@@ -146,7 +146,7 @@ private enum CaptureFailed: Error { case failed }
     let bar = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 40), styleMask: [.borderless, .nonactivatingPanel],
                       backing: .buffered, defer: false)
     var made: FakeStatusItem?
-    let controller = CaptureBarCollapseController(bar: bar, localize: { $0 }, makeStatusItem: { tip, label, action in
+    let controller = CaptureBarCollapseController(bar: bar, localize: { $0 }, makeStatusItem: { tip, label, _, action in
         let item = FakeStatusItem(tip, label, action)
         item.log = log
         item.lingeringReads = lingering
