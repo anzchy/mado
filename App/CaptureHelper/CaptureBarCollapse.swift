@@ -167,8 +167,8 @@ struct CaptureStatusMenu: Equatable {
         return try await body()
     }
 
-    /// Whether a new Capture or selection may start (#1011 fix2 #7b). Stub: no behaviour yet.
-    var acceptsCaptures: Bool { true }
+    /// Whether a new Capture or selection may start (#1011 fix2 #7b): false once Quit is pending, as `admitCapture()`.
+    var acceptsCaptures: Bool { !quitPending }
 
     private func count() -> CaptureAdmission {
         admitted += 1

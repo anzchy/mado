@@ -318,7 +318,8 @@ private struct HelperLoginItem: CaptureLoginItemPort {
     }
 
     private func startSelection(_ mode: CaptureSelectionPanel.Mode, purpose: CaptureSelectionPurpose = .capture) {
-        guard selectionPanels.isEmpty, selectionAdmission.begin() else { return }
+        // With Quit pending no drag starts (#1011 fix2 #7b): its Capture would be refused.
+        guard collapse?.acceptsCaptures != false, selectionPanels.isEmpty, selectionAdmission.begin() else { return }
         noteFrontApp()
         thumbnails.dismiss()  // the new Capture replaces it; it must not be in the image
         textPresenter.dismiss()  // so does a recognised-text notice or panel (#687)
