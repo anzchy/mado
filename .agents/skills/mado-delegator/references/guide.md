@@ -269,7 +269,7 @@ Use these as arguments to the same `listen-notify.py start` command, not as a se
 both `--thread` and a Claude pane. The destination is part of the immutable event identity, so changing host,
 terminal or pane requires a new event ID. Old schema-1 event config and receipts keep their Codex format.
 
-Use `--poll report ` for agy-auditor too (#1005 fix1), with `--agent agy-auditor`: the persistent interactive agy shows
+Use `--poll report` for agy-auditor too (#1005 fix1), with `--agent agy-auditor`: the persistent interactive agy shows
 `working` in herdr while it runs and `done` when its turn ends (checked on agy 1.5.23, 2026-12-03). A turn stuck on a
 permission prompt also shows `done` (not `blocked`) without a report, so the listener reports `missing-handoff` after
 the idle grace rather than waiting for the timeout. The file-only report mode (the report file alone, no herdr)
@@ -518,8 +518,11 @@ as `done` (only the command card as `blocked`; fix2 probe, agy 1.5.23, herdr 0.9
 agent get` (idle or done) and then, last, the visible screen, which must show no card and the input box holding
 exactly the expected text with only the footer under it (for the `/clear` Enter, the slash menu with `/clear`
 highlighted). On a card nothing more is sent: `NOT DONE`, not counted at the `/clear` step, attempt n after it. herdr
-has no conditional send, so a card drawn in the few milliseconds between that read and the keystroke is not caught.
-Exit 0 prints `report:` and `report-task: <round>-agy<n>`; attach `--poll report ` to them. Exit 1 `NOT DONE`: not
+has no conditional send, so a card drawn between that read and the keystroke is not caught. That window is at least
+one herdr call plus agy's render lag; unbounded under load; it needs agy mid-turn or a human typing, because the
+dispatcher sends keys only to a pane it has just seen idle. Operating rule: nobody types or presses keys in the
+agy-auditor pane (w1:pF) while a round runs. The owner accepted this residual risk on 2026-12-03 (#1005).
+Exit 0 prints `report:` and `report-task: <round>-agy<n>`; attach `--poll report` to them. Exit 1 `NOT DONE`: not
 acknowledged (the reason names a card, a prompt that never reached the input box, no `working`, or a write failure
 after `/clear`, which is recorded as attempt n so the next run is attempt n+1); read the pane before the retry, which
 is refused while agy still works.

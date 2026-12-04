@@ -174,14 +174,18 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    refuses one outside the writable roots or under `/tmp` (#941), and prints `report: <auditor> <real path>`; attach
    the listeners to those real paths. Stage 2 starts when both stage-1 reports are in:
    `$SK/scripts/dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> [--agy-dir <dir>] [--record-dir <dir>]` (#1005). It refuses (exit 2) until both stage-1 reports exist for this round and head with
-   exactly one `Report-Task: <round>` line and one valid COUNT line, and it never falls back to a stage-1 report. Exit 0
-   prints the `report:` and `report-task:` lines for the `--poll report ` listener. It sends the round to the persistent
+   exactly one `Report-Task: <round>` line, one valid COUNT line and exactly one VERDICT line whose head field (the
+   token after `@`) names the head, and it never falls back to a stage-1 report. Exit 0 prints the `report:` and
+   `report-task:` lines for the `--poll report` listener. It sends the round to the persistent
    agy-auditor pane: refused while agy works, shows a mode in the footer (Shift+Tab back to the default mode), shows a
    permission prompt, has fewer than 10 rows, or does not run with exactly the start helper's argv and settings; then
    it types `/clear` and the prompt with `herdr pane send-text` (never `herdr agent prompt`, which presses Enter
    whatever the screen shows) and presses Enter once after each. Right before every one of those keystrokes it reads
    agy's status and then the screen: on a permission card (herdr shows file cards as `done`, not `blocked`) nothing
-   more is sent. Exit 1 `NOT DONE` means agy was not acknowledged (a card, a prompt that never reached the input box,
+   more is sent. Operating rule: nobody types or presses keys in the agy-auditor pane (w1:pF) while a round runs; the
+   dispatcher sends keys only to an idle pane, and the only open window is the time between its last screen read and
+   the key send: at least one herdr call plus agy's render lag; unbounded under load; it needs agy mid-turn or a human
+   typing (owner accepted this residual risk, 2026-12-03). Exit 1 `NOT DONE` means agy was not acknowledged (a card, a prompt that never reached the input box,
    no `working`, or a write failure after `/clear`, which is recorded as the attempt); check the pane before the
    retry. When that listener fires, stage 3 begins with `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]`: exit 0 prints
    `final <round> @ <head7>: <COUNT line>` and `verdict: <VERDICT line>`. An invalid or missing agy report (`NOT DONE`):

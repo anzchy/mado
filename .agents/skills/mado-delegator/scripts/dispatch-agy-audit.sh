@@ -29,7 +29,8 @@
 # menu with /clear highlighted). A card's default answer is Yes, so an Enter or a typed 1/2 on it approves it, and
 # herdr shows file cards as done, not blocked. A card or a non-idle agy stops the dispatch with nothing more sent:
 # NOT DONE, not counted when it shows at the /clear step, attempt n when it shows later. herdr has no conditional
-# send, so the time one herdr call takes to start remains between the last read and the keystroke.
+# send, so a window remains between the last read and the keystroke: at least one herdr call plus agy's render lag,
+# unbounded under load; a card in it needs agy mid-turn or a human typing in the pane (owner accepted, 2026-12-03).
 # Then attempt n (1 + attempts recorded for this head; a record for another head is replaced; from here every outcome,
 # including a write failure, is recorded as attempt n) writes
 # <agy dir>/rounds/<round>-agy<n>/{request.md,diff.patch,prompt.txt,tree/,stage1/{gpt,opus}-{report,request}/<name>}
@@ -406,8 +407,8 @@ def guarded(pane, keys, want, timeout, what):
     """Send one herdr keystroke call (`pane send-text`/`send-keys`) only when reads made right before it show agy idle
     or done (`agent get`) and then, read last, the visible screen with the input box holding exactly `want` and nothing
     under it but the footer (or the slash menu with `want` highlighted). A permission card or a non-idle agy stops it:
-    Stopped, nothing more is sent. herdr has no conditional send, so the time one herdr call takes to start remains
-    between the screen read and the keystroke (#1005 fix2)."""
+    Stopped, nothing more is sent. herdr has no conditional send, so a window remains between the screen read and the
+    keystroke: at least one herdr call plus agy's render lag, unbounded under load (#1005 fix2/fix3)."""
     deadline = time.monotonic() + timeout
     while True:
         status = herdr_json(["agent", "get", AGENT], NotAcked).get("agent", {}).get("agent_status")

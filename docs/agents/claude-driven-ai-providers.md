@@ -178,7 +178,7 @@ agy-auditor 是常驻的交互式 pane，和 gpt-auditor、opus-auditor 一样�
 复制到 `rounds/<round>-agy<n>/`。pane 至少要有 10 行，否则 agy 画不出输入框，先用 `herdr pane resize` 放大。
 派发脚本只认与启动脚本完全相同的 argv。它不用 `herdr agent prompt`（那会不看屏幕直接按 Enter，而文件读写的权限提示在
 herdr 里显示为 done，不是 blocked），而是用 `herdr pane send-text` 输入 `/clear` 和提示，各按一次 Enter；每次按键前先读
-agy 状态，最后读屏幕，看到权限提示就不再发送任何按键（NOT DONE）。herdr 没有条件发送，读屏与按键之间仍有几毫秒的窗口。
+agy 状态，最后读屏幕，看到权限提示就不再发送任何按键（NOT DONE）。herdr 没有条件发送，读屏与按键之间仍有窗口：至少一次 herdr 调用加上 agy 的渲染延迟，负载高时无上限；要落到权限提示上，需要 agy 正在运行回合或有人在 pane 里打字。所以本轮进行中，任何人都不要在 w1:pF 里打字或按键（owner 2026-12-03 接受此剩余风险）。
 `/clear` 之后写入本轮文件失败，记为这一次尝试（未确认，附原因）。herdr 显示 `working` 且对话里出现这段提示才算确认。
 listener 用 `--poll report`（herdr 对交互式 agy 显示 working → done；卡在权限提示时显示 done 且无报告，
 空闲宽限后报 missing-handoff）。
