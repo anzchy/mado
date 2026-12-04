@@ -66,9 +66,9 @@ struct CaptureStatusMenu: Equatable {
     func collapse() {
         guard item == nil else { return }
         bar.orderOut(nil)
-        // capture-bar.html:99: title 点按显示截图工具条, label Mado 截图：点按显示截图工具条.
-        item = makeStatusItem(localize("Click to show the Capture Bar"),
-                              localize("Mado Capture: click to show the Capture Bar"),
+        // A click shows the menu (#1011), so the icon has no "click to show" tooltip and is named with the existing
+        // Capture Bar string (owner 2026-12-04: 「use the existing Capture Bar name, no new string」).
+        item = makeStatusItem(nil, localize("Capture Bar"),
                               CaptureStatusMenu.make(localize: localize)) { [weak self] in self?.perform($0) }
         if captures > 0 { item?.setHidden(true) }  // collapsed mid-Capture: keep it out of this image too
         changed(true)
