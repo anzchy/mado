@@ -46,6 +46,8 @@ import MadoMacUI
     /// Read at every Capture, so a Settings change applies without restarting the helper.
     private let outputPreferences = UserDefaultsCaptureOutputPreferences.shared()
     private let lifecycle = CaptureHelperLifecycle(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit())
+    /// 退出截图工具条 in the collapsed icon's menu (#1011): the shared switch goes off, then the helper exits.
+    private let quitBar = CaptureBarQuit(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit())
     /// Held for the process lifetime; the kernel drops it when the helper exits.
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
@@ -135,7 +137,7 @@ import MadoMacUI
         let layout = layout
         collapse = CaptureBarCollapseController(bar: panel, changed: { collapsed in
             Task { await layout.setCollapsed(collapsed) }
-        })
+        }, openMado: { [weak self] in self?.openMado() }, quit: { [quitBar] in Task { await quitBar.quit() } })
         NotificationCenter.default.addObserver(self, selector: #selector(barMoved(_:)), name: NSWindow.didMoveNotification,
                                                object: panel)
         Task { await restoreLayout(of: panel) }

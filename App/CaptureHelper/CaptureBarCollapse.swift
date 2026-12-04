@@ -9,17 +9,22 @@ import os
     var isOnScreen: Bool { get }
 }
 
-/// The collapsed icon's menu (#1011).
+/// The collapsed icon's menu (#1011; owner on #984: 「Click shows menu, Show Capture Bar first」, strings 「Approve as
+/// drafted」): 显示截图工具条, 打开 Mado, a separator, 退出截图工具条. No item has a key equivalent.
 struct CaptureStatusMenu: Equatable {
     enum Action: Equatable { case show, openMado, quit }
     enum Entry: Equatable { case item(String, Action), separator }
     let entries: [Entry]
 
-    static func make(localize: (String) -> String) -> CaptureStatusMenu { CaptureStatusMenu(entries: []) }
+    static func make(localize: (String) -> String) -> CaptureStatusMenu {
+        CaptureStatusMenu(entries: [.item(localize("Show Capture Bar"), .show), .item(localize("Open Mado"), .openMado),
+                                    .separator, .item(localize("Quit Capture Bar"), .quit)])
+    }
 }
 
-/// Collapse to the menu bar and restore (#685, grilling 2.2): the bar hides and a menu bar icon appears; clicking the
-/// icon, or the show / collapse shortcut, brings the bar back. There is no menu-bar menu (capture-bar.html:19-20).
+/// Collapse to the menu bar and restore (#685, grilling 2.2): the bar hides and a menu bar icon appears; the show /
+/// collapse shortcut, or Show Capture Bar in the icon's menu (#1011), brings the bar back. The menu also opens Mado
+/// and quits the Capture Bar.
 @MainActor final class CaptureBarCollapseController {
     typealias StatusItemFactory = @MainActor (_ toolTip: String, _ label: String, _ menu: CaptureStatusMenu,
                                               _ perform: @escaping (CaptureStatusMenu.Action) -> Void)
@@ -29,6 +34,10 @@ struct CaptureStatusMenu: Equatable {
     private let localize: (String) -> String
     private let makeStatusItem: StatusItemFactory
     private let changed: (Bool) -> Void
+    private let openMado: () -> Void
+    private let quit: () -> Void
+    /// Quit chosen while a Capture ran: it runs once the last Capture ends, so no Capture file is cut short.
+    private var quitAfterCaptures = false
     private var item: CaptureStatusItemHandle?
 
     var isCollapsed: Bool { item != nil }
@@ -44,6 +53,8 @@ struct CaptureStatusMenu: Equatable {
         self.localize = localize
         self.makeStatusItem = makeStatusItem
         self.changed = changed
+        self.openMado = openMado
+        self.quit = quit
         self.iconPoll = iconPoll
         self.iconSettle = iconSettle
         self.sleep = sleep
@@ -70,7 +81,11 @@ struct CaptureStatusMenu: Equatable {
     }
 
     private func perform(_ action: CaptureStatusMenu.Action) {
-        restore()
+        switch action {
+        case .show: restore()
+        case .openMado: openMado()
+        case .quit: if captures > 0 { quitAfterCaptures = true } else { quit() }
+        }
     }
 
     func toggle() {
@@ -111,6 +126,7 @@ struct CaptureStatusMenu: Equatable {
             if captures == 0 {
                 iconGone = nil
                 item?.setHidden(false)
+                if quitAfterCaptures { quitAfterCaptures = false; quit() }
             }
         }
         await takeTurn()
@@ -150,7 +166,7 @@ struct CaptureStatusMenu: Equatable {
     }
 }
 
-/// An `NSStatusItem` with the capture glyph and no menu: a click restores the bar.
+/// An `NSStatusItem` with the capture glyph and the collapsed bar's menu, which a click shows (#1011).
 ///
 /// Hiding removes the item from the status bar and showing makes a new one, rather than `isVisible = false`, which
 /// AppKit saves under the item's autosave name: a helper that quit mid-Capture would come back with no icon.
@@ -158,14 +174,17 @@ struct CaptureStatusMenu: Equatable {
     private var item: NSStatusItem?
     private let toolTip: String
     private let label: String
+    private let model: CaptureStatusMenu
     private let action: (CaptureStatusMenu.Action) -> Void
     private var removed = false
     /// The window-server windows that drew the icon when it was hidden (on macOS 26 they belong to Control Center).
     private var hiddenWindowIDs: Set<CGWindowID> = []
 
-    private init(toolTip: String, label: String, action: @escaping (CaptureStatusMenu.Action) -> Void) {
+    private init(toolTip: String, label: String, menu: CaptureStatusMenu,
+                 action: @escaping (CaptureStatusMenu.Action) -> Void) {
         self.toolTip = toolTip
         self.label = label
+        model = menu
         self.action = action
         super.init()
         item = makeItem()
@@ -173,7 +192,7 @@ struct CaptureStatusMenu: Equatable {
 
     static func make(toolTip: String, label: String, menu: CaptureStatusMenu,
                      perform: @escaping (CaptureStatusMenu.Action) -> Void) -> CaptureStatusItemHandle {
-        SystemCaptureStatusItem(toolTip: toolTip, label: label, action: perform)
+        SystemCaptureStatusItem(toolTip: toolTip, label: label, menu: menu, action: perform)
     }
 
     /// The menu a click on the icon shows; nil when the item is hidden or has none.
@@ -188,13 +207,32 @@ struct CaptureStatusMenu: Equatable {
             button.toolTip = toolTip
             button.setAccessibilityLabel(label)
             button.setAccessibilityIdentifier("capture.status-item")
-            button.target = self
-            button.action = #selector(clicked)
         }
+        item.menu = makeMenu()
         return item
     }
 
-    @objc private func clicked() { action(.show) }
+    /// A new menu for every new item: the item is made again each time it comes back after a Capture.
+    private func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (index, entry) in model.entries.enumerated() {
+            switch entry {
+            case .separator: menu.addItem(.separator())
+            case .item(let title, _):
+                let item = NSMenuItem(title: title, action: #selector(chose(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = index
+                menu.addItem(item)
+            }
+        }
+        return menu
+    }
+
+    @objc private func chose(_ sender: NSMenuItem) {
+        guard model.entries.indices.contains(sender.tag), case .item(_, let chosen) = model.entries[sender.tag] else { return }
+        action(chosen)
+    }
 
     func remove() {
         removed = true
