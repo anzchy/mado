@@ -1,0 +1,4 @@
+> /clear          Clear conversation and start a new one
+  /team-calendar  团队日历（calendar）：提供日历与日程（会议）的全面管理能力。核心场景包...
+
+  ↑/↓ Navigate · enter Select · tab Complete

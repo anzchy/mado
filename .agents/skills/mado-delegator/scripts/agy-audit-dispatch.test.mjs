@@ -805,3 +805,52 @@ test('i1005 D25 the fake pane draws live cards in place of the box, and a typed 
   call('pane', 'send-keys', PANE, 'Enter');
   assert.equal(s.herdrState().panes[PANE].approved, 2, 'Enter did not approve the card');
 });
+
+// #1007: on the live pane a typed /clear opens agy's slash menu with /clear highlighted, other command rows (the
+// owner's own skills, CJK descriptions cut with `...`), a blank line, then the navigation line. The fake draws that
+// layout from live-slash-menu-clear.txt (sanitized probe capture). The /clear Enter goes out on it, and only on it.
+const LIVE_MENU = fs.readFileSync(path.join(fakeDir, 'live-slash-menu-clear.txt'), 'utf8').replace(/\n$/, '').split('\n');
+
+test('i1007 M1 the live slash menu (another command row, a blank line, the navigation line) gets the /clear Enter', t => {
+  assert.ok(LIVE_MENU.length >= 4 && LIVE_MENU.includes(''), 'the live fixture has a blank line in the menu');
+  assert.match(LIVE_MENU[0], /^> \/clear\s/);
+  assert.ok(LIVE_MENU.slice(1).some(l => /^\s+\/\S/.test(l)), 'the live fixture has another command row');
+  assert.doesNotMatch(LIVE_MENU.join('\n'), /\/Users\/|@/, 'the fixture holds a personal path or address');
+  const s = scenario(t);
+  const fake = path.join(s.bin, 'herdr');
+  spawnSync(fake, ['pane', 'send-text', PANE, '/clear'], { env: s.env });
+  const view = spawnSync(fake, ['pane', 'read', PANE, '--source', 'visible'], { env: s.env, encoding: 'utf8' }).stdout.split('\n');
+  const at = view.indexOf(LIVE_MENU[0]);
+  assert.deepEqual(view.slice(at, at + LIVE_MENU.length), LIVE_MENU, 'the fake does not draw the live menu');
+  s.editPane(p => { p.input = ''; });
+  s.editState(st => { st.calls.splice(-2); }); // the probe's own send-text and read above are not the dispatcher's
+  assertDispatched(s, s.run(), 1);
+  assert.deepEqual(s.changing().slice(0, 2), [['pane', 'send-text', PANE, '/clear'], ['pane', 'send-keys', PANE, 'Enter']]);
+});
+
+const MENU_REFUSALS = [
+  { name: 'another command highlighted', scenario: { menuFirst: '/team-calendar' } },
+  { name: 'a line that is not a menu row in the menu', scenario: { menuStray: 'agy prints something here' } },
+  { name: 'no navigation line under the rows', scenario: { menuNoNav: true } },
+  { name: 'the box holds /clear and more text', scenario: { typedExtra: ' now' } },
+];
+for (const row of MENU_REFUSALS) {
+  test(`i1007 M2 the /clear Enter is not sent: ${row.name}; nothing counted`, t => {
+    const s = scenario(t, { scenario: row.scenario });
+    const r = s.run();
+    assertRefused(r, /\/clear/, { label: row.name });
+    assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear']], `${row.name}: a key followed the typed /clear`);
+    assert.equal(fs.existsSync(s.finalPath), false);
+  });
+}
+
+test('i1007 M3 a card drawn over the live menu still stops the /clear Enter (nothing approved)', t => {
+  for (const kind of ['file', 'write', 'command']) {
+    const s = scenario(t, { scenario: { cardOn: { after: 'clear-typed', kind, calls: 2 } } });
+    const r = s.run();
+    assert.equal(r.status, 1, `${kind}\n${out(r)}`);
+    assert.match(NOT_DONE.exec(r.stderr)?.[1] ?? '', /permission prompt/, kind);
+    assert.equal(s.herdrState().panes[PANE].approved ?? 0, 0, kind);
+    assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear']], kind);
+  }
+});
