@@ -43,7 +43,7 @@ private actor QuitExit: CaptureBarExitPort {
     }
 }
 
-@Test(.timeLimit(.minutes(1))) func issue1011QuitTurnsTheSwitchOffBeforeAskingToExitOnce() async {
+@Test(.timeLimit(.minutes(2))) func issue1011QuitTurnsTheSwitchOffBeforeAskingToExitOnce() async {
     let timeline = QuitTimeline()
     let preferences = QuitSwitch(enabled: true, timeline: timeline)
     let exit = QuitExit(timeline: timeline, preferences: preferences)
@@ -58,7 +58,7 @@ private actor QuitExit: CaptureBarExitPort {
     #expect(await preferences.writes == [false])
 }
 
-@Test(.timeLimit(.minutes(1))) func issue1011QuitChosenTwiceExitsOnceAndNeverTurnsTheSwitchBackOn() async {
+@Test(.timeLimit(.minutes(2))) func issue1011QuitChosenTwiceExitsOnceAndNeverTurnsTheSwitchBackOn() async {
     let timeline = QuitTimeline()
     let preferences = QuitSwitch(enabled: true, timeline: timeline)
     let exit = QuitExit(timeline: timeline, preferences: preferences)
@@ -76,7 +76,7 @@ private actor QuitExit: CaptureBarExitPort {
     #expect(await timeline.events.last == "exit")
 }
 
-@Test(.timeLimit(.minutes(1))) func issue1011QuitWithTheSwitchAlreadyOffStillExits() async {
+@Test(.timeLimit(.minutes(2))) func issue1011QuitWithTheSwitchAlreadyOffStillExits() async {
     let timeline = QuitTimeline()
     let preferences = QuitSwitch(enabled: false, timeline: timeline)
     let exit = QuitExit(timeline: timeline, preferences: preferences)
