@@ -823,6 +823,7 @@ test('i1007 M1 the live slash menu (another command row, a blank line, the navig
   const at = view.indexOf(LIVE_MENU[0]);
   assert.deepEqual(view.slice(at, at + LIVE_MENU.length), LIVE_MENU, 'the fake does not draw the live menu');
   s.editPane(p => { p.input = ''; });
+  s.editState(st => { st.calls.splice(-2); }); // the probe's own send-text and read above are not the dispatcher's
   assertDispatched(s, s.run(), 1);
   assert.deepEqual(s.changing().slice(0, 2), [['pane', 'send-text', PANE, '/clear'], ['pane', 'send-keys', PANE, 'Enter']]);
 });

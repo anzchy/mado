@@ -305,16 +305,19 @@ class Screen:
         return any(CARD.search(line) for line in self.lines)
 
     def ready(self, want):
-        """The input box holds exactly `want` (whitespace aside: agy wraps) and nothing is under it but the footer, or,
-        for a typed slash command, agy's slash menu with that command highlighted. A card replaces the box, so any other
+        """The input box holds exactly `want` (whitespace aside: agy wraps) and nothing is under it but the footer (blank
+        lines aside), or, for a typed slash command, agy's slash menu: that command highlighted first, then only other
+        command rows and blank lines, then the menu's navigation line. A card replaces the box, so any other
         line under the box means it is not safe to press a key."""
         if not self.has_box or not self.below or re.sub(r"\s+", "", self.input) != re.sub(r"\s+", "", want):
             return False
-        menu = self.below[:-1]
-        if not menu:
+        # agy's live slash menu (#1007): the highlighted row, other command rows, a blank line, the navigation line.
+        rows = [line for line in self.below[:-1] if line.strip()]
+        if not rows:
             return not self.busy()
-        return (want.startswith("/") and re.match(rf"\s*>\s*{re.escape(want)}\s", menu[0]) is not None
-                and "· enter Select" in menu[-1] and all(re.match(r"\s+/\S", line) for line in menu[1:-1]))
+        return (want.startswith("/") and len(rows) >= 2 and re.match(rf"\s*>\s*{re.escape(want)}\s", rows[0]) is not None
+                and re.fullmatch(r"\s*↑/↓ Navigate · enter Select\b.*", rows[-1]) is not None
+                and all(re.match(r"\s+/\S", line) for line in rows[1:-1]))
 
 
 def screen(pane, error, source="recent"):
