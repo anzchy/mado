@@ -38,6 +38,8 @@ struct CaptureStatusMenu: Equatable {
     private let quit: () -> Void
     /// Quit chosen while a Capture ran: it runs once the last Capture ends, so no Capture file is cut short.
     private var quitAfterCaptures = false
+    /// Set by Quit (fix1 F1): from then on no new Capture is admitted.
+    private var quitPending = false
     private var item: CaptureStatusItemHandle?
 
     var isCollapsed: Bool { item != nil }
@@ -84,7 +86,10 @@ struct CaptureStatusMenu: Equatable {
         switch action {
         case .show: restore()
         case .openMado: openMado()
-        case .quit: if captures > 0 { quitAfterCaptures = true } else { quit() }
+        case .quit:
+            guard !quitPending else { return }
+            quitPending = true
+            if captures > 0 { quitAfterCaptures = true } else { quit() }
         }
     }
 
@@ -118,30 +123,44 @@ struct CaptureStatusMenu: Equatable {
     /// Overlapping Captures (fix r5 F1): every caller awaits the same hide-and-settle, and the bodies run one at a
     /// time in arrival order, so a second Capture neither reads the fading icon nor overtakes the first and leaves it
     /// to fail as busy. The icon comes back once, after the last one ends.
+    ///
+    /// This form counts the Capture now, with no Quit check; the helper's entry points call `admitCapture()` first.
     func whileCapturing<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
-        captures += 1
-        if captures == 1, let item { iconGone = Task { await hideAndSettle(item) } }
-        defer {
-            captures -= 1
-            if captures == 0 {
-                iconGone = nil
-                item?.setHidden(false)
-                if quitAfterCaptures { quitAfterCaptures = false; quit() }
-            }
-        }
+        try await whileCapturing(count(), body)
+    }
+
+    /// Counts a Capture from the moment it is asked for, before its first await (#1011 fix1 F1): the helper reads the
+    /// 「截图之后」 preferences before the Capture, and a Quit chosen meanwhile must still see it. Nil once Quit is
+    /// pending, so no new Capture starts. The caller ends the admission on every path (`end()` is idempotent);
+    /// `whileCapturing(_:_:)` ends it when its body returns or throws.
+    func admitCapture() -> CaptureAdmission? {
+        quitPending ? nil : count()
+    }
+
+    /// Runs an admitted Capture: see `whileCapturing(_:)`.
+    func whileCapturing<T>(_ admission: CaptureAdmission, _ body: @MainActor () async throws -> T) async rethrows -> T {
+        defer { admission.end() }
+        // Hidden here, not on admission: a Capture admitted and ended before its read leaves no hide in flight that
+        // could hide the icon again after the last Capture showed it.
+        if iconGone == nil, let item { iconGone = Task { await hideAndSettle(item) } }
         await takeTurn()
         defer { endTurn() }
         await iconGone?.value
         return try await body()
     }
 
-    /// Counts a Capture from the moment it is asked for, before its first await (#1011 fix1 F1); nil once Quit is
-    /// pending, so no new Capture starts.
-    func admitCapture() -> CaptureAdmission? { CaptureAdmission() }
+    private func count() -> CaptureAdmission {
+        captures += 1
+        return CaptureAdmission { [weak self] in self?.captureEnded() }
+    }
 
-    /// Runs an admitted Capture (see `whileCapturing(_:)`).
-    func whileCapturing<T>(_ admission: CaptureAdmission, _ body: @MainActor () async throws -> T) async rethrows -> T {
-        try await whileCapturing(body)
+    /// The icon comes back after the last Capture, and a Quit chosen meanwhile runs then, once.
+    private func captureEnded() {
+        captures -= 1
+        guard captures == 0 else { return }
+        iconGone = nil
+        item?.setHidden(false)
+        if quitAfterCaptures { quitAfterCaptures = false; quit() }
     }
 
     /// The hide-and-settle in flight, shared by every Capture until the last one ends.
@@ -177,7 +196,17 @@ struct CaptureStatusMenu: Equatable {
 
 /// One admitted Capture (#1011 fix1 F1): `end()` ends it; a second call does nothing.
 @MainActor final class CaptureAdmission {
-    func end() {}
+    private var ended: (() -> Void)?
+
+    fileprivate init(ended: @escaping () -> Void) {
+        self.ended = ended
+    }
+
+    func end() {
+        let ended = ended
+        self.ended = nil
+        ended?()
+    }
 }
 
 /// An `NSStatusItem` with the capture glyph and the collapsed bar's menu, which a click shows (#1011).

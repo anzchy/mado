@@ -374,7 +374,11 @@ private struct HelperLoginItem: CaptureLoginItemPort {
         // The app the user was in, for the thumbnail's 识别表格 (#977): noted when ⌃⌥3, the bar's 截图 or the
         // selection started.
         let capturedFrom = frontNote.atCapture
+        // Admitted now, before the first await (#1011 fix1 F1): a Quit chosen while the preferences are read waits for
+        // this Capture; with Quit pending it does not start. The bar (and `collapse`) exists before any capture entry.
+        guard let collapse, let admission = collapse.admitCapture() else { return }
         Task { [weak self] in
+            defer { admission.end() }
             guard let self else { return }
             defer { withExtendedLifetime(overlays) {} }
             do {
@@ -388,7 +392,7 @@ private struct HelperLoginItem: CaptureLoginItemPort {
                         fullScreenRequest: { ScreenCaptureKitScreen.fullScreenRequest(
                             displayID: $0, windows: NSApp.windows.filter { $0.level != .statusBar }) })
                 }
-                let (state, frame) = if let collapse { try await collapse.whileCapturing(read) } else { try await read() }
+                let (state, frame) = try await collapse.whileCapturing(admission, read)
                 statusPanel?.orderOut(nil)
                 let model = CaptureThumbnailModel(state: state, session: session, clipboard: clipboard,
                                                   trash: FileManagerCaptureTrash())
@@ -405,9 +409,11 @@ private struct HelperLoginItem: CaptureLoginItemPort {
     /// never thumbnailed; the 「截图之后」 switches do not apply. Busy and Screen Recording failures report as a Capture's.
     private func recogniseText(request: @escaping @MainActor () -> CaptureRequest, selectedDisplay: UInt32?,
                                keepingAlive overlays: [NSWindow]) {
+        guard let collapse, let admission = collapse.admitCapture() else { return }  // as capture(request:…)
         // Taken now, on the selection's completion: a Capture, selection or quit before the Task runs makes it stale.
         let ticket = textPresenter.ticket()
         Task { [weak self] in
+            defer { admission.end() }
             guard let self else { return }
             defer { withExtendedLifetime(overlays) {} }
             do {
@@ -417,7 +423,7 @@ private struct HelperLoginItem: CaptureLoginItemPort {
                 }
                 // A Capture or selection started meanwhile dismissed the presenter: this read is then dropped (fix r1 F1).
                 _ = try await textPresenter.recognise(
-                    ticket: ticket, read: { [collapse] in if let collapse { try await collapse.whileCapturing(read) } else { try await read() } },
+                    ticket: ticket, read: { try await collapse.whileCapturing(admission, read) },
                     willPresent: { [statusPanel] in statusPanel?.orderOut(nil) })
             } catch {
                 report(error)
@@ -436,7 +442,9 @@ private struct HelperLoginItem: CaptureLoginItemPort {
     /// which recognises it through Recognise Table's flow.
     private func recogniseTable(request: @escaping @MainActor () -> CaptureRequest, selectedDisplay: UInt32?,
                                 keepingAlive overlays: [NSWindow]) {
+        guard let collapse, let admission = collapse.admitCapture() else { return }  // as capture(request:…)
         Task { [weak self] in
+            defer { admission.end() }
             guard let self else { return }
             defer { withExtendedLifetime(overlays) {} }
             do {
@@ -444,7 +452,7 @@ private struct HelperLoginItem: CaptureLoginItemPort {
                     try await CaptureRecogniseTextFlow.capture(request: request, selectedDisplay: selectedDisplay,
                                                               session: session, screens: CaptureThumbnailPlacement.screens)
                 }
-                let region = if let collapse { try await collapse.whileCapturing(read) } else { try await read() }
+                let region = try await collapse.whileCapturing(admission, read)
                 sendTableImage(region.png, visibleFrame: region.visibleFrame)
             } catch {
                 report(error)
