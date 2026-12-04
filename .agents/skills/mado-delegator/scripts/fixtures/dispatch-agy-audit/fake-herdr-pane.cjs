@@ -14,6 +14,12 @@
 //                1) after the event `after`: 'clear-typed' (send-text /clear), 'cleared' (Enter submits /clear) or
 //                'prompt-typed' (send-text of other text). It models a card drawn between a check and a keystroke.
 //   menuFirst    the slash menu highlights this command instead of the typed one
+//   menuStray    a line that is not a menu row, drawn in the slash menu above its navigation line
+//   menuNoNav    the slash menu lacks its `↑/↓ Navigate · enter Select · tab Complete` line
+//   typedExtra   text agy shows in the box after a typed /clear (the box then holds `/clear<typedExtra>`)
+// The slash menu under a typed /clear is the live agy 1.5.23 layout (#1007): live-slash-menu-clear.txt, taken from a
+// probe pane and sanitized (an owner skill renamed): the highlighted /clear row, another command row with a CJK
+// description cut with `...`, a blank line, then the navigation line.
 //   clearFails   `/clear` + Enter leaves the conversation in place
 //   listFails    `agent list` exits 1
 //   startFails   `agent start` exits 1
@@ -54,6 +60,7 @@ const entry = (id, p) => ({ agent: p.agent.agent, name: p.agent.name, agent_stat
   terminal_id: `term_${id.replace(/\W/g, '')}`, tab_id: 'w1:t2', workspace_id: 'w1' });
 
 const WIDE = '────────────────────────────────────────────';
+const LIVE_MENU = fs.readFileSync(require('node:path').join(__dirname, 'live-slash-menu-clear.txt'), 'utf8').replace(/\n$/, '').split('\n');
 // Live agy 1.5.23 cards (fix2 probe captures, paths replaced): each replaces the input box.
 const CARDS = {
   file: ['File access', WIDE, 'Read: /x/b.txt', 'Reason: outside workspace', 'Allow access to this file?', '> 1. Yes, allow access',
@@ -94,10 +101,11 @@ function screen(id, p) {
     else {
       lines.push(WIDE, `> ${p.input || ''}`, WIDE);
       if ((p.input || '').startsWith('/')) {
-        const first = scenario.menuFirst || '/clear';
-        const rest = ['/clear', '/config', '/compact'].filter(c => c !== first);
-        lines.push(`> ${first.padEnd(16)}${first === '/clear' ? 'Clear conversation and start a new one' : 'Another command'}`,
-          ...rest.map(c => `  ${c.padEnd(16)}Another command`), '  ↑/↓ Navigate · enter Select · tab Complete');
+        let menu = LIVE_MENU.slice();
+        if (scenario.menuFirst) menu = [`> ${scenario.menuFirst.padEnd(16)}Another command`, `  ${'/clear'.padEnd(16)}Clear conversation and start a new one`, ...menu.slice(1)];
+        if (scenario.menuStray) menu.splice(menu.length - 1, 0, scenario.menuStray);
+        if (scenario.menuNoNav) menu = menu.slice(0, -1);
+        lines.push(...menu);
       }
     }
     const busy = p.agent.status === 'working' || p.prompt || (p.input || '').startsWith('/');
@@ -131,7 +139,7 @@ function type(id, p, text) {
     return;
   }
   if (text !== '/clear' && scenario.promptDrops) return;
-  p.input = (p.input || '') + text;
+  p.input = (p.input || '') + text + (text === '/clear' && scenario.typedExtra ? scenario.typedExtra : '');
 }
 
 const [a0, a1] = args;
