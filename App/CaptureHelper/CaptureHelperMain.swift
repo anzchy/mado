@@ -452,8 +452,10 @@ private struct HelperLoginItem: CaptureLoginItemPort {
                     try await CaptureRecogniseTextFlow.capture(request: request, selectedDisplay: selectedDisplay,
                                                               session: session, screens: CaptureThumbnailPlacement.screens)
                 }
-                let region = try await collapse.whileCapturing(admission, read)
-                sendTableImage(region.png, visibleFrame: region.visibleFrame)
+                // Mado gets the request before the admission ends (fix2 F2): a Quit chosen meanwhile waits for it.
+                try await collapse.whileCapturing(admission, read, then: { region in
+                    await self.deliverTableImage(region.png, visibleFrame: region.visibleFrame)
+                })
             } catch {
                 report(error)
             }
@@ -467,6 +469,13 @@ private struct HelperLoginItem: CaptureLoginItemPort {
     private func sendTableImage(_ png: Data, visibleFrame: NSRect, capturedFrom: CaptureTableRequest.FrontApp? = nil) {
         frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: capturedFrom)
         sendToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
+    }
+
+    /// A selected region for Recognise Table, as `sendTableImage`, returning once Mado has the request or the failure
+    /// shows (fix2 F2): the region's admission lasts until then.
+    private func deliverTableImage(_ png: Data, visibleFrame: NSRect) async {
+        frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: nil)
+        await deliverToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
     }
 
     /// Recognise Text Only from Mado's table result or failure: the image of the request Mado names, on this Mac
@@ -483,11 +492,13 @@ private struct HelperLoginItem: CaptureLoginItemPort {
 
     /// The request goes to Mado (CaptureTableSender); any failure leaves no region behind and shows the status line.
     private func sendToMado(_ send: @escaping @MainActor (CaptureTableSender) async -> CaptureTableSender.Failure?) {
-        Task { [weak self] in
-            guard let self, await send(tableSender) != nil else { return }
-            status?.stringValue = String(localized: "Couldn't open Mado")
-            showStatus()
-        }
+        Task { [weak self] in await self?.deliverToMado(send) }
+    }
+
+    private func deliverToMado(_ send: @MainActor (CaptureTableSender) async -> CaptureTableSender.Failure?) async {
+        guard await send(tableSender) != nil else { return }
+        status?.stringValue = String(localized: "Couldn't open Mado")
+        showStatus()
     }
 
     /// A Capture, selection or table request starts: notes the app the user was in (#973 fix2 r1, #977 fix1).

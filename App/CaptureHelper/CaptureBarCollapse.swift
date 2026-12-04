@@ -70,7 +70,7 @@ struct CaptureStatusMenu: Equatable {
         // Capture Bar string (owner 2026-12-04: 「use the existing Capture Bar name, no new string」).
         item = makeStatusItem(nil, localize("Capture Bar"),
                               CaptureStatusMenu.make(localize: localize)) { [weak self] in self?.perform($0) }
-        if captures > 0 { item?.setHidden(true) }  // collapsed mid-Capture: keep it out of this image too
+        if reads > 0 { item?.setHidden(true) }  // collapsed mid-Capture: keep it out of this image too
         changed(true)
     }
 
@@ -89,7 +89,7 @@ struct CaptureStatusMenu: Equatable {
         case .quit:
             guard !quitPending else { return }
             quitPending = true
-            if captures > 0 { quitAfterCaptures = true } else { quit() }
+            if admitted > 0 { quitAfterCaptures = true } else { quit() }
         }
     }
 
@@ -97,8 +97,10 @@ struct CaptureStatusMenu: Equatable {
         if isCollapsed { restore() } else { collapse() }
     }
 
-    /// Captures in flight; the icon is hidden while at least one runs.
-    private var captures = 0
+    /// Captures admitted and not yet ended, including a Recognise Table handoff (fix2 F2); Quit waits for them.
+    private var admitted = 0
+    /// Captures reading the screen; the icon is hidden while at least one does.
+    private var reads = 0
     private let iconPoll: Duration
     private let iconSettle: Duration
     private let sleep: @MainActor (Duration) async -> Void
@@ -132,7 +134,7 @@ struct CaptureStatusMenu: Equatable {
     /// Counts a Capture from the moment it is asked for, before its first await (#1011 fix1 F1): the helper reads the
     /// 「截图之后」 preferences before the Capture, and a Quit chosen meanwhile must still see it. Nil once Quit is
     /// pending, so no new Capture starts. The caller ends the admission on every path (`end()` is idempotent);
-    /// `whileCapturing(_:_:)` ends it when its body returns or throws.
+    /// `whileCapturing(_:_:)` ends it when its body returns or throws, `whileCapturing(_:_:then:)` after its handoff.
     func admitCapture() -> CaptureAdmission? {
         quitPending ? nil : count()
     }
@@ -140,6 +142,22 @@ struct CaptureStatusMenu: Equatable {
     /// Runs an admitted Capture: see `whileCapturing(_:)`.
     func whileCapturing<T>(_ admission: CaptureAdmission, _ body: @MainActor () async throws -> T) async rethrows -> T {
         defer { admission.end() }
+        return try await reading(body)
+    }
+
+    /// Runs an admitted Capture's read, then hands its result off, and ends the admission only after the handoff
+    /// returns (#1011 fix2 F2): Recognise Table's request to Mado is written and delivered after the read, and a Quit
+    /// chosen meanwhile must not cut it off. The icon comes back when the read ends, not after the handoff. A read
+    /// that throws hands nothing off; the admission ends on every path.
+    func whileCapturing<T>(_ admission: CaptureAdmission, _ body: @MainActor () async throws -> T,
+                           then handOff: @MainActor (T) async -> Void) async rethrows {
+        defer { admission.end() }
+        await handOff(try await reading(body))
+    }
+
+    private func reading<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
+        reads += 1
+        defer { readEnded() }
         // Hidden here, not on admission: a Capture admitted and ended before its read leaves no hide in flight that
         // could hide the icon again after the last Capture showed it.
         if iconGone == nil, let item { iconGone = Task { await hideAndSettle(item) } }
@@ -149,27 +167,28 @@ struct CaptureStatusMenu: Equatable {
         return try await body()
     }
 
-    /// Runs an admitted Capture's read, then hands its result off (#1011 fix2 F2). Stub: no behaviour yet.
-    func whileCapturing<T>(_ admission: CaptureAdmission, _ body: @MainActor () async throws -> T,
-                           then handOff: @MainActor (T) async -> Void) async rethrows {
-        await handOff(try await whileCapturing(admission, body))
-    }
-
     /// Whether a new Capture or selection may start (#1011 fix2 #7b). Stub: no behaviour yet.
     var acceptsCaptures: Bool { true }
 
     private func count() -> CaptureAdmission {
-        captures += 1
+        admitted += 1
         return CaptureAdmission { [weak self] in self?.captureEnded() }
     }
 
-    /// The icon comes back after the last Capture, and a Quit chosen meanwhile runs then, once.
-    private func captureEnded() {
-        captures -= 1
-        guard captures == 0 else { return }
+    /// The icon comes back after the last read.
+    private func readEnded() {
+        reads -= 1
+        guard reads == 0 else { return }
         iconGone = nil
         item?.setHidden(false)
-        if quitAfterCaptures { quitAfterCaptures = false; quit() }
+    }
+
+    /// A Quit chosen while Captures were admitted runs after the last one ends, once.
+    private func captureEnded() {
+        admitted -= 1
+        guard admitted == 0, quitAfterCaptures else { return }
+        quitAfterCaptures = false
+        quit()
     }
 
     /// The hide-and-settle in flight, shared by every Capture until the last one ends.
