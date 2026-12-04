@@ -87,3 +87,69 @@ private actor QuitExit: CaptureBarExitPort {
     #expect(await exit.switchAtExit == [false])
     #expect(await preferences.writes.contains(true) == false)
 }
+
+// #1011 fix1 F2 (owner: Quit == turning the switch off): Quit also removes the login item, as Settings' switch does,
+// after the switch is off and before the exit. A failed removal still exits with the switch off; Settings then shows
+// its existing removal-failed row.
+private actor QuitLoginItem: CaptureLoginItemPort {
+    private let timeline: QuitTimeline
+    private let fails: Bool
+    private(set) var unregisters = 0
+    init(timeline: QuitTimeline, fails: Bool = false) {
+        self.timeline = timeline
+        self.fails = fails
+    }
+    struct Refused: Error {}
+    func status() -> CaptureLoginItemStatus { .enabled }
+    func register() {}
+    func unregister() async throws {
+        unregisters += 1
+        await timeline.note("unregister")
+        if fails { throw Refused() }
+    }
+    func openLoginItemsSettings() {}
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1011QuitRemovesTheLoginItemAfterTheSwitchAndBeforeTheExit() async {
+    let timeline = QuitTimeline()
+    let preferences = QuitSwitch(enabled: true, timeline: timeline)
+    let exit = QuitExit(timeline: timeline, preferences: preferences)
+    let login = QuitLoginItem(timeline: timeline)
+
+    await CaptureBarQuit(preferences: preferences, exit: exit, loginItem: login).quit()
+
+    #expect(await timeline.events == ["switch=false", "unregister", "exit"])
+    #expect(await login.unregisters == 1)
+    #expect(await exit.requests == 1)
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1011QuitStillExitsWithTheSwitchOffWhenTheLoginItemStays() async {
+    let timeline = QuitTimeline()
+    let preferences = QuitSwitch(enabled: true, timeline: timeline)
+    let exit = QuitExit(timeline: timeline, preferences: preferences)
+    let login = QuitLoginItem(timeline: timeline, fails: true)
+
+    await CaptureBarQuit(preferences: preferences, exit: exit, loginItem: login).quit()
+
+    #expect(await timeline.events == ["switch=false", "unregister", "exit"])
+    #expect(await exit.switchAtExit == [false])
+    #expect(await preferences.writes == [false])
+    #expect(await exit.requests == 1)
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1011QuitChosenAgainDoesNotRemoveTheLoginItemTwice() async {
+    let timeline = QuitTimeline()
+    let preferences = QuitSwitch(enabled: true, timeline: timeline)
+    let exit = QuitExit(timeline: timeline, preferences: preferences)
+    let login = QuitLoginItem(timeline: timeline)
+    let quit = CaptureBarQuit(preferences: preferences, exit: exit, loginItem: login)
+
+    async let first: Void = quit.quit()
+    async let second: Void = quit.quit()
+    _ = await (first, second)
+    await quit.quit()
+
+    #expect(await login.unregisters == 1)
+    #expect(await exit.requests == 1)
+    #expect(await timeline.events == ["switch=false", "unregister", "exit"])
+}

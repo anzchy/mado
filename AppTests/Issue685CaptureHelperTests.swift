@@ -62,7 +62,7 @@ private let controlKeyFlag = 1 << 12, shiftKeyFlag = 1 << 9, cmdKeyFlag = 1 << 8
 }
 
 @MainActor private final class FakeStatusItem: CaptureStatusItemHandle {
-    let toolTip: String
+    let toolTip: String?
     let label: String
     let action: (CaptureStatusMenu.Action) -> Void
     var removed = false
@@ -73,7 +73,7 @@ private let controlKeyFlag = 1 << 12, shiftKeyFlag = 1 << 9, cmdKeyFlag = 1 << 8
     /// Called on the first read that reports the hidden icon gone (fix r4: the settle starts there).
     var gone: () -> Void = {}
     private var hidden = false
-    init(_ toolTip: String, _ label: String, _ action: @escaping (CaptureStatusMenu.Action) -> Void) {
+    init(_ toolTip: String?, _ label: String, _ action: @escaping (CaptureStatusMenu.Action) -> Void) {
         self.toolTip = toolTip
         self.label = label
         self.action = action
@@ -107,9 +107,10 @@ private let controlKeyFlag = 1 << 12, shiftKeyFlag = 1 << 9, cmdKeyFlag = 1 << 8
     #expect(controller.isCollapsed)
     #expect(!bar.isVisible)
     try #require(items.count == 1)
-    // capture-bar.html:99 title 点按显示截图工具条, aria-label Mado 截图：点按显示截图工具条.
-    #expect(items[0].toolTip == "Click to show the Capture Bar")
-    #expect(items[0].label == "Mado Capture: click to show the Capture Bar")
+    // #1011 fix1 (owner: 「use the existing Capture Bar name, no new string」): a click shows a menu, so the icon is
+    // named Capture Bar and has no "click to show" tooltip.
+    #expect(items[0].toolTip == nil)
+    #expect(items[0].label == "Capture Bar")
     items[0].action(.show)  // Show Capture Bar in the icon's menu (#1011; a click shows the menu)
     #expect(!controller.isCollapsed)
     #expect(bar.isVisible)

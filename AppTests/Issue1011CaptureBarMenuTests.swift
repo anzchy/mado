@@ -227,3 +227,84 @@ private actor SavedLayout: CaptureBarLayoutPort {
     #expect(!fixture.bar.isVisible)
     #expect(fixture.items.count == 1)
 }
+
+// #1011 fix1 F1: a Capture is admitted when it is asked for, before its first await (the helper reads the 「截图之后」
+// preferences first). Quit chosen while an admitted Capture has not reached its read waits for it, and nothing is
+// written half-way when the helper exits.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1011QuitChosenBeforeAnAdmittedCaptureReadsWaitsForIt() async throws {
+    let fixture = MenuFixture()
+    defer { fixture.bar.orderOut(nil) }
+    fixture.controller.collapse()
+    let item = try #require(fixture.items.first)
+    let admission = try #require(fixture.controller.admitCapture())
+    // The Capture is suspended before its read; Quit is chosen from a menu left open.
+    let resumeCapture = AsyncStream<Void>.makeStream()
+    let capture = Task { @MainActor in
+        for await _ in resumeCapture.stream { break }
+        await fixture.controller.whileCapturing(admission) { fixture.log.append("capture") }
+    }
+    item.perform(.quit)
+    #expect(fixture.quits == 0)
+    resumeCapture.continuation.yield()
+    await capture.value
+    #expect(fixture.quits == 1)
+    #expect(fixture.log == ["hide", "capture", "show", "quit"])
+}
+
+// An admitted Capture that ends before its read (it failed or was refused) still lets a pending Quit run, once.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1011QuitWaitsForAnAdmittedCaptureThatEndsWithoutReading() async throws {
+    let fixture = MenuFixture()
+    defer { fixture.bar.orderOut(nil) }
+    fixture.controller.collapse()
+    let item = try #require(fixture.items.first)
+    let admission = try #require(fixture.controller.admitCapture())
+    item.perform(.quit)
+    #expect(fixture.quits == 0)
+    admission.end()
+    admission.end()
+    #expect(fixture.quits == 1)
+    #expect(fixture.log.last == "quit")
+}
+
+// Once Quit is pending no new Capture starts: chosen with nothing in flight, or while a Capture still runs.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1011QuitPendingRefusesANewCapture() async throws {
+    let idle = MenuFixture()
+    defer { idle.bar.orderOut(nil) }
+    idle.controller.collapse()
+    try #require(idle.items.first).perform(.quit)
+    #expect(idle.quits == 1)
+    #expect(idle.controller.admitCapture() == nil)
+    #expect(idle.quits == 1)
+
+    let busy = MenuFixture()
+    defer { busy.bar.orderOut(nil) }
+    busy.controller.collapse()
+    let item = try #require(busy.items.first)
+    let running = try #require(busy.controller.admitCapture())
+    item.perform(.quit)
+    #expect(busy.controller.admitCapture() == nil)
+    await busy.controller.whileCapturing(running) { busy.log.append("capture") }
+    #expect(busy.quits == 1)
+    #expect(busy.log == ["hide", "capture", "show", "quit"])
+}
+
+// #1011 fix1 (owner 2026-12-04: 「use the existing Capture Bar name, no new string」): the collapsed icon opens a menu,
+// so it is named with the existing Capture Bar string and has no "click to show" tooltip, in both languages.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1011CollapsedIconIsNamedCaptureBarWithNoTooltipInBothLanguages() throws {
+    for (locale, name) in [("en", "Capture Bar"), ("zh-Hans", "截图工具条")] {
+        let catalog = try captureCatalog(locale)
+        var made: [(toolTip: String?, label: String)] = []
+        let bar = panel()
+        defer { bar.orderOut(nil) }
+        let controller = CaptureBarCollapseController(
+            bar: bar, localize: { catalog[$0] ?? "<missing \($0)>" },
+            makeStatusItem: { toolTip, label, menu, perform in
+                made.append((toolTip, label))
+                return MenuStatusItem(menu: menu, perform: perform)
+            })
+        controller.collapse()
+        try #require(made.count == 1, "\(locale)")
+        #expect(made[0].toolTip == nil, "\(locale)")
+        #expect(made[0].label == name, "\(locale)")
+    }
+}
