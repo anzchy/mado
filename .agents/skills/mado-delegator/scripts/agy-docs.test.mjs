@@ -53,9 +53,9 @@ function occurrences(text, needle) {
 
 const REQUIRED = {
   skill: [PINNED, 'three stages', 'dispatch-audit.sh', 'dispatch-agy-audit.sh', '--check', 'retry once',
-    'ask the owner', '--poll report ', 'start-agy-auditor.sh', 'persistent', '/clear'],
+    'ask the owner', '`--poll report`', 'start-agy-auditor.sh', 'persistent', '/clear'],
   guide: [PINNED, 'three stages', 'dispatch-audit.sh', 'dispatch-agy-audit.sh', '--check', 'retry once',
-    'ask the owner', '--poll report ', 'start-agy-auditor.sh', 'persistent', '/clear', 'permission prompt'],
+    'ask the owner', '`--poll report`', 'start-agy-auditor.sh', 'persistent', '/clear', 'permission prompt'],
   confirmFix: ['findings come from the final agy report', 'a confirm round runs the same three stages',
     'dispatch-agy-audit.sh'],
   auditRequest: ['agy-auditor', 'dispatch-agy-audit.sh'],
@@ -185,4 +185,24 @@ test('W9: the agy docs describe the guarded keystrokes, the extra deny roots, th
       }
     }
   }
+});
+
+// fix3 (owner 2026-12-03 accepted the residual card-race window; opus confirm1 L3, L7, L9): the docs state the
+// operating rule for w1:pF and the window honestly, the stage-1 gate names the VERDICT head field, and no code span
+// ends in a space.
+test('W10: the operating rule, the honest window, the stage-1 VERDICT rule, and no `--poll report ` span', () => {
+  const RULE = 'nobody types or presses keys in the agy-auditor pane (w1:pF) while a round runs';
+  const WINDOW = ['at least one herdr call plus agy\'s render lag', 'unbounded under load', 'agy mid-turn or a human typing'];
+  for (const key of ['skill', 'guide']) {
+    const text = norm(key);
+    for (const needle of [RULE, ...WINDOW]) assert.ok(text.includes(normalize(needle)), `${FILES[key]}: ${needle}`);
+    assert.ok(!read(key).includes('`--poll report `'), `${FILES[key]} still has a \`--poll report \` span`);
+    for (const block of agyBlocks(key)) assert.ok(!block.includes('few milliseconds'), `${FILES[key]}: an agy paragraph still says few milliseconds`);
+  }
+  assert.match(norm('skill'), /exactly one VERDICT line whose head field/);
+  assert.ok(!norm('providers').includes('几毫秒'), 'providers §5.5 still says a few milliseconds');
+  assert.ok(norm('providers').includes('无上限'), 'providers §5.5 does not say the window is unbounded under load');
+  const script = normalize(readFileSync(join(HERE, 'dispatch-agy-audit.sh'), 'utf8'));
+  assert.ok(!script.includes('takes to start remains'), 'the dispatcher comments still understate the window');
+  assert.equal((script.match(/render lag/g) || []).length >= 2, true, 'the dispatcher comments name agy\'s render lag (header and guarded())');
 });
