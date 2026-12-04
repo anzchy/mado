@@ -251,7 +251,9 @@ struct CaptureStatusMenu: Equatable {
     }
 }
 
-/// The helper's side of the shared Capture Bar switch: the App Group value Settings reads.
+/// The helper's side of the shared Capture Bar switch: the App Group value Settings reads (#1011: Quit Capture Bar
+/// writes it off). A write posts no switchChanged: this helper is the only observer and would ask to exit a second time;
+/// Settings reads the value when it is shown, when 截图 is selected and when its window becomes key.
 actor CaptureHelperSwitchPreferences: CaptureBarPreferencePort {
     private let defaults: UserDefaults?
 
@@ -264,7 +266,10 @@ actor CaptureHelperSwitchPreferences: CaptureBarPreferencePort {
         return defaults?.bool(forKey: CaptureBarIdentity.enabledKey) == true
     }
 
-    func setCaptureBarEnabled(_ enabled: Bool) {}
+    func setCaptureBarEnabled(_ enabled: Bool) {
+        defaults?.set(enabled, forKey: CaptureBarIdentity.enabledKey)
+        defaults?.synchronize()
+    }
 }
 
 /// The bar as the helper launches it: the saved origin for this display arrangement, clamped on screen; then the
