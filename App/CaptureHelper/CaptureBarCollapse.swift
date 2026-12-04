@@ -116,21 +116,6 @@ struct CaptureStatusMenu: Equatable {
             .notice("The menu bar icon was still listed after the wait; capturing after the settle delay.")
     }
 
-    /// Runs one Capture with the collapsed bar's menu bar icon out of the image (#685 fix r2 F1). On macOS 26 the
-    /// status item's window belongs to Control Center, so no filter on the helper's own windows can exclude it: the icon
-    /// is hidden, the helper waits until the window server no longer lists it and then a settle delay for the fade-out
-    /// (fix r4), the Capture runs, and the icon comes back on every exit path (saved, failed or cancelled). The collapsed
-    /// state itself does not change; a Capture with the bar shown waits for nothing.
-    ///
-    /// Overlapping Captures (fix r5 F1): every caller awaits the same hide-and-settle, and the bodies run one at a
-    /// time in arrival order, so a second Capture neither reads the fading icon nor overtakes the first and leaves it
-    /// to fail as busy. The icon comes back once, after the last one ends.
-    ///
-    /// This form counts the Capture now, with no Quit check; the helper's entry points call `admitCapture()` first.
-    func whileCapturing<T>(_ body: @MainActor () async throws -> T) async rethrows -> T {
-        try await whileCapturing(count(), body)
-    }
-
     /// Counts a Capture from the moment it is asked for, before its first await (#1011 fix1 F1): the helper reads the
     /// 「截图之后」 preferences before the Capture, and a Quit chosen meanwhile must still see it. Nil once Quit is
     /// pending, so no new Capture starts. The caller ends the admission on every path (`end()` is idempotent);
@@ -139,7 +124,18 @@ struct CaptureStatusMenu: Equatable {
         quitPending ? nil : count()
     }
 
-    /// Runs an admitted Capture: see `whileCapturing(_:)`.
+    /// Runs one admitted Capture with the collapsed bar's menu bar icon out of the image (#685 fix r2 F1). On macOS 26
+    /// the status item's window belongs to Control Center, so no filter on the helper's own windows can exclude it: the
+    /// icon is hidden, the helper waits until the window server no longer lists it and then a settle delay for the
+    /// fade-out (fix r4), the Capture runs, and the icon comes back on every exit path (saved, failed or cancelled). The
+    /// collapsed state itself does not change; a Capture with the bar shown waits for nothing.
+    ///
+    /// Overlapping Captures (fix r5 F1): every caller awaits the same hide-and-settle, and the bodies run one at a
+    /// time in arrival order, so a second Capture neither reads the fading icon nor overtakes the first and leaves it
+    /// to fail as busy. The icon comes back once, after the last one ends.
+    ///
+    /// Every Capture is admitted first (`admitCapture()`), so none starts once Quit is pending. The 1-argument form
+    /// the tests use lives in the test target (#1011 fix2 #5), so no helper code can call it.
     func whileCapturing<T>(_ admission: CaptureAdmission, _ body: @MainActor () async throws -> T) async rethrows -> T {
         defer { admission.end() }
         return try await reading(body)
