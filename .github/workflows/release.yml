@@ -39,6 +39,10 @@ jobs:
     if: github.repository == 'anzchy/mado' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: macos-26
     timeout-minutes: 90
+    # The six signing secrets live in this environment, not at repository level (#910): the owner is its required
+    # reviewer and it deploys only from main and mado-v* tags. One job, because every step after the certificate
+    # import uses the keychain on this runner. scripts/agents/signing-environment.mjs checks the placement.
+    environment: release-signing
     env:
       DEVELOPMENT_TEAM: ${{ vars.DEVELOPMENT_TEAM }}
       RELEASE_MODE: ${{ github.event_name == 'workflow_dispatch' && 'rehearsal' || 'tag' }}

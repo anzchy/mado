@@ -313,6 +313,14 @@
     "reason": "#552/#556: release-signing wizard title, temp prefix and existing Apple/Sparkle credential labels/account; no scheme, app bundle or bundle-ID exemption."
   },
   {
+    "pathRegex": "^scripts/agents/setup-secrets-wizard\\.test\\.mjs$",
+    "pattern": "picsee-secrets\\.|(?<=--account )picsee\\b",
+    "scopes": [
+      "content"
+    ],
+    "reason": "#910: the wizard test asserts the wizard's unchanged temp prefix and existing Sparkle keychain account (the same tokens as the wizard exception above)."
+  },
+  {
     "pathRegex": "^\\.agents/skills/mado-delegator/scripts/listen-notify\\.py$",
     "pattern": "picsee_poll_report|\\[picsee-listener event|(?<=shipped )picsee(?= roster poller)",
     "scopes": [
