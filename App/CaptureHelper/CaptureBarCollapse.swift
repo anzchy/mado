@@ -26,7 +26,7 @@ struct CaptureStatusMenu: Equatable {
 /// collapse shortcut, or Show Capture Bar in the icon's menu (#1011), brings the bar back. The menu also opens Mado
 /// and quits the Capture Bar.
 @MainActor final class CaptureBarCollapseController {
-    typealias StatusItemFactory = @MainActor (_ toolTip: String, _ label: String, _ menu: CaptureStatusMenu,
+    typealias StatusItemFactory = @MainActor (_ toolTip: String?, _ label: String, _ menu: CaptureStatusMenu,
                                               _ perform: @escaping (CaptureStatusMenu.Action) -> Void)
         -> CaptureStatusItemHandle
 
@@ -135,6 +135,15 @@ struct CaptureStatusMenu: Equatable {
         return try await body()
     }
 
+    /// Counts a Capture from the moment it is asked for, before its first await (#1011 fix1 F1); nil once Quit is
+    /// pending, so no new Capture starts.
+    func admitCapture() -> CaptureAdmission? { CaptureAdmission() }
+
+    /// Runs an admitted Capture (see `whileCapturing(_:)`).
+    func whileCapturing<T>(_ admission: CaptureAdmission, _ body: @MainActor () async throws -> T) async rethrows -> T {
+        try await whileCapturing(body)
+    }
+
     /// The hide-and-settle in flight, shared by every Capture until the last one ends.
     private var iconGone: Task<Void, Never>?
     /// Whether a Capture body holds the turn, and the callers waiting for it in arrival order.
@@ -166,13 +175,18 @@ struct CaptureStatusMenu: Equatable {
     }
 }
 
+/// One admitted Capture (#1011 fix1 F1): `end()` ends it; a second call does nothing.
+@MainActor final class CaptureAdmission {
+    func end() {}
+}
+
 /// An `NSStatusItem` with the capture glyph and the collapsed bar's menu, which a click shows (#1011).
 ///
 /// Hiding removes the item from the status bar and showing makes a new one, rather than `isVisible = false`, which
 /// AppKit saves under the item's autosave name: a helper that quit mid-Capture would come back with no icon.
 @MainActor final class SystemCaptureStatusItem: NSObject, CaptureStatusItemHandle {
     private var item: NSStatusItem?
-    private let toolTip: String
+    private let toolTip: String?
     private let label: String
     private let model: CaptureStatusMenu
     private let action: (CaptureStatusMenu.Action) -> Void
@@ -180,7 +194,7 @@ struct CaptureStatusMenu: Equatable {
     /// The window-server windows that drew the icon when it was hidden (on macOS 26 they belong to Control Center).
     private var hiddenWindowIDs: Set<CGWindowID> = []
 
-    private init(toolTip: String, label: String, menu: CaptureStatusMenu,
+    private init(toolTip: String?, label: String, menu: CaptureStatusMenu,
                  action: @escaping (CaptureStatusMenu.Action) -> Void) {
         self.toolTip = toolTip
         self.label = label
@@ -190,7 +204,7 @@ struct CaptureStatusMenu: Equatable {
         item = makeItem()
     }
 
-    static func make(toolTip: String, label: String, menu: CaptureStatusMenu,
+    static func make(toolTip: String?, label: String, menu: CaptureStatusMenu,
                      perform: @escaping (CaptureStatusMenu.Action) -> Void) -> CaptureStatusItemHandle {
         SystemCaptureStatusItem(toolTip: toolTip, label: label, menu: menu, action: perform)
     }

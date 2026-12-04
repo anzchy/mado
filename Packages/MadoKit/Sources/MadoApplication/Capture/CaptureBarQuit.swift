@@ -7,7 +7,8 @@ public actor CaptureBarQuit {
     /// Set by the first Quit; a second one (chosen again while the first is still writing) does nothing.
     private var quitting = false
 
-    public init(preferences: any CaptureBarPreferencePort, exit: any CaptureBarExitPort) {
+    public init(preferences: any CaptureBarPreferencePort, exit: any CaptureBarExitPort,
+                loginItem: (any CaptureLoginItemPort)? = nil) {
         self.preferences = preferences
         self.exit = exit
     }
