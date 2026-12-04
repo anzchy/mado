@@ -308,3 +308,93 @@ private actor SavedLayout: CaptureBarLayoutPort {
         #expect(made[0].label == name, "\(locale)")
     }
 }
+
+// #1011 fix2 F2: Recognise Table hands the region to Mado after the read. The admission lasts until that handoff ends
+// (delivered, refused or failed), so a Quit chosen meanwhile runs after it, once, and no table request is dropped.
+// The icon still comes back when the read ends.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1011QuitChosenDuringATableHandoffRunsAfterItOnce() async throws {
+    let fixture = MenuFixture()
+    defer { fixture.bar.orderOut(nil) }
+    fixture.controller.collapse()
+    let item = try #require(fixture.items.first)
+    let admission = try #require(fixture.controller.admitCapture())
+    let started = AsyncStream<Void>.makeStream()
+    let finish = AsyncStream<Void>.makeStream()
+    let capture = Task { @MainActor in
+        await fixture.controller.whileCapturing(admission, { fixture.log.append("read"); return 7 }, then: { region in
+            fixture.log.append("handoff-\(region)")
+            started.continuation.yield()
+            for await _ in finish.stream { break }
+            fixture.log.append("delivered")
+        })
+    }
+    for await _ in started.stream { break }
+    item.perform(.quit)
+    #expect(fixture.quits == 0)
+    #expect(fixture.log == ["hide", "read", "show", "handoff-7"])
+    finish.continuation.yield()
+    await capture.value
+    item.perform(.quit)
+    #expect(fixture.quits == 1)
+    #expect(fixture.log == ["hide", "read", "show", "handoff-7", "delivered", "quit"])
+}
+
+// Quit chosen during the read waits for the handoff too; a handoff that Mado refused (or that failed) still ends the
+// admission when it returns.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1011QuitChosenDuringTheReadWaitsForARefusedHandoff() async throws {
+    let fixture = MenuFixture()
+    defer { fixture.bar.orderOut(nil) }
+    fixture.controller.collapse()
+    let item = try #require(fixture.items.first)
+    let admission = try #require(fixture.controller.admitCapture())
+    await fixture.controller.whileCapturing(admission, {
+        fixture.log.append("read")
+        item.perform(.quit)
+    }, then: { _ in
+        await Task.yield()
+        fixture.log.append("refused")
+    })
+    #expect(fixture.quits == 1)
+    #expect(fixture.log == ["hide", "read", "show", "refused", "quit"])
+}
+
+// A read that fails hands nothing off and still ends the admission: the pending Quit runs once.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1011AFailedReadSkipsTheHandoffAndStillLetsQuitRun() async throws {
+    struct ReadFailed: Error {}
+    let fixture = MenuFixture()
+    defer { fixture.bar.orderOut(nil) }
+    fixture.controller.collapse()
+    let item = try #require(fixture.items.first)
+    let admission = try #require(fixture.controller.admitCapture())
+    await #expect(throws: ReadFailed.self) {
+        try await fixture.controller.whileCapturing(admission, {
+            fixture.log.append("read")
+            item.perform(.quit)
+            throw ReadFailed()
+        }, then: { _ in fixture.log.append("handoff") })
+    }
+    admission.end()
+    #expect(fixture.quits == 1)
+    #expect(fixture.log == ["hide", "read", "show", "quit"])
+}
+
+// #1011 fix2 #7b: once Quit is pending no selection starts either (a drag would lead to a Capture Quit refuses).
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1011QuitPendingRefusesANewSelection() async throws {
+    let idle = MenuFixture()
+    defer { idle.bar.orderOut(nil) }
+    idle.controller.collapse()
+    #expect(idle.controller.acceptsCaptures)
+    try #require(idle.items.first).perform(.quit)
+    #expect(!idle.controller.acceptsCaptures)
+
+    let busy = MenuFixture()
+    defer { busy.bar.orderOut(nil) }
+    busy.controller.collapse()
+    let running = try #require(busy.controller.admitCapture())
+    #expect(busy.controller.acceptsCaptures)
+    try #require(busy.items.first).perform(.quit)
+    #expect(!busy.controller.acceptsCaptures)
+    running.end()
+    #expect(busy.quits == 1)
+    #expect(!busy.controller.acceptsCaptures)
+}

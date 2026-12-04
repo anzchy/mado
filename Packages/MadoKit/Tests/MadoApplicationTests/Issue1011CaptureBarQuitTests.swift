@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import MadoApplication
 
@@ -152,4 +153,55 @@ private actor QuitLoginItem: CaptureLoginItemPort {
     #expect(await login.unregisters == 1)
     #expect(await exit.requests == 1)
     #expect(await timeline.events == ["switch=false", "unregister", "exit"])
+}
+
+// #1011 fix2 F1: a login item the helper could not remove is reported (the helper logs the error type), so a device
+// run and the field can see it; Quit still exits once with the switch off. A removal that works reports nothing.
+private final class RemovalFailures: @unchecked Sendable {
+    private let lock = NSLock()
+    private var errors: [any Error] = []
+    func report(_ error: any Error) { lock.withLock { errors.append(error) } }
+    var reported: [any Error] { lock.withLock { errors } }
+}
+
+/// The exit request, noting how many failures had been reported by then.
+private actor ReportingExit: CaptureBarExitPort {
+    private let failures: RemovalFailures
+    private(set) var reportedAtExit: [Int] = []
+    init(failures: RemovalFailures) { self.failures = failures }
+    func exitCaptureBar() { reportedAtExit.append(failures.reported.count) }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1011QuitReportsALoginItemItCouldNotRemoveBeforeTheExit() async {
+    let timeline = QuitTimeline()
+    let preferences = QuitSwitch(enabled: true, timeline: timeline)
+    let failures = RemovalFailures()
+    let exit = ReportingExit(failures: failures)
+    let login = QuitLoginItem(timeline: timeline, fails: true)
+    let quit = CaptureBarQuit(preferences: preferences, exit: exit, loginItem: login,
+                              removalFailed: { failures.report($0) })
+
+    await quit.quit()
+    await quit.quit()
+
+    #expect(failures.reported.count == 1)
+    #expect(failures.reported.first is QuitLoginItem.Refused)
+    #expect(await exit.reportedAtExit == [1])
+    #expect(await login.unregisters == 1)
+    #expect(await preferences.writes == [false])
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1011QuitReportsNothingWhenTheLoginItemIsRemovedOrAbsent() async {
+    for login in [QuitLoginItem(timeline: QuitTimeline()), nil] {
+        let preferences = QuitSwitch(enabled: true, timeline: QuitTimeline())
+        let failures = RemovalFailures()
+        let exit = ReportingExit(failures: failures)
+
+        await CaptureBarQuit(preferences: preferences, exit: exit, loginItem: login,
+                             removalFailed: { failures.report($0) }).quit()
+
+        #expect(failures.reported.isEmpty)
+        #expect(await exit.reportedAtExit == [0])
+        #expect(await preferences.writes == [false])
+    }
 }
