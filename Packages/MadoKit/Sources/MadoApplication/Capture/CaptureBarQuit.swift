@@ -12,10 +12,5 @@ public actor CaptureBarQuit {
         self.exit = exit
     }
 
-    public func quit() async {
-        guard !quitting else { return }
-        quitting = true
-        await preferences.setCaptureBarEnabled(false)
-        await exit.exitCaptureBar()
-    }
+    public func quit() async {}
 }
