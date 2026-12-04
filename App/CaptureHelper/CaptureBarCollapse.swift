@@ -149,6 +149,15 @@ struct CaptureStatusMenu: Equatable {
         return try await body()
     }
 
+    /// Runs an admitted Capture's read, then hands its result off (#1011 fix2 F2). Stub: no behaviour yet.
+    func whileCapturing<T>(_ admission: CaptureAdmission, _ body: @MainActor () async throws -> T,
+                           then handOff: @MainActor (T) async -> Void) async rethrows {
+        await handOff(try await whileCapturing(admission, body))
+    }
+
+    /// Whether a new Capture or selection may start (#1011 fix2 #7b). Stub: no behaviour yet.
+    var acceptsCaptures: Bool { true }
+
     private func count() -> CaptureAdmission {
         captures += 1
         return CaptureAdmission { [weak self] in self?.captureEnded() }

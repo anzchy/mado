@@ -10,8 +10,10 @@ public actor CaptureBarQuit {
     private var quitting = false
 
     /// `loginItem`: nil where the caller has no login-item port; the switch still goes off and the helper still exits.
+    /// `removalFailed`: told when the login item could not be removed (#1011 fix2 F1). Stub: not called yet.
     public init(preferences: any CaptureBarPreferencePort, exit: any CaptureBarExitPort,
-                loginItem: (any CaptureLoginItemPort)? = nil) {
+                loginItem: (any CaptureLoginItemPort)? = nil,
+                removalFailed: @escaping @Sendable (any Error) -> Void = { _ in }) {
         self.preferences = preferences
         self.exit = exit
         self.loginItem = loginItem
