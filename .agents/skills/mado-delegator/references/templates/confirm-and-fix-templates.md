@@ -1,12 +1,18 @@
 # Fix brief template
 
+Findings come from the final agy report (stage 2, `dispatch-agy-audit.sh --check` exit 0), not from the stage-1
+reports: copy its CONFIRMED and new findings with the severity it gives. The delegator does not re-judge, merge or
+re-rank them. A confirm round runs the same three stages: `dispatch-audit.sh` to gpt-auditor and opus-auditor, then
+`dispatch-agy-audit.sh` for the final confirm report.
+
 ```
-# <item> fix round <k> (merged audit, delegator <date>)<. One round, no confirm round (no C/H).>
+# <item> fix round <k> (final agy-auditor report <round>-agy<n>, delegator <date>)<. One round, no confirm round (no C/H).>
 
 <If the implementer's context was reset: "Your context was reset. Read your handoff … and the brief … first.">
 Branch <branch> @ <head7>, in the task worktree ~/Documents/mac-app/picsee-wt/<issue>-<slug> (the fix round continues there; the delegator re-runs mark-target.mjs for the new Report-Task). <Step 0: rebase onto origin/main — expected conflicts only in xcstrings / ledger md /
 ledger html (regenerate); never pipe git rebase; a conflict elsewhere: stop and report.> Reports (unblinded for you):
-~/.mado/herdr/gpt-auditor/<item>-r1.md and ~/.mado/herdr/opus-auditor/<item>-r1.md.
+~/.mado/herdr/gpt-auditor/<item>-r1.md and ~/.mado/herdr/opus-auditor/<item>-r1.md; the findings below come from the
+final report ~/.picsee/herdr/agy-auditor/reports/<round>-agy<n>.md.
 
 ## Must fix (blocking; confirm round follows)
 F1 [High] <one-paragraph trace> Fix: <direction, not code>. Tests: <continuation-gated / deterministic cases>.
@@ -44,7 +50,7 @@ Read `~/.mado/herdr/delegator/audit-brief.md` first: the confirm-phase read barr
 - Item <item>, tier <tier>. <Rebased onto <sha7> before fixing; rebased round-one head <sha7>.> Branch `<branch>` @
   <head7>, worktree <path>. Full range <base>..<head7>. Fix diff <r1head>..<head7>.
 
-## Findings in scope (merged verdict)
+## Findings in scope (final agy-auditor report)
 - **F1 [High]** (<who raised it>) <restated finding>. Requested: <fix>. <Approved fenced hunks.>
 - Medium fixes (judged here only for regressions): <list>
 Still open (do not re-judge): <list>.

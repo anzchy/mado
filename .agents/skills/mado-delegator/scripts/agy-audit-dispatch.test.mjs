@@ -1,0 +1,807 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+// Issue 1005 fix1: stage 2 of the audit pipeline on the persistent agy-auditor pane (owner, 2026-12-03).
+// dispatch-agy-audit.sh sends the live agy-auditor agent both stage-1 reports of a round only when both are valid for
+// that round and head. The pane must hold an idle agy agent started by start-agy-auditor.sh (its --settings file, the
+// filled session permission list, unchanged), in default mode, with no permission prompt and an empty input box. The
+// helper copies every input the auditor reads into <agy dir>/rounds/<round>-agyN/ (synthesis request, stage-1 reports
+// and requests, diff, a snapshot of the head's tracked files), clears the conversation with /clear and checks that it
+// is empty, types the prompt, presses Enter only when the input box holds exactly that prompt, and acknowledges only
+// when herdr shows `working` and the conversation shows the prompt. Two attempts per head, then the owner is asked.
+// Never the real herdr or agy: bin/herdr is fake-herdr-pane.cjs, a simulated interactive agy pane.
+const here = path.dirname(fileURLToPath(import.meta.url));
+const skill = path.resolve(here, '..');
+const helper = path.join(here, 'dispatch-agy-audit.sh');
+const starter = path.join(here, 'start-agy-auditor.sh');
+const fakeDir = path.join(here, 'fixtures', 'dispatch-agy-audit');
+const templatePath = path.join(skill, 'references', 'templates', 'agy-synthesis-request.md');
+// The flag is built from two parts so this file never carries it.
+const SKIP_FLAG = '--dangerously-' + 'skip-permissions';
+const ROUND = 'i1005-r1';
+const BRANCH = 'task/1005-demo';
+const PANE = 'w1:pF';
+const AUDITORS = ['gpt-auditor', 'opus-auditor'];
+const SHORT = { 'gpt-auditor': 'gpt', 'opus-auditor': 'opus' };
+const PLACEHOLDERS = ['ROUND', 'HEAD', 'BASE', 'TREE', 'AUDIT_REQUEST', 'OPUS_AUDIT_REQUEST', 'GPT_REPORT', 'OPUS_REPORT', 'DIFF', 'REPORT', 'REPORT_TASK'];
+const START_SECS = '0.8';
+const READ_ONLY = new Set(['agent list', 'agent get', 'pane get', 'pane read', 'pane process-info']);
+
+const env0 = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') && !key.startsWith('MADO_')));
+Object.assign(env0, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' });
+const git = (cwd, ...args) => {
+  const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: env0, encoding: 'utf8' });
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+};
+const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const squash = s => s.replace(/\s+/g, '');
+const underTmp = p => ['/tmp', '/private/tmp'].some(t => p === t || p.startsWith(t + '/'));
+const out = r => `exit ${r.status}${r.signal ? ` signal ${r.signal}` : ''}\n--- stdout\n${r.stdout}--- stderr\n${r.stderr}`;
+const isoSecs = secs => new Date(secs * 1000).toISOString().replace('.000Z', 'Z');
+function readText(file, what) {
+  assert.ok(fs.existsSync(file), `${what} was not written (${file})`);
+  return fs.readFileSync(file, 'utf8');
+}
+function readJSON(file, what) {
+  const text = readText(file, what);
+  try { return JSON.parse(text); } catch (e) { return assert.fail(`${what} (${file}) is not JSON: ${e.message}`); }
+}
+function mulberry32(seed) {
+  let a = seed;
+  return () => {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+// Sorted recursive listing: files as [rel, size, mtimeMs, sha256], symlinks as [rel, 'link', target], directories by name.
+function listing(root) {
+  const entries = [];
+  const walk = rel => {
+    const abs = rel ? path.join(root, rel) : root;
+    let st;
+    try { st = rel ? fs.lstatSync(abs) : fs.statSync(abs); } catch { return; }
+    if (st.isDirectory()) {
+      if (rel) entries.push([`${rel}/`, 'dir']);
+      for (const name of fs.readdirSync(abs).sort()) walk(rel ? path.join(rel, name) : name);
+    } else if (st.isSymbolicLink()) entries.push([rel, 'link', fs.readlinkSync(abs)]);
+    else entries.push([rel, st.size, st.mtimeMs, crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex')]);
+  };
+  walk('');
+  return entries;
+}
+const files = root => listing(root).filter(e => e[1] !== 'dir').map(e => e[0]).sort();
+const noLeak = (r, label = '') => {
+  const leaked = `${r.stdout}\n${r.stderr}`.split('\n').filter(line => /C9 H8|STAGE1TOKEN/.test(line));
+  assert.deepEqual(leaked, [], `${label} a stage-1 verdict or COUNT leaked into the dispatch output`);
+};
+const realTmpDir = prefix => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  assert.ok(!underTmp(dir), `fixture dir ${dir} is under /tmp; set TMPDIR to a directory outside /tmp (the agy dir may not be under /tmp)`);
+  return dir;
+};
+
+// The shared scenario: a task worktree at base -> c1 (`add b`) -> head (`fix a`), a done stage-1 record with both
+// reports (same basename, the real layout), an agy-auditor folder and pane w1:pF started by start-agy-auditor.sh on
+// the fake herdr (so the pane's argv, settings file, rounds/ and reports/ are the helper's own).
+function scenario(t, opts = {}) {
+  const dir = realTmpDir('mado-i1005-ad-');
+  const cleanups = [];
+  t.after(() => {
+    for (const fn of cleanups.reverse()) { try { fn(); } catch { /* best effort */ } }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  // Issue 891: link the checked-in fake (mode 100755); a fresh copy pays the macOS first-exec assessment.
+  fs.symlinkSync(path.join(fakeDir, 'fake-herdr-pane.cjs'), path.join(bin, 'herdr'));
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  const repo = path.join(dir, 'opus-imple-9');
+  fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+  git(repo, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'one\n');
+  git(repo, 'add', 'src/a.txt');
+  git(repo, 'commit', '-q', '-m', 'base');
+  const base = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'switch', '-q', '--detach');
+  const wtParent = opts.wtParent ? path.join(dir, opts.wtParent) : dir;
+  fs.mkdirSync(wtParent, { recursive: true });
+  git(repo, 'worktree', 'add', '-q', '-b', BRANCH, path.join(wtParent, '1005-demo'), 'main');
+  const wt = fs.realpathSync(path.join(wtParent, '1005-demo'));
+  fs.writeFileSync(path.join(wt, 'src', 'b.txt'), 'x\n');
+  git(wt, 'add', 'src/b.txt');
+  git(wt, 'commit', '-q', '-m', 'add b');
+  const c1 = git(wt, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(wt, 'src', 'a.txt'), 'two\n');
+  git(wt, 'commit', '-q', '-am', 'fix a');
+  const head = git(wt, 'rev-parse', 'HEAD');
+  // Ignored and untracked files must never reach the auditor's snapshot.
+  fs.writeFileSync(path.join(wt, '.git-secret-untracked.txt'), 'SECRET-UNTRACKED\n');
+
+  const herdrDir = path.join(dir, 'herdr');
+  for (const name of ['delegator', ...AUDITORS]) fs.mkdirSync(path.join(herdrDir, name), { recursive: true });
+  const agyDir = opts.agyDir || (opts.agyParent ? path.join(dir, opts.agyParent, 'agy-auditor') : path.join(herdrDir, 'agy-auditor'));
+  fs.mkdirSync(agyDir, { recursive: true });
+  const records = path.join(dir, 'records');
+  fs.mkdirSync(records);
+  const T = Math.floor(Date.now() / 1000) - 120;
+  const dispatchedAt = isoSecs(T);
+  const requests = Object.fromEntries(AUDITORS.map(name => [name, path.join(herdrDir, 'delegator', `${ROUND}-request-${name}.md`)]));
+  for (const name of AUDITORS) fs.writeFileSync(requests[name], `Audit ${ROUND} at head ${head} by ${name}. Report: ${path.join(herdrDir, name, `${ROUND}.md`)}\n`);
+  const reports = Object.fromEntries(AUDITORS.map(name => [name, path.join(herdrDir, name, `${ROUND}.md`)]));
+  const stage1Text = (name, h = head) => [`# ${name} report`, `VERDICT STAGE1TOKEN-${name} @ ${h.slice(0, 7)}`, `Report-Task: ${ROUND}`, '',
+    '| # | Severity | Finding |', '|---|---|---|', `| 1 | Critical | stage-1 finding by ${name} |`, '', 'COUNT C9 H8 M7 L6 BLOCKING C9 H8', ''].join('\n');
+  const writeReport = (name, text, mtimeSecs = T + 5) => {
+    fs.writeFileSync(reports[name], text);
+    fs.utimesSync(reports[name], mtimeSecs, mtimeSecs);
+  };
+  const stage1Record = (h = head) => ({ task: ROUND, worktree: wt, branch: BRANCH, head: h, done: true, auditors: Object.fromEntries(AUDITORS.map((name, i) => [name,
+    { pane: `w1:p${5 + i}`, request: requests[name], report: reports[name], head: h, dispatched_at: dispatchedAt, acked: true, acked_at: isoSecs(T + 1) }])) });
+  const stage1Path = path.join(records, `${ROUND}-dispatch.json`);
+  const writeStage1 = (record, file = stage1Path) => fs.writeFileSync(file, JSON.stringify(record, null, 2) + '\n');
+  for (const name of AUDITORS) writeReport(name, stage1Text(name));
+  writeStage1(stage1Record());
+
+  // The pane: its own home worktree as the working directory, a Claude auditor next to it, no agent yet.
+  const paneHome = path.join(dir, 'picsee-wt', 'agy-auditor');
+  fs.mkdirSync(paneHome, { recursive: true });
+  const statePath = path.join(dir, 'herdr-state.json');
+  fs.writeFileSync(statePath, JSON.stringify({ calls: [], scenario: {}, panes: {
+    [PANE]: { cwd: paneHome, agent: null, argv: [], mode: '', input: '', conversation: [], prompt: null },
+    'w1:p6': { cwd: path.join(dir, 'picsee-wt', 'opus-auditor'), agent: { agent: 'claude', name: 'opus-auditor', status: 'idle' }, argv: ['claude'], mode: '', input: '', conversation: [], prompt: null },
+  } }));
+  const env = { ...env0, HOME: home, PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_AGY_STATE: statePath,
+    MADO_DISPATCH_START_SECS: START_SECS, MADO_DISPATCH_CLEAR_SECS: START_SECS, MADO_DISPATCH_POLL_SECS: '0.02' };
+  const herdrState = () => JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  const editState = fn => { const st = herdrState(); fn(st); fs.writeFileSync(statePath, JSON.stringify(st, null, 1)); };
+  const editPane = fn => editState(st => fn(st.panes[PANE], st));
+  if (opts.start !== false) {
+    const started = spawnSync('/bin/bash', [starter, PANE, '--agy-dir', agyDir], { env, encoding: 'utf8', timeout: 30000 });
+    assert.equal(started.status, 0, `start-agy-auditor.sh: ${out(started)}`);
+    // A previous turn is on the screen, as on the live pane; the dispatcher must clear it.
+    editPane(p => { p.conversation = ['an earlier round prompt']; p.agent.status = 'done'; });
+  }
+  const setupCalls = herdrState().calls.length;
+  if (opts.scenario) editState(st => { st.scenario = opts.scenario; });
+
+  const flags = { worktree: '--worktree', branch: '--branch', head: '--head', base: '--base', agyPane: '--agy-pane', agyDir: '--agy-dir', recordDir: '--record-dir' };
+  const args = (over = {}) => {
+    const v = { round: ROUND, worktree: wt, branch: BRANCH, head, base, agyPane: PANE, agyDir, recordDir: records, ...over };
+    const list = [v.round];
+    for (const [key, flag] of Object.entries(flags)) if (v[key] !== null && v[key] !== undefined) list.push(flag, v[key]);
+    return list;
+  };
+  const runArgs = list => spawnSync('/bin/bash', [helper, ...list], { env, encoding: 'utf8', timeout: 60000 });
+  const run = (over = {}) => runArgs(args(over));
+  const calls = () => herdrState().calls.slice(setupCalls).map(c => c.argv);
+  const changing = () => calls().filter(a => !READ_ONLY.has(`${a[0]} ${a[1]}`));
+  const attempt = (n, dirOf = agyDir) => {
+    const round = path.join(dirOf, 'rounds', `${ROUND}-agy${n}`);
+    return { round, request: path.join(round, 'request.md'), diff: path.join(round, 'diff.patch'), prompt: path.join(round, 'prompt.txt'),
+      tree: path.join(round, 'tree'),
+      stage1: Object.fromEntries(AUDITORS.map(name => [SHORT[name], path.join(round, 'stage1', `${SHORT[name]}-report`, `${ROUND}.md`)])),
+      requests: Object.fromEntries(AUDITORS.map(name => [SHORT[name], path.join(round, 'stage1', `${SHORT[name]}-request`, path.basename(requests[name]))])),
+      report: path.join(dirOf, 'reports', `${ROUND}-agy${n}.md`) };
+  };
+  const finalPath = path.join(records, `${ROUND}-final-dispatch.json`);
+  return {
+    dir, bin, home, repo, wt, base, c1, head, herdrDir, agyDir, paneHome, records, T, dispatchedAt, requests, reports, env, statePath,
+    stage1Path, finalPath, args, run, runArgs, attempt, stage1Text, writeReport, stage1Record, writeStage1, calls, changing,
+    herdrState, editState, editPane,
+    setScenario: value => editState(st => { st.scenario = value; }),
+    // The agy turn ends (herdr shows done), optionally after writing the report.
+    finishTurn: (text = null, n = 1) => { if (text !== null) fs.writeFileSync(attempt(n).report, text); editPane(p => { p.agent.status = 'done'; }); },
+    finalRecord: () => readJSON(finalPath, 'the final dispatch record'),
+    snapshot: (dirOf = agyDir) => ({ agy: listing(dirOf), records: listing(records), herdr: changing().map(a => a.join(' ')) }),
+    cleanup: fn => cleanups.push(fn),
+  };
+}
+
+const promptFor = (s, n, dirOf = s.agyDir) => {
+  const a = s.attempt(n, dirOf);
+  return `Final audit round ${ROUND} at head ${s.head}: read and follow ${a.request} with the file read tool (no shell commands). `
+    + `Write your report only to ${a.report}, with exactly one line Report-Task: ${ROUND}-agy${n}.`;
+};
+function assertDispatched(s, r, n, { head = s.head, dirOf = s.agyDir } = {}) {
+  assert.equal(r.status, 0, out(r));
+  assert.deepEqual(r.stdout.trim().split('\n'), [
+    `dispatched ${ROUND} @ ${head}: agy-auditor acknowledged (attempt ${n} of 2)`,
+    `report: agy-auditor ${s.attempt(n, dirOf).report}`,
+    `report-task: ${ROUND}-agy${n}`,
+  ], out(r));
+}
+// One acknowledged attempt, then the turn ends so the pane is idle again.
+function dispatchAndFinish(s, n, over = {}, { dirOf = s.agyDir, report = null } = {}) {
+  const r = s.run(over);
+  assertDispatched(s, r, n, { head: over.head ?? s.head, dirOf });
+  s.finishTurn(report, n);
+  return r;
+}
+function assertRefused(r, reason, { usage = false, label = '' } = {}) {
+  assert.equal(r.status, 2, `${label}\n${out(r)}`);
+  if (!usage) assert.match(r.stderr, /^dispatch-agy-audit: refused: /m, `${label}\n${out(r)}`);
+  assert.match(r.stderr, reason, `${label}\n${out(r)}`);
+  assert.doesNotMatch(r.stdout, /^dispatched /m, label);
+}
+const NOT_DONE = new RegExp(`^NOT DONE ${ROUND}: agy-auditor not acknowledged \\((.+)\\)$`, 'm');
+// Refused before any write: the agy dir, the record dir and herdr's state-changing calls are unchanged (D5).
+function assertConserved(s, run, reason, { usage = false, label = '', dirOf = s.agyDir } = {}) {
+  const before = s.snapshot(dirOf);
+  const r = run();
+  assertRefused(r, reason, { usage, label });
+  assert.deepEqual(s.snapshot(dirOf), before, `${label}: a refusal changed the agy dir, the record dir or the pane`);
+  noLeak(r, label);
+  return r;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The synthesis request template.
+
+test('i1005 T1 the synthesis template has exactly the eleven placeholders, each at least once', () => {
+  const text = readText(templatePath, 'the synthesis template');
+  const found = [...new Set((text.match(/\{\{[^}]*\}\}/g) || []).map(p => p.slice(2, -2)))].sort();
+  assert.deepEqual(found, [...PLACEHOLDERS].sort());
+});
+
+test('i1005 T2 the filled request round-trips to the template (no placeholder left, none swapped)', t => {
+  const s = scenario(t);
+  dispatchAndFinish(s, 1);
+  const a = s.attempt(1);
+  const filled = readText(a.request, 'the filled synthesis request');
+  assert.ok(!filled.includes('{{'), 'a placeholder was left unfilled');
+  const values = { ROUND, HEAD: s.head, BASE: s.base, TREE: a.tree, AUDIT_REQUEST: a.requests.gpt, OPUS_AUDIT_REQUEST: a.requests.opus,
+    GPT_REPORT: a.stage1.gpt, OPUS_REPORT: a.stage1.opus, DIFF: a.diff, REPORT: a.report, REPORT_TASK: `${ROUND}-agy1` };
+  let back = filled;
+  for (const [key, value] of Object.entries(values).sort((x, y) => y[1].length - x[1].length)) back = back.split(value).join(`{{${key}}}`);
+  assert.equal(back, readText(templatePath, 'the synthesis template'));
+});
+
+test('i1005 T3 the filled request carries the rules and the report shape, and names only round files', t => {
+  const s = scenario(t);
+  dispatchAndFinish(s, 1);
+  const a = s.attempt(1);
+  const raw = readText(a.request, 'the filled synthesis request');
+  const text = raw.replace(/\s+/g, ' ');
+  for (const re of [/CONFIRMED/, /REFUTED/, /UNVERIFIABLE/, new RegExp(esc(`${a.tree}/docs/agents/audit-dimensions.md`)), /no shell commands/i, /file read tool/i,
+    new RegExp(`Report-Task: ${ROUND}-agy1\\b`), /STAGE1 gpt=/, /COUNT C/, /BLOCKING C/, /VERDICT/, new RegExp(`\\bonly\\b.{0,80}${esc(a.report)}`, 'i')]) {
+    assert.match(text, re);
+  }
+  // Every absolute path the auditor is told to read lies in this attempt's round folder; it may write only the report.
+  const paths = [...raw.matchAll(/(\/[^\s`'")]+)/g)].map(m => m[1].replace(/[.,:;]+$/, ''));
+  for (const p of paths) assert.ok(p.startsWith(a.round + '/') || p === a.report || p.startsWith(a.tree), `the request names ${p} outside the round folder`);
+  assert.ok(!raw.includes(s.wt), 'the request names the task worktree, which the auditor cannot read');
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Dispatch.
+
+test('i1005 D1 happy path: round files, /clear, the prompt with Enter, the acknowledgment and the record', t => {
+  const s = scenario(t);
+  const r = s.run();
+  assertDispatched(s, r, 1);
+  noLeak(r, 'D1');
+  const a = s.attempt(1);
+  const round = files(a.round).filter(f => !f.startsWith('tree/'));
+  assert.deepEqual(round, ['diff.patch', 'prompt.txt', 'request.md', `stage1/gpt-report/${ROUND}.md`, `stage1/gpt-request/${path.basename(s.requests['gpt-auditor'])}`,
+    `stage1/opus-report/${ROUND}.md`, `stage1/opus-request/${path.basename(s.requests['opus-auditor'])}`].sort());
+  for (const name of AUDITORS) {
+    assert.equal(readText(a.stage1[SHORT[name]], `${name} report copy`), fs.readFileSync(s.reports[name], 'utf8'));
+    assert.equal(readText(a.requests[SHORT[name]], `${name} request copy`), fs.readFileSync(s.requests[name], 'utf8'));
+  }
+  assert.equal(fs.existsSync(a.report), false, 'the dispatcher wrote the report');
+  const prompt = promptFor(s, 1);
+  assert.equal(readText(a.prompt, 'the prompt file'), prompt);
+  // Exactly: /clear typed, Enter, the prompt typed, Enter; never herdr agent prompt (it presses Enter whatever is on
+  // the screen, and approves a card herdr shows as done; fix2 probe).
+  assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear'], ['pane', 'send-keys', PANE, 'Enter'],
+    ['pane', 'send-text', PANE, prompt], ['pane', 'send-keys', PANE, 'Enter']]);
+  assert.ok(!s.calls().some(a => a[0] === 'agent' && a[1] === 'prompt'), 'herdr agent prompt was used');
+  const p = s.herdrState().panes[PANE];
+  assert.deepEqual(p.conversation, [prompt], 'the earlier conversation was not cleared, or the prompt was not submitted');
+  assert.equal(p.agent.status, 'working');
+  const rec = s.finalRecord();
+  assert.equal(rec.task, ROUND);
+  assert.equal(rec.head, s.head);
+  assert.equal(rec.attempts.length, 1);
+  const at = rec.attempts[0];
+  assert.equal(at.head, s.head);
+  assert.equal(at.report, a.report);
+  assert.equal(at.report_task, `${ROUND}-agy1`);
+  assert.equal(at.round_dir, a.round);
+  assert.equal(at.pane, PANE);
+  assert.deepEqual(at.stage1, { gpt: s.reports['gpt-auditor'], opus: s.reports['opus-auditor'] });
+  assert.match(at.dispatched_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.equal(at.acked, true);
+  for (const c of s.calls()) assert.ok(!c.join(' ').includes(SKIP_FLAG), 'the skip-permissions flag reached herdr');
+});
+
+test('i1005 D2 the diff file is the real range and a configured diff.external never runs', t => {
+  const s = scenario(t);
+  const ext = path.join(s.dir, 'ext.sh');
+  const marker = path.join(s.dir, 'MARKER');
+  fs.writeFileSync(ext, `#!/bin/sh\ntouch '${marker}'\necho EXT\n`, { mode: 0o755 });
+  git(s.wt, 'config', 'diff.external', ext);
+  dispatchAndFinish(s, 1);
+  const patch = readText(s.attempt(1).diff, 'the diff file');
+  assert.ok(patch.includes('fix a'), 'the log of the range is in the file');
+  assert.match(patch, /^-one$/m);
+  assert.match(patch, /^\+two$/m);
+  assert.ok(!patch.includes('EXT'), 'the external diff tool output is in the file');
+  assert.equal(fs.existsSync(marker), false, 'the external diff tool ran');
+});
+
+test('i1005 D3 the diff file covers base..head, every commit of the range and only it', t => {
+  const s = scenario(t);
+  dispatchAndFinish(s, 1);
+  const patch = readText(s.attempt(1).diff, 'the diff file');
+  for (const text of ['add b', 'fix a', 'src/b.txt', 'src/a.txt']) assert.ok(patch.includes(text), text);
+  const narrow = scenario(t);
+  dispatchAndFinish(narrow, 1, { base: narrow.c1 });
+  const inner = readText(narrow.attempt(1).diff, 'the diff file');
+  assert.ok(inner.includes('fix a') && inner.includes('src/a.txt'), inner);
+  assert.ok(!inner.includes('src/b.txt') && !inner.includes('add b'), 'a commit before --base is in the file');
+});
+
+test('i1005 D4 the tree is the head\'s tracked files only (no untracked file, no .git, head content)', t => {
+  const s = scenario(t);
+  fs.writeFileSync(path.join(s.wt, 'src', 'a.txt'), 'dirty, not committed\n');
+  dispatchAndFinish(s, 1);
+  const a = s.attempt(1);
+  assert.deepEqual(files(a.tree), ['src/a.txt', 'src/b.txt']);
+  assert.equal(readText(path.join(a.tree, 'src', 'a.txt'), 'tree a.txt'), 'two\n');
+});
+
+const USAGE = /usage: dispatch-agy-audit\.sh/;
+const editRecord = (s, fn) => { const rec = s.stage1Record(); fn(rec); s.writeStage1(rec); };
+const editReport = (s, name, fn, mtime) => s.writeReport(name, fn(s.stage1Text(name)), mtime);
+const tmpAgyDir = (s, prefix) => {
+  const dir = fs.mkdtempSync(prefix);
+  s.cleanup(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+const settingsPath = s => path.join(s.agyDir, 'agy-auditor-settings.json');
+const editSettings = (s, fn) => { const j = JSON.parse(fs.readFileSync(settingsPath(s), 'utf8')); fn(j); fs.writeFileSync(settingsPath(s), JSON.stringify(j, null, 2) + '\n'); };
+const REFUSALS = [
+  { name: 'args: no --agy-pane', usage: true, prep: () => ({ over: { agyPane: null } }), reason: USAGE },
+  { name: 'args: pane p7 (not wN:pX)', usage: true, prep: () => ({ over: { agyPane: 'p7' } }), reason: USAGE },
+  { name: 'args: round ../x', usage: true, prep: () => ({ over: { round: '../x' } }), reason: USAGE },
+  { name: 'args: unknown flag', usage: true, prep: s => ({ argv: [...s.args(), '--bogus', '1'] }), reason: USAGE },
+  { name: 'args: no --base', usage: true, prep: () => ({ over: { base: null } }), reason: USAGE },
+  { name: 'args: no --head', usage: true, prep: () => ({ over: { head: null } }), reason: USAGE },
+  { name: 'preconditions: wrong branch', prep: s => { git(s.wt, 'switch', '-q', '-c', 'other'); return {}; }, reason: /expected task\/1005-demo/ },
+  { name: 'preconditions: --head is not the worktree HEAD', prep: s => ({ over: { head: s.base } }), reason: /head mismatch/ },
+  { name: 'base: not an ancestor (orphan commit)', prep: s => {
+    const tree = spawnSync('git', ['mktree'], { cwd: s.wt, env: env0, input: '', encoding: 'utf8' }).stdout.trim();
+    return { over: { base: git(s.wt, 'commit-tree', tree, '-m', 'orphan') } };
+  }, reason: /not an ancestor/ },
+  { name: 'stage-1 record: missing', prep: s => { fs.rmSync(s.stage1Path); return {}; }, reason: /stage-1 record|dispatch\.json/ },
+  { name: 'stage-1 record: head is another head', prep: s => { editRecord(s, r => { r.head = s.base; }); return {}; }, reason: /head/ },
+  { name: 'stage-1 record: done false', prep: s => { editRecord(s, r => { r.done = false; }); return {}; }, reason: /done/ },
+  { name: 'stage-1 record: no opus-auditor entry', prep: s => { editRecord(s, r => { delete r.auditors['opus-auditor']; }); return {}; }, reason: /opus-auditor/ },
+  ...AUDITORS.flatMap(name => [
+    { name: `${name}: report file deleted`, prep: s => { fs.rmSync(s.reports[name]); return {}; }, reason: new RegExp(`${name}.*report`) },
+    { name: `${name}: report older than its dispatched_at`, prep: s => { fs.utimesSync(s.reports[name], s.T - 1, s.T - 1); return {}; }, reason: new RegExp(`${name}.*(mtime|older|stale)`) },
+    { name: `${name}: Report-Task of a prefix-colliding round`, prep: s => { editReport(s, name, x => x.replace(`Report-Task: ${ROUND}\n`, `Report-Task: ${ROUND}0\n`)); return {}; }, reason: new RegExp(`${name}.*Report-Task`) },
+    { name: `${name}: two COUNT lines`, prep: s => { editReport(s, name, x => `${x}COUNT C0 H0 M0 L0 BLOCKING C0 H0\n`); return {}; }, reason: new RegExp(`${name}.*COUNT`) },
+    { name: `${name}: no VERDICT line`, prep: s => { editReport(s, name, x => x.replace(/^VERDICT .*\n/m, '')); return {}; }, reason: new RegExp(`${name}.*VERDICT`) },
+    { name: `${name}: head7 absent`, prep: s => { editReport(s, name, x => x.split(s.head.slice(0, 7)).join(s.base.slice(0, 7))); return {}; }, reason: new RegExp(`${name}.*(head|VERDICT)`) },
+    // fix2 (gpt F1): one VERDICT line, and its head field (after `@`) is the requested head; head7 elsewhere does not count.
+    { name: `${name}: two VERDICT lines`, prep: s => { editReport(s, name, x => `${x}VERDICT STAGE1TOKEN-${name} @ ${s.head.slice(0, 7)}\n`); return {}; }, reason: new RegExp(`${name}.*VERDICT`) },
+    { name: `${name}: VERDICT names another head; head7 only in its range field and a finding row`, prep: s => {
+      const h7 = s.head.slice(0, 7), b7 = s.base.slice(0, 7);
+      editReport(s, name, x => x.replace(/^VERDICT .*$/m, `VERDICT   audit · ${ROUND} @ ${b7}   (range ${b7}..${h7})   tier High`)
+        .replace(/^\| 1 \|.*$/m, `| 1 | Critical | seen at ${h7} |`));
+      return {};
+    }, reason: new RegExp(`${name}.*(VERDICT|head)`) },
+  ]),
+  { name: 'agy-dir: relative', prep: () => ({ over: { agyDir: 'herdr/agy-auditor' } }), reason: /absolute/ },
+  { name: 'agy-dir: missing', prep: s => ({ over: { agyDir: path.join(s.dir, 'nope', 'agy-auditor') } }), reason: /not a directory|does not exist|missing/ },
+  { name: 'agy-dir: under /tmp', prep: s => { const d = tmpAgyDir(s, '/tmp/mado-i1005-x-'); return { over: { agyDir: d }, dirOf: d }; }, reason: /under \/(private\/)?tmp/ },
+  { name: 'agy-dir: a symlink that resolves into /tmp', prep: s => {
+    const d = tmpAgyDir(s, '/tmp/mado-i1005-z-');
+    const link = path.join(s.dir, 'agy-link');
+    fs.symlinkSync(d, link);
+    return { over: { agyDir: link }, dirOf: d };
+  }, reason: /under \/(private\/)?tmp/ },
+  { name: 'attempt report already exists without a record', prep: s => { fs.writeFileSync(s.attempt(1).report, 'old\n'); return {}; }, reason: /already exists/ },
+  { name: 'attempt round folder already exists without a record', prep: s => { fs.mkdirSync(s.attempt(1).round, { recursive: true }); return {}; }, reason: /already exists/ },
+  // The pane (all read-only checks; nothing is typed into the pane).
+  { name: 'pane: herdr agent list fails', prep: s => { s.setScenario({ listFails: true }); return {}; }, reason: /agent list/ },
+  { name: 'pane: no agent on the pane', prep: s => { s.editPane(p => { p.agent = null; p.argv = []; }); return {}; }, reason: /no agy agent.*start-agy-auditor\.sh|start-agy-auditor\.sh.*no agy agent/ },
+  { name: 'pane: a Claude agent on the pane', prep: s => { s.editPane(p => { p.agent.agent = 'claude'; p.argv = ['claude']; }); return {}; }, reason: /claude/ },
+  { name: 'pane: agy is working', prep: s => { s.editPane(p => { p.agent.status = 'working'; }); return {}; }, reason: /working/ },
+  { name: 'pane: agy is blocked', prep: s => { s.editPane(p => { p.agent.status = 'blocked'; }); return {}; }, reason: /blocked/ },
+  { name: 'pane: the name agy-auditor is on another pane', prep: s => { s.editState(st => { st.panes[PANE].agent.name = null; st.panes['w1:p6'].agent.name = 'agy-auditor'; }); return {}; }, reason: /agy-auditor.*w1:p6|w1:p6.*agy-auditor/ },
+  { name: 'pane: agy runs without --settings', prep: s => { s.editPane(p => { p.argv = ['agy', '--model', 'gemini-4-neon-medium']; }); return {}; }, reason: /settings.*start-agy-auditor\.sh/ },
+  { name: 'pane: agy runs with another settings file', prep: s => { s.editPane(p => { p.argv = ['agy', '--settings', path.join(s.dir, 'other.json')]; }); return {}; }, reason: /settings/ },
+  { name: 'pane: agy runs with the skip-permissions flag', prep: s => { s.editPane(p => { p.argv.push(SKIP_FLAG); }); return {}; }, reason: /skip-permissions/ },
+  // fix2 (opus M6): the argv must be exactly the start helper's [agy, --model, m, --effort, e, --settings, S].
+  { name: 'fix2 pane: agy runs with an extra flag after the start helper\'s argv', prep: s => { s.editPane(p => { p.argv.push('--sandbox=none'); }); return {}; }, reason: /argv|start-agy-auditor\.sh/ },
+  { name: 'fix2 pane: agy runs with an extra flag before --settings', prep: s => { s.editPane(p => { p.argv.splice(1, 0, '--approval-mode', 'yolo'); }); return {}; }, reason: /argv|start-agy-auditor\.sh/ },
+  { name: 'fix2 pane: agy runs another model', prep: s => { s.editPane(p => { p.argv[2] = 'gemini-4-carbon'; }); return {}; }, reason: /argv|start-agy-auditor\.sh/ },
+  { name: 'fix2 pane: agy runs with a second --settings= list', prep: s => { s.editPane(p => { p.argv.push(`--settings=${path.join(s.dir, 'other.json')}`); }); return {}; }, reason: /argv|start-agy-auditor\.sh/ },
+  { name: 'pane: the settings file was widened (command allowed)', prep: s => { editSettings(s, j => { j.permissions.allow.push('command(*)'); }); return {}; }, reason: /settings/ },
+  { name: 'pane: the settings file names another workspace', prep: s => { editSettings(s, j => { j.permissions.deny = j.permissions.deny.map(e => e.replace(s.paneHome, s.dir)); }); return {}; }, reason: /settings/ },
+  { name: 'pane: the settings file is missing', prep: s => { fs.rmSync(settingsPath(s)); return {}; }, reason: /settings/ },
+  { name: 'pane: auto mode', prep: s => { s.editPane(p => { p.mode = 'auto'; }); return {}; }, reason: /auto/ },
+  { name: 'pane: accept-edits mode', prep: s => { s.editPane(p => { p.mode = 'accept-edits'; }); return {}; }, reason: /accept-edits/ },
+  { name: 'pane: plan mode', prep: s => { s.editPane(p => { p.mode = 'plan'; }); return {}; }, reason: /plan/ },
+  { name: 'pane: a permission prompt is waiting', prep: s => { s.editPane(p => { p.prompt = 'file'; }); return {}; }, reason: /permission prompt/ },
+  { name: 'pane: text in the input box', prep: s => { s.editPane(p => { p.input = 'half a sentence'; }); return {}; }, reason: /input box/ },
+  { name: 'pane: herdr pane read fails', prep: s => { s.setScenario({ readFails: true }); return {}; }, reason: /pane read/ },
+];
+for (const row of REFUSALS) {
+  test(`i1005 D5 refused, nothing written or typed: ${row.name}`, t => {
+    const s = scenario(t);
+    const { over, argv, dirOf } = row.prep(s);
+    assertConserved(s, () => (argv ? s.runArgs(argv) : s.run(over)), row.reason, { usage: row.usage, label: row.name, dirOf });
+    assert.equal(fs.existsSync(s.finalPath), false, `${row.name}: a final record was written`);
+  });
+}
+
+test('i1005 D6 /clear that leaves the conversation is refused: no round file, no prompt, no attempt counted', t => {
+  const s = scenario(t, { scenario: { clearFails: true } });
+  const before = listing(s.agyDir);
+  const r = s.run();
+  assertRefused(r, /clear/, { label: 'D6' });
+  assert.deepEqual(listing(s.agyDir), before, 'a refused dispatch wrote round files');
+  assert.equal(fs.existsSync(s.finalPath), false);
+  assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear'], ['pane', 'send-keys', PANE, 'Enter']]);
+  s.setScenario({});
+  dispatchAndFinish(s, 1);
+});
+
+test('i1005 D7 attempts go 1 -> 2 -> refused (ask the owner); a new head starts at 1 and moves the old files aside', t => {
+  const s = scenario(t);
+  dispatchAndFinish(s, 1, {}, { report: 'attempt 1 report\n' });
+  const second = dispatchAndFinish(s, 2);
+  noLeak(second, 'D7 run 2');
+  const before = fs.readFileSync(s.finalPath);
+  assertConserved(s, () => s.run(), /ask the owner/, { label: 'D7 run 3' });
+  assert.deepEqual(fs.readFileSync(s.finalPath), before, 'a refused third attempt changed the record');
+  assert.deepEqual(s.finalRecord().attempts.map(a => a.report_task), [`${ROUND}-agy1`, `${ROUND}-agy2`]);
+
+  const head1 = s.head;
+  fs.writeFileSync(path.join(s.wt, 'src', 'a.txt'), 'three\n');
+  git(s.wt, 'commit', '-q', '-am', 'fix2');
+  const head2 = git(s.wt, 'rev-parse', 'HEAD');
+  s.writeStage1(s.stage1Record(head2));
+  for (const name of AUDITORS) s.writeReport(name, s.stage1Text(name, head2));
+  s.head = head2;
+  const moved = s.run({ head: head2 });
+  assertDispatched(s, moved, 1, { head: head2 });
+  const a = s.attempt(1);
+  const tag = head1.slice(0, 7);
+  assert.equal(readText(`${a.report}.${tag}.prev`, 'the moved-aside head1 report'), 'attempt 1 report\n');
+  assert.ok(fs.existsSync(path.join(`${a.round}.${tag}.prev`, 'request.md')), 'the head1 round folder was not moved aside');
+  assert.ok(readText(a.request, 'the head2 request').includes(head2), 'the head2 request names head2');
+  assert.equal(readText(path.join(a.tree, 'src', 'a.txt'), 'the head2 tree'), 'three\n');
+  const rec = s.finalRecord();
+  assert.deepEqual(rec.attempts.map(x => [x.head, x.report_task]), [[head2, `${ROUND}-agy1`]]);
+});
+
+test('i1005 D8 attempt numbering follows the oracle over generated outcome sequences (refusals never count)', t => {
+  const OUTCOMES = ['acked', 'ignored', 'busy', 'clearFails'];
+  for (let seed = 1; seed <= 5; seed++) {
+    const rand = mulberry32(seed);
+    const seq = Array.from({ length: 4 }, () => OUTCOMES[Math.floor(rand() * OUTCOMES.length)]);
+    const s = scenario(t);
+    let count = 0;
+    for (const [i, outcome] of seq.entries()) {
+      const label = `seed ${seed} sequence ${seq.join(',')} step ${i} (${outcome})`;
+      s.setScenario(outcome === 'ignored' ? { onEnter: 'ignore' } : outcome === 'clearFails' ? { clearFails: true } : {});
+      s.editPane(p => { p.agent.status = outcome === 'busy' ? 'working' : 'done'; p.conversation = ['earlier']; });
+      const before = fs.existsSync(s.finalPath) ? fs.readFileSync(s.finalPath) : null;
+      const r = s.run();
+      if (outcome === 'busy' || outcome === 'clearFails' || count >= 2) {
+        assert.equal(r.status, 2, `${label}\n${out(r)}`);
+        if (outcome === 'acked' || outcome === 'ignored') assert.match(r.stderr, /ask the owner/, label);
+        assert.deepEqual(fs.existsSync(s.finalPath) ? fs.readFileSync(s.finalPath) : null, before, `${label}: the record changed`);
+        continue;
+      }
+      count += 1;
+      if (outcome === 'acked') assertDispatched(s, r, count);
+      else {
+        assert.equal(r.status, 1, `${label}\n${out(r)}`);
+        assert.match(r.stderr, NOT_DONE, label);
+      }
+      const attempts = s.finalRecord().attempts;
+      assert.equal(attempts.length, count, label);
+      assert.equal(attempts.at(-1).report_task, `${ROUND}-agy${count}`, label);
+      assert.equal(attempts.at(-1).acked, outcome === 'acked', label);
+    }
+  }
+});
+
+test('i1005 D9(a) Enter taken but agy never reaches working: NOT DONE, files kept, acked false', t => {
+  const s = scenario(t, { scenario: { onEnter: 'ignore' } });
+  const r = s.run();
+  assert.equal(r.status, 1, out(r));
+  const m = NOT_DONE.exec(r.stderr);
+  assert.ok(m, out(r));
+  assert.match(m[1], /working/);
+  noLeak(r, 'D9(a)');
+  const a = s.attempt(1);
+  for (const file of [a.diff, a.request, a.prompt, a.stage1.gpt]) assert.ok(fs.existsSync(file), `${file} kept`);
+  const at = s.finalRecord().attempts;
+  assert.equal(at.length, 1);
+  assert.equal(at[0].acked, false);
+  assert.ok(typeof at[0].reason === 'string' && at[0].reason.length > 0);
+});
+
+test('i1005 D9(b) a permission prompt after Enter: NOT DONE naming it, and Enter is never pressed again', t => {
+  const s = scenario(t, { scenario: { onEnter: 'permission' } });
+  const r = s.run();
+  assert.equal(r.status, 1, out(r));
+  assert.match(NOT_DONE.exec(r.stderr)?.[1] ?? '', /permission prompt/);
+  const enters = s.changing().filter(a => a[1] === 'send-keys');
+  assert.equal(enters.length, 2, `Enter pressed ${enters.length} times (an Enter on the card would approve it): ${JSON.stringify(s.changing())}`);
+  assert.equal(s.herdrState().panes[PANE].prompt, 'file', 'the permission card was answered');
+  assert.equal(s.herdrState().panes[PANE].approved ?? 0, 0, 'the permission card was approved');
+});
+
+test('i1005 D9(c) the prompt never reaches the input box: NOT DONE, and no Enter after the prompt', t => {
+  const s = scenario(t, { scenario: { promptDrops: true } });
+  const r = s.run();
+  assert.equal(r.status, 1, out(r));
+  assert.match(NOT_DONE.exec(r.stderr)?.[1] ?? '', /input box/);
+  const c = s.changing();
+  const at = c.findIndex(a => a[1] === 'send-text' && a[3] === promptFor(s, 1));
+  assert.ok(at >= 0, JSON.stringify(c));
+  assert.deepEqual(c.slice(at + 1), [], `something was sent after the prompt: ${JSON.stringify(c.slice(at + 1))}`);
+});
+
+test('i1005 D9(d) the prompt is submitted by exactly one Enter, sent only once the box holds exactly the prompt', t => {
+  const s = scenario(t);
+  assertDispatched(s, s.run(), 1);
+  const c = s.changing();
+  const at = c.findIndex(a => a[1] === 'send-text' && a[3] === promptFor(s, 1));
+  assert.deepEqual(c.slice(at + 1), [['pane', 'send-keys', PANE, 'Enter']], JSON.stringify(c));
+  // The Enter's own guard read came after the typing and showed the prompt in the box.
+  const all = s.calls();
+  const typed = all.findIndex(a => a[1] === 'send-text' && a[3] === promptFor(s, 1));
+  const enter = all.findIndex((a, i) => i > typed && a[1] === 'send-keys');
+  assert.ok(all.slice(typed + 1, enter).some(a => a[0] === 'pane' && a[1] === 'read'), `no pane read between the prompt and its Enter: ${JSON.stringify(all.slice(typed))}`);
+});
+
+test('i1005 D10 a lost agent name is restored with herdr agent rename before the prompt', t => {
+  const s = scenario(t);
+  s.editPane(p => { p.agent.name = null; });
+  assertDispatched(s, s.run(), 1);
+  const c = s.changing();
+  const rename = c.findIndex(a => a[0] === 'agent' && a[1] === 'rename');
+  const prompt = c.findIndex(a => a[1] === 'send-text' && a[3] !== '/clear');
+  assert.deepEqual(c[rename], ['agent', 'rename', PANE, 'agy-auditor']);
+  assert.ok(rename < prompt, JSON.stringify(c));
+  assert.equal(s.herdrState().panes[PANE].agent.name, 'agy-auditor');
+});
+
+test('i1005 D11 a working pane after an unacknowledged attempt blocks the next one until the turn ends', t => {
+  const s = scenario(t, { scenario: { onEnter: 'ignore' } });
+  assert.equal(s.run().status, 1);
+  s.editPane(p => { p.agent.status = 'working'; });
+  s.setScenario({});
+  assertConserved(s, () => s.run(), /working/, { label: 'D11' });
+  s.finishTurn();
+  assertDispatched(s, s.run(), 2);
+});
+
+test('i1005 D12 paths with a space, a quote and a $ survive the prompt', t => {
+  const s = scenario(t, { wtParent: "w t'1$x", agyParent: "a b'c$d" });
+  dispatchAndFinish(s, 1);
+  const prompt = s.changing().find(a => a[1] === 'send-text' && a[3] !== '/clear')[3];
+  assert.equal(prompt, promptFor(s, 1));
+  assert.ok(prompt.includes(s.attempt(1).report));
+  for (const stray of ['a', "b'c$d", 'w', "t'1$x", '1$x']) assert.equal(fs.existsSync(path.join(s.dir, stray)), false, `stray ${stray}`);
+});
+
+test('i1005 D13 the default agy dir is realpath(HOME/.mado)/herdr/agy-auditor', t => {
+  const dir0 = realTmpDir('mado-i1005-adh-');
+  t.after(() => fs.rmSync(dir0, { recursive: true, force: true }));
+  const agyDir = path.join(dir0, 'real-mado', 'herdr', 'agy-auditor');
+  fs.mkdirSync(agyDir, { recursive: true });
+  const s = scenario(t, { agyDir });
+  fs.symlinkSync(path.join(dir0, 'real-mado'), path.join(s.home, '.mado'));
+  dispatchAndFinish(s, 1, { agyDir: null });
+  assert.equal(s.finalRecord().attempts[0].report, s.attempt(1).report);
+  assert.ok(!s.attempt(1).report.includes('/.mado/'));
+});
+
+test('i1005 D14 the default record dir is realpath(HOME/.mado)/herdr/delegator/dispatch', t => {
+  const s = scenario(t);
+  const realMado = path.join(s.dir, 'real-mado');
+  const recordDir = path.join(realMado, 'herdr', 'delegator', 'dispatch');
+  fs.mkdirSync(recordDir, { recursive: true });
+  fs.symlinkSync(realMado, path.join(s.home, '.mado'));
+  s.writeStage1(s.stage1Record(), path.join(recordDir, `${ROUND}-dispatch.json`));
+  fs.rmSync(s.stage1Path);
+  dispatchAndFinish(s, 1, { recordDir: null });
+  const rec = readJSON(path.join(recordDir, `${ROUND}-final-dispatch.json`), 'the final record in the default dir');
+  assert.equal(rec.attempts[0].report, s.attempt(1).report);
+  assert.equal(fs.existsSync(s.finalPath), false);
+});
+
+test('i1005 D15 no stage-1 verdict or COUNT leaks into dispatch output (acked, not acked, refused)', t => {
+  const s = scenario(t);
+  noLeak(dispatchAndFinish(s, 1), 'acked');
+  s.setScenario({ onEnter: 'ignore' });
+  const notAcked = s.run();
+  assert.equal(notAcked.status, 1, out(notAcked));
+  noLeak(notAcked, 'not acked');
+  s.finishTurn();
+  const owner = s.run();
+  assertRefused(owner, /ask the owner/);
+  noLeak(owner, 'ask the owner');
+});
+
+test('i1005 D16 the old per-round runner path is gone: no agy-audit-run.sh, no herdr pane run', t => {
+  assert.equal(fs.existsSync(path.join(here, 'agy-audit-run.sh')), false, 'agy-audit-run.sh is still in scripts/');
+  const text = fs.readFileSync(helper, 'utf8');
+  assert.ok(!/agy-audit-run|"pane", "run"/.test(text), 'the dispatcher still runs a command in the pane');
+  const s = scenario(t);
+  dispatchAndFinish(s, 1);
+  assert.ok(!s.calls().some(a => a[0] === 'pane' && a[1] === 'run'), 'herdr pane run was called');
+});
+
+// fix1 dry run (2026-12-03): the live w1:pF had a 2-row viewport, where agy cannot draw its input box.
+test('i1005 D17 a pane too short for agy (2 rows) is refused with the rows and the fix; nothing written or typed', t => {
+  const s = scenario(t);
+  s.editPane(p => { p.rows = 2; });
+  const r = assertConserved(s, () => s.run(), /2 rows.*at least 10|at least 10.*2 rows/, { label: 'D17' });
+  assert.match(r.stderr, /herdr pane resize|zoom/);
+  assert.equal(fs.existsSync(s.finalPath), false);
+  s.editPane(p => { p.rows = 10; });
+  dispatchAndFinish(s, 1);
+});
+
+test('i1005 D18 a prompt that agy output pushed off a 12-row screen is still acknowledged (recent buffer)', t => {
+  const s = scenario(t, { scenario: { workLines: 30 } });
+  s.editPane(p => { p.rows = 12; });
+  assertDispatched(s, s.run(), 1);
+  assert.equal(s.finalRecord().attempts[0].acked, true);
+});
+
+// fix1 live run (2026-12-03): agy draws a submitted prompt a moment later; reads in between show neither the box text
+// nor the conversation. The dispatcher waits for the acknowledgment and never sends a second Enter.
+test('i1005 D19 a submitted prompt that agy draws late is acknowledged, with no second Enter', t => {
+  const s = scenario(t, { scenario: { renderLag: 4 } });
+  assertDispatched(s, s.run(), 1);
+  const c = s.changing();
+  assert.equal(c.filter(a => a[1] === 'send-keys').length, 2, JSON.stringify(c));
+  assert.deepEqual(c.at(-1), ['pane', 'send-keys', PANE, 'Enter'], `something followed the prompt's Enter: ${JSON.stringify(c)}`);
+});
+
+// fix2 (gpt F1): the stage-1 auditors' real VERDICT layout (`VERDICT   audit · <round> @ <head7>   (range <base7>..<head7>)
+// tier …`) is accepted: the head field is the token after `@`.
+test('i1005 D20 stage-1 VERDICT lines in the auditors\' real layout are accepted', t => {
+  const s = scenario(t);
+  for (const name of AUDITORS) {
+    const text = s.stage1Text(name).replace(/^VERDICT .*$/m,
+      `VERDICT   audit · ${ROUND} @ ${s.head.slice(0, 7)}   (range ${s.base.slice(0, 7)}..${s.head.slice(0, 7)})   tier High — STAGE1TOKEN-${name}`);
+    s.writeReport(name, text);
+  }
+  assertDispatched(s, s.run(), 1);
+});
+
+// fix2 (opus M3): a failure while writing the round inputs after /clear is attempt n, not acknowledged, with the
+// reason in the record and a NOT DONE line (no traceback); nothing is typed after /clear, and the next run is attempt
+// n+1 (the partial round folder belongs to a recorded attempt, so it is not "already there").
+function assertWriteFailure(s, r, why) {
+  assert.equal(r.status, 1, out(r));
+  assert.doesNotMatch(r.stderr, /Traceback|Error:/, out(r));
+  assert.match(NOT_DONE.exec(r.stderr)?.[1] ?? '', why, out(r));
+  assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear'], ['pane', 'send-keys', PANE, 'Enter']], 'something was typed after /clear');
+  const rec = s.finalRecord();
+  assert.equal(rec.attempts.length, 1);
+  assert.equal(rec.attempts[0].acked, false);
+  assert.equal(rec.attempts[0].report_task, `${ROUND}-agy1`);
+  assert.match(rec.attempts[0].reason, why);
+}
+test('i1005 D21 rounds/ unusable after /clear: NOT DONE attempt 1 recorded; the next run is attempt 2', t => {
+  const s = scenario(t);
+  const rounds = path.join(s.agyDir, 'rounds');
+  fs.rmSync(rounds, { recursive: true, force: true });
+  fs.writeFileSync(rounds, 'not a folder\n');
+  assertWriteFailure(s, s.run(), /round inputs/);
+  fs.rmSync(rounds);
+  fs.mkdirSync(rounds);
+  s.editPane(p => { p.agent.status = 'done'; });
+  assertDispatched(s, s.run(), 2);
+});
+test('i1005 D22 a copy failing after the tree snapshot: NOT DONE attempt 1 recorded; the partial folder does not block attempt 2', t => {
+  const s = scenario(t);
+  const req = s.requests['opus-auditor'];
+  fs.chmodSync(req, 0o000);
+  s.cleanup(() => fs.chmodSync(req, 0o644));
+  assertWriteFailure(s, s.run(), /round inputs/);
+  assert.ok(fs.existsSync(s.attempt(1).tree), 'the scenario should fail after the snapshot');
+  fs.chmodSync(req, 0o644);
+  s.editPane(p => { p.agent.status = 'done'; });
+  assertDispatched(s, s.run(), 2);
+});
+
+// fix2 (gpt F2): a permission card's default answer is Yes, so an Enter (or a typed 1/2) that lands on it approves it.
+// herdr shows the live file read and write cards as `done` (only the command card as `blocked`), so its status alone
+// does not reveal them. A card drawn after a keystroke, before the next one, must stop the next one: the dispatcher
+// reads the pane right before each keystroke and sends nothing more when a card shows. The card stays pending, nothing
+// is approved. A card at the /clear step is NOT DONE without an attempt (no round file, no record); a card after the
+// prompt was typed is NOT DONE attempt 1.
+const EVENTS = [
+  { after: 'clear-typed', last: ['pane', 'send-text', PANE, '/clear'], attempt: false },
+  { after: 'cleared', last: ['pane', 'send-keys', PANE, 'Enter'], attempt: false },
+  { after: 'prompt-typed', last: null, attempt: true },
+];
+for (const ev of EVENTS) {
+  for (const kind of ['file', 'write', 'command']) {
+    test(`i1005 D23 a ${kind} card drawn right after ${ev.after} stops the next keystroke: NOT DONE, nothing approved`, t => {
+      const s = scenario(t, { scenario: { cardOn: { after: ev.after, kind } } });
+      const r = s.run();
+      assert.equal(r.status, 1, out(r));
+      assert.match(NOT_DONE.exec(r.stderr)?.[1] ?? '', /permission prompt/, out(r));
+      assert.match(r.stderr, /nothing more (was )?sent/, out(r));
+      const p = s.herdrState().panes[PANE];
+      assert.equal(p.approved ?? 0, 0, `the ${kind} card was approved: ${JSON.stringify(s.changing())}`);
+      assert.equal(p.denied ?? 0, 0, `the ${kind} card was answered`);
+      assert.equal(p.prompt, kind, 'the card is no longer pending');
+      const c = s.changing();
+      const last = ev.last ?? ['pane', 'send-text', PANE, promptFor(s, 1)];
+      assert.deepEqual(c.at(-1), last, `something was sent after ${ev.after}: ${JSON.stringify(c)}`);
+      assert.equal(c.filter(a => a.join(' ') === last.join(' ')).length, 1, JSON.stringify(c));
+      if (ev.attempt) {
+        const at = s.finalRecord().attempts;
+        assert.equal(at.length, 1);
+        assert.equal(at[0].acked, false);
+        assert.match(at[0].reason, /permission prompt/);
+      } else {
+        assert.equal(fs.existsSync(s.finalPath), false, 'a card at the /clear step was recorded as an attempt');
+        assert.equal(fs.existsSync(s.attempt(1).round), false, 'round files were written after a card at the /clear step');
+      }
+    });
+  }
+}
+
+// The guard reads herdr's status, then the screen, then sends. A write card (status done) drawn after the status read
+// must still stop the keystroke, so the screen read is the last call before each send.
+test('i1005 D23b a write card drawn after the status read, before the screen read, still stops the keystroke', t => {
+  for (const after of ['clear-typed', 'prompt-typed']) {
+    const s = scenario(t, { scenario: { cardOn: { after, kind: 'write', calls: 2 } } });
+    const r = s.run();
+    assert.equal(r.status, 1, `${after}\n${out(r)}`);
+    const p = s.herdrState().panes[PANE];
+    assert.equal(p.approved ?? 0, 0, `${after}: the card was approved: ${JSON.stringify(s.calls().slice(-6))}`);
+    assert.equal(p.prompt, 'write', after);
+  }
+});
+
+test('i1005 D24 the slash menu highlighting another command: Enter is not sent, nothing counted', t => {
+  const s = scenario(t, { scenario: { menuFirst: '/config' } });
+  const r = s.run();
+  assertRefused(r, /\/clear/, { label: 'D24' });
+  assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear']], 'Enter was sent on another highlighted command');
+  assert.equal(fs.existsSync(s.finalPath), false);
+});
+
+test('i1005 D25 the fake pane draws live cards in place of the box, and a typed 1 or Enter approves them', t => {
+  // Fixture check the D23 rows rely on (fix2 probe: a typed digit and herdr's Enter answered live cards).
+  const s = scenario(t);
+  s.editPane(p => { p.prompt = 'write'; p.agent.status = 'done'; });
+  const fake = path.join(s.bin, 'herdr');
+  const call = (...a) => spawnSync(fake, a, { env: s.env, encoding: 'utf8' });
+  const view = call('pane', 'read', PANE, '--source', 'visible').stdout;
+  assert.match(view, /Allow creation of this file\?/);
+  assert.doesNotMatch(view.split('\n').slice(-3).join('\n'), /^> $/m, 'the card should replace the input box');
+  call('pane', 'send-text', PANE, 'i910');
+  assert.equal(s.herdrState().panes[PANE].approved, 1, 'a typed 1 did not approve the card');
+  s.editPane(p => { p.prompt = 'file'; });
+  call('pane', 'send-keys', PANE, 'Enter');
+  assert.equal(s.herdrState().panes[PANE].approved, 2, 'Enter did not approve the card');
+});

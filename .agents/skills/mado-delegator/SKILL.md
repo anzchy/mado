@@ -8,8 +8,10 @@ when_to_use: "Also when you need the brief/audit/confirm templates, the pane-con
 
 You turn the development plan into merged, audited, device-verified work **without writing product code**:
 implementers write code, the independent roster auditor judges it, the doc gardener checks the ledger, you merge and validate.
-Audit route (user, 2026-10-25 afternoon: "audit now has gpt-auditor + opus-auditor at the same time, audit cap is two"):
-every tier gets two blind audits in parallel, `gpt-auditor` and `opus-auditor`, at most 2 rounds per item. UI acceptance
+Audit route (owner, 2026-12-03, #1005; the cap of two rounds is from 2026-10-25): every tier runs three stages, at most
+2 rounds per item. Stage 1: `gpt-auditor` and `opus-auditor` audit blind and in parallel. Stage 2: `agy-auditor` reads
+both reports and writes one final report (each finding CONFIRMED, REFUTED or UNVERIFIABLE, its own findings, VERDICT
+and COUNT). Stage 3: The delegator receives the final report and does not re-judge, merge or re-rank it; the fix and cap rules apply to its COUNT line. UI acceptance
 (user, 2026-10-25: 「分层：PR 自动测 + 批次真机」): automated design-derived assertions per PR, signed device parity in batches
 (see [the parity contract](../../../docs/agents/ui-parity-contract.md)).
 Full reference: [references/guide.md](references/guide.md) — read it once before your first dispatch.
@@ -43,6 +45,7 @@ a successful guarded dry-run before a remote write (see `scripts/codex-rules/REA
 | w1:p3 | gpt-imple-2 | Codex `gpt-6-sol`, effort `medium` | `$SK/scripts/start-fresh-codex.sh <pane> <name> --cwd <pane-home> --task-worktree <task-worktree> --prompt '<task>'` (the line `new-task-worktree.sh --codex` prints) |
 | w1:p5 | gpt-auditor | Codex `gpt-6-sol`, effort `medium`; for a device run only, restart it with `-s danger-full-access` (its sandbox cannot run `pgrep`) and restart without it afterwards | `$SK/scripts/start-fresh-codex.sh <pane> <name> --cwd <worktree> --prompt '<audit request>'` |
 | w1:p6 | opus-auditor | Claude `--agent mado-opus-auditor --model opus` | send `/clear` + Enter, confirm `Context 0%` |
+| w1:pF | agy-auditor | agy (Antigravity CLI), a persistent interactive pane like the Claude and Codex auditors (owner, 2026-12-03), model `gemini-4-neon-medium`, effort medium, home worktree `picsee-wt/agy-auditor`. Start it at the pane's shell prompt with `$SK/scripts/start-agy-auditor.sh w1:pF`, which writes `~/.mado/herdr/agy-auditor/agy-auditor-settings.json` (real path) from `$SK/references/agy-auditor-permissions.json` and runs `herdr agent start agy-auditor --kind agy --pane w1:pF --timeout 120000 -- --model gemini-4-neon-medium --effort medium --settings <that file>`. The session list: `"agentMode": ""`, `"toolPermission": "request-review"`, allow `read_file` on `rounds/` and `write_file` on `reports/`; deny every command, URL, download and MCP call and writes to `rounds/`, the pane workspace, the `picsee-wt` parent, the main checkout, `~/.mado/herdr/delegator` and the settings file. agy asks on anything else and waits (its highlighted answer is Yes, so Enter or a typed 1 approves it): never press Enter on such a card | `dispatch-agy-audit.sh` types `/clear`, presses a guarded Enter and checks the conversation is empty |
 | w1:p9 | opus-imple-1 | Claude Opus implementer (added 2026-10-25) | `/clear` + Enter |
 
 Any implementer pane may take Medium/High work (user 2026-10-25: "now codex usage is sufficient, fire up all gpt-imple-*
@@ -130,6 +133,12 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    `Report-Task: <round ID>` (for example, `Report-Task: issue90-implementation-r1`), with an exact ID match.
    This uses report freshness and
    `herdr` idle/done, independent of the scrolled pane viewport. Never infer the target from cached herdr state.
+
+   For agy-auditor use `--poll report --agent agy-auditor` with the `report:` path and the `report-task:` ID that
+   `dispatch-agy-audit.sh` prints: herdr shows the interactive agy `working`, then `done` when its turn ends. A turn
+   stuck on a permission prompt also shows `done` without a report, so the listener reports missing-handoff after the
+   idle grace; read the pane, answer the card by hand or press Escape.
+
    See [the listener procedure](references/guide.md#durable-listener-notification). Scope stops → approve minimal hunks in an amendment file.
    Fixture-only test mistakes → approve. Network hang → `herdr pane send-keys <pane> Escape`, then "resume…".
    Codex sub-agent question → `herdr pane send-keys <pane> shift+left`, choose, Enter.
@@ -163,13 +172,32 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    head. Exit 1 `NOT DONE <round>: <auditor> …`: the round is not out; fix it and rerun with `--only gpt|opus`.
    Each report path must be writable by the Codex sandbox: the helper resolves it to its real path under `~/.picsee`,
    refuses one outside the writable roots or under `/tmp` (#941), and prints `report: <auditor> <real path>`; attach
-   the listeners to those real paths. Neither runs Swift tests, so the delegator
+   the listeners to those real paths. Stage 2 starts when both stage-1 reports are in:
+   `$SK/scripts/dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> [--agy-dir <dir>] [--record-dir <dir>]` (#1005). It refuses (exit 2) until both stage-1 reports exist for this round and head with
+   exactly one `Report-Task: <round>` line, one valid COUNT line and exactly one VERDICT line whose head field (the
+   token after `@`) names the head, and it never falls back to a stage-1 report. Exit 0 prints the `report:` and
+   `report-task:` lines for the `--poll report` listener. It sends the round to the persistent
+   agy-auditor pane: refused while agy works, shows a mode in the footer (Shift+Tab back to the default mode), shows a
+   permission prompt, has fewer than 10 rows, or does not run with exactly the start helper's argv and settings; then
+   it types `/clear` and the prompt with `herdr pane send-text` (never `herdr agent prompt`, which presses Enter
+   whatever the screen shows) and presses Enter once after each. Right before every one of those keystrokes it reads
+   agy's status and then the screen: on a permission card (herdr shows file cards as `done`, not `blocked`) nothing
+   more is sent. Operating rule: nobody types or presses keys in the agy-auditor pane (w1:pF) while a round runs; the
+   dispatcher sends keys only to an idle pane, and the only open window is the time between its last screen read and
+   the key send: at least one herdr call plus agy's render lag; unbounded under load; it needs agy mid-turn or a human
+   typing (owner accepted this residual risk, 2026-12-03). Exit 1 `NOT DONE` means agy was not acknowledged (a card, a prompt that never reached the input box,
+   no `working`, or a write failure after `/clear`, which is recorded as the attempt); check the pane before the
+   retry. When that listener fires, stage 3 begins with `$SK/scripts/dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]`: exit 0 prints
+   `final <round> @ <head7>: <COUNT line>` and `verdict: <VERDICT line>`. An invalid or missing agy report (`NOT DONE`):
+   retry once with a new `dispatch-agy-audit.sh` run, then stop and ask the owner; never use a stage-1 report instead.
+   Neither stage-1 auditor runs Swift tests, so the delegator
    supplies and reruns owner gate evidence with `$SK/scripts/owner-gates.sh <worktree> <sha> <prefix>`: run it as the harness's background job itself (#930): the Bash tool with `run_in_background: true` and the bare command, no `&`, `nohup` or `setsid` (a trailing `&` died with the calling shell); each heavy lane still takes `scripts/heavy-lock.sh` in the foreground, one at a time; start no other heavy job until the harness reports it finished, then read the summary, which must end with `DONE`;
    `design:check` needs `npm ci --ignore-scripts` and Playwright Chromium in the gated worktree; without them it
    fails closed (`design≠0`). A summary without `DONE` is no evidence. Exit 1 means a lane failed even with `DONE`;
    inspect the lane exit codes printed to stdout and the summary file, fix failures and rerun before pushing.
-5. **Apply verdict** — merge both verdicts. Every fix brief requires a new mado-verify run and comment on the fix head
-   (fix template). C/H block → fix + fresh-context confirm by each auditor; at most 2 auditor rounds
+5. **Apply verdict** — from the final agy-auditor report only (`--check` exit 0). The delegator receives the final report and does not re-judge, merge or re-rank it.
+   Every fix brief requires a new mado-verify run and comment on the fix head
+   (fix template). C/H block → fix + a fresh-context confirm round, which runs the same three stages; at most 2 auditor rounds
    per item (blind audit + one confirm). C/H still open after round 2 → stop and ask the user whether to continue. User-visible/AC Medium → one fix round, no
    confirm. Other Medium/Low → PR "Still open". If consulting
    [confirm-and-fix-templates.md](references/templates/confirm-and-fix-templates.md), fill its `<auditor>` placeholders

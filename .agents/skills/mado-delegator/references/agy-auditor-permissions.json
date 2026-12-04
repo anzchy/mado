@@ -1,0 +1,24 @@
+{
+  "$comment": "#1005 agy-auditor session permission list for `agy --settings` (never saved to the owner's settings). start-agy-auditor.sh fills it once per pane start through scripts/agy_settings.py, with real paths (agy compares rules against real paths, so a symlinked path never matches): ROUNDS_DIR is <agy dir>/rounds, where dispatch-agy-audit.sh puts every round's inputs (synthesis request, stage-1 report and request copies, diff, tracked-file snapshot of the head); REPORTS_DIR is <agy dir>/reports, where each final report goes; WORKSPACE is the pane's own working directory; WORKTREES_DIR is its parent (every task worktree); MAIN_CHECKOUT is the main checkout of that worktree; DELEGATOR_DIR is <mado>/herdr/delegator (the dispatch records --check trusts); SETTINGS is this filled file. deny blocks at once without a prompt (deny > ask > allow): every command, URL, download and MCP call, and writes to the round inputs, the workspace, the worktrees parent, the main checkout, the delegator records and the settings file. Any other action still asks and waits at a permission prompt whose highlighted answer is Yes, so Enter or a typed 1 approves it: the dispatcher never types into the pane while a prompt shows, and neither should anyone else. agentMode \"\" and toolPermission request-review keep agy out of its default auto mode, where an allow list restricts nothing.",
+  "agentMode": "",
+  "toolPermission": "request-review",
+  "permissions": {
+    "allow": [
+      "read_file({{ROUNDS_DIR}})",
+      "write_file({{REPORTS_DIR}})"
+    ],
+    "deny": [
+      "command(*)",
+      "read_url(*)",
+      "execute_url(*)",
+      "download_url(*)",
+      "mcp(*)",
+      "write_file({{ROUNDS_DIR}})",
+      "write_file({{WORKSPACE}})",
+      "write_file({{WORKTREES_DIR}})",
+      "write_file({{MAIN_CHECKOUT}})",
+      "write_file({{DELEGATOR_DIR}})",
+      "write_file({{SETTINGS}})"
+    ]
+  }
+}

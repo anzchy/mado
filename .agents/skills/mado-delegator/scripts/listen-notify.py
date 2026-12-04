@@ -39,7 +39,7 @@ IDENTITY_FIELDS = ("schema", "event", "task", "agent", "thread", "destination",
                    "handoff", "handoff_marker", "poll")
 REQUIRED_FIELDS = ("schema", "event", "task", "agent", "handoff", "poll", "created_at")
 EVENT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-PANE_PATTERN = re.compile(r"^w[0-9]+:p[0-9]+$")
+PANE_PATTERN = re.compile(r"^w[0-9]+:p[0-9A-Za-z]+$")
 TERMINAL_PATTERN = re.compile(r"^term_[A-Za-z0-9_-]+$")
 # Claude Code's input box sits between two full-width rules; the top one may end in " <label> ─".
 RULE_PATTERN = re.compile(r"^─{20,}(?: [^\n]* ─)?$")
@@ -143,7 +143,7 @@ def _validate_config(config):
                 or not isinstance(marker, str) or not marker.strip()
                 or "\n" in marker or "\r" in marker):
             raise ValueError("report polling requires non-empty, single-line task and handoff_marker")
-        if marker != task or len(poll) < 8 or poll[4] != task:
+        if marker != task or len(poll) < 8 or poll[4] != task or poll[8:] not in ([], ["file-only"]):
             raise ValueError("report polling requires handoff_marker and poll identity equal to task")
         if poll[1] != config["agent"] or Path(poll[2]) != handoff:
             raise ValueError("report polling requires the poll agent and report path to match config")
@@ -893,7 +893,7 @@ def _build_parser():
     start.add_argument("--cwd", help="absolute Claude delegator repo cwd from herdr pane list")
     start.add_argument("--agent", required=True)
     start.add_argument("--handoff", required=True, help="absolute expected handoff or report path")
-    start.add_argument("--poll", required=True, choices=("idle", "handoff", "report"))
+    start.add_argument("--poll", required=True, choices=("idle", "handoff", "report", "report-file"))
     start.add_argument("--interval", type=_positive_int, default=120, help="poll-idle interval seconds")
     start.add_argument("--max-minutes", type=_positive_int, default=600)
     start.add_argument("--handoff-marker", help="fresh round marker required in a handoff")
@@ -918,6 +918,17 @@ def _build_parser():
     return parser
 
 
+def _attempt_started_at(report, task, default):
+    """#1005: a headless runner writes <report>.started before it runs; it may end before the listener registers."""
+    started = Path(report + ".started")
+    try:
+        identities = [line for line in started.read_text(errors="replace").splitlines()
+                      if line.startswith("Report-Task:")]
+        return started.stat().st_mtime if identities == ["Report-Task: " + task] else default
+    except OSError:
+        return default
+
+
 def _config_from_args(args):
     script_dir = Path(__file__).resolve().parent
     handoff = str(Path(args.handoff).expanduser().resolve())
@@ -939,7 +950,12 @@ def _config_from_args(args):
         poll = [str(script_dir / "poll-report.py"), args.agent, handoff,
                 config_path, args.handoff_marker, str(args.interval),
                 str(args.max_minutes), str(args.idle_grace_seconds)]
+        if args.poll == "report-file":
+            # A run herdr has no status for: the poll watches the report file alone (agy-auditor uses report).
+            poll.append("file-only")
     created_at = time.time()
+    if args.poll == "report-file":
+        created_at = min(created_at, _attempt_started_at(handoff, args.task, created_at))
     if args.route is None:
         if not args.thread or any((args.pane, args.terminal_id, args.cwd)):
             raise ValueError("legacy Codex route requires --thread only")
@@ -966,7 +982,7 @@ def _config_from_args(args):
         "handoff": handoff,
         "handoff_marker": args.handoff_marker,
         "poll": poll,
-        "poll_deadline_seconds": args.max_minutes * 60 + (args.interval if args.poll in ("idle", "report") else 60) + 10,
+        "poll_deadline_seconds": args.max_minutes * 60 + (args.interval if args.poll in ("idle", "report", "report-file") else 60) + 10,
         "created_at": created_at,
         "max_delivery_attempts": args.max_delivery_attempts,
         "initial_backoff_seconds": args.initial_backoff_seconds,

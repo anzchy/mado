@@ -251,12 +251,14 @@ test('all discovery probes share the heavy lock and issue-specific integration s
   // #358 (via #871): the for … where ban's RED receipts (light, manual).
   const manual358=['for-where-node'];
   // #861: PR-time Release build receipts (light, manual).
+  // #1005: the agy-auditor stage's receipts (light, manual); agy-listen-py is the Python one, checked below.
+  const manual1005=['agy-perm-node','agy-dispatch-node','agy-check-node','agy-docs-node'];
   const manual861=['release-contents-node','release-build-node','release-pr-job-node','native-inputs-standalone-node',
     'release-entitlements-node','release-recipe-node'];
-  const heavy=config.lanes.filter(l=>!['release-appcast-node','release-node','release-package-node','name-check-node','module-name-node','docs-node','ci-cache-node','ci-flaky-node','release-tag-ci-node','unit-watchdog-node','heavy-lock-node','trash-lane-node','rebase-docs-py','reuse-check-node',...manualCI,...manual631,...manual758,...manual788,...manual759,...manual734,...manual898,...manual901,...manual861,...manual887,...manual889,...manual358,...manual912,...manual916,...manual930].includes(l.name));
+  const heavy=config.lanes.filter(l=>!['release-appcast-node','release-node','release-package-node','name-check-node','module-name-node','docs-node','ci-cache-node','ci-flaky-node','release-tag-ci-node','unit-watchdog-node','heavy-lock-node','trash-lane-node','rebase-docs-py','agy-listen-py','reuse-check-node',...manual1005,...manualCI,...manual631,...manual758,...manual788,...manual759,...manual734,...manual898,...manual901,...manual861,...manual887,...manual889,...manual358,...manual912,...manual916,...manual930].includes(l.name));
   const probes=heavy.map(l=>l.probeCommand);
-  assert.deepEqual(config.lanes.map(l=>l.name).sort(), ['app-red', 'ci-642-hosted-build-node', 'ci-642-removal-node', ...manual788, 'ci-app-compare-node', 'ci-cache-node', 'ci-code-name-node', 'ci-crash-evidence-node', 'ci-flaky-node', 'ci-host-ownership-node', 'ci-host-owner-log-node', 'ci-host-register-node', 'ci-host-timeout-node', ...manual631, 'docs-node', ...manual758, 'heavy-lock-node', 'integration', ...manual759, 'module-name-node', 'name-check-node', 'release-appcast-node', 'release-node', 'release-package-node', 'rebase-docs-py', 'reuse-check-node', 'release-tag-ci-node', ...manual734, 'swift-red', ...manual898, ...manual901, ...manual861, ...manual887,...manual889,...manual930, ...manual358,...manual912,...manual916, 'trash-lane-node', 'unit', 'unit-watchdog-node'].sort());
-  for(const name of [...manualCI,...manual631,...manual758,...manual788,...manual759,...manual734,...manual898,...manual901,...manual861,...manual887,...manual889,...manual358,...manual912,...manual916,...manual930]){
+  assert.deepEqual(config.lanes.map(l=>l.name).sort(), ['app-red', 'ci-642-hosted-build-node', 'ci-642-removal-node', ...manual788, 'ci-app-compare-node', 'ci-cache-node', 'ci-code-name-node', 'ci-crash-evidence-node', 'ci-flaky-node', 'ci-host-ownership-node', 'ci-host-owner-log-node', 'ci-host-register-node', 'ci-host-timeout-node', ...manual631, 'docs-node', ...manual758, 'heavy-lock-node', 'integration', ...manual759, 'module-name-node', 'name-check-node', 'release-appcast-node', 'release-node', 'release-package-node', 'rebase-docs-py', 'reuse-check-node', 'release-tag-ci-node', ...manual734, 'swift-red', ...manual898, ...manual901, ...manual861, ...manual887,...manual889,...manual930, ...manual358,...manual912,...manual916, ...manual1005, 'agy-listen-py', 'trash-lane-node', 'unit', 'unit-watchdog-node'].sort());
+  for(const name of [...manual1005,...manualCI,...manual631,...manual758,...manual788,...manual759,...manual734,...manual898,...manual901,...manual861,...manual887,...manual889,...manual358,...manual912,...manual916,...manual930]){
     const lane=config.lanes.find(l=>l.name===name);
     assert.deepEqual(lane.gateOn,['manual']);
     assert.equal(lane.probeCommand,'node --version');
@@ -265,6 +267,9 @@ test('all discovery probes share the heavy lock and issue-specific integration s
   const rebaseDocs=config.lanes.find(l=>l.name==='rebase-docs-py');
   assert.deepEqual(rebaseDocs.gateOn,['manual']);
   assert.equal(rebaseDocs.probeCommand,'python3 --version');
+  const agyListen=config.lanes.find(l=>l.name==='agy-listen-py');
+  assert.deepEqual(agyListen.gateOn,['manual']);
+  assert.equal(agyListen.probeCommand,'python3 --version');
   assert.deepEqual(config.lanes.find(l=>l.name==='integration').gateOn, ['manual']);
   assert.deepEqual(config.lanes.find(l=>l.name==='app-red').gateOn, ['manual']);
   const appcast=config.lanes.find(l=>l.name==='release-appcast-node');

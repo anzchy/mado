@@ -161,6 +161,28 @@ worktree；rebase、Device-Smoke 也在这里跑；合并后由清理任务删�
 请求文件与 opus-auditor 完全相同（`audit-request-template.md`），只换报告路径 `~/.mado/herdr/codex-auditor/<item>-r<round>.md`。
 它读 `~/.mado/herdr/delegator/audit-brief.md` 与 main 上的 `docs/agents/audit-dimensions.md`，读屏障、三种模式、报告格式不变。
 
+### 5.5 agy-auditor（#1005，owner 2026-12-03）
+审计分三个阶段。第一阶段：gpt-auditor 与 opus-auditor 盲审（`dispatch-audit.sh`）。第二阶段：agy-auditor
+（agy CLI，`gemini-4-neon-medium`）读两份报告，逐条标 CONFIRMED / REFUTED / UNVERIFIABLE，按 `audit-dimensions.md`
+定级，补充自己的发现，写出唯一的最终报告（`dispatch-agy-audit.sh`）。第三阶段：delegator 只收最终报告，不再合并、不重新评级，
+也不重新判定，按它的 COUNT 机械地套用修复与轮数上限规则。确认轮同样走三个阶段。agy 报告无效或缺失：重试一次，然后问 owner。
+agy-auditor 是常驻的交互式 pane，和 gpt-auditor、opus-auditor 一样（owner 2026-12-03）：pane w1:pF，herdr 名字
+`agy-auditor`，模型 `gemini-4-neon-medium`、effort medium，主目录 `picsee-wt/agy-auditor`。在该 pane 的 shell 提示符下用
+`start-agy-auditor.sh w1:pF` 启动：它把 `references/agy-auditor-permissions.json` 按真实路径填好，写到
+`~/.mado/herdr/agy-auditor/agy-auditor-settings.json`，再运行 `herdr agent start agy-auditor --kind agy --pane w1:pF`
+（参数 `--model gemini-4-neon-medium --effort medium --settings <该文件>`）。这份权限对整个会话生效：
+`"agentMode": ""`、`"toolPermission": "request-review"`，只读 `rounds/`、只写 `reports/`，命令、网址、下载、MCP 以及写
+`rounds/`、pane 工作目录、`picsee-wt` 上级目录、主仓库、`<mado>/herdr/delegator` 和设置文件本身一律 deny（不弹提示）；
+其他操作 agy 会弹权限提示并等待，默认选项是 Yes，所以在提示上按 Enter 或输入 1 都会批准，不要这样做。
+`dispatch-agy-audit.sh` 先只读检查 pane，再发 `/clear` 并确认对话已清空，把本轮全部输入（含 head 的 `git archive` 快照）
+复制到 `rounds/<round>-agy<n>/`。pane 至少要有 10 行，否则 agy 画不出输入框，先用 `herdr pane resize` 放大。
+派发脚本只认与启动脚本完全相同的 argv。它不用 `herdr agent prompt`（那会不看屏幕直接按 Enter，而文件读写的权限提示在
+herdr 里显示为 done，不是 blocked），而是用 `herdr pane send-text` 输入 `/clear` 和提示，各按一次 Enter；每次按键前先读
+agy 状态，最后读屏幕，看到权限提示就不再发送任何按键（NOT DONE）。herdr 没有条件发送，读屏与按键之间仍有窗口：至少一次 herdr 调用加上 agy 的渲染延迟，负载高时无上限；要落到权限提示上，需要 agy 正在运行回合或有人在 pane 里打字。所以本轮进行中，任何人都不要在 w1:pF 里打字或按键（owner 2026-12-03 接受此剩余风险）。
+`/clear` 之后写入本轮文件失败，记为这一次尝试（未确认，附原因）。herdr 显示 `working` 且对话里出现这段提示才算确认。
+listener 用 `--poll report`（herdr 对交互式 agy 显示 working → done；卡在权限提示时显示 done 且无报告，
+空闲宽限后报 missing-handoff）。
+
 ## 6. 审计配对（跨厂商）
 
 | 实现者 | 审计者 |
@@ -168,7 +190,8 @@ worktree；rebase、Device-Smoke 也在这里跑；合并后由清理任务删�
 | opus-imple-*、kimi-imple-* | codex-auditor（或原生 gpt-auditor） |
 | codex-imple-*、gpt-imple-* | opus-auditor |
 
-双审时 codex-auditor 取代 gpt-auditor，按上表跨厂商配对；探针 P1–P7 通过后才切换（见第 11 节）。
+双审时 codex-auditor 取代 gpt-auditor，按上表跨厂商配对；探针 P1–P7 通过后才切换（见第 11 节）。配对只决定第一阶段的
+两位审计者；第二阶段固定为 agy-auditor（见 5.5）。
 轮数上限、Medium 政策、C/H 阻断、owner gates、gardener、CI 不变。
 
 ## 7. 一个工作项的完整流程
