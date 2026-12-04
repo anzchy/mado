@@ -2,9 +2,31 @@ import AppKit
 import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
+import ServiceManagement
 
 @MainActor private final class HelperExit: CaptureBarExitPort {
     func exitCaptureBar() { NSApp.terminate(nil) }
+}
+
+/// The helper's own login item (#1011 fix1 F2), as Mado's Settings sees it (`SMAppServiceCaptureLoginItem`): Quit
+/// removes it, as turning the switch off in Settings does.
+private struct HelperLoginItem: CaptureLoginItemPort {
+    private var service: SMAppService { .loginItem(identifier: CaptureBarIdentity.bundleID) }
+
+    func status() async -> CaptureLoginItemStatus {
+        switch service.status {
+        case .enabled: .enabled
+        case .requiresApproval: .requiresApproval
+        case .notFound: .notFound
+        default: .notRegistered
+        }
+    }
+
+    func register() async throws { try service.register() }
+
+    func unregister() async throws { try await service.unregister() }
+
+    func openLoginItemsSettings() async { SMAppService.openSystemSettingsLoginItems() }
 }
 
 @main enum CaptureHelperMain {
@@ -46,8 +68,10 @@ import MadoMacUI
     /// Read at every Capture, so a Settings change applies without restarting the helper.
     private let outputPreferences = UserDefaultsCaptureOutputPreferences.shared()
     private let lifecycle = CaptureHelperLifecycle(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit())
-    /// 退出截图工具条 in the collapsed icon's menu (#1011): the shared switch goes off, then the helper exits.
-    private let quitBar = CaptureBarQuit(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit())
+    /// 退出截图工具条 in the collapsed icon's menu (#1011): the shared switch goes off, the login item is removed
+    /// (fix1 F2), then the helper exits.
+    private let quitBar = CaptureBarQuit(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit(),
+                                         loginItem: HelperLoginItem())
     /// Held for the process lifetime; the kernel drops it when the helper exits.
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
