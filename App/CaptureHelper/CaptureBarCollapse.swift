@@ -310,8 +310,10 @@ actor CaptureHelperSwitchPreferences: CaptureBarPreferencePort {
     }
 }
 
-/// The bar as the helper launches it: the saved origin for this display arrangement, clamped on screen; then the
-/// collapsed state.
+/// The bar as the helper launches it: the saved origin for this display arrangement, clamped on screen, and the bar
+/// shown. A launch never starts collapsed (#1011; owner on #984: 「Reopen on relaunch/Open Mado」): the saved collapsed
+/// flag is still written but not read here, so a bar lost behind a notch comes back on the next launch. A collapse
+/// that landed while the restore ran (the show / collapse shortcut) is kept.
 @MainActor enum CaptureBarLaunchLayout {
     static func restore(panel: NSWindow, layout: any CaptureBarLayoutPort, collapse: CaptureBarCollapseController?,
                         arrangement: String, visibleFrames: [CGRect], pointerVisibleFrame: CGRect) async {
@@ -320,6 +322,6 @@ actor CaptureHelperSwitchPreferences: CaptureBarPreferencePort {
                                                             visibleFrames: visibleFrames,
                                                             pointerVisibleFrame: pointerVisibleFrame))
         }
-        if await layout.isCollapsed() { collapse?.collapse() } else { panel.orderFrontRegardless() }
+        if collapse?.isCollapsed != true { panel.orderFrontRegardless() }
     }
 }

@@ -184,7 +184,7 @@ import MadoMacUI
         }
     }
 
-    /// The saved origin for this display arrangement, clamped on screen; then the collapsed state.
+    /// The saved origin for this display arrangement, clamped on screen; the bar starts shown (#1011).
     private func restoreLayout(of panel: NSPanel) async {
         let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         await CaptureBarLaunchLayout.restore(panel: panel, layout: layout, collapse: collapse,
