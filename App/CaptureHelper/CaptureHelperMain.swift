@@ -2,18 +2,38 @@ import AppKit
 import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
-
-private actor HelperSwitchPreferences: CaptureBarPreferencePort {
-    func isCaptureBarEnabled() -> Bool {
-        let defaults = UserDefaults(suiteName: CaptureBarIdentity.appGroupID)
-        defaults?.synchronize()
-        return defaults?.bool(forKey: CaptureBarIdentity.enabledKey) == true
-    }
-    func setCaptureBarEnabled(_ enabled: Bool) {}
-}
+import os
+import ServiceManagement
 
 @MainActor private final class HelperExit: CaptureBarExitPort {
     func exitCaptureBar() { NSApp.terminate(nil) }
+}
+
+/// The helper's own login item (#1011 fix1 F2), as Mado's Settings sees it (`SMAppServiceCaptureLoginItem`): Quit
+/// removes it, as turning the switch off in Settings does.
+private struct HelperLoginItem: CaptureLoginItemPort {
+    private var service: SMAppService { .loginItem(identifier: CaptureBarIdentity.bundleID) }
+
+    func status() async -> CaptureLoginItemStatus {
+        switch service.status {
+        case .enabled: .enabled
+        case .requiresApproval: .requiresApproval
+        case .notFound: .notFound
+        default: .notRegistered
+        }
+    }
+
+    func register() async throws { try service.register() }
+
+    func unregister() async throws { try await service.unregister() }
+
+    func openLoginItemsSettings() async { SMAppService.openSystemSettingsLoginItems() }
+
+    /// One line, the error type only (fix2 F1): Quit could not remove the login item; the helper still exits.
+    static func logRemovalFailed(_ error: any Error) {
+        Logger(subsystem: "io.github.anzchy.mado.capture-helper", category: "capture")
+            .error("Quit Capture Bar could not remove the login item: \(String(describing: type(of: error)), privacy: .public)")
+    }
 }
 
 @main enum CaptureHelperMain {
@@ -54,7 +74,11 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private let textPresenter = CaptureRecogniseTextPresenter()
     /// Read at every Capture, so a Settings change applies without restarting the helper.
     private let outputPreferences = UserDefaultsCaptureOutputPreferences.shared()
-    private let lifecycle = CaptureHelperLifecycle(preferences: HelperSwitchPreferences(), exit: HelperExit())
+    private let lifecycle = CaptureHelperLifecycle(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit())
+    /// 退出截图工具条 in the collapsed icon's menu (#1011): the shared switch goes off, the login item is removed
+    /// (fix1 F2), then the helper exits.
+    private let quitBar = CaptureBarQuit(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit(),
+                                         loginItem: HelperLoginItem(), removalFailed: HelperLoginItem.logRemovalFailed)
     /// Held for the process lifetime; the kernel drops it when the helper exits.
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
@@ -144,7 +168,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         let layout = layout
         collapse = CaptureBarCollapseController(bar: panel, changed: { collapsed in
             Task { await layout.setCollapsed(collapsed) }
-        })
+        }, openMado: { [weak self] in self?.openMado() }, quit: { [quitBar] in Task { await quitBar.quit() } })
         NotificationCenter.default.addObserver(self, selector: #selector(barMoved(_:)), name: NSWindow.didMoveNotification,
                                                object: panel)
         Task { await restoreLayout(of: panel) }
@@ -191,16 +215,13 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         }
     }
 
-    /// The saved origin for this display arrangement, clamped on screen; then the collapsed state.
+    /// The saved origin for this display arrangement, clamped on screen; the bar starts shown (#1011).
     private func restoreLayout(of panel: NSPanel) async {
-        let key = CaptureBarPlacement.arrangementKey(NSScreen.screens.map(\.frame))
-        if let saved = await layout.origin(forArrangement: key) {
-            let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
-            panel.setFrameOrigin(CaptureBarPlacement.origin(saved: saved, barSize: panel.frame.size,
-                                                            visibleFrames: NSScreen.screens.map(\.visibleFrame),
-                                                            pointerVisibleFrame: pointer?.visibleFrame ?? panel.frame))
-        }
-        if await layout.isCollapsed() { collapse?.collapse() } else { panel.orderFrontRegardless() }
+        let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        await CaptureBarLaunchLayout.restore(panel: panel, layout: layout, collapse: collapse,
+                                             arrangement: CaptureBarPlacement.arrangementKey(NSScreen.screens.map(\.frame)),
+                                             visibleFrames: NSScreen.screens.map(\.visibleFrame),
+                                             pointerVisibleFrame: pointer?.visibleFrame ?? panel.frame)
     }
 
     @objc private func barMoved(_ notification: Notification) {
@@ -297,7 +318,8 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     }
 
     private func startSelection(_ mode: CaptureSelectionPanel.Mode, purpose: CaptureSelectionPurpose = .capture) {
-        guard selectionPanels.isEmpty, selectionAdmission.begin() else { return }
+        // With Quit pending no drag starts (#1011 fix2 #7b): its Capture would be refused.
+        guard collapse?.acceptsCaptures != false, selectionPanels.isEmpty, selectionAdmission.begin() else { return }
         noteFrontApp()
         thumbnails.dismiss()  // the new Capture replaces it; it must not be in the image
         textPresenter.dismiss()  // so does a recognised-text notice or panel (#687)
@@ -360,7 +382,11 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
         // The app the user was in, for the thumbnail's 识别表格 (#977): noted when ⌃⌥3, the bar's 截图 or the
         // selection started.
         let capturedFrom = frontNote.atCapture
+        // Admitted now, before the first await (#1011 fix1 F1): a Quit chosen while the preferences are read waits for
+        // this Capture; with Quit pending it does not start. The bar (and `collapse`) exists before any capture entry.
+        guard let collapse, let admission = collapse.admitCapture() else { return }
         Task { [weak self] in
+            defer { admission.end() }
             guard let self else { return }
             defer { withExtendedLifetime(overlays) {} }
             do {
@@ -374,7 +400,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                         fullScreenRequest: { ScreenCaptureKitScreen.fullScreenRequest(
                             displayID: $0, windows: NSApp.windows.filter { $0.level != .statusBar }) })
                 }
-                let (state, frame) = if let collapse { try await collapse.whileCapturing(read) } else { try await read() }
+                let (state, frame) = try await collapse.whileCapturing(admission, read)
                 statusPanel?.orderOut(nil)
                 let model = CaptureThumbnailModel(state: state, session: session, clipboard: clipboard,
                                                   trash: FileManagerCaptureTrash())
@@ -391,9 +417,11 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     /// never thumbnailed; the 「截图之后」 switches do not apply. Busy and Screen Recording failures report as a Capture's.
     private func recogniseText(request: @escaping @MainActor () -> CaptureRequest, selectedDisplay: UInt32?,
                                keepingAlive overlays: [NSWindow]) {
+        guard let collapse, let admission = collapse.admitCapture() else { return }  // as capture(request:…)
         // Taken now, on the selection's completion: a Capture, selection or quit before the Task runs makes it stale.
         let ticket = textPresenter.ticket()
         Task { [weak self] in
+            defer { admission.end() }
             guard let self else { return }
             defer { withExtendedLifetime(overlays) {} }
             do {
@@ -403,7 +431,7 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                 }
                 // A Capture or selection started meanwhile dismissed the presenter: this read is then dropped (fix r1 F1).
                 _ = try await textPresenter.recognise(
-                    ticket: ticket, read: { [collapse] in if let collapse { try await collapse.whileCapturing(read) } else { try await read() } },
+                    ticket: ticket, read: { try await collapse.whileCapturing(admission, read) },
                     willPresent: { [statusPanel] in statusPanel?.orderOut(nil) })
             } catch {
                 report(error)
@@ -422,7 +450,9 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     /// which recognises it through Recognise Table's flow.
     private func recogniseTable(request: @escaping @MainActor () -> CaptureRequest, selectedDisplay: UInt32?,
                                 keepingAlive overlays: [NSWindow]) {
+        guard let collapse, let admission = collapse.admitCapture() else { return }  // as capture(request:…)
         Task { [weak self] in
+            defer { admission.end() }
             guard let self else { return }
             defer { withExtendedLifetime(overlays) {} }
             do {
@@ -430,8 +460,10 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
                     try await CaptureRecogniseTextFlow.capture(request: request, selectedDisplay: selectedDisplay,
                                                               session: session, screens: CaptureThumbnailPlacement.screens)
                 }
-                let region = if let collapse { try await collapse.whileCapturing(read) } else { try await read() }
-                sendTableImage(region.png, visibleFrame: region.visibleFrame)
+                // Mado gets the request before the admission ends (fix2 F2): a Quit chosen meanwhile waits for it.
+                try await collapse.whileCapturing(admission, read, then: { region in
+                    await self.deliverTableImage(region.png, visibleFrame: region.visibleFrame)
+                })
             } catch {
                 report(error)
             }
@@ -445,6 +477,13 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
     private func sendTableImage(_ png: Data, visibleFrame: NSRect, capturedFrom: CaptureTableRequest.FrontApp? = nil) {
         frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: capturedFrom)
         sendToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
+    }
+
+    /// A selected region for Recognise Table, as `sendTableImage`, returning once Mado has the request or the failure
+    /// shows (fix2 F2): the region's admission lasts until then.
+    private func deliverTableImage(_ png: Data, visibleFrame: NSRect) async {
+        frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: nil)
+        await deliverToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
     }
 
     /// Recognise Text Only from Mado's table result or failure: the image of the request Mado names, on this Mac
@@ -461,11 +500,13 @@ private actor HelperSwitchPreferences: CaptureBarPreferencePort {
 
     /// The request goes to Mado (CaptureTableSender); any failure leaves no region behind and shows the status line.
     private func sendToMado(_ send: @escaping @MainActor (CaptureTableSender) async -> CaptureTableSender.Failure?) {
-        Task { [weak self] in
-            guard let self, await send(tableSender) != nil else { return }
-            status?.stringValue = String(localized: "Couldn't open Mado")
-            showStatus()
-        }
+        Task { [weak self] in await self?.deliverToMado(send) }
+    }
+
+    private func deliverToMado(_ send: @MainActor (CaptureTableSender) async -> CaptureTableSender.Failure?) async {
+        guard await send(tableSender) != nil else { return }
+        status?.stringValue = String(localized: "Couldn't open Mado")
+        showStatus()
     }
 
     /// A Capture, selection or table request starts: notes the app the user was in (#973 fix2 r1, #977 fix1).

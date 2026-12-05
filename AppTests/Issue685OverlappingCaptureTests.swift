@@ -46,7 +46,7 @@ import Testing
 @MainActor private func controller(clock: HeldClock, log: @escaping (String) -> Void) -> CaptureBarCollapseController {
     let bar = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 40), styleMask: [.borderless, .nonactivatingPanel],
                       backing: .buffered, defer: false)
-    return CaptureBarCollapseController(bar: bar, localize: { $0 }, makeStatusItem: { _, _, _ in
+    return CaptureBarCollapseController(bar: bar, localize: { $0 }, makeStatusItem: { _, _, _, _ in
         let item = OverlapStatusItem()
         item.log = log
         return item
