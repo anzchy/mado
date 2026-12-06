@@ -323,7 +323,48 @@ export function checkSmokeInputs(body, files) {
 
 // #1016: pure PR-body rule; the CLI supplies the changed files, App diff and catalog.
 export function checkJourneySync(body, files, diff, beforeStrings, afterStrings, manifest, journeys) {
-  throw Error('Journey-Sync rule is not implemented');
+  const stringsPath = 'App/Resources/Localizable.xcstrings';
+  const viewPath = file => (file.startsWith('App/') || file.startsWith('Packages/MadoKit/Sources/MadoMacUI/')) &&
+    /^(?:.*View|.*Controller|.*Menu.*|.*Toolbar.*|.*Window.*)\.swift$/.test(file.split('/').at(-1));
+  const token = /(?:Button\(|Menu\(|NSMenuItem|Text\(|\.help\(|\.accessibilityLabel\(|CommandGroup|\.frame\(width:)/;
+  const triggers = new Set(files.filter(file => file === stringsPath || viewPath(file)));
+  let path;
+  for (const line of diff.split(/\r?\n/)) {
+    if (line.startsWith('+++ b/')) path = line.slice(6);
+    else if (line.startsWith('+++ /dev/null')) path = undefined;
+    else if (path?.startsWith('App/') && path.endsWith('.swift') &&
+             line.startsWith('+') && !line.startsWith('+++') && token.test(line.slice(1))) triggers.add(path);
+  }
+  if (!triggers.size) return {ok: true};
+
+  const oldKeys = beforeStrings?.strings ?? {};
+  const newKeys = afterStrings?.strings ?? {};
+  const changedKeys = files.includes(stringsPath) ? Object.entries(newKeys)
+    .filter(([key, value]) => value?.shouldTranslate !== false && JSON.stringify(value) !== JSON.stringify(oldKeys[key]))
+    .map(([key]) => key) : [];
+  const context = `triggered by: ${[...triggers].join(', ')}${changedKeys.length ? `; user-facing keys: ${changedKeys.join(', ')}` : ''}`;
+  const examples = 'Use exactly one line: Journey-Sync: updated J5, states/capture-bar.html — <one-line change> (and change states/journeys.html or states/*.html); or Journey-Sync: n/a (internal-refactor|bugfix-no-flow-change|minor-layout-tweak|unused-or-debug-string) — <explanation of at least 20 characters>.';
+  const fail = message => ({ok: false, reason: `Journey-Sync: ${message}; ${context}. ${examples}`});
+  const lines = body.split(/\r?\n/).filter(line => line.startsWith('Journey-Sync:'));
+  if (lines.length !== 1) return fail('exactly one declaration line required');
+  const separator = String.raw`\s+(?:—|–|-)\s+`;
+  const updated = new RegExp(`^Journey-Sync: updated\\s+(.+?)${separator}(.+)$`).exec(lines[0]);
+  if (updated) {
+    const ids = updated[1].split(',').map(id => id.trim());
+    const stateFiles = new Set((manifest?.states ?? []).map(state => `states/${state.file}`));
+    const journeyIDs = new Set([...journeys.matchAll(/\bid:\s*['"](J\d+)['"]/g)].map(match => match[1]));
+    if (!ids.length || ids.some(id => !journeyIDs.has(id) && !stateFiles.has(id))) return fail('updated names an unknown or empty journey/state ID');
+    if (!files.some(file => /^design\/prototypes\/picsee-browser\/states\/(?:journeys|[^/]+)\.html$/.test(file)))
+      return fail('updated requires a changed states/journeys.html or states/*.html file');
+    return {ok: true};
+  }
+  const na = new RegExp(`^Journey-Sync: n/a \\(([^)]+)\\)${separator}(.+)$`).exec(lines[0]);
+  if (!na) return fail('invalid declaration format');
+  if (!['internal-refactor', 'bugfix-no-flow-change', 'minor-layout-tweak', 'unused-or-debug-string'].includes(na[1]))
+    return fail('unknown n/a reason code');
+  if (na[2].trim().length < 20) return fail('n/a explanation must be at least 20 characters');
+  if (changedKeys.length) return fail('n/a cannot cover changed user-facing xcstrings keys');
+  return {ok: true};
 }
 
 // Only the CLI touches git; checkGates receives evidence through this boundary.
@@ -380,7 +421,22 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       const base = execFileSync('git', ['merge-base', args[baseAt + 1], 'HEAD'], { encoding: 'utf8' }).trim();
       const files = execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=ACMRDT', `${base}..HEAD`], { encoding: 'utf8' }).split('\0').filter(Boolean);
       const body = readFileSync(args[bodyAt + 1], 'utf8');
-      let result = checkUIParity(body, files);
+      const appDiff = execFileSync('git', ['diff', '--no-ext-diff', '--no-renames', '-U0', `${base}..HEAD`, '--', 'App/'],
+        {encoding: 'utf8', maxBuffer: 32 * 1024 * 1024});
+      const stringsPath = 'App/Resources/Localizable.xcstrings';
+      let beforeStrings = {}, afterStrings = {};
+      if (files.includes(stringsPath)) {
+        try { beforeStrings = JSON.parse(execFileSync('git', ['show', `${base}:${stringsPath}`], {encoding: 'utf8'})); }
+        catch (error) { if (error.status !== 128) throw error; } // newly added catalog
+        afterStrings = JSON.parse(readFileSync(stringsPath, 'utf8'));
+      }
+      let manifest = {states: []}, journeys = '';
+      try { manifest = JSON.parse(readFileSync('design/prototypes/picsee-browser/states/manifest.json', 'utf8')); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      try { journeys = readFileSync('design/prototypes/picsee-browser/states/journeys.html', 'utf8'); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      let result = checkJourneySync(body, files, appDiff, beforeStrings, afterStrings, manifest, journeys);
+      if (result.ok) result = checkUIParity(body, files);
       if (result.ok && (files.some(isUIFile) || /^Device-Smoke:/m.test(body)) && !validSmoke(body)) {
         result.ok = false;
         result.reason = 'UI files changed; PR body needs a Device-Smoke: line for the changed path';
