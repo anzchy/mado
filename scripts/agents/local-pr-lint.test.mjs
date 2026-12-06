@@ -12,6 +12,17 @@ const lanes = ['package-tests', 'package-coverage', 'app-tests', 'unsigned-build
 const gates = sha => '## Gates\n\n| Lane | Status | SHA | Source |\n| --- | --- | --- | --- |\n' +
   lanes.map(lane => `| ${lane} | PASS | ${sha} | local evidence |`).join('\n');
 
+test('i1016 local mirror runs the trusted Journey-Sync rule on the topic App diff', t => {
+  const f = fixture(t, realValidator);
+  f.write('App/Logic/Helper.swift', 'let label = Text("Visible")\n');
+  f.git('add', 'App/Logic/Helper.swift');
+  f.git('commit', '-qm', 'add visible UI token');
+  const result = f.run('--expect', f.git('rev-parse', 'HEAD'));
+  status(result, 1, /Journey-Sync:.*App\/Logic\/Helper\.swift/);
+  assert.match(result.stderr, /Journey-Sync: updated/);
+  assert.match(result.stderr, /Journey-Sync: n\/a/);
+});
+
 function fixture(t, validator = 'export function checkGates() {}\nconsole.log("BASE validator");\n') {
   const root = mkdtempSync(join(tmpdir(), 'picsee-local-lint-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

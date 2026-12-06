@@ -5,7 +5,190 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkGates, checkUIParity, checkMadoVerifyEvidence, checkSmokeInputs } from './ui-parity-pr-body-lint.mjs';
+import { checkGates, checkUIParity, checkMadoVerifyEvidence, checkSmokeInputs, checkJourneySync } from './ui-parity-pr-body-lint.mjs';
+
+const journeyPath = 'design/prototypes/picsee-browser/states/journeys.html';
+const statePath = 'design/prototypes/picsee-browser/states/capture-bar.html';
+const stringsPath = 'App/Resources/Localizable.xcstrings';
+const catalog = {states: [{file: 'capture-bar.html'}]};
+const journeyHtml = "{ id: 'J5', name: 'Capture' }";
+const updated = 'Journey-Sync: updated J5, states/capture-bar.html — explained the changed capture path';
+const na = 'Journey-Sync: n/a (internal-refactor) — This only rearranges private helpers.';
+const journey = (body, files, diff = '', before = {}, after = {}) =>
+  checkJourneySync(body, files, diff, before, after, catalog, journeyHtml);
+const appDiff = (path, line) => `diff --git a/${path} b/${path}\n+++ b/${path}\n@@ -0,0 +1 @@\n${line}\n`;
+
+test('i1016 triggers on xcstrings, view and chrome files, or added App UI tokens', () => {
+  assert.equal(journey('', [stringsPath], '', {}, {}).ok, false);
+  for (const file of ['App/Viewer/ViewerView.swift', 'Packages/MadoKit/Sources/MadoMacUI/WindowController.swift',
+    'App/Commands/CommandMenuBuilder.swift', 'App/UI/MainToolbarItem.swift', 'App/UI/MainWindowFrame.swift']) {
+    assert.equal(journey('', [file]).ok, false, file);
+  }
+  for (const token of ['Button(', 'Menu(', 'NSMenuItem', 'Text(', '.help(', '.accessibilityLabel(', 'CommandGroup', '.frame(width:']) {
+    assert.equal(journey('', ['App/Logic/Helper.swift'], appDiff('App/Logic/Helper.swift', `+${token}`)).ok, false, token);
+  }
+});
+
+test('i1016 ignores non-view refactors, removed UI tokens and untriggered bodies', () => {
+  assert.deepEqual(journey('', ['App/Logic/Helper.swift'], appDiff('App/Logic/Helper.swift', '+private let count = 1')), {ok: true});
+  assert.deepEqual(journey('', ['App/Logic/Helper.swift'], appDiff('App/Logic/Helper.swift', '-Button(')), {ok: true});
+  assert.deepEqual(journey('', ['scripts/agents/tool.mjs']), {ok: true});
+  assert.deepEqual(journey(updated, ['scripts/agents/tool.mjs']), {ok: true});
+});
+
+test('i1016 accepts updated IDs and typed n/a', () => {
+  assert.deepEqual(journey(updated, ['App/UI/CaptureView.swift', statePath]), {ok: true});
+  assert.deepEqual(journey('Journey-Sync: updated J5 - changed capture flow', ['App/UI/CaptureView.swift', journeyPath]), {ok: true});
+  assert.deepEqual(journey(na, ['App/UI/CaptureView.swift']), {ok: true});
+});
+
+test('i1016 rejects missing, duplicate and malformed Journey-Sync declarations', () => {
+  const files = ['App/UI/CaptureView.swift', statePath];
+  for (const body of ['', `${updated}\n${na}`, 'Journey-Sync: updated J99 — changed flow',
+    'Journey-Sync: updated states/missing.html — changed flow',
+    'Journey-Sync: n/a (internal-refactor) — too short',
+    'Journey-Sync: n/a (made-up) — This is a long enough explanation.']) {
+    const result = journey(body, files);
+    assert.equal(result.ok, false, body);
+    assert.match(result.reason, /App\/UI\/CaptureView\.swift/);
+    assert.match(result.reason, /Journey-Sync: updated/);
+    assert.match(result.reason, /Journey-Sync: n\/a/);
+  }
+  assert.equal(journey(updated, ['App/UI/CaptureView.swift']).ok, false);
+});
+
+test('i1016 n/a refuses changed user-facing xcstrings keys but allows shouldTranslate false', () => {
+  const old = {strings: {'Menu Save': {localizations: {en: {stringUnit: {value: 'Save'}}}}}};
+  const changed = {strings: {'Menu Save': {localizations: {en: {stringUnit: {value: 'Save Copy'}}}}}};
+  const result = journey(na, [stringsPath], '', old, changed);
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /Menu Save/);
+  assert.deepEqual(journey(na, [stringsPath], '', {}, {strings: {'Debug Key': {shouldTranslate: false}}}), {ok: true});
+});
+
+test('i1016 fix1 long malformed updated line returns within a bounded child run', () => {
+  const source = `import {checkJourneySync} from ${JSON.stringify(new URL('./ui-parity-pr-body-lint.mjs', import.meta.url).href)};
+const result = checkJourneySync('Journey-Sync: updated' + ' '.repeat(8200) + 'x', ['App/UI/CaptureView.swift'], '', {}, {}, {states:[]}, '');
+if (result.ok) process.exitCode = 1;`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', source], {encoding: 'utf8', timeout: 1500});
+  assert.equal(run.status, 0, `long line exceeded 1.5s or passed: ${run.error?.message ?? run.stderr}`);
+});
+
+test('i1016 fix1 rejects whitespace-only updated explanations for all separators', () => {
+  for (const dash of ['—', '–', '-']) {
+    const result = journey(`Journey-Sync: updated J5 ${dash}   `, ['App/UI/CaptureView.swift', journeyPath]);
+    assert.equal(result.ok, false, dash);
+  }
+});
+
+test('i1016 fix1 ignores Journey-Sync lines in fenced code blocks', () => {
+  assert.deepEqual(journey('```md\nJourney-Sync: n/a (internal-refactor) — This is quoted guidance, not a declaration.\n```\n' + na,
+    ['App/UI/CaptureView.swift']), {ok:true});
+  assert.equal(journey('```md\n' + na + '\n```', ['App/UI/CaptureView.swift']).ok, false);
+});
+
+test('i1016 fix1 associates real Git patches with non-ASCII, spaced and quoted paths', t => {
+  for (const name of ['é Helper.swift', 'Space Helper.swift', 'Quote"Helper.swift']) {
+    const repo = mkdtempSync(join(tmpdir(), 'journey-patch-'));
+    t.after(() => rmSync(repo, {recursive:true, force:true}));
+    const git = (...args) => execFileSync('git', args, {cwd:repo, encoding:'utf8'}).trim();
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'Test');
+    const file = `App/Logic/${name}`;
+    mkdirSync(join(repo, 'App/Logic'), {recursive:true});
+    writeFileSync(join(repo, file), 'let hidden = 1\n');
+    git('add', file); git('commit', '-qm', 'base');
+    writeFileSync(join(repo, file), 'let visible = Text("hello")\n');
+    git('add', file); git('commit', '-qm', 'UI token');
+    const patch = git('diff', '--no-ext-diff', '--no-renames', '-U0', 'HEAD^..HEAD', '--', 'App/');
+    const result = journey('', [file], patch);
+    assert.equal(result.ok, false, `${name}: ${patch}`);
+    assert.match(result.reason, /triggered by:/);
+    assert.ok(result.reason.includes(file), result.reason);
+  }
+});
+
+function journeyCliFixture(t) {
+  const repo = mkdtempSync(join(tmpdir(), 'journey-cli-'));
+  t.after(() => rmSync(repo, {recursive:true, force:true}));
+  const git = (...args) => execFileSync('git', args, {cwd:repo, encoding:'utf8'}).trim();
+  const write = (file, value) => { mkdirSync(join(repo, file, '..'), {recursive:true}); writeFileSync(join(repo, file), value); };
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'test@example.invalid'); git('config', 'user.name', 'Test');
+  write(stringsPath, JSON.stringify({strings:{Save:{localizations:{en:{stringUnit:{value:'Save'}}}}}}));
+  write(journeyPath, journeyHtml);
+  write('design/prototypes/picsee-browser/states/manifest.json', JSON.stringify(catalog));
+  write('README.md', 'base\n');
+  git('add', stringsPath, journeyPath, 'design/prototypes/picsee-browser/states/manifest.json', 'README.md');
+  git('commit', '-qm', 'base');
+  git('branch', 'base');
+  const bin = join(repo, 'bin'); mkdirSync(bin);
+  writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nconsole.log(JSON.stringify({body:process.env.GH_BODY}));\n`, {mode:0o755});
+  const body = join(repo, 'body.md');
+  const run = (declaration, cwd = repo) => {
+    const sha = git('rev-parse', 'HEAD');
+    writeFileSync(body, `${table}\nDevice-Smoke: n/a — test fixture\n${completeGates(sha)}\n${evidenceLink(321)}\n${declaration}\n`);
+    return spawnSync(process.execPath,
+      [fileURLToPath(new URL('./ui-parity-pr-body-lint.mjs', import.meta.url)), '--base', 'base', '--body-file', body, '--expect', sha],
+      {cwd, encoding:'utf8', env:{...process.env, PATH:`${bin}:${process.env.PATH}`, GH_BODY:evidenceMarker(sha)}});
+  };
+  return {repo, git, write, run};
+}
+
+test('i1016 fix1 catalog deletion and move accept a valid updated declaration through CLI', t => {
+  for (const move of [false, true]) {
+    const f = journeyCliFixture(t);
+    if (move) {
+      f.write('App/Resources/Archived.xcstrings', readFileSync(join(f.repo, stringsPath)));
+      f.git('add', 'App/Resources/Archived.xcstrings');
+    }
+    unlinkSync(join(f.repo, stringsPath));
+    f.write(journeyPath, journeyHtml + '\n<!-- reviewed -->');
+    f.git('add', '-u', stringsPath, journeyPath);
+    f.git('commit', '-qm', move ? 'move catalog' : 'delete catalog');
+    const result = f.run('Journey-Sync: updated J5 — described the removed catalog');
+    assert.equal(result.status, 0, move ? 'catalog move must pass' : 'catalog deletion must pass');
+  }
+});
+
+test('i1016 fix1 malformed committed catalog reports Journey-Sync diagnostics', t => {
+  const f = journeyCliFixture(t);
+  f.write(stringsPath, '{'); f.git('add', stringsPath); f.git('commit', '-qm', 'broken catalog');
+  const result = f.run('');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Journey-Sync:.*malformed.*App\/Resources\/Localizable\.xcstrings/s);
+  assert.match(result.stderr, /Journey-Sync: updated/);
+  assert.match(result.stderr, /Journey-Sync: n\/a/);
+});
+
+test('i1016 fix1 CLI reads committed catalog and design IDs despite dirty working tree', t => {
+  const f = journeyCliFixture(t);
+  f.write(stringsPath, JSON.stringify({strings:{Save:{localizations:{en:{stringUnit:{value:'Save Copy'}}}}}}));
+  f.git('add', stringsPath); f.git('commit', '-qm', 'changed wording');
+  f.write(stringsPath, JSON.stringify({strings:{Save:{localizations:{en:{stringUnit:{value:'Save'}}}}}}));
+  const rejected = f.run(na);
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.match(rejected.stderr, /user-facing keys: Save/);
+
+  const g = journeyCliFixture(t);
+  g.write('App/UI/CaptureView.swift', 'struct CaptureView {}\n');
+  g.write(journeyPath, journeyHtml + '\n<!-- reviewed -->');
+  g.git('add', 'App/UI/CaptureView.swift', journeyPath); g.git('commit', '-qm', 'changed UI and journey');
+  g.write(journeyPath, 'no journey IDs');
+  g.write('design/prototypes/picsee-browser/states/manifest.json', JSON.stringify({states:[]}));
+  const accepted = g.run(updated);
+  assert.equal(accepted.status, 0, accepted.stderr);
+});
+
+test('i1016 fix1 CLI discovers App changes when launched from a subdirectory', t => {
+  const f = journeyCliFixture(t);
+  f.write('App/UI/CaptureView.swift', 'struct CaptureView {}\n');
+  f.git('add', 'App/UI/CaptureView.swift'); f.git('commit', '-qm', 'changed UI');
+  const result = f.run('', join(f.repo, 'App'));
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Journey-Sync:.*App\/UI\/CaptureView\.swift/s);
+});
 
 const uiFiles = ['App/UI/InspectorPlaceholder.swift', 'App/Commands/CommandMenu.swift', 'Packages/MadoKit/Sources/MadoMacUI/States/ViewerStateHost.swift'];
 const table = '## UI-Parity\n\n| State | Design | Assertion | Status |\n|---|---|---|---|\n| Empty | abc | test | AUTO-PASS |\n';
@@ -397,8 +580,12 @@ test('deletion-only UI diff requires a table through the CLI', t => {
   const bin=join(repo,'bin');
   mkdirSync(bin);
   writeFileSync(join(bin,'gh'), `#!${process.execPath}\nconsole.log(JSON.stringify({body:process.env.GH_BODY}));\n`,{mode:0o755});
-  const runLint=(base='base')=>spawnSync(process.execPath,[script,'--base',base,'--body-file',body],
-    {cwd:repo,encoding:'utf8',env:{...process.env,PATH:`${bin}:${process.env.PATH}`,GH_BODY:evidenceMarker(git('rev-parse','HEAD').trim())}});
+  const runLint=(base='base')=>{
+    const withJourney = join(repo, 'body-journey.md');
+    writeFileSync(withJourney, readFileSync(body, 'utf8') + '\n' + na + '\n');
+    return spawnSync(process.execPath,[script,'--base',base,'--body-file',withJourney],
+      {cwd:repo,encoding:'utf8',env:{...process.env,PATH:`${bin}:${process.env.PATH}`,GH_BODY:evidenceMarker(git('rev-parse','HEAD').trim())}});
+  };
   const link=evidenceLink(321);
   const result = runLint();
   assert.equal(result.status, 1, result.stdout + result.stderr);
