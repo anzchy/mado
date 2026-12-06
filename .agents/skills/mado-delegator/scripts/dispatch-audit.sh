@@ -346,30 +346,103 @@ def write_record(path, record):
     os.replace(tmp, path)
 
 
+ADOPT_USAGE = ("usage: dispatch-audit.sh adopt <task> --worktree <wt> --branch <b> --head <sha> --gpt-request <file> "
+               "--gpt-report <file> --opus-request <file> --opus-report <file> --reason <text> [--gpt-pane <p>] "
+               "[--opus-pane <p>] [--only gpt|opus] [--record-dir <dir>]")
+ADOPT_REQUIRED = ["--worktree", "--branch", "--head", "--gpt-request", "--gpt-report", "--opus-request", "--opus-report",
+                  "--reason"]
+ADOPT_OPTIONAL = ["--gpt-pane", "--opus-pane", "--only", "--record-dir"]
+KIND = {"gpt-auditor": "codex", "opus-auditor": "claude"}
+
+
+def parse_adopt(argv):
+    if not argv or argv[0].startswith("-"):
+        usage(ADOPT_USAGE)
+    task, rest, opts = argv[0], argv[1:], {}
+    if not SAFE_TASK.fullmatch(task):
+        usage(f"dispatch-audit: invalid task {task!r}; {ADOPT_USAGE}")
+    while rest:
+        key = rest[0]
+        if key not in ADOPT_REQUIRED + ADOPT_OPTIONAL or key in opts or len(rest) < 2 or not rest[1]:
+            usage(ADOPT_USAGE)
+        opts[key], rest = rest[1], rest[2:]
+    if any(key not in opts for key in ADOPT_REQUIRED) or opts.get("--only", "gpt") not in ("gpt", "opus"):
+        usage(ADOPT_USAGE)
+    if any(key in opts and not PANE.fullmatch(opts[key]) for key in ("--gpt-pane", "--opus-pane")):
+        usage(ADOPT_USAGE)
+    return task, opts
+
+
+def observed(name, pane, agents):
+    """The one herdr entry for an auditor: on the given pane, else the one agent with the auditor's name; it must be the
+    auditor's agent kind and `working` now (the hand-sent prompt started). Anything else refuses."""
+    entries = [a for a in agents if isinstance(a, dict)]
+    matches = [a for a in entries if a.get("pane_id") == pane] if pane else [a for a in entries if a.get("name") == name]
+    if len(matches) != 1:
+        where = f"pane {pane}" if pane else f"the name {name}"
+        raise Refused(f"{name}: herdr agent list has no unique agent for {where} ({len(matches)} found); "
+                      f"pass --{name.split('-')[0]}-pane")
+    entry = matches[0]
+    on = entry.get("pane_id")
+    if entry.get("agent") != KIND[name]:
+        raise Refused(f"{name} on {on} is a {entry.get('agent')} agent, not {KIND[name]}")
+    status = entry.get("agent_status")
+    if status != "working":
+        state = f"is {status}" if isinstance(status, str) and status else "has no status"
+        raise Refused(f"{name} on {on} {state}, not working; adopt only right after the hand-sent prompt started")
+    return on
+
+
 def adopt(argv):
-    """#1020: record a hand-sent audit prompt (stub; not implemented yet)."""
-    print("dispatch-audit: adopt not implemented", file=sys.stderr)
-    return 3
+    """#1020: record an audit prompt the delegator sent by hand. Read-only on herdr (one `agent list`); refused, with
+    nothing written, unless every targeted auditor is `working` now."""
+    task, opts = parse_adopt(argv)
+    warn_config_override()
+    head, reports = checked_inputs(opts)
+    record_path, record = load_record(opts, task, head)
+    only = opts.get("--only")
+    targets = [n for n in AUDITORS if only is None or n.startswith(only)]
+    try:
+        agents = json.loads(herdr("agent", "list"))["result"]["agents"]
+        if not isinstance(agents, list):
+            raise TypeError
+    except (KeyError, TypeError, ValueError) as exc:
+        raise Refused("herdr agent list did not return an agent list") from exc
+    clock = int(time.time())
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clock))
+    entries = {}
+    for name in targets:
+        req_key, _, pane_key = AUDITORS[name]
+        pane = observed(name, opts.get(pane_key), agents)
+        entries[name] = {"pane": pane, "request": opts[req_key], "report": reports[name], "head": head,
+                         "dispatched_at": stamp, "acked": True, "acked_at": stamp, "manual": True,
+                         "manual_reason": opts["--reason"]}
+    record["auditors"].update(entries)
+    lines = [f"report: {name} {reports[name]}" for name in targets]
+    lines += [f"adopted {task} @ {head}: {name} acknowledged by hand (manual: {opts['--reason']})" for name in targets]
+    return finish(task, head, record, record_path, AUDITORS, lines)
 
 
-def main():
-    if sys.argv[1:2] == ["adopt"]:
-        return adopt(sys.argv[2:])
-    task, opts = parse(sys.argv[1:])
+AUDITORS = {"gpt-auditor": ("--gpt-request", "--gpt-report", "--gpt-pane"),
+            "opus-auditor": ("--opus-request", "--opus-report", "--opus-pane")}
+
+
+def warn_config_override():
     if os.environ.get("MADO_CODEX_CONFIG"):  # #930 fix1 (gpt M1): a test override must never pass unnoticed.
         print(f"dispatch-audit: warning: MADO_CODEX_CONFIG={os.environ['MADO_CODEX_CONFIG']} replaces ~/.codex/config.toml "
               "for the report-root check; unset it outside tests", file=sys.stderr)
-    wt = opts["--worktree"]
-    pre = subprocess.run(["bash", os.path.join(HERE, "worktree-preconditions.sh"), wt, "--branch", opts["--branch"],
-                          "--head", opts["--head"]], text=True, capture_output=True)
+
+
+def checked_inputs(opts):
+    """worktree-preconditions.sh, both requests naming the head, both report paths (real paths in a writable root)."""
+    pre = subprocess.run(["bash", os.path.join(HERE, "worktree-preconditions.sh"), opts["--worktree"], "--branch",
+                          opts["--branch"], "--head", opts["--head"]], text=True, capture_output=True)
     if pre.returncode != 0:
         raise Refused((pre.stderr.strip().splitlines() or ["worktree preconditions failed"])[-1])
     head = pre.stdout.split("head=")[-1].strip()
-    auditors = {"gpt-auditor": ("--gpt-request", "--gpt-report", "--gpt-pane"),
-                "opus-auditor": ("--opus-request", "--opus-report", "--opus-pane")}
     roots = writable_roots()
     reports = {}
-    for name, (req_key, rep_key, _) in auditors.items():
+    for name, (req_key, rep_key, _) in AUDITORS.items():
         request = opts[req_key]
         if not os.path.isabs(request) or not os.path.isfile(request):
             raise Refused(f"{name} request {request} is not a file (absolute path)")
@@ -377,6 +450,12 @@ def main():
             if head not in handle.read():
                 raise Refused(f"{name} request {request} does not name the head {head}")
         reports[name] = real_report(name, opts[rep_key], roots)
+    return head, reports
+
+
+def load_record(opts, task, head):
+    """The stage-1 record for this task and head; a record for another task or head is replaced (no acknowledgment
+    carries over), and only entries for this head are kept."""
     record_dir = opts.get("--record-dir") or os.path.join(os.path.realpath(os.path.expanduser("~/.mado")), "herdr", "delegator", "dispatch")
     record_path = os.path.join(record_dir, f"{task}-dispatch.json")
     record = None
@@ -387,8 +466,39 @@ def main():
         except (OSError, ValueError):
             record = None
     if not isinstance(record, dict) or record.get("head") != head or record.get("task") != task:
-        record = {"task": task, "worktree": os.path.realpath(wt), "branch": opts["--branch"], "head": head, "auditors": {}}
+        record = {"task": task, "worktree": os.path.realpath(opts["--worktree"]), "branch": opts["--branch"], "head": head,
+                  "auditors": {}}
     record["auditors"] = {k: v for k, v in record.get("auditors", {}).items() if isinstance(v, dict) and v.get("head") == head}
+    return record_path, record
+
+
+def finish(task, head, record, record_path, auditors, report_lines):
+    """Placeholders for auditors without an entry, done = both acknowledged, one write, then the printed result."""
+    for name in AUDITORS:
+        record["auditors"].setdefault(name, {"head": head, "acked": False, "reason": "not dispatched for this head"})
+    record["done"] = all(record["auditors"][n].get("acked") for n in AUDITORS)
+    write_record(record_path, record)
+    print(f"record: {record_path}")
+    for line in report_lines:
+        print(line)
+    missing = [n for n in AUDITORS if not record["auditors"][n].get("acked")]
+    if missing:
+        for name in missing:
+            reason = record["auditors"][name].get("reason", "not acknowledged")
+            print(f"NOT DONE {task}: {name} not acknowledged ({reason})", file=sys.stderr)
+        return 1
+    print(f"dispatched {task} @ {head}: gpt-auditor acknowledged, opus-auditor acknowledged")
+    return 0
+
+
+def main():
+    if sys.argv[1:2] == ["adopt"]:
+        return adopt(sys.argv[2:])
+    task, opts = parse(sys.argv[1:])
+    warn_config_override()
+    auditors = AUDITORS
+    head, reports = checked_inputs(opts)
+    record_path, record = load_record(opts, task, head)
     only = opts.get("--only")
     targets = [n for n in auditors if only is None or n.startswith(only)]
     for name in targets:
@@ -412,21 +522,7 @@ def main():
         record["auditors"][name] = entry
         record["done"] = all(record["auditors"].get(n, {}).get("acked") for n in auditors)
         write_record(record_path, record)
-    for name in auditors:
-        record["auditors"].setdefault(name, {"head": head, "acked": False, "reason": "not dispatched for this head"})
-    record["done"] = all(record["auditors"][n].get("acked") for n in auditors)
-    write_record(record_path, record)
-    missing = [n for n in auditors if not record["auditors"][n].get("acked")]
-    print(f"record: {record_path}")
-    for name in auditors:
-        print(f"report: {name} {reports[name]}")
-    if missing:
-        for name in missing:
-            reason = record["auditors"][name].get("reason", "not acknowledged")
-            print(f"NOT DONE {task}: {name} not acknowledged ({reason})", file=sys.stderr)
-        return 1
-    print(f"dispatched {task} @ {head}: gpt-auditor acknowledged, opus-auditor acknowledged")
-    return 0
+    return finish(task, head, record, record_path, auditors, [f"report: {name} {reports[name]}" for name in auditors])
 
 
 START = timer("MADO_DISPATCH_START_SECS", "45")
