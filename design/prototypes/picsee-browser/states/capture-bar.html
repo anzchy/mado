@@ -11,14 +11,20 @@
   The page is a whole screen (1280×800 = one display): a desktop with the system menu bar, another app's window, and the
   Capture Bar floating above them. Owner 2026-11-24 (Table Recognition grill, prototype variant A): every button is ICON-ONLY, its name and
   shortcut show in a tooltip on hover; this is what lets 识别表格 (⌃⌥5, owner 2026-11-24) join the bar. The 'new' dot of the prototype is not kept. Content from spec #680 and grilling 2.1–2.4: region, window and full-screen capture,
-  capture and recognise text, Open Mado (no delayed capture); a drag handle; collapse to the menu bar icon. The bar is
+  capture and recognise text, Open Mado (no delayed capture); a drag handle; collapse to the menu bar icon; at the right
+  end, after the collapse chevron, a 更多 (…) button, 34×32 like the actions (#1012, owner 2026-12-05 「Accept ~333 pt」):
+  the bar is 333×40. The helper always starts expanded (#1010). The bar is
   drawn at its default position: top centre, 32 px below the menu bar, on the display with the pointer. After a drag
   the position is remembered per display (grilling 2.2; #680 r1 decision Q1). #682 asserts the bar's size and
   internals, not its screen position. Buttons do nothing. Radii, shadows and colours use the design tokens.
   The bare URL is the pinned main case: the bar expanded, light. Sub-cases, by query:
     ?hover=region        the pointer over 区域截图: hover fill and its tooltip (name and shortcut)
-    ?state=collapsed     collapsed: no bar, only the menu bar icon; clicking the icon restores the bar (grilling 2.2),
-                         as its tooltip says. There is no menu-bar menu (not decided; #680 r2)
+    ?state=collapsed     collapsed: no bar, only the menu bar icon, named 截图工具条, with no tooltip; clicking the
+                         icon opens its menu (#984, #1011), it does not restore the bar directly
+    ?state=collapsed&menu=1  the collapsed icon's menu open (#1011): 显示截图工具条 / 打开 Mado / ── / 退出截图工具条
+    ?menu=1              the bar menu open, from 更多 (…) or a right-click on the bar (#1012): 收起到菜单栏 / 打开 Mado /
+                         ── / 退出截图工具条. 退出截图工具条 turns the Settings switch 显示截图工具条 off; the helper
+                         exits and no longer launches at login; it works when Mado is not running (#984)
     ?state=denied        Screen Recording denied: a note under the bar and 打开系统设置; 区域截图 and the icon carry a badge
     ?theme=dark          dark tokens
 -->
@@ -61,6 +67,7 @@
              background: color-mix(in srgb, var(--color-panel) 72%, transparent); backdrop-filter: blur(var(--tool-background-blur)) saturate(var(--tool-background-saturation)); }
   .menubar .right { margin-left: auto; display: flex; align-items: center; gap: 14px; }
   .menubar-item { position: relative; height: 22px; min-width: 26px; padding: 0 5px; display: grid; place-items: center; border: 0; border-radius: var(--radius-inner); background: none; }
+  .menubar-item.is-open { background: var(--color-hover); }
   .appwin { position: absolute; left: 96px; top: 112px; width: 760px; height: 540px; border-radius: var(--radius-popover); overflow: hidden; background: var(--color-panel); box-shadow: var(--shadow-soft); }
   .appwin .bar { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border);
                  font-size: var(--font-size-ui-sm); color: var(--color-muted); }
@@ -90,6 +97,11 @@
   .capture-note .warn { color: var(--color-danger); }
   .btn { height: 24px; padding: 0 10px; border-radius: var(--radius-control); border: 1px solid var(--color-border); background: var(--color-bg); font-size: var(--font-size-ui-sm); white-space: nowrap; }
   .btn.primary { border: 0; background: var(--color-accent-fill); color: var(--color-on-accent); }
+  /* A native menu (NSMenu), drawn because a static page cannot open one; look of #984 prototype variant B. */
+  .menu { position: absolute; z-index: 40; min-width: 210px; padding: 5px; border-radius: var(--radius-popover); border: 1px solid var(--color-border);
+          background: color-mix(in srgb, var(--color-panel) 94%, transparent); backdrop-filter: blur(var(--tool-background-blur)) saturate(var(--tool-background-saturation)); box-shadow: var(--shadow-soft); }
+  .menu button { display: flex; align-items: center; width: 100%; height: 26px; padding: 0 10px; border: 0; border-radius: var(--radius-inner); background: none; text-align: left; }
+  .menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--color-border); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -97,7 +109,7 @@
 <header class="menubar" aria-label="系统菜单栏（背景）">
   <b>访达</b><span>文件</span><span>编辑</span><span>显示</span><span>前往</span><span>窗口</span><span>帮助</span>
   <div class="right">
-    <button type="button" class="menubar-item" id="menubar-icon" aria-label="Mado 截图：点按显示截图工具条" title="点按显示截图工具条"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="8" y="8" width="8" height="8" rx="1" stroke-dasharray="2 2"/></svg><span class="badge" data-denied hidden></span></button>
+    <button type="button" class="menubar-item" id="menubar-icon" aria-label="截图工具条" aria-haspopup="menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="8" y="8" width="8" height="8" rx="1" stroke-dasharray="2 2"/></svg><span class="badge" data-denied hidden></span></button>
     <span>周四 15:30</span>
   </div>
 </header>
@@ -115,7 +127,8 @@
     <button type="button" class="action" data-action="table" title="截图并识别表格 ⌃⌥5" aria-label="截图并识别表格"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="7.5" y="8" width="9" height="8" rx=".6"/><path d="M7.5 11h9M12 8v8"/></svg></button>
     <span class="sep" aria-hidden="true"></span>
     <button type="button" class="action" data-action="mado" aria-label="打开 Mado" title="打开 Mado"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="9" cy="9.5" r="1.6"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></svg></button>
-    <button type="button" class="icon-only" aria-label="收起到菜单栏" title="收起到菜单栏"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+    <button type="button" class="icon-only" data-action="collapse" aria-label="收起到菜单栏" title="收起到菜单栏"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+    <button type="button" class="action" data-action="more" aria-label="更多" title="更多" aria-haspopup="menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
   </div>
   <div class="capture-note" role="status" data-denied hidden>
     <svg class="warn" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/></svg>
@@ -124,25 +137,39 @@
   </div>
 </div>
 <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+<div class="menu" id="bar-menu" role="menu" aria-label="截图工具条" hidden>
+  <button type="button" role="menuitem">收起到菜单栏</button><button type="button" role="menuitem">打开 Mado</button><hr role="separator"><button type="button" role="menuitem">退出截图工具条</button>
+</div>
+<div class="menu" id="icon-menu" role="menu" aria-label="截图工具条" hidden>
+  <button type="button" role="menuitem">显示截图工具条</button><button type="button" role="menuitem">打开 Mado</button><hr role="separator"><button type="button" role="menuitem">退出截图工具条</button>
+</div>
 <script>
-// Static state page. ?state=, ?hover= and ?theme=dark select a sub-case (see the header comment). Buttons do nothing.
+// Static state page. ?state=, ?menu=, ?hover= and ?theme=dark select a sub-case (see the header comment). Buttons do nothing.
 (() => {
   const q = new URLSearchParams(location.search);
   if (q.get('theme') === 'dark') document.documentElement.className = 'theme-dark';
-  const state = q.get('state'), icon = document.getElementById('menubar-icon');
+  const state = q.get('state'), menu = q.get('menu') === '1', icon = document.getElementById('menubar-icon');
   if (state === 'collapsed') {
-    // Collapsed: only the menu bar icon; clicking it restores the bar (grilling 2.2). Its tooltip is drawn.
+    // Collapsed: only the menu bar icon, no tooltip; clicking it opens its menu (#1011), drawn under the icon.
     document.getElementById('capture-bar-wrap').hidden = true;
-    const tip = document.getElementById('tooltip'), r = icon.getBoundingClientRect();
-    tip.textContent = icon.title; tip.hidden = false;
-    tip.style.left = Math.round(r.right - tip.offsetWidth) + 'px'; tip.style.top = Math.round(r.bottom + 6) + 'px';
+    if (menu) {
+      const m = document.getElementById('icon-menu'), r = icon.getBoundingClientRect();
+      icon.classList.add('is-open'); m.hidden = false;
+      m.style.left = Math.round(r.right - m.offsetWidth) + 'px'; m.style.top = Math.round(r.bottom + 4) + 'px';
+    }
+  } else if (menu && !state) {
+    // Expanded: 更多 (…) opens the bar menu under it, right-aligned to the bar (#1012).
+    const more = document.querySelector('.capture-bar [data-action="more"]'), m = document.getElementById('bar-menu');
+    const r = more.getBoundingClientRect(), bar = document.querySelector('.capture-bar').getBoundingClientRect();
+    more.classList.add('is-hover'); m.hidden = false;
+    m.style.left = Math.round(bar.right - m.offsetWidth) + 'px'; m.style.top = Math.round(r.bottom + 10) + 'px';
   }
   if (state === 'denied') for (const e of document.querySelectorAll('[data-denied]')) e.hidden = false;
   const hover = document.querySelector('.capture-bar [data-action="' + q.get('hover') + '"]');
-  if (hover && !state) {
+  if (hover && !state && !menu) {
     hover.classList.add('is-hover');
     const [name, keys] = hover.title.split(' '), tip = document.getElementById('tooltip'), r = hover.getBoundingClientRect();
-    tip.innerHTML = name + '<kbd>' + keys + '</kbd>'; tip.hidden = false;
+    tip.innerHTML = name + (keys ? '<kbd>' + keys + '</kbd>' : ''); tip.hidden = false;
     tip.style.left = Math.round(r.left) + 'px'; tip.style.top = Math.round(r.bottom + 10) + 'px';
   }
 })();

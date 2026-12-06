@@ -292,22 +292,28 @@ const JOURNEYS = [
                  { id: 'J4-library', ph: ['个人收藏 / 最近查看', '还没有状态稿。点侧栏「个人收藏」或「最近查看」，网格只显示这些图片（GRID-12、GRID-17，P3-14 #115）。'],
                    t: '点侧栏「个人收藏」/「最近查看」', to: '点侧栏里的文件夹 → 11；来自失效文件夹的图片 → 26' }] } },
   { id: 'J5', name: '截图与标注', goal: '截一张图，标出重点，存成不覆盖原图的标注副本', stages: ['打开截图工具条', '截图', '缩略图', '标注', '存储副本'],
-    wps: 'P7-10 #682 #683 #684 #685 #686 · P7-01 #687 #688 · P7-12 #689 · P7-11 #690 #692 #693 #694；账簿 CAP-01/02 · EDIT-07/08 · EXT-01/04/05（EXT-01 在图片上选字，没有状态稿）',
+    wps: 'P7-10 #682 #683 #684 #685 #686 · P7-01 #687 #688 · P7-12 #689 · P7-11 #690 #692 #693 #694 · 退出工具条 #984 #1010 #1011 #1012；账簿 CAP-01/02 · EDIT-07/08 · EXT-01/04/05（EXT-01 在图片上选字，没有状态稿）',
     steps: [
       { p: 'settings', q: 'section=capture', note: '设置 →「截图」（在「更新」之前）：打开「显示截图工具条」。第一次截图时 macOS 请求录屏权限，只给截图助手',
         branches: [
-          { id: 'J5-bar-off', p: 'settings', q: 'section=capture&bar=off', title: '35 设置 · 截图 · 工具条关闭', t: '工具条关闭：截图之后与快捷键变灰、不可编辑（5.2）；文字识别仍可改', outs: [
+          { id: 'J5-bar-off', p: 'settings', q: 'section=capture&bar=off', title: '35 设置 · 截图 · 工具条关闭', t: '工具条关闭（或从菜单「退出截图工具条」）：截图之后与快捷键变灰、不可编辑（5.2）；文字识别仍可改', outs: [
               { k: '打开「显示截图工具条」→ 回到 35 截图', to: 'settings', toQ: 'section=capture' }] },
           { id: 'J5-ocr', loop: true, p: 'settings', q: 'section=capture&scroll=cloud', title: '35 设置 · 截图 · 云识别 / 文字识别', t: '先在一级标题「云识别」打开总开关，再在「文字识别」填写百度密钥（EXT-04）', outs: [
               { k: '「保存到钥匙串」，回到 35 截图', to: 'settings', toQ: 'section=capture' }] },
         ] },
-      { p: 'capture-bar', t: '打开「显示截图工具条」', note: '工具条浮在所有窗口上，可拖动；关掉 Mado 窗口也在',
+      { p: 'capture-bar', t: '打开「显示截图工具条」', note: '工具条浮在所有窗口上，可拖动；关掉 Mado 窗口也在。截图助手每次启动都是展开的工具条（#1010）',
         branches: [
           { id: 'J5-denied', p: 'capture-bar', q: 'state=denied', title: '37 录屏权限被拒绝', t: '录屏权限被拒绝', outs: [
               { k: '「打开系统设置」允许后 → 回到 37', to: 'capture-bar' }] },
-          { id: 'J5-collapse', loop: true, p: 'capture-bar', q: 'state=collapsed', title: '37 收起到菜单栏', t: '收起到菜单栏', outs: [
-              { k: '点菜单栏图标恢复工具条，回到 37', to: 'capture-bar' }],
+          { id: 'J5-quit', p: 'capture-bar', q: 'menu=1', title: '37 退出截图工具条', t: '工具条菜单或菜单栏图标菜单 →「退出截图工具条」（Mado 没有运行也可以）', outs: [
+              { k: '「显示截图工具条」开关关闭，截图助手退出，登录时不再启动 → 35 工具条关闭；在设置里重新打开开关，工具条回来', to: 'settings', toQ: 'section=capture&bar=off' },
+              { k: '从菜单栏图标菜单退出：同上 → 35 工具条关闭', q: 'state=collapsed&menu=1', to: 'settings', toQ: 'section=capture&bar=off' }] },
+          { id: 'J5-bar-menu', loop: true, p: 'capture-bar', q: 'menu=1', title: '37 工具条菜单', t: '点工具条最右的「更多」（…），或在工具条上右键', outs: [
+              { k: '「收起到菜单栏」→ 只剩菜单栏图标', to: 'capture-bar', toQ: 'state=collapsed' }],
             variants: [['hover=region', '悬停提示']] },
+          { id: 'J5-collapse', loop: true, p: 'capture-bar', q: 'state=collapsed&menu=1', title: '37 收起到菜单栏 · 图标菜单', t: '收起到菜单栏，再点菜单栏图标：出现菜单，不直接恢复', outs: [
+              { k: '「显示截图工具条」→ 回到 37', to: 'capture-bar' }],
+            variants: [['state=collapsed', '菜单栏图标']] },
         ] },
       { p: 'capture-thumbnail', t: '区域 / 窗口 / 全屏截图<br>[⌃⇧⌘1] [⌃⇧⌘2] [⌃⇧⌘3]', note: '存到截图文件夹并拷贝；约 5 秒后消失，悬停时保持；可拖到其他 App',
         branches: [
