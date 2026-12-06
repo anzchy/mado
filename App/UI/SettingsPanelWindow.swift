@@ -133,8 +133,10 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             CFNotificationName(name as CFString), nil, nil, true)
     }
     /// Installed once: Darwin observers have no context, so they re-post locally for every open Settings window.
+    /// `barQuitNotification` (#1021): the helper's Quit turned the switch off; the rows are read again in place.
     private static let captureSignalBridge: Void = {
-        for name in [CaptureBarIdentity.shortcutStatusNotification, CaptureBarIdentity.folderChangedNotification] {
+        for name in [CaptureBarIdentity.shortcutStatusNotification, CaptureBarIdentity.folderChangedNotification,
+                     CaptureBarIdentity.barQuitNotification] {
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, name, _, _ in
                 guard let name else { return }
                 let value = name.rawValue as String
@@ -662,7 +664,10 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             let bindings = await captureShortcuts.bindings()
             let failures = await captureShortcuts.failures()
             let folder = await captureFolder.folderRecord()
-            let loginStatus = await captureLoginItem.status()
+            // #1021: a login item left with the switch off (the helper's Quit cannot remove it) is removed here; a
+            // refusal leaves it registered, which the row shows with its Retry.
+            let loginStatus = await CaptureLoginReconciliation.reconcile(loginItem: captureLoginItem,
+                                                                         preferences: capturePreferences)
             guard refreshID == captureRefreshID else { return }
             captureEnabled.state = enabled ? .on : .off
             captureAfterSave?.state = output.savesToFolder ? .on : .off
