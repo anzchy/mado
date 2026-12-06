@@ -42,7 +42,12 @@ enum SettingsSection: String, CaseIterable {
 }
 
 actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
-    private let defaults = UserDefaults(suiteName: CaptureBarIdentity.appGroupID)
+    private let defaults: UserDefaults?
+
+    /// Test seam (#1021 fix1): the App Group defaults.
+    init(defaults: UserDefaults? = UserDefaults(suiteName: CaptureBarIdentity.appGroupID)) {
+        self.defaults = defaults
+    }
 
     func isCaptureBarEnabled() -> Bool {
         defaults?.bool(forKey: CaptureBarIdentity.enabledKey) == true

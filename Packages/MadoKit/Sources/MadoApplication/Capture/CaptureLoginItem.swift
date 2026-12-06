@@ -10,6 +10,15 @@ public protocol CaptureLoginItemPort: Sendable {
     func unregister() async throws
     /// `SMAppService.openSystemSettingsLoginItems()`, the only System Settings link on the tab.
     func openLoginItemsSettings() async
+    /// #1021: the status after removing an item left with the bar off. `barEnabled` is the switch the caller read
+    /// once for this refresh; the switch is read again right before any removal.
+    func reconcile(barEnabled: Bool, preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus
+}
+
+public extension CaptureLoginItemPort {
+    func reconcile(barEnabled: Bool, preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
+        await CaptureLoginReconciliation.reconcile(loginItem: self, barEnabled: barEnabled, preferences: preferences)
+    }
 }
 
 /// What the 「登录时启动」 row shows. The switch reflects the system's status, not a stored flag; it is greyed while
@@ -54,5 +63,29 @@ public enum CaptureLoginReconciliation {
         // A refusal is not thrown: the status read again shows Settings' removal-failed row and its Retry.
         do { try await loginItem.unregister() } catch {}
         return await loginItem.status()
+    }
+
+    /// Stub (#1021 fix1): `barEnabled` is not used yet.
+    public static func reconcile(loginItem: any CaptureLoginItemPort, barEnabled: Bool,
+                                 preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
+        await reconcile(loginItem: loginItem, preferences: preferences)
+    }
+}
+
+/// Stub (#1021 fix1): forwards every call to `base`; serialisation comes with the fix.
+public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
+    private let base: any CaptureLoginItemPort
+
+    public init(_ base: any CaptureLoginItemPort) { self.base = base }
+
+    /// Test seam: calls waiting behind the one in progress. Stub: nothing waits yet.
+    func pendingWaiters() -> Int { 0 }
+
+    public func status() async -> CaptureLoginItemStatus { await base.status() }
+    public func register() async throws { try await base.register() }
+    public func unregister() async throws { try await base.unregister() }
+    public func openLoginItemsSettings() async { await base.openLoginItemsSettings() }
+    public func reconcile(barEnabled: Bool, preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
+        await CaptureLoginReconciliation.reconcile(loginItem: base, barEnabled: barEnabled, preferences: preferences)
     }
 }
