@@ -7,6 +7,7 @@ public actor CaptureBarQuit {
     private let exit: any CaptureBarExitPort
     private let loginItem: (any CaptureLoginItemPort)?
     private let removalFailed: @Sendable (any Error) -> Void
+    private let announce: @Sendable () -> Void
     /// Set by the first Quit; a second one (chosen again while the first is still writing) does nothing.
     private var quitting = false
 
@@ -15,11 +16,13 @@ public actor CaptureBarQuit {
     /// logs it, so a device run and the field can see a failed removal.
     public init(preferences: any CaptureBarPreferencePort, exit: any CaptureBarExitPort,
                 loginItem: (any CaptureLoginItemPort)? = nil,
-                removalFailed: @escaping @Sendable (any Error) -> Void = { _ in }) {
+                removalFailed: @escaping @Sendable (any Error) -> Void = { _ in },
+                announce: @escaping @Sendable () -> Void = {}) {
         self.preferences = preferences
         self.exit = exit
         self.loginItem = loginItem
         self.removalFailed = removalFailed
+        self.announce = announce
     }
 
     public func quit() async {

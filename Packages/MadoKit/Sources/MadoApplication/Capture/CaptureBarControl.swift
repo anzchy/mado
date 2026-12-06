@@ -25,6 +25,9 @@ public enum CaptureBarIdentity {
     public static let tableSelectNotification = "io.github.anzchy.mado.capture.tableSelect"
     /// Mado → helper: Recognise Text Only on the region last sent for a table (#878).
     public static let tableTextOnlyNotification = "io.github.anzchy.mado.capture.tableTextOnly"
+    /// Helper → Settings: Quit Capture Bar turned the switch off; read the capture rows and the login item again
+    /// (#1021). The helper does not observe it, so its own exit observer is not triggered again.
+    public static let barQuitNotification = "io.github.anzchy.mado.capture.barQuit"
 }
 
 public enum CapturePermissionState: String, Sendable {

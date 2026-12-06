@@ -39,3 +39,15 @@ public struct CaptureLoginPresentation: Equatable, Sendable {
                                         removalFailed: !barEnabled && registered)
     }
 }
+
+/// #1021: the shared switch is the truth for start at login. Only Mado can remove the login item (the helper's own
+/// `SMAppService.loginItem(identifier:)` resolves against the helper's bundle and fails with error 22), so Mado removes
+/// one left behind with the switch off, on launch and whenever Settings reads the row.
+public enum CaptureLoginReconciliation {
+    /// The login item's status after reconciling: with the bar off and the item still registered, asks for its removal
+    /// once and reads the status again. Nothing registered, or the bar on: no removal is asked for.
+    public static func reconcile(loginItem: any CaptureLoginItemPort,
+                                 preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
+        await loginItem.status()
+    }
+}

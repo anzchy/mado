@@ -114,7 +114,8 @@ private struct HelperLoginItem: CaptureLoginItemPort {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // One helper at a time (#685 fix r3, device N1): a second copy, for example launchd's login item while the
         // bar already runs, exits here with no bar, no hotkeys and no Screen Recording request.
-        CaptureHelperStartup.launch(lock: instanceLock, exit: { NSApp.terminate(nil) }, start: { start() })
+        CaptureHelperStartup.launch(lock: instanceLock, barEnabled: { Self.barEnabled() }, exit: { NSApp.terminate(nil) },
+                                    start: { start() })
     }
 
     /// A recognise read still pending when the helper quits shows and copies nothing (#687c fix r1 F1).
@@ -122,9 +123,13 @@ private struct HelperLoginItem: CaptureLoginItemPort {
         textPresenter.dismiss()
     }
 
+    /// The shared switch as this launch finds it.
+    private static func barEnabled() -> Bool {
+        UserDefaults(suiteName: CaptureBarIdentity.appGroupID)?.bool(forKey: CaptureBarIdentity.enabledKey) == true
+    }
+
     private func start() {
-        guard UserDefaults(suiteName: CaptureBarIdentity.appGroupID)?
-            .bool(forKey: CaptureBarIdentity.enabledKey) == true else {
+        guard Self.barEnabled() else {
             NSApp.terminate(nil)
             return
         }
