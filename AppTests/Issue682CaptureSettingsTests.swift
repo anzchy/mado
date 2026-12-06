@@ -145,7 +145,7 @@ private extension NSView {
 @MainActor @Test(.timeLimit(.minutes(3))) func issue682CaptureBarMatchesPinnedInternalLayout() throws {
     let bar = CaptureBarView(captureAction: {})
     // #878: icon-only (state 37, owner variant A 2026-11-24); was `>= 562` for the labelled bar.
-    #expect(bar.frame.width == 297)
+    #expect(bar.frame.width == 333)  // #1012: the 「…」 button (34 + gap 2) after 297
     #expect(abs(bar.frame.height - 40) <= 1)
     let grip = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "capture.grip" })
     #expect(abs(grip.frame.width - 32) <= 1)

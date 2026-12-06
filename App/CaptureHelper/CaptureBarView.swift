@@ -3,13 +3,17 @@ import MadoMacUI
 
 /// The expanded page 37 toolbar (#680; icon-only since #878, owner variant A 2026-11-24): every button shows only its
 /// icon, and its name and shortcut are in the tooltip. Dragging its background or the grip moves the bar (#685).
+/// The 「…」 button at the right end and a right-click anywhere on the bar show the bar menu (#1012).
 @MainActor final class CaptureBarView: NSVisualEffectView {
     /// `shortcuts` maps a button id to its shortcut, shown after the name in the tooltip (capture-bar.html:111-115).
     init(localize: @escaping (String) -> String = { String(localized: String.LocalizationValue($0)) },
          captureAction: @escaping () -> Void,
          regionAction: @escaping () -> Void = {}, windowAction: @escaping () -> Void = {},
          recognizeAction: (() -> Void)? = nil, tableAction: (() -> Void)? = nil,
-         collapseAction: (() -> Void)? = nil, madoAction: (() -> Void)? = nil, shortcuts: [String: String] = [:]) {
+         collapseAction: (() -> Void)? = nil, madoAction: (() -> Void)? = nil,
+         menuAction: ((CaptureStatusMenu.Action) -> Void)? = nil,
+         showMenu: @escaping @MainActor (NSMenu, NSView) -> Void = CaptureBarView.popUp,
+         shortcuts: [String: String] = [:]) {
         self.captureAction = captureAction
         self.regionAction = regionAction
         self.windowAction = windowAction
@@ -17,6 +21,9 @@ import MadoMacUI
         self.tableAction = tableAction
         self.collapseAction = collapseAction
         self.madoAction = madoAction
+        self.menuAction = menuAction
+        self.showMenu = showMenu
+        barMenu = CaptureStatusMenu.bar(localize: localize)
         super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 40))
         material = .popover
         blendingMode = .behindWindow
@@ -55,7 +62,12 @@ import MadoMacUI
         x += 36
         addButton(localize("Collapse to Menu Bar"), symbol: "chevron.up", id: "capture.collapse", x: x, width: 32,
                   enabled: collapseAction != nil)
-        frame.size.width = x + 32 + 4
+        x += 34
+        // #1012 (owner on #984: 「B: visible … button」, width 「Accept ~333 pt」): not in capture-bar.html; it copies the
+        // .action rule (34×32 after a gap of 2), so the bar grows by 36.
+        addButton(localize("More"), symbol: "ellipsis", id: "capture.more", x: x, width: 34, enabled: menuAction != nil)
+        frame.size.width = x + 34 + 4
+        if menuAction != nil { attach(makeMenu(), to: self) }
         setShortcuts(shortcuts)
     }
 
@@ -70,6 +82,17 @@ import MadoMacUI
 
     override var mouseDownCanMoveWindow: Bool { true }
 
+    /// Where a menu shown for `anchor` puts its top-left corner, in the anchor's coordinates: its bottom-left corner
+    /// (OQ-1). Near the bottom of the screen AppKit moves the menu up itself.
+    static func menuOrigin(below anchor: NSView) -> NSPoint {
+        NSPoint(x: anchor.bounds.minX, y: anchor.isFlipped ? anchor.bounds.maxY : anchor.bounds.minY)
+    }
+
+    /// Shows `menu` under `anchor` (the 「…」 button's click). A right-click shows the same menu at the pointer.
+    static func popUp(_ menu: NSMenu, below anchor: NSView) {
+        menu.popUp(positioning: nil, at: menuOrigin(below: anchor), in: anchor)
+    }
+
     required init?(coder: NSCoder) { nil }
 
     private let captureAction: () -> Void
@@ -81,6 +104,10 @@ import MadoMacUI
     private let tableAction: (() -> Void)?
     private let collapseAction: (() -> Void)?
     private let madoAction: (() -> Void)?
+    /// What the bar menu's items do (#1012); without it the bar has no menu and 「…」 stays disabled.
+    private let menuAction: ((CaptureStatusMenu.Action) -> Void)?
+    private let showMenu: @MainActor (NSMenu, NSView) -> Void
+    private let barMenu: CaptureStatusMenu
     /// Each button's name, by id: its tooltip before the shortcut and its accessibility label.
     private var names: [String: String] = [:]
 
@@ -110,8 +137,39 @@ import MadoMacUI
         case "capture.table": tableAction?()
         case "capture.collapse": collapseAction?()
         case "capture.mado": madoAction?()
+        case "capture.more": if let menu { showMenu(menu, sender) }
         default: break
         }
+    }
+
+    /// The bar menu built from its model; no item has a key equivalent (OQ-3).
+    private func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (index, entry) in barMenu.entries.enumerated() {
+            switch entry {
+            case .separator: menu.addItem(.separator())
+            case .item(let title, _):
+                let item = NSMenuItem(title: title, action: #selector(chose(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = index
+                menu.addItem(item)
+            }
+        }
+        return menu
+    }
+
+    /// A right-click shows the menu of the view under the pointer, so the bar and every view in it carry the same menu.
+    private func attach(_ menu: NSMenu, to view: NSView) {
+        view.menu = menu
+        for child in view.subviews { attach(menu, to: child) }
+    }
+
+    @objc private func chose(_ sender: NSMenuItem) {
+        guard barMenu.entries.indices.contains(sender.tag), case .item(_, let chosen) = barMenu.entries[sender.tag] else {
+            return
+        }
+        menuAction?(chosen)
     }
 }
 
