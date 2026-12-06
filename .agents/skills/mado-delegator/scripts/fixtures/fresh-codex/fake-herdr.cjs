@@ -80,6 +80,16 @@ switch (action) {
       ...(scenario.duplicateName && state.name === 'gpt-auditor' ? [{ agent: 'codex', name: 'gpt-auditor', pane_id: 'w1:p6', agent_status: 'idle', cwd: state.cwd }] : [])
     ] } }) + '\n');
     break;
+  case 'pane process-info':
+    if (args.length !== 4 || args[2] !== '--pane' || args[3] !== 'w1:p5') invalid();
+    event('process-info');
+    if (scenario.processError) { process.stderr.write('process info unavailable\n'); save(); process.exit(1); }
+    process.stdout.write(JSON.stringify({ result: { type: 'pane_process_info', process_info: {
+      pane_id: scenario.processPaneId ?? 'w1:p5', foreground_processes: scenario.processes ?? [
+        { name: 'codex', argv: ['codex', '-m', 'gpt-6-sol', '-s', 'danger-full-access'], pid: 1234 },
+      ],
+    } } }) + '\n');
+    break;
   case 'agent prompt':
     positional(4);
     event('agent-prompt');

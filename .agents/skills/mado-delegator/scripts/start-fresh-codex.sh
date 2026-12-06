@@ -51,6 +51,55 @@ def agent_for(pane, name=None):
         raise Refused(f"agent list has no unambiguous Codex entry for {pane}") from exc
 
 
+def check_implementer_process(pane, name):
+    if not re.fullmatch(r"gpt-imple-[a-z0-9-]+", name):
+        return
+    restart = (f"/quit in the pane, then herdr agent start {name} --kind codex --pane {pane} "
+               "-- -m gpt-6-sol -c model_reasoning_effort=medium -s danger-full-access")
+    try:
+        envelope = json.loads(herdr("pane", "process-info", "--pane", pane))
+        if envelope["result"]["type"] != "pane_process_info":
+            raise ValueError("wrong response type")
+        info = envelope["result"]["process_info"]
+        if info["pane_id"] != pane or not isinstance(info["foreground_processes"], list):
+            raise ValueError("wrong pane or process list")
+        processes = info["foreground_processes"]
+        codex = [item for item in processes if isinstance(item, dict) and
+                 isinstance(item.get("argv"), list) and item["argv"] and
+                 all(isinstance(arg, str) for arg in item["argv"]) and
+                 os.path.basename(item["argv"][0]) == "codex"]
+    except (Refused, KeyError, TypeError, ValueError) as exc:
+        raise Refused(f"pane {pane} Codex process unreadable: {exc}; {restart}") from exc
+    if len(codex) != 1:
+        raise Refused(f"pane {pane} Codex process not found or ambiguous; {restart}")
+    argv = codex[0]["argv"]
+    value_options = {"-m", "-c", "-p", "-C", "--model", "--config", "--profile", "--cd"}
+    sandbox = None
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            break
+        if arg in value_options:
+            if i + 1 < len(argv) and argv[i + 1] == "--":
+                break
+            i += 2
+            continue
+        if arg in ("-s", "--sandbox"):
+            if i + 1 < len(argv) and argv[i + 1] == "--":
+                break
+            sandbox = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 2
+            continue
+        if arg.startswith("--sandbox="):
+            sandbox = arg[len("--sandbox="):]
+        elif arg.startswith("-s"):
+            sandbox = arg[2:].removeprefix("=")
+        i += 1
+    if sandbox != "danger-full-access":
+        raise Refused(f"pane {pane} missing -s danger-full-access; {restart}")
+
+
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
@@ -362,6 +411,7 @@ try:
     check_task_worktree(name, EXPECTED_CWD, task_worktree, prompt)
     if prompt is not None and prompt.startswith("-"):
         raise Refused("task prompt starts with -; herdr agent prompt has no safe option-like text argument")
+    check_implementer_process(pane, name)
     if start_mode:
         start(pane, name)
     if prompt is not None:
