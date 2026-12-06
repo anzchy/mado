@@ -145,3 +145,18 @@ private func eventually(_ condition: () async -> Bool) async {
         #expect(await login.unregisters == 1, "\(index)")
     }
 }
+
+private actor OpensSettings: CaptureLoginItemPort {
+    private(set) var opened = 0
+    func status() -> CaptureLoginItemStatus { .notRegistered }
+    func register() {}
+    func unregister() {}
+    func openLoginItemsSettings() { opened += 1 }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1021SerializerStillOpensLoginItemsSettings() async {
+    // The System Settings link changes nothing, so it does not wait for a removal in progress.
+    let base = OpensSettings()
+    await CaptureLoginItemSerializer(base).openLoginItemsSettings()
+    #expect(await base.opened == 1)
+}
