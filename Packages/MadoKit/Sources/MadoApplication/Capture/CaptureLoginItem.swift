@@ -48,6 +48,11 @@ public enum CaptureLoginReconciliation {
     /// once and reads the status again. Nothing registered, or the bar on: no removal is asked for.
     public static func reconcile(loginItem: any CaptureLoginItemPort,
                                  preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
-        await loginItem.status()
+        let status = await loginItem.status()
+        guard status == .enabled || status == .requiresApproval,
+              await preferences.isCaptureBarEnabled() == false else { return status }
+        // A refusal is not thrown: the status read again shows Settings' removal-failed row and its Retry.
+        do { try await loginItem.unregister() } catch {}
+        return await loginItem.status()
     }
 }
