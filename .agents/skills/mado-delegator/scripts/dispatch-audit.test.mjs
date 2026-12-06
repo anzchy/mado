@@ -1239,7 +1239,7 @@ test('i1020 R10 (coverage) without --record-dir the record goes to realpath(HOME
   const s = scenario(t);
   setStatus(s, { gpt: 'working' });
   const home = path.join(s.dir, 'home');
-  const real = path.join(s.dir, 'picsee');
+  const real = path.join(s.dir, 'real-mado');
   fs.mkdirSync(home);
   fs.mkdirSync(real);
   fs.symlinkSync(real, path.join(home, '.mado'));
