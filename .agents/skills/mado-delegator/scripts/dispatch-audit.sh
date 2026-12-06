@@ -28,6 +28,20 @@
 # in a missing or unwritable directory (fix1: access check plus a probe file created and removed), or already present
 # (for an auditor being dispatched) is refused: there is no /tmp fallback.
 # The real path is what the prompt, the record and the printed `report: <auditor> <path>` lines (for the listener) name.
+# dispatch-audit.sh adopt <task> --worktree <wt> --branch <b> --head <sha> --gpt-request <file> --gpt-report <file>
+#   --opus-request <file> --opus-report <file> --reason <text> [--gpt-pane <p>] [--opus-pane <p>] [--only gpt|opus]
+#   [--record-dir <dir>]
+# #1020: run right after the delegator sent an audit prompt by hand (this script or a pane failed). It sends nothing:
+# one read-only `herdr agent list`, then each targeted auditor (both, or --only) must be found (on --<x>-pane, else the
+# one agent named gpt-auditor/opus-auditor), be the right kind (codex/claude) and be `working` at that moment. Its entry
+# in the same stage-1 record gets the normal fields with dispatched_at = acked_at = that second (UTC), plus manual: true
+# and manual_reason (--reason verbatim); the other auditor's entry for this head is kept, done = both acknowledged, as
+# above. Printed: `adopted <task> @ <head>: <auditor> acknowledged by hand (manual: <reason>)` per auditor (for the PR
+# audit row), then the same done or NOT DONE lines and exit 0/1. Refused (exit 2, nothing written): no or blank
+# --reason, the checks above (preconditions, requests, report paths), an auditor already acknowledged for this head,
+# herdr failing, no unique entry, another agent kind, any status but `working`, or a report that already exists and is
+# older than the adopt second (stage 2 judges a newer one by its content). No option skips the pane read. `adopt` is
+# therefore not usable as a task ID.
 MADO_DISPATCH_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 - "$@" <<'PY'
 import importlib.util
 import json
