@@ -27,17 +27,44 @@ const opusPane = args[2] === 'w1:p6' || (action === 'agent prompt' && args[2] ==
 //   dimSuggestion     an empty box holding Claude's dim (SGR 2) prompt suggestion
 //   dialog            an AskUserQuestion dialog replaces the box
 //   statusAfterClear  the agent status once /clear is taken (`null` = herdr reports none)
+// #1019 fix1: before /clear the screen is Claude's banner, a retained conversation (`❯` user row, `⏺` reply, `⎿` row)
+// and the box; once /clear is taken, the banner and the box only (live layout: fixtures/claude-screens/*.ansi).
+//   preNoContext      the HUD has no Context before /clear either (the audit's stale-read case)
+//   preFresh          the screen before /clear has no conversation (it equals the cleared screen)
+//   clearDelayReads   the next N `pane read` calls after the /clear Enter still show the screen from before /clear
+//   halfCleared       after /clear: 'tail' (banner and the reply rows kept, the user row gone) or 'blank' (nothing
+//                     above the box: no banner)
+//                     'user' (banner and the user row, no reply: an interrupted prompt), 'scrolled' (no banner on
+//                     top: reply rows, then a plain row that mentions Claude Code, then the box)
+//   notice            a right-aligned `✘ Auto-update failed` row right above the box (live idle-fresh.ansi); not a
+//                     conversation row
+//   flicker           after /clear the ANSI reads alternate: 'ab' between two cleared screens that differ by a blank
+//                     row, 'typing' between the cleared screen and one with text in the box
+//   slowRead          seconds every `pane read` blocks once the /clear Enter has been taken (before any state change)
+// `agent prompt` records promptOnStale: whether the screen still showed the pre-/clear state when the prompt came.
 const ansi = args.includes('--format') && args[args.indexOf('--format') + 1] === 'ansi';
 const sgr = code => (ansi ? `\x1b[${code}m` : '');
 const RULE = `${sgr('38;2;136;136;136')}${'─'.repeat(60)}${sgr('0')}`;
-const hud = percent => {
-  const after = state.phase === 'fresh' || state.phase === 'stuck';
-  if (after && scenario.hudNoContext) return ['  [Sonnet 5.5] │ opus-auditor git:(HEAD*)'];
+const isAfter = () => state.phase === 'fresh' || state.phase === 'stuck';
+const hud = (percent, after) => {
+  if (after ? scenario.hudNoContext : scenario.preNoContext) return ['  [Sonnet 5.5] │ opus-auditor git:(HEAD*)'];
   return ['  [Opus 5.5] │ opus-auditor', `  Context ░░░░░░░░░░ ${percent}%`];
 };
-const screen = percent => {
-  const after = state.phase === 'fresh' || state.phase === 'stuck';
-  const lines = ['', '  claude code', ''];
+const BANNER = [' ▐▛███▛█   Claude Code v2.1.310', '▝▜██████▀  Opus 5.5 · Claude Max', ' ▝▝   ▝▝   ~/picsee-wt/opus-auditor', ''];
+const USER = ['❯ Audit round i930-r0 at head 0000000: read and follow the old request.', ''];
+const REPLY = ['⏺ Read 3 files', '  ⎿  Done', '', '⏺ Report written.', '', '✻ Worked for 2m 3s', ''];
+const above = after => {
+  if (!after) return scenario.preFresh ? BANNER : [...BANNER, ...USER, ...REPLY];
+  if (scenario.halfCleared === 'tail') return [...BANNER, ...REPLY];
+  if (scenario.halfCleared === 'blank') return ['', '', ''];
+  if (scenario.halfCleared === 'user') return [...BANNER, ...USER];
+  if (scenario.halfCleared === 'scrolled') return [...REPLY, 'The fix is in Claude Code v2.1.310 and later.', ''];
+  const flip = scenario.flicker && (state.ansiReads || 0) % 2 === 1;
+  if (flip && scenario.flicker === 'ab') return [...BANNER, ''];
+  return BANNER;
+};
+const screen = (percent, after = isAfter()) => {
+  const lines = ['', ...above(after)];
   if (after && scenario.dialog) {
     lines.push(RULE, '← ☐ Colour  ✔ Submit  →', '', 'Which colour?', '', '❯ 1. Red', '  2. Blue', RULE, '  3. Chat about this', '',
       'Enter to select · Tab/Arrow keys to navigate · Esc to cancel');
@@ -46,10 +73,12 @@ const screen = percent => {
   let box = '❯ ';
   if (state.phase === 'clearing' || state.phase === 'stuck') box = '❯ /clear';
   else if (after && scenario.boxText) box = `❯ ${scenario.boxText}`;
+  else if (after && scenario.flicker === 'typing' && (state.ansiReads || 0) % 2 === 1) box = '❯ x';
   else if (after && scenario.dimSuggestion) box = `❯ ${sgr('0')}${sgr('2')}Try "fix typecheck errors"${sgr('0')}`;
+  if (after && scenario.notice) lines.push(`${' '.repeat(40)}✘ Auto-update failed · Try claude doctor`);
   if (!(after && scenario.noBox)) lines.push(RULE, box, RULE);
   else lines.push(box);
-  lines.push(...hud(percent), '  ⏵⏵ auto mode on (shift+tab to cycle)');
+  lines.push(...hud(percent, after), '  ⏵⏵ auto mode on (shift+tab to cycle)');
   return lines.join('\n') + '\n';
 };
 
@@ -72,15 +101,26 @@ switch (action) {
   case 'pane send-keys':
     if (args[3] === 'Enter' && state.phase === 'clearing') {
       state.phase = scenario.clearStuck ? 'stuck' : 'fresh';
+      state.staleReads = scenario.clearDelayReads || 0;
       if ('statusAfterClear' in scenario) state.status = scenario.statusAfterClear;
     }
     break;
   case 'pane send-text':
     if (args[3] === '/clear' && !scenario.clearIgnored) state.phase = 'clearing';
     break;
-  case 'pane read':
-    process.stdout.write(screen(state.phase === 'fresh' ? (scenario.afterClearPercent ?? 0) : state.phase === 'submitted' ? 1 : 37));
+  case 'pane read': {
+    if (state.phase !== 'old' && state.phase !== 'clearing' && scenario.slowRead) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, scenario.slowRead * 1000);
+    }
+    if (ansi && isAfter()) state.ansiReads = (state.ansiReads || 0) + 1;
+    if (state.staleReads > 0) {
+      state.staleReads--;
+      process.stdout.write(screen(37, false));
+    } else {
+      process.stdout.write(screen(state.phase === 'fresh' ? (scenario.afterClearPercent ?? 0) : state.phase === 'submitted' ? 1 : 37));
+    }
     break;
+  }
   case 'agent rename':
     state.name = args[3];
     break;
@@ -90,6 +130,7 @@ switch (action) {
     if (args[2] !== state.name) { process.stdout.write('not_found\n'); save(); process.exit(1); }
     state.prompts++;
     state.lastPrompt = args[3];
+    state.promptOnStale = state.phase !== 'fresh' || state.staleReads > 0;
     if (scenario.neverStarts) { if (!scenario.swallowAll) state.phase = 'submitted'; }
     else if (scenario.swallowFirst && state.prompts === 1) { /* swallowed: the screen stays fresh */ }
     else { state.status = 'working'; state.phase = 'submitted'; }
