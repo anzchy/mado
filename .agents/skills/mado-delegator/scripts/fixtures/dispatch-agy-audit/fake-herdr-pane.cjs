@@ -26,6 +26,14 @@
 //   readFails    `pane read` exits 1
 //   promptDrops  `pane send-text` of text other than /clear exits 0 but the text never reaches the input box
 //   workLines    lines agy prints under a submitted prompt (default 1), to push it off a short screen
+//   wrapStyle    #1019, with a pane `cols`: how a box or conversation prompt longer than the pane wraps (word wrap, long
+//                words cut): 'glyph' (default; every row starts with `> `, as a Bubble Tea textarea draws its prompt on
+//                each row: a hypothesis, no live narrow capture exists), 'indent' (continuation rows indented),
+//                'border' (box rows framed `│ … │`; conversation rows as 'indent')
+//   emptyRows    #1019: an empty box drawn as this many `>` rows
+//   boxMutate    #1019: what the box shows after a typed prompt (and what Enter then submits): 'word' (one word
+//                changed, same length), 'extraBefore' / 'extraAfter' (text before or after the prompt), 'truncate'
+//                (the last 5 characters lost)
 //   renderLag    the next N `pane read` calls after Enter submits a prompt show an empty input box and not yet the
 //                prompt in the conversation (agy draws a submitted prompt a moment later, fix1 live run)
 // `agent prompt` behaves as the live herdr 0.9.5 does with agy: it types the text and presses Enter, whatever is on the
@@ -88,18 +96,41 @@ if (state.cardArm) {
   if (state.cardArm.left <= 0) { drawCard(state.panes[state.cardArm.pane], state.cardArm.kind); delete state.cardArm; }
 }
 
+// #1019: rows of `text` at the pane's `cols` (unset: one row, today's layout).
+function wrapRows(text, cols, style, inBox) {
+  if (!cols) return [`> ${text}`];
+  const framed = inBox && style === 'border';
+  const width = Math.max(4, cols - (framed ? 6 : 2));
+  const rows = [];
+  let row = '';
+  for (let word of text.split(' ')) {
+    while (word.length > width) {
+      if (row) { rows.push(row); row = ''; }
+      rows.push(word.slice(0, width));
+      word = word.slice(width);
+    }
+    if (!row) row = word;
+    else if (row.length + 1 + word.length <= width) row += ` ${word}`;
+    else { rows.push(row); row = word; }
+  }
+  rows.push(row);
+  const lead = i => (i === 0 || (style || 'glyph') === 'glyph' ? '> ' : '  ');
+  return rows.map((r, i) => (framed ? `│ ${lead(i)}${r.padEnd(width)} │` : `${lead(i)}${r}`));
+}
+
 function screen(id, p) {
   const lines = [`user@host ws % ${(p.argv || []).join(' ')}`];
   if (p.agent && p.agent.agent === 'agy') {
     lines.push('      ▄▀▀▄        Antigravity CLI 1.5.23', '     ▀▀▀▀▀▀       user@example.invalid',
       '    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (Medium)', `   ▄▀▀    ▀▀▄     ${p.cwd}`, '  ▄▀▀      ▀▀▄');
     for (const text of p.conversation || []) {
-      lines.push('────────────────────────────', `> ${text}`);
+      lines.push('────────────────────────────', ...wrapRows(text, p.cols, scenario.wrapStyle === 'border' ? 'indent' : scenario.wrapStyle, false));
       for (let i = 0; i < (scenario.workLines ?? 1); i++) lines.push(`  (agy works on it ${i})`);
     }
     if (p.prompt) lines.push(...CARDS[p.prompt]);
     else {
-      lines.push(WIDE, `> ${p.input || ''}`, WIDE);
+      const box = !p.input && scenario.emptyRows ? Array(scenario.emptyRows).fill('>') : wrapRows(p.input || '', p.cols, scenario.wrapStyle, true);
+      lines.push(WIDE, ...box, WIDE);
       if ((p.input || '').startsWith('/')) {
         let menu = LIVE_MENU.slice();
         if (scenario.menuFirst) menu = [`> ${scenario.menuFirst.padEnd(16)}Another command`, `  ${'/clear'.padEnd(16)}Clear conversation and start a new one`, ...menu.slice(1)];
@@ -140,6 +171,11 @@ function type(id, p, text) {
   }
   if (text !== '/clear' && scenario.promptDrops) return;
   p.input = (p.input || '') + text + (text === '/clear' && scenario.typedExtra ? scenario.typedExtra : '');
+  const mutate = text === '/clear' ? null : scenario.boxMutate;
+  if (mutate === 'word') p.input = p.input.replace(/\bround\b/, 'roumd');
+  else if (mutate === 'extraBefore') p.input = `x ${p.input}`;
+  else if (mutate === 'extraAfter') p.input = `${p.input} x`;
+  else if (mutate === 'truncate') p.input = p.input.slice(0, -5);
 }
 
 const [a0, a1] = args;
