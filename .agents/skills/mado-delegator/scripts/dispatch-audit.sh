@@ -5,8 +5,12 @@
 # #930 item 3: the one way to send an audit or confirm round. Both auditors get the round (dual audit); each one's
 # acknowledgment (its agent reached `working` on a prompt that names the head, the request and the report) is recorded,
 # bound to the head, in <record-dir>/<task>-dispatch.json (default ~/.mado/herdr/delegator/dispatch, real path).
-# gpt-auditor starts through start-fresh-codex.sh (/new, #804); opus-auditor is cleared with /clear and must show
-# Context 0% before its prompt, which is retried once only while the screen is still fresh.
+# gpt-auditor starts through start-fresh-codex.sh (/new, #804); opus-auditor is cleared with /clear and must show it
+# cleared before its prompt, which is retried once only while the screen still shows Context 0%.
+# #1019: cleared = within min(MADO_DISPATCH_CLEAR_SECS (default 10), MADO_DISPATCH_START_SECS) the HUD shows Context 0%,
+# or the HUD shows no Context text (the live HUD drops it after /clear) and the input box is empty (listen-notify.py's
+# classifier on `pane read --format ansi`; Claude's dim suggestion is not input) with the agent idle or done. A HUD
+# showing Context above 0% is never accepted. Not cleared: no prompt, NOT DONE.
 # Exit 0 prints `dispatched <task> @ <head>: gpt-auditor acknowledged, opus-auditor acknowledged` only when both
 # acknowledged this head; exit 1 prints `NOT DONE <task>: <auditor> not acknowledged (<reason>)` for each missing one
 # (redispatch it with --only); exit 2 refuses before any pane is touched (arguments, worktree-preconditions.sh, a
@@ -20,6 +24,7 @@
 # (for an auditor being dispatched) is refused: there is no /tmp fallback.
 # The real path is what the prompt, the record and the printed `report: <auditor> <path>` lines (for the listener) name.
 MADO_DISPATCH_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 - "$@" <<'PY'
+import importlib.util
 import json
 import os
 import re
@@ -122,6 +127,42 @@ def wait_status(pane, name, deadline):
     return False
 
 
+_INPUT_STATE = []
+
+
+def claude_input_state(screen):
+    """listen-notify.py's tested Claude input-box classifier: empty, typing, dialog or unknown (#1019)."""
+    if not _INPUT_STATE:
+        try:
+            spec = importlib.util.spec_from_file_location("mado_listen_notify", os.path.join(HERE, "listen-notify.py"))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _INPUT_STATE.append(module._claude_input_state)
+        except Exception as exc:  # fail closed: without the classifier nothing counts as cleared
+            raise NotAcked(f"cannot load the Claude input-box classifier ({type(exc).__name__}); no prompt sent") from exc
+    return _INPUT_STATE[0](screen)
+
+
+def wait_cleared(pane, deadline):
+    """#1019: Context 0%; or no Context in the HUD, an empty input box and the agent idle or done. Context above 0% is
+    never accepted."""
+    while True:
+        percent = context_percent(pane)
+        if percent == 0:
+            return
+        if percent is None:
+            box = claude_input_state(herdr("pane", "read", pane, "--source", "visible", "--format", "ansi"))
+            status = claude_entry(pane)[0].get("agent_status")
+            if box == "empty" and status in ("idle", "done"):
+                return
+        if time.monotonic() >= deadline:
+            if percent is not None:
+                raise NotAcked(f"/clear did not reach Context 0% on {pane}; no prompt sent")
+            raise NotAcked(f"/clear was not confirmed on {pane} (no Context in the HUD; input box {box}, agent "
+                           f"{status or 'no status'}); no prompt sent")
+        time.sleep(POLL)
+
+
 def dispatch_opus(pane, prompt):
     name = "opus-auditor"
     entry, _ = claude_entry(pane)
@@ -130,11 +171,7 @@ def dispatch_opus(pane, prompt):
     herdr("pane", "send-keys", pane, "Escape")
     herdr("pane", "send-text", pane, "/clear")
     herdr("pane", "send-keys", pane, "Enter")
-    deadline = time.monotonic() + START
-    while context_percent(pane) != 0:
-        if time.monotonic() >= deadline:
-            raise NotAcked(f"/clear did not reach Context 0% on {pane}; no prompt sent")
-        time.sleep(POLL)
+    wait_cleared(pane, time.monotonic() + min(CLEAR, START))
     herdr("agent", "rename", pane, name)
     herdr("pane", "rename", pane, name)
     entry, agents = claude_entry(pane)
@@ -298,6 +335,7 @@ def main():
 
 START = timer("MADO_DISPATCH_START_SECS", "45")
 CONFIRM = timer("MADO_DISPATCH_CONFIRM_SECS", "20")
+CLEAR = timer("MADO_DISPATCH_CLEAR_SECS", "10")
 POLL = timer("MADO_DISPATCH_POLL_SECS", "0.25")
 try:
     sys.exit(main())
