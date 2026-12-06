@@ -8,9 +8,13 @@
 # gpt-auditor starts through start-fresh-codex.sh (/new, #804); opus-auditor is cleared with /clear and must show it
 # cleared before its prompt, which is retried once only while the screen still shows Context 0%.
 # #1019: cleared = within min(MADO_DISPATCH_CLEAR_SECS (default 10), MADO_DISPATCH_START_SECS) the HUD shows Context 0%,
-# or the HUD shows no Context text (the live HUD drops it after /clear) and the input box is empty (listen-notify.py's
-# classifier on `pane read --format ansi`; Claude's dim suggestion is not input) with the agent idle or done. A HUD
-# showing Context above 0% is never accepted. Not cleared: no prompt, NOT DONE.
+# or the HUD shows no Context text (the live HUD drops it after /clear) and the session is PROVEN cleared (fix1): two
+# polls in a row read the same screen, which differs from the screen read before /clear, starts with Claude's banner
+# and has no conversation row (`❯`, `⏺`, `⎿`, a spinner line ...) between the banner and the input box; the box is
+# empty (listen-notify.py's classifier on `pane read --format ansi`; Claude's dim suggestion is not input) and the agent
+# idle or done. An empty box and an idle agent alone are also the screen before /clear, so they prove nothing. A HUD
+# showing Context above 0% is never accepted. The bound is a hard deadline: every herdr call and sleep in the wait is
+# clamped to the time left. Not cleared: no prompt, NOT DONE (the reason names the bound and both variables).
 # Exit 0 prints `dispatched <task> @ <head>: gpt-auditor acknowledged, opus-auditor acknowledged` only when both
 # acknowledged this head; exit 1 prints `NOT DONE <task>: <auditor> not acknowledged (<reason>)` for each missing one
 # (redispatch it with --only); exit 2 refuses before any pane is touched (arguments, worktree-preconditions.sh, a
@@ -85,9 +89,9 @@ def now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def herdr(*args):
+def herdr(*args, timeout=10):
     try:
-        result = subprocess.run(["herdr", *args], text=True, capture_output=True, timeout=10)
+        result = subprocess.run(["herdr", *args], text=True, capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
         raise NotAcked(f"herdr {' '.join(args[:2])} unavailable: {type(exc).__name__}") from exc
     if result.returncode != 0:
@@ -96,9 +100,9 @@ def herdr(*args):
     return result.stdout
 
 
-def claude_entry(pane):
+def claude_entry(pane, timeout=10):
     try:
-        agents = json.loads(herdr("agent", "list"))["result"]["agents"]
+        agents = json.loads(herdr("agent", "list", timeout=timeout))["result"]["agents"]
         matches = [a for a in agents if a.get("pane_id") == pane]
         if len(matches) != 1 or matches[0].get("agent") != "claude":
             raise ValueError
@@ -110,10 +114,13 @@ def claude_entry(pane):
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
-def context_percent(pane):
-    screen = ANSI.sub("", herdr("pane", "read", pane, "--source", "recent-unwrapped", "--lines", "200"))
-    found = re.findall(r"Context\s+[^\d\n]*?(\d+)%", screen)
+def percent_in(screen):
+    found = re.findall(r"Context\s+[^\d\n]*?(\d+)%", ANSI.sub("", screen))
     return int(found[-1]) if found else None
+
+
+def context_percent(pane):
+    return percent_in(herdr("pane", "read", pane, "--source", "recent-unwrapped", "--lines", "200"))
 
 
 def wait_status(pane, name, deadline):
@@ -127,40 +134,110 @@ def wait_status(pane, name, deadline):
     return False
 
 
-_INPUT_STATE = []
+_LISTEN = []
 
 
-def claude_input_state(screen):
-    """listen-notify.py's tested Claude input-box classifier: empty, typing, dialog or unknown (#1019)."""
-    if not _INPUT_STATE:
+def listen_notify():
+    """listen-notify.py, imported (not copied): its tested Claude input-box classifier and screen parser (#1019)."""
+    if not _LISTEN:
         try:
             spec = importlib.util.spec_from_file_location("mado_listen_notify", os.path.join(HERE, "listen-notify.py"))
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            _INPUT_STATE.append(module._claude_input_state)
+            _LISTEN.append((module._claude_input_state, module._parse_screen))
         except Exception as exc:  # fail closed: without the classifier nothing counts as cleared
             raise NotAcked(f"cannot load the Claude input-box classifier ({type(exc).__name__}); no prompt sent") from exc
-    return _INPUT_STATE[0](screen)
+    return _LISTEN[0]
 
 
-def wait_cleared(pane, deadline):
-    """#1019: Context 0%; or no Context in the HUD, an empty input box and the agent idle or done. Context above 0% is
-    never accepted."""
+def claude_input_state(screen):
+    """empty, typing, dialog or unknown."""
+    return listen_notify()[0](screen)
+
+
+# #1019 fix1: rows Claude draws for a conversation (user prompt, reply, tool result, spinner and turn summary lines).
+# Not conversation: the banner's logo rows (▐ ▝ ▘ ▛ ▜ ▀ █) and right-aligned notices such as `✘ Auto-update failed`.
+CONVERSATION_ROW = re.compile(r"\s*[❯>⏺●⎿✻✶✳✢✽·*]")
+BANNER = "Claude Code"
+
+
+def fresh_screen(screen, before):
+    """(plain screen, None) when the screen proves a cleared session, else (plain, why not): it differs from the screen
+    read before /clear, its first non-blank rows hold Claude's banner, and no conversation row lies between the banner
+    and the input box's top rule."""
+    plain, _, rules = listen_notify()[1](screen)
+    text = "\n".join(plain).strip("\n")
+    if text == before:
+        return text, "unchanged since before /clear"
+    top = rules[-2] if len(rules) >= 2 else len(plain)
+    drawn = [i for i in range(top) if plain[i].strip()]
+    banner = next((i for i in drawn[:2] if BANNER in plain[i]), None)
+    if banner is None:
+        return text, "without Claude's banner at the top"
+    if any(CONVERSATION_ROW.match(plain[i]) for i in drawn if i > banner):
+        return text, "with conversation rows above the box"
+    return text, None
+
+
+def plain_screen(screen):
+    return "\n".join(listen_notify()[1](screen)[0]).strip("\n")
+
+
+def wait_cleared(pane, deadline, before):
+    """#1019: Context 0%; or no Context in the HUD and two consecutive polls reading the same proven-cleared screen
+    (fresh_screen) with an empty box and the agent idle or done. Context above 0% is never accepted. `deadline` is
+    hard: every herdr call and sleep is clamped to the time left, and nothing is accepted after it."""
+    bound = min(CLEAR, START)
+    seen = {"percent": None, "box": "unknown", "status": None, "screen": "not read"}
+    agreed = None
+
+    def expired():
+        within = (f" within {bound:g}s (min of MADO_DISPATCH_CLEAR_SECS, default 10, and MADO_DISPATCH_START_SECS); "
+                  "no prompt sent")
+        if seen["percent"] is not None:
+            return NotAcked(f"/clear did not reach Context 0% on {pane}{within}")
+        return NotAcked(f"/clear was not confirmed on {pane} (no Context in the HUD; input box {seen['box']}, agent "
+                        f"{seen['status'] or 'no status'}, screen {seen['screen']}){within}")
+
+    def left():
+        return deadline - time.monotonic()
+
+    def call(read):
+        if left() <= 0:
+            raise expired()
+        try:
+            return read(min(10.0, left()))
+        except NotAcked:
+            if left() <= 0:
+                raise expired() from None
+            raise
+
     while True:
-        percent = context_percent(pane)
-        if percent == 0:
+        screen = call(lambda limit: herdr("pane", "read", pane, "--source", "visible", "--format", "ansi", timeout=limit))
+        seen["percent"] = percent_in(screen)
+        if seen["percent"] == 0:
+            if left() <= 0:
+                raise expired()
             return
-        if percent is None:
-            box = claude_input_state(herdr("pane", "read", pane, "--source", "visible", "--format", "ansi"))
-            status = claude_entry(pane)[0].get("agent_status")
-            if box == "empty" and status in ("idle", "done"):
+        qualifying = None
+        if seen["percent"] is None:
+            seen["box"] = claude_input_state(screen)
+            text, why = fresh_screen(screen, before)
+            seen["screen"] = why or "cleared"
+            seen["status"] = call(lambda limit: claude_entry(pane, limit))[0].get("agent_status")
+            if seen["box"] == "empty" and why is None and seen["status"] in ("idle", "done"):
+                qualifying = text
+            if why is None and qualifying is not None and agreed == qualifying:
+                if left() <= 0:
+                    raise expired()
                 return
-        if time.monotonic() >= deadline:
-            if percent is not None:
-                raise NotAcked(f"/clear did not reach Context 0% on {pane}; no prompt sent")
-            raise NotAcked(f"/clear was not confirmed on {pane} (no Context in the HUD; input box {box}, agent "
-                           f"{status or 'no status'}); no prompt sent")
-        time.sleep(POLL)
+            if why is None and qualifying is not None:
+                seen["screen"] = "not yet confirmed by a second read"
+        agreed = qualifying
+        if left() <= 0:
+            raise expired()
+        if qualifying is None:  # a first qualifying read is confirmed by the next one at once
+            time.sleep(min(POLL, left()))
 
 
 def dispatch_opus(pane, prompt):
@@ -168,10 +245,11 @@ def dispatch_opus(pane, prompt):
     entry, _ = claude_entry(pane)
     if entry.get("agent_status") not in ("idle", "done"):
         raise NotAcked(f"{pane} is {entry.get('agent_status')}, not idle; not cleared")
+    before = plain_screen(herdr("pane", "read", pane, "--source", "visible", "--format", "ansi"))  # #1019 fix1
     herdr("pane", "send-keys", pane, "Escape")
     herdr("pane", "send-text", pane, "/clear")
     herdr("pane", "send-keys", pane, "Enter")
-    wait_cleared(pane, time.monotonic() + min(CLEAR, START))
+    wait_cleared(pane, time.monotonic() + min(CLEAR, START), before)
     herdr("agent", "rename", pane, name)
     herdr("pane", "rename", pane, name)
     entry, agents = claude_entry(pane)

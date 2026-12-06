@@ -8,6 +8,15 @@ const codexFake = path.join(__dirname, '../fresh-codex/fake-herdr.cjs');
 const scenario = JSON.parse(process.env.MADO_FIXTURE_OPUS || '{}');
 const statePath = process.env.MADO_FIXTURE_OPUS_STATE;
 const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+// #1019 fix1: dispatch-audit.sh kills a herdr call at its deadline (subprocess timeout), so a killed fake must never
+// leave a half-written state file: state writes go to a temporary file, then rename over the state.
+const writeFileSync0 = fs.writeFileSync;
+fs.writeFileSync = (file, data, ...rest) => {
+  if (file !== statePath) return writeFileSync0(file, data, ...rest);
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync0(tmp, data, ...rest);
+  return fs.renameSync(tmp, file);
+};
 const args = process.argv.slice(2);
 const action = args.slice(0, 2).join(' ');
 const save = () => fs.writeFileSync(statePath, JSON.stringify(state));
@@ -41,6 +50,7 @@ const opusPane = args[2] === 'w1:p6' || (action === 'agent prompt' && args[2] ==
 //   flicker           after /clear the ANSI reads alternate: 'ab' between two cleared screens that differ by a blank
 //                     row, 'typing' between the cleared screen and one with text in the box
 //   slowRead          seconds every `pane read` blocks once the /clear Enter has been taken (before any state change)
+//                     (`agent list` blocks as long: a slow herdr is slow for every call)
 // `agent prompt` records promptOnStale: whether the screen still showed the pre-/clear state when the prompt came.
 const ansi = args.includes('--format') && args[args.indexOf('--format') + 1] === 'ansi';
 const sgr = code => (ansi ? `\x1b[${code}m` : '');
@@ -82,6 +92,9 @@ const screen = (percent, after = isAfter()) => {
   return lines.join('\n') + '\n';
 };
 
+if (action === 'agent list' && state.phase !== 'old' && state.phase !== 'clearing' && scenario.slowRead) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, scenario.slowRead * 1000);
+}
 if (action === 'agent list') {
   const r = codex();
   if (r.status !== 0) { process.stderr.write(r.stderr); process.exit(r.status); }
