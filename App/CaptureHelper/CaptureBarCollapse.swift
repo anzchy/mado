@@ -12,13 +12,18 @@ import os
 /// The collapsed icon's menu (#1011; owner on #984: 「Click shows menu, Show Capture Bar first」, strings 「Approve as
 /// drafted」): 显示截图工具条, 打开 Mado, a separator, 退出截图工具条. No item has a key equivalent.
 struct CaptureStatusMenu: Equatable {
-    enum Action: Equatable { case show, openMado, quit }
+    enum Action: Equatable { case show, collapse, openMado, quit }
     enum Entry: Equatable { case item(String, Action), separator }
     let entries: [Entry]
 
     static func make(localize: (String) -> String) -> CaptureStatusMenu {
         CaptureStatusMenu(entries: [.item(localize("Show Capture Bar"), .show), .item(localize("Open Mado"), .openMado),
                                     .separator, .item(localize("Quit Capture Bar"), .quit)])
+    }
+
+    /// The expanded bar's menu (#1012): its right-click menu and the 「…」 button's.
+    static func bar(localize: (String) -> String) -> CaptureStatusMenu {
+        CaptureStatusMenu(entries: [])
     }
 }
 
@@ -82,9 +87,10 @@ struct CaptureStatusMenu: Equatable {
         changed(false)
     }
 
-    private func perform(_ action: CaptureStatusMenu.Action) {
+    func perform(_ action: CaptureStatusMenu.Action) {
         switch action {
         case .show: restore()
+        case .collapse: break
         case .openMado: openMado()
         case .quit:
             guard !quitPending else { return }

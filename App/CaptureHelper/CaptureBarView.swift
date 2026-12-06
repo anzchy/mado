@@ -9,7 +9,10 @@ import MadoMacUI
          captureAction: @escaping () -> Void,
          regionAction: @escaping () -> Void = {}, windowAction: @escaping () -> Void = {},
          recognizeAction: (() -> Void)? = nil, tableAction: (() -> Void)? = nil,
-         collapseAction: (() -> Void)? = nil, madoAction: (() -> Void)? = nil, shortcuts: [String: String] = [:]) {
+         collapseAction: (() -> Void)? = nil, madoAction: (() -> Void)? = nil,
+         menuAction: ((CaptureStatusMenu.Action) -> Void)? = nil,
+         showMenu: @escaping @MainActor (NSMenu, NSView) -> Void = { _, _ in },
+         shortcuts: [String: String] = [:]) {
         self.captureAction = captureAction
         self.regionAction = regionAction
         self.windowAction = windowAction
@@ -69,6 +72,9 @@ import MadoMacUI
     }
 
     override var mouseDownCanMoveWindow: Bool { true }
+
+    /// Where a menu shown for `anchor` puts its top-left corner, in the anchor's coordinates.
+    static func menuOrigin(below anchor: NSView) -> NSPoint { .zero }
 
     required init?(coder: NSCoder) { nil }
 
