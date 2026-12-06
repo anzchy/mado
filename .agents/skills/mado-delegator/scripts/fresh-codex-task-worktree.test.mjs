@@ -214,3 +214,29 @@ test('#1018 ignores child processes when checking the Codex launch flags', t => 
   assert.equal(r.stderr, `FAIL start-fresh-codex: pane w1:p5 missing -s danger-full-access; ${restart()}\n`);
   untouched(s);
 });
+
+test('#1018 fix1 accepts equivalent sandbox option spellings and rejects near misses', t => {
+  const cases = [
+    [['codex', '-s', 'danger-full-access'], true],
+    [['codex', '--sandbox', 'danger-full-access'], true],
+    [['codex', '--sandbox=danger-full-access'], true],
+    [['codex', '-s=danger-full-access'], true],
+    [['codex', '-sdanger-full-access'], true],
+    [['codex', '-s', 'workspace-write'], false],
+    [['codex', '--sandbox=read-only'], false],
+    [['codex', '-s=danger-full-access-x'], false],
+    [['codex', '-s'], false],
+    [['codex', '--sandbox='], false],
+  ];
+  for (const [argv, accepted] of cases) {
+    const s = scenario(t, { processInfo: { processes: codex(argv) } });
+    const wt = s.repo('651-demo');
+    const r = s.run('w1:p5', s.name, '--cwd', s.paneHome, '--task-worktree', wt, '--prompt', `Worktree: ${wt}`);
+    assert.equal(r.status, accepted ? 0 : 1, `${argv.join(' ')}: ${r.stderr}${r.stdout}`);
+    if (accepted) assert.equal(s.state().status, 'working');
+    else {
+      assert.equal(r.stderr, `FAIL start-fresh-codex: pane w1:p5 missing -s danger-full-access; ${restart()}\n`);
+      untouched(s);
+    }
+  }
+});

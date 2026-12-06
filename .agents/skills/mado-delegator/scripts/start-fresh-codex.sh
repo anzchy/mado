@@ -73,7 +73,8 @@ def check_implementer_process(pane, name):
         raise Refused(f"pane {pane} Codex process not found or ambiguous; {restart}")
     argv = codex[0]["argv"]
     if not any(argv[i:i + 2] in (["-s", "danger-full-access"], ["--sandbox", "danger-full-access"])
-               for i in range(len(argv) - 1)):
+               or argv[i] in ("--sandbox=danger-full-access", "-s=danger-full-access", "-sdanger-full-access")
+               for i in range(len(argv))):
         raise Refused(f"pane {pane} missing -s danger-full-access; {restart}")
 
 
