@@ -17,18 +17,20 @@ import MadoApplication
 @MainActor @Test(.timeLimit(.minutes(1))) func issue685SecondHelperExitsBeforeTheBarOrHotKeys() {
     var log: [String] = []
     let held = FakeInstanceLock(.heldElsewhere)
-    CaptureHelperStartup.launch(lock: held, exit: { log.append("exit") }, start: { log.append("start") })
+    CaptureHelperStartup.launch(lock: held, barEnabled: { true }, exit: { log.append("exit") },
+                                start: { log.append("start") })
     #expect(log == ["exit"])
     #expect(held.claims == 1)
 
     log = []
     let first = FakeInstanceLock(.acquired)
-    CaptureHelperStartup.launch(lock: first, exit: { log.append("exit") }, start: { log.append("start") })
+    CaptureHelperStartup.launch(lock: first, barEnabled: { true }, exit: { log.append("exit") },
+                                start: { log.append("start") })
     #expect(log == ["start"])
 
     // No lock file to coordinate through: the helper still runs (Mado's running check still guards its own start).
     log = []
-    CaptureHelperStartup.launch(lock: FakeInstanceLock(.unavailable), exit: { log.append("exit") },
+    CaptureHelperStartup.launch(lock: FakeInstanceLock(.unavailable), barEnabled: { true }, exit: { log.append("exit") },
                                 start: { log.append("start") })
     #expect(log == ["start"])
 }

@@ -42,10 +42,18 @@ enum SettingsSection: String, CaseIterable {
 }
 
 actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
-    private let defaults = UserDefaults(suiteName: CaptureBarIdentity.appGroupID)
+    private let defaults: UserDefaults?
 
+    /// Test seam (#1021 fix1): makes the App Group defaults (a factory, so no defaults object crosses into the actor).
+    init(defaults: @Sendable () -> UserDefaults? = { UserDefaults(suiteName: CaptureBarIdentity.appGroupID) }) {
+        self.defaults = defaults()
+    }
+
+    /// The helper writes this switch in its own process (Quit Capture Bar, #1021); synchronise first so a read right
+    /// after its signal sees that write rather than this process's cached value (fix1 M1), as the helper's read does.
     func isCaptureBarEnabled() -> Bool {
-        defaults?.bool(forKey: CaptureBarIdentity.enabledKey) == true
+        defaults?.synchronize()
+        return defaults?.bool(forKey: CaptureBarIdentity.enabledKey) == true
     }
 
     func setCaptureBarEnabled(_ enabled: Bool) {
@@ -124,7 +132,8 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         UserDefaultsCaptureShortcutPreferences.shared() ?? UserDefaultsCaptureShortcutPreferences(defaults: .standard)
     static let sharedCaptureFolder: any CaptureFolderPreferencePort =
         UserDefaultsCaptureFolderPreferences.shared() ?? UserDefaultsCaptureFolderPreferences(defaults: .standard)
-    static let sharedCaptureLoginItem: any CaptureLoginItemPort = SMAppServiceCaptureLoginItem()
+    /// One serialiser for every Mado path that changes the login item (#1021 fix1 M2).
+    static let sharedCaptureLoginItem: any CaptureLoginItemPort = CaptureLoginItemSerializer(SMAppServiceCaptureLoginItem())
     static let sharedCaptureControl = CaptureBarControl(preferences: sharedCapturePreferences,
                                                         process: WorkspaceCaptureBarProcess(),
                                                         loginItem: sharedCaptureLoginItem)
@@ -133,8 +142,10 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             CFNotificationName(name as CFString), nil, nil, true)
     }
     /// Installed once: Darwin observers have no context, so they re-post locally for every open Settings window.
+    /// `barQuitNotification` (#1021): the helper's Quit turned the switch off; the rows are read again in place.
     private static let captureSignalBridge: Void = {
-        for name in [CaptureBarIdentity.shortcutStatusNotification, CaptureBarIdentity.folderChangedNotification] {
+        for name in [CaptureBarIdentity.shortcutStatusNotification, CaptureBarIdentity.folderChangedNotification,
+                     CaptureBarIdentity.barQuitNotification] {
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, name, _, _ in
                 guard let name else { return }
                 let value = name.rawValue as String
@@ -662,7 +673,10 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             let bindings = await captureShortcuts.bindings()
             let failures = await captureShortcuts.failures()
             let folder = await captureFolder.folderRecord()
-            let loginStatus = await captureLoginItem.status()
+            // #1021: a login item left with the switch off (the helper's Quit cannot remove it) is removed here; a
+            // refusal leaves it registered, which the row shows with its Retry. The switch read above is the one the
+            // rows show and the one reconciliation starts from (fix1 L4).
+            let loginStatus = await captureLoginItem.reconcile(barEnabled: enabled, preferences: capturePreferences)
             guard refreshID == captureRefreshID else { return }
             captureEnabled.state = enabled ? .on : .off
             captureAfterSave?.state = output.savesToFolder ? .on : .off

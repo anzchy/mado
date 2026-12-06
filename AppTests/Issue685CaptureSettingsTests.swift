@@ -54,7 +54,15 @@ private actor LoginItem: CaptureLoginItemPort {
     func refuseRegister(_ message: String) {
         registerError = NSError(domain: "issue685", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
-    func unregister() { unregisters += 1; current = .notRegistered }
+    /// #1021: Settings now removes a login item left with the bar off whenever it reads the row; a refused removal
+    /// keeps the item (and so the removal-failed row) until `allowUnregister()`.
+    var refusesUnregister = false
+    func unregister() {
+        unregisters += 1
+        if !refusesUnregister { current = .notRegistered }
+    }
+    func refuseUnregister() { refusesUnregister = true }
+    func allowUnregister() { refusesUnregister = false }
     func openLoginItemsSettings() { opened += 1 }
     func set(_ status: CaptureLoginItemStatus) { current = status }
     func approveLater() { statusAfterRegister = .requiresApproval }
@@ -353,7 +361,10 @@ private let ctrlOpt: NSEvent.ModifierFlags = [.control, .option]
 }
 
 @MainActor @Test(.timeLimit(.minutes(3))) func issue685CaptureBarOffGreysTheNewRows() async throws {
-    let fixture = Fixture(bar: false, login: LoginItem(.requiresApproval))
+    let login = LoginItem(.requiresApproval)
+    // #1021: a refused removal keeps the item registered, so the greyed row still shows on as before.
+    await login.refuseUnregister()
+    let fixture = Fixture(bar: false, login: login)
     defer { fixture.panel.window.close() }
     let toggle = try #require(fixture.view("settings.capture.login") as? NSSwitch)
     await eventually { toggle.state == .on }
@@ -423,6 +434,8 @@ private let ctrlOpt: NSEvent.ModifierFlags = [.control, .option]
 // failure and 重试 asks the system again.
 @MainActor @Test(.timeLimit(.minutes(3))) func issue685LoginItemLeftAfterBarOffIsNamedAndRetried() async throws {
     let login = LoginItem(.enabled)
+    // #1021: Settings' own reads try the removal first; the row appears only while the system refuses it.
+    await login.refuseUnregister()
     let fixture = Fixture(bar: false, login: login)
     defer { fixture.panel.window.close() }
     let toggle = try #require(fixture.view("settings.capture.login") as? NSSwitch)
@@ -435,9 +448,11 @@ private let ctrlOpt: NSEvent.ModifierFlags = [.control, .option]
     #expect(!toggle.isEnabled)
     #expect(hint.stringValue == "The login item could not be removed, so the capture helper may still start at login.")
     #expect(try #require(fixture.view("settings.capture.login-open-settings")).isHidden)
+    let before = await login.unregisters
+    await login.allowUnregister()
     retry.performClick(nil)
-    await eventually { await login.unregisters == 1 }
-    #expect(await login.unregisters == 1)
+    await eventually { await login.unregisters == before + 1 }
+    #expect(await login.unregisters == before + 1)
     await eventually { retry.isHidden }
     #expect(retry.isHidden)
     #expect(toggle.state == .off)

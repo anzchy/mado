@@ -2,38 +2,9 @@ import AppKit
 import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
-import os
-import ServiceManagement
 
 @MainActor private final class HelperExit: CaptureBarExitPort {
     func exitCaptureBar() { NSApp.terminate(nil) }
-}
-
-/// The helper's own login item (#1011 fix1 F2), as Mado's Settings sees it (`SMAppServiceCaptureLoginItem`): Quit
-/// removes it, as turning the switch off in Settings does.
-private struct HelperLoginItem: CaptureLoginItemPort {
-    private var service: SMAppService { .loginItem(identifier: CaptureBarIdentity.bundleID) }
-
-    func status() async -> CaptureLoginItemStatus {
-        switch service.status {
-        case .enabled: .enabled
-        case .requiresApproval: .requiresApproval
-        case .notFound: .notFound
-        default: .notRegistered
-        }
-    }
-
-    func register() async throws { try service.register() }
-
-    func unregister() async throws { try await service.unregister() }
-
-    func openLoginItemsSettings() async { SMAppService.openSystemSettingsLoginItems() }
-
-    /// One line, the error type only (fix2 F1): Quit could not remove the login item; the helper still exits.
-    static func logRemovalFailed(_ error: any Error) {
-        Logger(subsystem: "io.github.anzchy.mado.capture-helper", category: "capture")
-            .error("Quit Capture Bar could not remove the login item: \(String(describing: type(of: error)), privacy: .public)")
-    }
 }
 
 @main enum CaptureHelperMain {
@@ -75,10 +46,13 @@ private struct HelperLoginItem: CaptureLoginItemPort {
     /// Read at every Capture, so a Settings change applies without restarting the helper.
     private let outputPreferences = UserDefaultsCaptureOutputPreferences.shared()
     private let lifecycle = CaptureHelperLifecycle(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit())
-    /// 退出截图工具条 in the collapsed icon's menu (#1011): the shared switch goes off, the login item is removed
-    /// (fix1 F2), then the helper exits.
-    private let quitBar = CaptureBarQuit(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit(),
-                                         loginItem: HelperLoginItem(), removalFailed: HelperLoginItem.logRemovalFailed)
+    /// 退出截图工具条 in the collapsed icon's menu (#1011): the shared switch goes off, an open Settings is told
+    /// (#1021), then the helper exits. The login item is Mado's to remove: from here `SMAppService` fails (error 22).
+    /// The helper does not observe `barQuitNotification`, so the post does not reach its own exit observer.
+    private let quitBar = CaptureBarQuit(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit(), announce: {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(CaptureBarIdentity.barQuitNotification as CFString), nil, nil, true)
+    })
     /// Held for the process lifetime; the kernel drops it when the helper exits.
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
@@ -114,7 +88,8 @@ private struct HelperLoginItem: CaptureLoginItemPort {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // One helper at a time (#685 fix r3, device N1): a second copy, for example launchd's login item while the
         // bar already runs, exits here with no bar, no hotkeys and no Screen Recording request.
-        CaptureHelperStartup.launch(lock: instanceLock, exit: { NSApp.terminate(nil) }, start: { start() })
+        CaptureHelperStartup.launch(lock: instanceLock, barEnabled: { Self.barEnabled() }, exit: { NSApp.terminate(nil) },
+                                    start: { start() })
     }
 
     /// A recognise read still pending when the helper quits shows and copies nothing (#687c fix r1 F1).
@@ -122,12 +97,13 @@ private struct HelperLoginItem: CaptureLoginItemPort {
         textPresenter.dismiss()
     }
 
+    /// The shared switch as this launch finds it.
+    private static func barEnabled() -> Bool {
+        UserDefaults(suiteName: CaptureBarIdentity.appGroupID)?.bool(forKey: CaptureBarIdentity.enabledKey) == true
+    }
+
+    /// Only after `CaptureHelperStartup.launch` found the switch on.
     private func start() {
-        guard UserDefaults(suiteName: CaptureBarIdentity.appGroupID)?
-            .bool(forKey: CaptureBarIdentity.enabledKey) == true else {
-            NSApp.terminate(nil)
-            return
-        }
         let bar = CaptureBarView(captureAction: { [weak self] in self?.capture() },
                                  regionAction: { [weak self] in self?.startSelection(.region) },
                                  windowAction: { [weak self] in self?.startSelection(.window) },
