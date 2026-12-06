@@ -75,6 +75,19 @@ MODE = re.compile(r"(?:^|\s)(auto|accept-edits|plan) · ")
 CARD = re.compile(r"^\s*(?:>\s*)?[0-9]\.\s+(?:Yes|No)\b|Requesting permission|Allow (?:access to|creation of) this file\?"
                   r"|Run this command\?|↑/↓ Navigate(?! · enter Select)|Navigate · tab Amend|· f full diff")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# #1019: a long prompt wraps over many box rows on a narrow pane; each row may carry agy's `>` prompt glyph and the
+# box may be framed with box-drawing characters. Compare row text: one leading `>` per row and U+2500-U+257F dropped.
+BOX_CHARS = re.compile(r"[\u2500-\u257f]")
+
+
+def row_text(line):
+    text = BOX_CHARS.sub("", line).strip()
+    return text[1:].strip() if text.startswith(">") else text
+
+
+def squash(text):
+    """Text with whitespace and box-drawing characters removed (never `>`): what a wrapped box is compared by."""
+    return re.sub(r"\s+", "", BOX_CHARS.sub("", text))
 USAGE = ("usage: dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> "
          "[--agy-dir <dir>] [--record-dir <dir>]\n"
          "usage: dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]")
@@ -278,8 +291,7 @@ class Screen:
         if len(rules) >= 2:
             top, bottom = rules[-2], rules[-1]
             self.above = lines[:top]
-            box = " ".join(line.strip() for line in lines[top + 1:bottom]).strip()
-            self.input = box[1:].strip() if box.startswith(">") else box
+            self.input = " ".join(row for row in map(row_text, lines[top + 1:bottom]) if row)
             self.has_box = True
             self.below = lines[bottom + 1:]
         else:
@@ -290,9 +302,10 @@ class Screen:
         return [line for line in self.above if line.lstrip().startswith(">") and not CARD.search(line)]
 
     def conversation(self):
-        """Everything from the first `> ` line above the input box on, whitespace removed (agy wraps long prompts)."""
+        """Everything from the first `> ` line above the input box on, row by row as the box is read (#1019: agy wraps
+        long prompts, with its glyph on each row), whitespace removed."""
         idx = next((i for i, line in enumerate(self.above) if line.lstrip().startswith(">")), None)
-        return "" if idx is None else re.sub(r"\s+", "", "".join(self.above[idx:]))
+        return "" if idx is None else squash("".join(map(row_text, self.above[idx:])))
 
     def mode(self):
         m = MODE.search(self.footer)
@@ -305,11 +318,11 @@ class Screen:
         return any(CARD.search(line) for line in self.lines)
 
     def ready(self, want):
-        """The input box holds exactly `want` (whitespace aside: agy wraps) and nothing is under it but the footer (blank
+        """The input box holds exactly `want` (whitespace, each row's `>` glyph and box frames aside: agy wraps, #1019) and nothing is under it but the footer (blank
         lines aside), or, for a typed slash command, agy's slash menu: that command highlighted first, then only other
         command rows and blank lines, then the menu's navigation line. A card replaces the box, so any other
         line under the box means it is not safe to press a key."""
-        if not self.has_box or not self.below or re.sub(r"\s+", "", self.input) != re.sub(r"\s+", "", want):
+        if not self.has_box or not self.below or squash(self.input) != squash(want):
             return False
         # agy's live slash menu (#1007): the highlighted row, other command rows, a blank line, the navigation line.
         rows = [line for line in self.below[:-1] if line.strip()]
@@ -455,7 +468,7 @@ def clear(pane, rename):
 def send(pane, prompt):
     """Type the prompt and press Enter, each keystroke guarded (never `herdr agent prompt`: it presses Enter whatever
     the screen shows, and herdr shows a file card as done, so its blocked check does not see it; fix2 probe)."""
-    want = re.sub(r"\s+", "", prompt)
+    want = squash(prompt)
     guarded(pane, ["send-text", pane, prompt], "", START, "typing the prompt")
     guarded(pane, ["send-keys", pane, "Enter"], prompt, START, "the prompt's Enter")
     view, status, ok = wait(pane, time.monotonic() + START,
