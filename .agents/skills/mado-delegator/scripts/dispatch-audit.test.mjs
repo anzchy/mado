@@ -645,3 +645,22 @@ test('#1019 fix1 G4 a notice row above the box (live `✘ Auto-update failed`) i
   assertOpusAcked(run, 'G4');
   assert.strictEqual(run.opus.promptOnStale, false, 'G4');
 });
+
+// Final review (tdd-reviewer M1, L1): a banner is Claude's logo row naming `Claude Code v<n>` on top, and only blank rows
+// or right-aligned notices may follow it above the box; a reason never claims a HUD it did not read.
+test('#1019 fix1 R1 prose naming Claude Code on the top rows is not the banner: a stale conversation gets no prompt', t => {
+  refusedNoContext(opusOnly(t, { hudNoContext: true, halfCleared: 'prose' }, { MADO_DISPATCH_CLEAR_SECS: '0.3' }), 0.3, 'R1', 'empty', 'idle');
+});
+
+test('#1019 fix1 R2 the live fresh-session capture without its Context line counts as cleared', t => {
+  const run = opusOnly(t, { hudNoContext: true, afterFixture: 'idle-fresh.ansi' });
+  assertOpusAcked(run, 'R2');
+  assert.strictEqual(run.opus.promptOnStale, false, 'R2');
+});
+
+test('#1019 fix1 R3 when no screen read finished, the reason says so instead of naming a HUD', t => {
+  const run = opusOnly(t, { afterClearPercent: 12, slowRead: 3 }, { MADO_DISPATCH_CLEAR_SECS: '0.3', MADO_DISPATCH_START_SECS: '0.8' });
+  const reason = assertOpusRefused(run, 'R3');
+  assert.match(reason, /^\/clear was not confirmed on w1:p6 \(no screen read finished\) within 0\.3s \(min of MADO_DISPATCH_CLEAR_SECS, default 10, and MADO_DISPATCH_START_SECS\); no prompt sent$/);
+  within(run, 0.3, 'R3');
+});

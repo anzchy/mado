@@ -45,6 +45,10 @@ const opusPane = args[2] === 'w1:p6' || (action === 'agent prompt' && args[2] ==
 //                     above the box: no banner)
 //                     'user' (banner and the user row, no reply: an interrupted prompt), 'scrolled' (no banner on
 //                     top: reply rows, then a plain row that mentions Claude Code, then the box)
+//   (fix1 WI-3)       halfCleared also 'prose' (no banner: a reply row that names Claude Code v2.1.310, then indented
+//                     reply rows and a table row, no marker)
+//   afterFixture      after /clear the screen is this file from ../claude-screens (a live capture) without its Context
+//                     line; ANSI only with --format ansi
 //   notice            a right-aligned `✘ Auto-update failed` row right above the box (live idle-fresh.ansi); not a
 //                     conversation row
 //   flicker           after /clear the ANSI reads alternate: 'ab' between two cleared screens that differ by a blank
@@ -68,12 +72,18 @@ const above = after => {
   if (scenario.halfCleared === 'tail') return [...BANNER, ...REPLY];
   if (scenario.halfCleared === 'blank') return ['', '', ''];
   if (scenario.halfCleared === 'user') return [...BANNER, ...USER];
+  if (scenario.halfCleared === 'prose') return ['The fix ships in Claude Code v2.1.310 and later, so the HUD', '  drops Context after /clear.', '  │ old │ new │', ''];
   if (scenario.halfCleared === 'scrolled') return [...REPLY, 'The fix is in Claude Code v2.1.310 and later.', ''];
   const flip = scenario.flicker && (state.ansiReads || 0) % 2 === 1;
   if (flip && scenario.flicker === 'ab') return [...BANNER, ''];
   return BANNER;
 };
 const screen = (percent, after = isAfter()) => {
+  if (after && scenario.afterFixture) {
+    const live = fs.readFileSync(path.join(__dirname, '../claude-screens', scenario.afterFixture), 'utf8').split('\n')
+      .filter(line => !/Context/.test(line)).join('\n');
+    return ansi ? live : live.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+  }
   const lines = ['', ...above(after)];
   if (after && scenario.dialog) {
     lines.push(RULE, '← ☐ Colour  ✔ Submit  →', '', 'Which colour?', '', '❯ 1. Red', '  2. Blue', RULE, '  3. Chat about this', '',
