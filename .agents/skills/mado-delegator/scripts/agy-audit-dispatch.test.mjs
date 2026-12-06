@@ -990,3 +990,132 @@ test('#1019 W8 a `>` inside the prompt survives: only a row\'s leading glyph is 
   assertDispatched(s, s.run(), 1);
   assert.ok(s.changing().some(a => a[1] === 'send-text' && a[3].includes('a>b')));
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// #1019 fix round 1 (i1019-audit1-agy1 M2): the box and the conversation were compared after dropping U+2500-U+257F
+// anywhere and a leading `>` on every row, so different text could compare equal and a content `>` at an
+// indent-wrapped continuation was lost. Now only verified framing is removed: the outer `│` columns of a framed box
+// (all rows or none), the one prompt marker of the first row, and the same column on the continuation rows, which
+// must all be glyph rows or all indent rows. Anything else is ambiguous: never empty, never equal. Box-drawing
+// characters and `>` in the payload are compared as they are (whitespace aside).
+const W4RE = /^the agy input box on w1:pF was not `.*` with only the footer under it within 0\.8s; the prompt's Enter not sent$/;
+const CONV_RE = /^the conversation on w1:pF does not show the prompt within 0\.8s \(status working\)$/;
+const recentRows = s => fakeRead(s, 'recent');
+const assertBoxRefused = (s, r, label) => {
+  assert.equal(r.status, 1, `${label}\n${out(r)}`);
+  const reason = NOT_DONE.exec(r.stderr)?.[1] ?? '';
+  assert.match(reason, W4RE, label);
+  assert.deepEqual(entersAfterPrompt(s), [], `${label}: a key followed the prompt`);
+  assert.deepEqual(s.herdrState().panes[PANE].conversation, [], label);
+  const at = s.finalRecord().attempts;
+  assert.equal(at.length, 1, label);
+  assert.equal(at[0].acked, false, label);
+  assert.equal(at[0].reason, reason, label);
+};
+// The box rows the fake draws for `text` at the pane's width and style (input set, read, input cleared again).
+const drawnBox = (s, text) => {
+  s.editPane(p => { p.input = text; });
+  const v = fakeRead(s);
+  s.editPane(p => { p.input = ''; });
+  const rules = v.map((l, i) => (/^\s*─{3,}\s*$/.test(l) ? i : -1)).filter(i => i >= 0);
+  return v.slice(rules.at(-2) + 1, rules.at(-1));
+};
+const agyNarrow = (t, agyParent, cols, scenarioValue) => {
+  const s = scenario(t, { agyParent });
+  s.editPane(p => { p.cols = cols; });
+  s.setScenario(scenarioValue);
+  return s;
+};
+
+test('#1019 fix1 A1 a box-drawing character inside the prompt is kept on both sides: acknowledged (glyph, border; `─` and `│`)', t => {
+  for (const [parent, style] of [['p─q', 'glyph'], ['p─q', 'border'], ['p│q', 'border'], ['p│q', 'glyph']]) {
+    const label = `${parent} ${style}`;
+    const s = agyNarrow(t, parent, 40, { wrapStyle: style });
+    assert.ok(promptFor(s, 1).includes(parent), label);
+    assertDispatched(s, s.run(), 1);
+    assert.deepEqual(entersAfterPrompt(s), [['pane', 'send-keys', PANE, 'Enter']], label);
+    assert.ok(recentRows(s).some(l => l.includes(parent) && !/^\s*─{3,}\s*$/.test(l)), label);
+  }
+});
+
+test('#1019 fix1 A2 a box showing an extra box-drawing character in a word gets no Enter (`─` and `│`)', t => {
+  for (const boxMutate of ['boxChar', 'barChar']) {
+    const s = narrow(t, 40, { wrapStyle: boxMutate === 'barChar' ? 'border' : 'glyph', boxMutate });
+    assertBoxRefused(s, s.run(), boxMutate);
+  }
+});
+
+test('#1019 fix1 A3 an extra `>`-only row in a box holding the prompt gets no Enter', t => {
+  const s = narrow(t, 40, { wrapStyle: 'glyph', boxMutate: 'glyphRow' });
+  assertBoxRefused(s, s.run(), 'glyphRow');
+});
+
+test('#1019 fix1 G5 a frame missing on one row is ambiguous: no Enter', t => {
+  const s = narrow(t, 40, { wrapStyle: 'border', boxMutate: 'frameBroken' });
+  assertBoxRefused(s, s.run(), 'frameBroken');
+});
+
+test('#1019 fix1 A4/G6 a content `>` at the start of a continuation row is kept: acknowledged (indent and glyph)', t => {
+  for (const [style, start] of [['indent', '  >b'], ['glyph', '> >b']]) {
+    const s = agyNarrow(t, 'a >b', 40, { wrapStyle: style });
+    const rows = drawnBox(s, promptFor(s, 1));
+    assert.ok(rows.slice(1).some(r => r.startsWith(start)), `${style}: no continuation row starts with ${start}: ${JSON.stringify(rows)}`);
+    assertDispatched(s, s.run(), 1);
+    assert.deepEqual(entersAfterPrompt(s), [['pane', 'send-keys', PANE, 'Enter']], style);
+  }
+});
+
+test('#1019 fix1 A5/G7 a conversation that does not draw exactly the prompt is not an acknowledgment', t => {
+  for (const convMutate of ['glyphRow', 'boxChar', 'extraBefore']) {
+    const s = narrow(t, 40, { wrapStyle: 'glyph', convMutate });
+    const r = s.run();
+    assert.equal(r.status, 1, `${convMutate}\n${out(r)}`);
+    const reason = NOT_DONE.exec(r.stderr)?.[1] ?? '';
+    assert.match(reason, CONV_RE, convMutate);
+    assert.deepEqual(entersAfterPrompt(s), [['pane', 'send-keys', PANE, 'Enter']], convMutate);
+    const at = s.finalRecord().attempts;
+    assert.equal(at.length, 1, convMutate);
+    assert.equal(at[0].acked, false, convMutate);
+  }
+});
+
+test('#1019 fix1 A7/G7 an ambiguous box is never empty: blank or glyph rows inside, no marker, text at column 0', t => {
+  for (const boxRaw of [['>', '  ', '>'], ['>', '>', '  x'], ['x y'], ['> a', 'b'], ['> a', '> b', '  c']]) {
+    const s = scenario(t);
+    s.setScenario({ boxRaw });
+    assertConserved(s, () => s.run(), /the agy input box on w1:pF has text/, { label: JSON.stringify(boxRaw) });
+  }
+});
+
+test('#1019 fix1 A6 round trip: any prompt, width and style reads back; any change gets no Enter (seed 10192)', t => {
+  const rand = mulberry32(10192);
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
+  const alphabet = `${letters}  >─│`;
+  const parent = () => {
+    const n = 3 + Math.floor(rand() * 10);
+    let v = letters[Math.floor(rand() * 26)];
+    while (v.length < n - 1) {
+      const c = alphabet[Math.floor(rand() * alphabet.length)];
+      if ((c === ' ' || c === '─') && v.endsWith(c)) continue;
+      v += c;
+    }
+    return v + letters[Math.floor(rand() * 26)];
+  };
+  const styles = ['glyph', 'indent', 'border'];
+  const mutations = ['word', 'extraBefore', 'extraAfter', 'truncate', 'boxChar', 'glyphRow'];
+  for (let i = 0; i < 10; i++) {
+    const agyParent = i === 0 ? 'a >b─c│d' : parent();
+    const style = i < 3 ? styles[i] : styles[Math.floor(rand() * 3)];
+    const cols = 24 + Math.floor(rand() * 97);
+    const mutate = i < 3 ? 'none' : i === 3 ? 'boxChar' : i === 4 ? 'glyphRow' : (rand() < 0.5 ? 'none' : mutations[Math.floor(rand() * mutations.length)]);
+    const label = `seed 10192 sample ${i} parent=${JSON.stringify(agyParent)} cols=${cols} style=${style} mutate=${mutate}`;
+    const s = agyNarrow(t, agyParent, cols, { wrapStyle: style, ...(mutate === 'none' ? {} : { boxMutate: mutate }) });
+    const ok = mutate === 'none';
+    const r = s.run();
+    assert.equal(r.status, ok ? 0 : 1, `${label}\n${out(r)}`);
+    if (ok) assertDispatched(s, r, 1);
+    else assert.match(NOT_DONE.exec(r.stderr)?.[1] ?? '', W4RE, label);
+    assert.equal(entersAfterPrompt(s).length, ok ? 1 : 0, label);
+    assert.equal(s.finalRecord().attempts[0].acked, ok, label);
+  }
+});

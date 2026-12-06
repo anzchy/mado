@@ -34,6 +34,12 @@
 //   boxMutate    #1019: what the box shows after a typed prompt (and what Enter then submits): 'word' (one word
 //                changed, same length), 'extraBefore' / 'extraAfter' (text before or after the prompt), 'truncate'
 //                (the last 5 characters lost)
+//   #1019 fix1 (lines added): boxMutate also 'boxChar' / 'barChar' (`round` typed shows as `rou─nd` / `rou│nd`),
+//                'glyphRow' (a `>`-only row drawn at the end of a box holding text), 'frameBroken' (border style: the
+//                second row loses its closing `│`)
+//   convMutate   #1019 fix1, how the conversation draws a submitted prompt: 'glyphRow' (a `>`-only row after its
+//                first row), 'boxChar' (`round` drawn `rou─nd`), 'extraBefore' (`x ` before it)
+//   boxRaw       #1019 fix1: the input box rows drawn verbatim (no prompt card, no wrapping)
 //   renderLag    the next N `pane read` calls after Enter submits a prompt show an empty input box and not yet the
 //                prompt in the conversation (agy draws a submitted prompt a moment later, fix1 live run)
 // `agent prompt` behaves as the live herdr 0.9.5 does with agy: it types the text and presses Enter, whatever is on the
@@ -118,18 +124,35 @@ function wrapRows(text, cols, style, inBox) {
   return rows.map((r, i) => (framed ? `│ ${lead(i)}${r.padEnd(width)} │` : `${lead(i)}${r}`));
 }
 
+// #1019 fix1: the conversation's and the box's rows after convMutate / boxMutate (render-time mutations).
+function convRows(text, cols, style) {
+  const mutate = scenario.convMutate;
+  const shown = mutate === 'boxChar' ? text.replace(/\bround\b/, 'rou─nd') : mutate === 'extraBefore' ? `x ${text}` : text;
+  const rows = wrapRows(shown, cols, style, false);
+  if (mutate === 'glyphRow') rows.splice(1, 0, '>');
+  return rows;
+}
+function boxRows(p) {
+  if (scenario.boxRaw) return scenario.boxRaw;
+  if (!p.input && scenario.emptyRows) return Array(scenario.emptyRows).fill('>');
+  const rows = wrapRows(p.input || '', p.cols, scenario.wrapStyle, true);
+  if (p.input && scenario.boxMutate === 'glyphRow') rows.push('>');
+  if (p.input && scenario.boxMutate === 'frameBroken' && rows.length > 1) rows[1] = rows[1].replace(/ │$/, '');
+  return rows;
+}
+
 function screen(id, p) {
   const lines = [`user@host ws % ${(p.argv || []).join(' ')}`];
   if (p.agent && p.agent.agent === 'agy') {
     lines.push('      ▄▀▀▄        Antigravity CLI 1.5.23', '     ▀▀▀▀▀▀       user@example.invalid',
       '    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (Medium)', `   ▄▀▀    ▀▀▄     ${p.cwd}`, '  ▄▀▀      ▀▀▄');
     for (const text of p.conversation || []) {
-      lines.push('────────────────────────────', ...wrapRows(text, p.cols, scenario.wrapStyle === 'border' ? 'indent' : scenario.wrapStyle, false));
+      lines.push('────────────────────────────', ...convRows(text, p.cols, scenario.wrapStyle === 'border' ? 'indent' : scenario.wrapStyle));
       for (let i = 0; i < (scenario.workLines ?? 1); i++) lines.push(`  (agy works on it ${i})`);
     }
     if (p.prompt) lines.push(...CARDS[p.prompt]);
     else {
-      const box = !p.input && scenario.emptyRows ? Array(scenario.emptyRows).fill('>') : wrapRows(p.input || '', p.cols, scenario.wrapStyle, true);
+      const box = boxRows(p);
       lines.push(WIDE, ...box, WIDE);
       if ((p.input || '').startsWith('/')) {
         let menu = LIVE_MENU.slice();
@@ -176,6 +199,8 @@ function type(id, p, text) {
   else if (mutate === 'extraBefore') p.input = `x ${p.input}`;
   else if (mutate === 'extraAfter') p.input = `${p.input} x`;
   else if (mutate === 'truncate') p.input = p.input.slice(0, -5);
+  else if (mutate === 'boxChar') p.input = p.input.replace(/\bround\b/, 'rou─nd');
+  else if (mutate === 'barChar') p.input = p.input.replace(/\bround\b/, 'rou│nd');
 }
 
 const [a0, a1] = args;
