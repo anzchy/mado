@@ -91,7 +91,7 @@ func issue1012BarMetricsKeepPaddingGapAndAddOneButton(_ locale: String) throws {
     let bar = bar1012(localize: { catalog[$0] ?? "<missing \($0)>" })
     #expect(bar.frame.size == CGSize(width: 333, height: 40))
     // Derived, not chosen: 297 (#878) + gap 2 + one 34 action.
-    #expect(bar.frame.width == 297 + 2 + 34)
+    #expect(bar.frame.width == CGFloat(297 + 2 + 34))
     let expected: [(String, NSRect)] = [
         ("capture.grip", NSRect(x: 4, y: 4, width: 32, height: 32)),
         ("capture.region", NSRect(x: 38, y: 4, width: 34, height: 32)),
