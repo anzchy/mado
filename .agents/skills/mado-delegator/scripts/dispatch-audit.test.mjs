@@ -314,3 +314,178 @@ test('#930 fix1 (gpt M1) a MADO_CODEX_CONFIG override prints a warning line; the
   assert.doesNotMatch(plain.stderr, /MADO_CODEX_CONFIG/);
   assert.equal(plain.status, 0, plain.stderr + plain.stdout);
 });
+
+// #1019 (owner 2026-12-05 「dispatch-audit.sh 还是要修复下」): after /clear the live opus-auditor HUD read
+// `[Sonnet 5.5] │ opus-auditor git:(HEAD*)` with no `Context N%`, so the Context 0% wait never ended and nothing was sent
+// although the session was clear. The /clear gate now waits at most min(MADO_DISPATCH_CLEAR_SECS (default 10),
+// MADO_DISPATCH_START_SECS) for: Context 0%, or, when the HUD shows no Context, an empty input box (listen-notify.py's
+// classifier, dim suggestion = empty) with the agent idle or done. A HUD showing Context above 0% is never accepted.
+// These tests send opus-auditor only: a record with gpt-auditor already acknowledged for the head, then --only opus.
+const CONTEXT_REASON = '/clear did not reach Context 0% on w1:p6; no prompt sent';
+const seedGptAcked = s => {
+  fs.mkdirSync(s.records, { recursive: true });
+  fs.writeFileSync(path.join(s.records, 'i930-r1-dispatch.json'), JSON.stringify({ task: 'i930-r1', head: s.head,
+    auditors: { 'gpt-auditor': { head: s.head, acked: true, acked_at: '2026-12-05T00:00:00Z' } } }));
+};
+const opusOnly = (t, opus, env = {}) => {
+  const s = scenario(t, { opus });
+  seedGptAcked(s);
+  Object.assign(s.env, env);
+  const started = performance.now();
+  const r = s.run('--only', 'opus');
+  return { s, r, ms: performance.now() - started, opus: s.opusS(), rec: s.record() };
+};
+const opusReason = r => (/^NOT DONE i930-r1: opus-auditor not acknowledged \((.*)\)$/m.exec(r.stderr) || [])[1];
+const assertOpusAcked = ({ s, r, opus, rec }, label = '') => {
+  assert.equal(r.status, 0, `${label}\n${r.stderr}${r.stdout}`);
+  assert.match(r.stdout, new RegExp(`^dispatched i930-r1 @ ${s.head}: gpt-auditor acknowledged, opus-auditor acknowledged$`, 'm'), label);
+  assert.equal(opus.prompts, 1, label);
+  assert.equal(rec.auditors['opus-auditor'].acked, true, label);
+  assert.equal(rec.auditors['opus-auditor'].reason, undefined, label);
+};
+const assertOpusRefused = ({ r, opus, rec }, label = '') => {
+  assert.equal(r.status, 1, `${label}\n${r.stderr}${r.stdout}`);
+  assert.equal(r.signal, null, label);
+  assert.equal(opus.prompts, 0, `${label}: a prompt was sent into a session not shown clear`);
+  assert.ok(!opus.events.some(e => e.startsWith('agent prompt')), label);
+  assert.equal(rec.auditors['opus-auditor'].acked, false, label);
+  const reason = opusReason(r);
+  assert.ok(reason, `${label}: no NOT DONE line for opus-auditor\n${r.stderr}`);
+  assert.equal(rec.auditors['opus-auditor'].reason, reason, label);
+  return reason;
+};
+
+test('#1019 F1 the fake opus screens classify as listen-notify.py says (empty, dim, typing, stuck /clear, no box, dialog)', t => {
+  const s = scenario(t);
+  const fake = path.join(path.dirname(helper), 'fixtures/dispatch-audit/fake-herdr.cjs');
+  const classify = text => {
+    const code = 'import importlib.util,sys\nsp=importlib.util.spec_from_file_location("ln",sys.argv[1])\nm=importlib.util.module_from_spec(sp)\n'
+      + 'sp.loader.exec_module(m)\nprint(m._claude_input_state(sys.stdin.read()))';
+    const r = spawnSync('python3', ['-I', '-c', code, path.join(here, 'listen-notify.py')], { input: text, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const states = [];
+  for (const opus of [{ hudNoContext: true }, { hudNoContext: true, dimSuggestion: true }, { hudNoContext: true, boxText: 'half a sentence' },
+    { hudNoContext: true, clearStuck: true }, { hudNoContext: true, noBox: true }, { hudNoContext: true, dialog: true }]) {
+    s.setOpus(opus);
+    const env = { ...s.env, MADO_FIXTURE_OPUS: JSON.stringify(opus) };
+    for (const step of [['pane', 'send-text', 'w1:p6', '/clear'], ['pane', 'send-keys', 'w1:p6', 'Enter']]) spawnSync(fake, step, { env });
+    states.push(classify(spawnSync(fake, ['pane', 'read', 'w1:p6', '--source', 'visible', '--format', 'ansi'], { env, encoding: 'utf8' }).stdout));
+    if (opus.dimSuggestion) {
+      const plain = spawnSync(fake, ['pane', 'read', 'w1:p6', '--source', 'recent-unwrapped'], { env, encoding: 'utf8' }).stdout;
+      assert.match(plain, /Try "fix typecheck errors"/);
+      assert.doesNotMatch(plain, /\x1b\[/);
+    }
+  }
+  assert.deepEqual(states, ['empty', 'empty', 'typing', 'typing', 'unknown', 'dialog']);
+});
+
+test('#1019 T-a a HUD without Context after /clear, empty box, idle: one prompt, acknowledged', t => {
+  const run = opusOnly(t, { hudNoContext: true });
+  assertOpusAcked(run);
+  assert.deepEqual(run.opus.events.slice(0, 3), ['pane send-keys Escape', 'pane send-text /clear', 'pane send-keys Enter']);
+  assert.ok(run.opus.lastPrompt.includes(run.s.head) && run.opus.lastPrompt.includes('Report-Task: i930-r1'), run.opus.lastPrompt);
+});
+
+test('#1019 T-b Context 12% after /clear is refused with the existing reason, even with an empty box and an idle agent', t => {
+  const run = opusOnly(t, { afterClearPercent: 12, statusAfterClear: 'idle' });
+  assert.equal(assertOpusRefused(run), CONTEXT_REASON);
+  assert.equal(run.rec.auditors['gpt-auditor'].acked, true);
+});
+
+test('#1019 T-c Context 0% is acknowledged as before, whatever the box and the status', t => {
+  assertOpusAcked(opusOnly(t, { noBox: true, statusAfterClear: 'working' }));
+});
+
+test('#1019 T-d/T-e/T-f/T-h/T-i no Context and not shown clear: refused with the box state and the status, no prompt', t => {
+  for (const [opus, words] of [
+    [{ hudNoContext: true, clearStuck: true }, ['typing', 'idle']],
+    [{ hudNoContext: true, boxText: 'x y' }, ['typing', 'idle']],
+    [{ hudNoContext: true, statusAfterClear: 'working' }, ['empty', 'working']],
+    [{ hudNoContext: true, noBox: true }, ['unknown', 'idle']],
+    [{ hudNoContext: true, statusAfterClear: 'blocked' }, ['empty', 'blocked']],
+    [{ hudNoContext: true, statusAfterClear: 'unknown' }, ['empty', 'unknown']],
+    [{ hudNoContext: true, statusAfterClear: null }, ['empty', 'no status']],
+    [{ hudNoContext: true, dialog: true }, ['dialog', 'idle']],
+  ]) {
+    const label = JSON.stringify(opus);
+    const reason = assertOpusRefused(opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: '0.2' }), label);
+    assert.notEqual(reason, CONTEXT_REASON, label);
+    assert.match(reason, /^\/clear was not confirmed on w1:p6 \(no Context in the HUD; /, label);
+    for (const word of words) assert.ok(reason.includes(word), `${label}: ${reason} lacks ${word}`);
+    assert.match(reason, /; no prompt sent$/, label);
+  }
+});
+
+test('#1019 T-g a dim prompt suggestion in the box counts as empty', t => {
+  assertOpusAcked(opusOnly(t, { hudNoContext: true, dimSuggestion: true }));
+});
+
+test('#1019 T1 decision table: HUD x box x status follows the oracle (seed 1019)', t => {
+  let a = 1019;
+  const rand = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let x = Math.imul(a ^ a >>> 15, 1 | a); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; };
+  const BOX = { empty: {}, dim: { dimSuggestion: true }, text: { boxText: 'x y' }, noBox: { noBox: true } };
+  const cells = [];
+  for (const box of Object.keys(BOX)) for (const status of ['idle', 'done', 'working']) cells.push([12, box, status]);
+  for (const box of Object.keys(BOX)) cells.push(['absent', box, 'working']);
+  const pick = list => list[Math.floor(rand() * list.length)];
+  for (let i = 0; i < 2; i++) cells.push([0, pick(Object.keys(BOX)), pick(['idle', 'done', 'working'])]);
+  cells.push(['absent', pick(['empty', 'dim']), 'done'], ['absent', pick(Object.keys(BOX)), pick(['idle', 'done'])]);
+  for (const [hud, box, status] of cells) {
+    const label = `seed 1019 cell ${hud}/${box}/${status}`;
+    const opus = { ...BOX[box], statusAfterClear: status, ...(hud === 'absent' ? { hudNoContext: true } : { afterClearPercent: hud }) };
+    const ok = hud === 0 || (hud === 'absent' && ['empty', 'dim'].includes(box) && ['idle', 'done'].includes(status));
+    const run = opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: '0.2' });
+    if (ok) {
+      // A working agent after /clear (Context 0%) is acknowledged at once by the prompt's working check.
+      assertOpusAcked(run, label);
+      continue;
+    }
+    const reason = assertOpusRefused(run, label);
+    if (hud === 12) assert.equal(reason, CONTEXT_REASON, label);
+    else { assert.notEqual(reason, CONTEXT_REASON, label); assert.ok(reason.includes(status), `${label}: ${reason}`); }
+  }
+});
+
+test('#1019 T2 the /clear wait is bounded by min(MADO_DISPATCH_CLEAR_SECS, MADO_DISPATCH_START_SECS) on both paths', t => {
+  const capped = opusOnly(t, { hudNoContext: true, boxText: 'x' }, { MADO_DISPATCH_CLEAR_SECS: '300', MADO_DISPATCH_START_SECS: '0.8' });
+  assertOpusRefused(capped, 'CLEAR 300, START 0.8');
+  assert.ok(capped.ms < 3500, `CLEAR 300, START 0.8 took ${capped.ms} ms`);
+  const short = opusOnly(t, { hudNoContext: true, boxText: 'x' }, { MADO_DISPATCH_CLEAR_SECS: '0.05', MADO_DISPATCH_START_SECS: '4' });
+  assertOpusRefused(short, 'CLEAR 0.05, START 4');
+  assert.ok(short.ms < 3000, `CLEAR 0.05, START 4 took ${short.ms} ms`);
+  const context = opusOnly(t, { afterClearPercent: 12 }, { MADO_DISPATCH_CLEAR_SECS: '0.05', MADO_DISPATCH_START_SECS: '4' });
+  assert.equal(assertOpusRefused(context, 'Context 12%, CLEAR 0.05, START 4'), CONTEXT_REASON);
+  assert.ok(context.ms < 3000, `Context 12%, CLEAR 0.05, START 4 took ${context.ms} ms`);
+});
+
+test('#1019 T3 an invalid MADO_DISPATCH_CLEAR_SECS exits 2 before any pane is touched', t => {
+  for (const value of ['', '0', '-1', 'abc', '301', '1e3']) {
+    const s = scenario(t);
+    s.env.MADO_DISPATCH_CLEAR_SECS = value;
+    const r = s.run();
+    assert.equal(r.status, 2, `${JSON.stringify(value)}\n${r.stderr}`);
+    assert.match(r.stderr, /^dispatch-audit: invalid MADO_DISPATCH_CLEAR_SECS$/m, JSON.stringify(value));
+    untouched(s);
+    assert.equal(fs.existsSync(path.join(s.records, 'i930-r1-dispatch.json')), false);
+  }
+});
+
+test('#1019 T4 the retry gate is unchanged without Context: a swallowed prompt is not sent again', t => {
+  const run = opusOnly(t, { hudNoContext: true, swallowFirst: true });
+  assert.equal(run.r.status, 1, run.r.stderr);
+  assert.equal(opusReason(run.r), 'prompt sent but the agent never reached working');
+  assert.equal(run.opus.prompts, 1);
+});
+
+test('#1019 T7 a refused /clear gate leaves the round dispatchable with --only opus', t => {
+  const run = opusOnly(t, { hudNoContext: true, statusAfterClear: 'working' }, { MADO_DISPATCH_CLEAR_SECS: '0.2' });
+  assertOpusRefused(run);
+  run.s.setOpus({ hudNoContext: true });
+  const again = run.s.run('--only', 'opus');
+  assert.equal(again.status, 0, again.stderr + again.stdout);
+  assert.equal(run.s.record().done, true);
+  assert.equal(run.s.record().auditors['opus-auditor'].acked, true);
+  assert.equal(run.s.opusS().prompts, 1);
+});
