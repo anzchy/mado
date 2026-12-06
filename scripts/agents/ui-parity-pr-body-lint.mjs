@@ -328,9 +328,13 @@ export function checkJourneySync(body, files, diff, beforeStrings, afterStrings,
     /^(?:.*View|.*Controller|.*Menu.*|.*Toolbar.*|.*Window.*)\.swift$/.test(file.split('/').at(-1));
   const token = /(?:Button\(|Menu\(|NSMenuItem|Text\(|\.help\(|\.accessibilityLabel\(|CommandGroup|\.frame\(width:)/;
   const triggers = new Set(files.filter(file => file === stringsPath || viewPath(file)));
+  // Git C-quotes unusual patch headers and appends a tab after paths with spaces.
+  // The -z name list and patch come from the same no-renames diff, in file order.
+  const appFiles = files.filter(file => file.startsWith('App/'));
+  let patchIndex = -1;
   let path;
   for (const line of diff.split(/\r?\n/)) {
-    if (line.startsWith('+++ b/')) path = line.slice(6);
+    if (line.startsWith('diff --git ')) path = appFiles[++patchIndex];
     else if (line.startsWith('+++ /dev/null')) path = undefined;
     else if (path?.startsWith('App/') && path.endsWith('.swift') &&
              line.startsWith('+') && !line.startsWith('+++') && token.test(line.slice(1))) triggers.add(path);
@@ -345,6 +349,8 @@ export function checkJourneySync(body, files, diff, beforeStrings, afterStrings,
   const context = `triggered by: ${[...triggers].join(', ')}${changedKeys.length ? `; user-facing keys: ${changedKeys.join(', ')}` : ''}`;
   const examples = 'Use exactly one line: Journey-Sync: updated J5, states/capture-bar.html — <one-line change> (and change states/journeys.html or states/*.html); or Journey-Sync: n/a (internal-refactor|bugfix-no-flow-change|minor-layout-tweak|unused-or-debug-string) — <explanation of at least 20 characters>.';
   const fail = message => ({ok: false, reason: `Journey-Sync: ${message}; ${context}. ${examples}`});
+  const catalogError = beforeStrings?.catalogError || afterStrings?.catalogError || manifest?.catalogError;
+  if (catalogError) return fail(catalogError);
   const lines = stripFencedCodeBlocks(body).split(/\r?\n/).filter(line => line.startsWith('Journey-Sync:'));
   if (lines.length !== 1) return fail('exactly one declaration line required');
   // Scan each separator once. Overlapping whitespace regex groups on an untrusted
@@ -432,23 +438,32 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     process.exitCode = 2;
   } else {
     try {
-      const base = execFileSync('git', ['merge-base', args[baseAt + 1], 'HEAD'], { encoding: 'utf8' }).trim();
-      const files = execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=ACMRDT', `${base}..HEAD`], { encoding: 'utf8' }).split('\0').filter(Boolean);
+      const root = execFileSync('git', ['rev-parse', '--show-toplevel'], {encoding: 'utf8'}).trim();
+      const git = args => execFileSync('git', args, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
+      const head = git(['rev-parse', 'HEAD']).trim();
+      const base = git(['merge-base', args[baseAt + 1], head]).trim();
+      const files = git(['diff', '--no-renames', '--name-only', '-z', '--diff-filter=ACMRDT', `${base}..${head}`]).split('\0').filter(Boolean);
       const body = readFileSync(args[bodyAt + 1], 'utf8');
-      const appDiff = execFileSync('git', ['diff', '--no-ext-diff', '--no-renames', '-U0', `${base}..HEAD`, '--', 'App/'],
-        {encoding: 'utf8', maxBuffer: 32 * 1024 * 1024});
+      const appDiff = execFileSync('git', ['diff', '--no-ext-diff', '--no-renames', '-U0', `${base}..${head}`, '--', 'App/'],
+        {cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024});
+      const atRevision = (rev, path) => {
+        try { return git(['show', `${rev}:${path}`]); }
+        catch (error) { if (error.status === 128) return null; throw error; }
+      };
+      const jsonAtRevision = (rev, path, fallback) => {
+        const source = atRevision(rev, path);
+        if (source === null) return fallback;
+        try { return JSON.parse(source); }
+        catch { return {catalogError: `malformed ${path} in ${rev === head ? 'HEAD' : 'base'}`}; }
+      };
       const stringsPath = 'App/Resources/Localizable.xcstrings';
       let beforeStrings = {}, afterStrings = {};
       if (files.includes(stringsPath)) {
-        try { beforeStrings = JSON.parse(execFileSync('git', ['show', `${base}:${stringsPath}`], {encoding: 'utf8'})); }
-        catch (error) { if (error.status !== 128) throw error; } // newly added catalog
-        afterStrings = JSON.parse(readFileSync(stringsPath, 'utf8'));
+        beforeStrings = jsonAtRevision(base, stringsPath, {strings:{}});
+        afterStrings = jsonAtRevision(head, stringsPath, {strings:{}});
       }
-      let manifest = {states: []}, journeys = '';
-      try { manifest = JSON.parse(readFileSync('design/prototypes/picsee-browser/states/manifest.json', 'utf8')); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
-      try { journeys = readFileSync('design/prototypes/picsee-browser/states/journeys.html', 'utf8'); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      const manifest = jsonAtRevision(head, 'design/prototypes/picsee-browser/states/manifest.json', {states:[]});
+      const journeys = atRevision(head, 'design/prototypes/picsee-browser/states/journeys.html') ?? '';
       let result = checkJourneySync(body, files, appDiff, beforeStrings, afterStrings, manifest, journeys);
       if (result.ok) result = checkUIParity(body, files);
       if (result.ok && (files.some(isUIFile) || /^Device-Smoke:/m.test(body)) && !validSmoke(body)) {
@@ -457,7 +472,6 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       }
       if (result.ok) result = checkSmokeInputs(body, files);
       if (result.ok) {
-        const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
         if (expectAt >= 0 && args[expectAt + 1].toLowerCase() !== head.toLowerCase()) {
           result = {ok:false, reason:'--expect does not match current PR head'};
         } else {

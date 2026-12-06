@@ -87,6 +87,109 @@ test('i1016 fix1 ignores Journey-Sync lines in fenced code blocks', () => {
   assert.equal(journey('```md\n' + na + '\n```', ['App/UI/CaptureView.swift']).ok, false);
 });
 
+test('i1016 fix1 associates real Git patches with non-ASCII, spaced and quoted paths', t => {
+  for (const name of ['é Helper.swift', 'Space Helper.swift', 'Quote"Helper.swift']) {
+    const repo = mkdtempSync(join(tmpdir(), 'journey-patch-'));
+    t.after(() => rmSync(repo, {recursive:true, force:true}));
+    const git = (...args) => execFileSync('git', args, {cwd:repo, encoding:'utf8'}).trim();
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'Test');
+    const file = `App/Logic/${name}`;
+    mkdirSync(join(repo, 'App/Logic'), {recursive:true});
+    writeFileSync(join(repo, file), 'let hidden = 1\n');
+    git('add', file); git('commit', '-qm', 'base');
+    writeFileSync(join(repo, file), 'let visible = Text("hello")\n');
+    git('add', file); git('commit', '-qm', 'UI token');
+    const patch = git('diff', '--no-ext-diff', '--no-renames', '-U0', 'HEAD^..HEAD', '--', 'App/');
+    const result = journey('', [file], patch);
+    assert.equal(result.ok, false, `${name}: ${patch}`);
+    assert.match(result.reason, /triggered by:/);
+    assert.ok(result.reason.includes(file), result.reason);
+  }
+});
+
+function journeyCliFixture(t) {
+  const repo = mkdtempSync(join(tmpdir(), 'journey-cli-'));
+  t.after(() => rmSync(repo, {recursive:true, force:true}));
+  const git = (...args) => execFileSync('git', args, {cwd:repo, encoding:'utf8'}).trim();
+  const write = (file, value) => { mkdirSync(join(repo, file, '..'), {recursive:true}); writeFileSync(join(repo, file), value); };
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'test@example.invalid'); git('config', 'user.name', 'Test');
+  write(stringsPath, JSON.stringify({strings:{Save:{localizations:{en:{stringUnit:{value:'Save'}}}}}}));
+  write(journeyPath, journeyHtml);
+  write('design/prototypes/picsee-browser/states/manifest.json', JSON.stringify(catalog));
+  write('README.md', 'base\n');
+  git('add', stringsPath, journeyPath, 'design/prototypes/picsee-browser/states/manifest.json', 'README.md');
+  git('commit', '-qm', 'base');
+  git('branch', 'base');
+  const bin = join(repo, 'bin'); mkdirSync(bin);
+  writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nconsole.log(JSON.stringify({body:process.env.GH_BODY}));\n`, {mode:0o755});
+  const body = join(repo, 'body.md');
+  const run = (declaration, cwd = repo) => {
+    const sha = git('rev-parse', 'HEAD');
+    writeFileSync(body, `${table}\nDevice-Smoke: n/a — test fixture\n${completeGates(sha)}\n${evidenceLink(321)}\n${declaration}\n`);
+    return spawnSync(process.execPath,
+      [fileURLToPath(new URL('./ui-parity-pr-body-lint.mjs', import.meta.url)), '--base', 'base', '--body-file', body, '--expect', sha],
+      {cwd, encoding:'utf8', env:{...process.env, PATH:`${bin}:${process.env.PATH}`, GH_BODY:evidenceMarker(sha)}});
+  };
+  return {repo, git, write, run};
+}
+
+test('i1016 fix1 catalog deletion and move accept a valid updated declaration through CLI', t => {
+  for (const move of [false, true]) {
+    const f = journeyCliFixture(t);
+    if (move) {
+      f.write('App/Resources/Archived.xcstrings', readFileSync(join(f.repo, stringsPath)));
+      f.git('add', 'App/Resources/Archived.xcstrings');
+    }
+    unlinkSync(join(f.repo, stringsPath));
+    f.write(journeyPath, journeyHtml + '\n<!-- reviewed -->');
+    f.git('add', '-u', stringsPath, journeyPath);
+    f.git('commit', '-qm', move ? 'move catalog' : 'delete catalog');
+    const result = f.run('Journey-Sync: updated J5 — described the removed catalog');
+    assert.equal(result.status, 0, move ? 'catalog move must pass' : 'catalog deletion must pass');
+  }
+});
+
+test('i1016 fix1 malformed committed catalog reports Journey-Sync diagnostics', t => {
+  const f = journeyCliFixture(t);
+  f.write(stringsPath, '{'); f.git('add', stringsPath); f.git('commit', '-qm', 'broken catalog');
+  const result = f.run('');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Journey-Sync:.*malformed.*App\/Resources\/Localizable\.xcstrings/s);
+  assert.match(result.stderr, /Journey-Sync: updated/);
+  assert.match(result.stderr, /Journey-Sync: n\/a/);
+});
+
+test('i1016 fix1 CLI reads committed catalog and design IDs despite dirty working tree', t => {
+  const f = journeyCliFixture(t);
+  f.write(stringsPath, JSON.stringify({strings:{Save:{localizations:{en:{stringUnit:{value:'Save Copy'}}}}}}));
+  f.git('add', stringsPath); f.git('commit', '-qm', 'changed wording');
+  f.write(stringsPath, JSON.stringify({strings:{Save:{localizations:{en:{stringUnit:{value:'Save'}}}}}}));
+  const rejected = f.run(na);
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.match(rejected.stderr, /user-facing keys: Save/);
+
+  const g = journeyCliFixture(t);
+  g.write('App/UI/CaptureView.swift', 'struct CaptureView {}\n');
+  g.write(journeyPath, journeyHtml + '\n<!-- reviewed -->');
+  g.git('add', 'App/UI/CaptureView.swift', journeyPath); g.git('commit', '-qm', 'changed UI and journey');
+  g.write(journeyPath, 'no journey IDs');
+  g.write('design/prototypes/picsee-browser/states/manifest.json', JSON.stringify({states:[]}));
+  const accepted = g.run(updated);
+  assert.equal(accepted.status, 0, accepted.stderr);
+});
+
+test('i1016 fix1 CLI discovers App changes when launched from a subdirectory', t => {
+  const f = journeyCliFixture(t);
+  f.write('App/UI/CaptureView.swift', 'struct CaptureView {}\n');
+  f.git('add', 'App/UI/CaptureView.swift'); f.git('commit', '-qm', 'changed UI');
+  const result = f.run('', join(f.repo, 'App'));
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Journey-Sync:.*App\/UI\/CaptureView\.swift/s);
+});
+
 const uiFiles = ['App/UI/InspectorPlaceholder.swift', 'App/Commands/CommandMenu.swift', 'Packages/MadoKit/Sources/MadoMacUI/States/ViewerStateHost.swift'];
 const table = '## UI-Parity\n\n| State | Design | Assertion | Status |\n|---|---|---|---|\n| Empty | abc | test | AUTO-PASS |\n';
 const head = '3de39c6012345678901234567890123456789012';
