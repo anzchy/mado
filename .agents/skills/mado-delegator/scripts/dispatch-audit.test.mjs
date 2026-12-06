@@ -443,7 +443,9 @@ test('#1019 T1 decision table: HUD x box x status follows the oracle (seed 1019)
     const label = `seed 1019 cell ${hud}/${box}/${status}`;
     const opus = { ...BOX[box], statusAfterClear: status, ...(hud === 'absent' ? { hudNoContext: true } : { afterClearPercent: hud }) };
     const ok = hud === 0 || (hud === 'absent' && ['empty', 'dim'].includes(box) && ['idle', 'done'].includes(status));
-    const run = opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: '0.2' });
+    // #1019 fix1: an accepted no-Context cell needs two polls (four herdr spawns) inside the bound; 0.2 s is too tight
+    // under gate load, so accept cells get 3 s (acceptance returns early) and refusal cells keep the 0.2 s bound.
+    const run = opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: ok ? '3' : '0.2' });
     if (ok) {
       // A working agent after /clear (Context 0%) is acknowledged at once by the prompt's working check.
       assertOpusAcked(run, label);
@@ -490,6 +492,7 @@ test('#1019 T7 a refused /clear gate leaves the round dispatchable with --only o
   const run = opusOnly(t, { hudNoContext: true, statusAfterClear: 'working' }, { MADO_DISPATCH_CLEAR_SECS: '0.2' });
   assertOpusRefused(run);
   run.s.setOpus({ hudNoContext: true });
+  run.s.env.MADO_DISPATCH_CLEAR_SECS = '3'; // #1019 fix1: the accepted rerun needs two polls; 0.2 s is too tight under load
   const again = run.s.run('--only', 'opus');
   assert.equal(again.status, 0, again.stderr + again.stdout);
   assert.equal(run.s.record().done, true);
