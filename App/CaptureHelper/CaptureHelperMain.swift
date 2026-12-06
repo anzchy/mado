@@ -134,7 +134,9 @@ private struct HelperLoginItem: CaptureLoginItemPort {
                                  recognizeAction: { [weak self] in self?.startSelection(.region, purpose: .recogniseText) },
                                  tableAction: { [weak self] in self?.requestTable() },
                                  collapseAction: { [weak self] in self?.collapse?.collapse() },
-                                 madoAction: { [weak self] in self?.openMado() })
+                                 madoAction: { [weak self] in self?.openMado() },
+                                 // #1012: the bar menu routes as the collapsed icon's menu (#1011), Quit included.
+                                 menuAction: { [weak self] in self?.collapse?.perform($0) })
         self.bar = bar
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: bar.frame.width, height: 40),
                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)

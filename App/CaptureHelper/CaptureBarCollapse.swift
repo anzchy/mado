@@ -21,9 +21,12 @@ struct CaptureStatusMenu: Equatable {
                                     .separator, .item(localize("Quit Capture Bar"), .quit)])
     }
 
-    /// The expanded bar's menu (#1012): its right-click menu and the 「…」 button's.
+    /// The expanded bar's menu (#1012; owner on #984: 「bar: Collapse, Open Mado, Quit」): its right-click menu and the
+    /// 「…」 button's. 收起到菜单栏, 打开 Mado, a separator, 退出截图工具条.
     static func bar(localize: (String) -> String) -> CaptureStatusMenu {
-        CaptureStatusMenu(entries: [])
+        CaptureStatusMenu(entries: [.item(localize("Collapse to Menu Bar"), .collapse),
+                                    .item(localize("Open Mado"), .openMado), .separator,
+                                    .item(localize("Quit Capture Bar"), .quit)])
     }
 }
 
@@ -90,7 +93,7 @@ struct CaptureStatusMenu: Equatable {
     func perform(_ action: CaptureStatusMenu.Action) {
         switch action {
         case .show: restore()
-        case .collapse: break
+        case .collapse: collapse()
         case .openMado: openMado()
         case .quit:
             guard !quitPending else { return }
