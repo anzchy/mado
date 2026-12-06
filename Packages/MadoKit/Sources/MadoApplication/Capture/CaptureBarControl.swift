@@ -128,7 +128,7 @@ public actor CaptureBarControl {
             try await process.startCaptureBar()
         } else {
             // #1021: a login item left by the helper's Quit (the helper cannot remove it) goes now.
-            if let loginItem { _ = await CaptureLoginReconciliation.reconcile(loginItem: loginItem, preferences: preferences) }
+            if let loginItem { _ = await loginItem.reconcile(barEnabled: false, preferences: preferences) }
             try await process.stopCaptureBar()
         }
     }

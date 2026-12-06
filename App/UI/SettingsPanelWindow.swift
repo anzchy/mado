@@ -49,8 +49,11 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         self.defaults = defaults()
     }
 
+    /// The helper writes this switch in its own process (Quit Capture Bar, #1021); synchronise first so a read right
+    /// after its signal sees that write rather than this process's cached value (fix1 M1), as the helper's read does.
     func isCaptureBarEnabled() -> Bool {
-        defaults?.bool(forKey: CaptureBarIdentity.enabledKey) == true
+        defaults?.synchronize()
+        return defaults?.bool(forKey: CaptureBarIdentity.enabledKey) == true
     }
 
     func setCaptureBarEnabled(_ enabled: Bool) {
@@ -129,7 +132,8 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         UserDefaultsCaptureShortcutPreferences.shared() ?? UserDefaultsCaptureShortcutPreferences(defaults: .standard)
     static let sharedCaptureFolder: any CaptureFolderPreferencePort =
         UserDefaultsCaptureFolderPreferences.shared() ?? UserDefaultsCaptureFolderPreferences(defaults: .standard)
-    static let sharedCaptureLoginItem: any CaptureLoginItemPort = SMAppServiceCaptureLoginItem()
+    /// One serialiser for every Mado path that changes the login item (#1021 fix1 M2).
+    static let sharedCaptureLoginItem: any CaptureLoginItemPort = CaptureLoginItemSerializer(SMAppServiceCaptureLoginItem())
     static let sharedCaptureControl = CaptureBarControl(preferences: sharedCapturePreferences,
                                                         process: WorkspaceCaptureBarProcess(),
                                                         loginItem: sharedCaptureLoginItem)
@@ -670,9 +674,9 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             let failures = await captureShortcuts.failures()
             let folder = await captureFolder.folderRecord()
             // #1021: a login item left with the switch off (the helper's Quit cannot remove it) is removed here; a
-            // refusal leaves it registered, which the row shows with its Retry.
-            let loginStatus = await CaptureLoginReconciliation.reconcile(loginItem: captureLoginItem,
-                                                                         preferences: capturePreferences)
+            // refusal leaves it registered, which the row shows with its Retry. The switch read above is the one the
+            // rows show and the one reconciliation starts from (fix1 L4).
+            let loginStatus = await captureLoginItem.reconcile(barEnabled: enabled, preferences: capturePreferences)
             guard refreshID == captureRefreshID else { return }
             captureEnabled.state = enabled ? .on : .off
             captureAfterSave?.state = output.savesToFolder ? .on : .off

@@ -65,27 +65,77 @@ public enum CaptureLoginReconciliation {
         return await loginItem.status()
     }
 
-    /// Stub (#1021 fix1): `barEnabled` is not used yet.
+    /// #1021 fix1 (L4): `barEnabled` is the switch the caller read once for this refresh, so the row pairs that value
+    /// with the status returned here. Read on: nothing is removed. Read off: the switch and the status are read again
+    /// right before the removal, so a bar turned back on in the meantime keeps its login item.
     public static func reconcile(loginItem: any CaptureLoginItemPort, barEnabled: Bool,
                                  preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
-        await reconcile(loginItem: loginItem, preferences: preferences)
+        guard !barEnabled else { return await loginItem.status() }
+        return await reconcile(loginItem: loginItem, preferences: preferences)
     }
 }
 
-/// Stub (#1021 fix1): forwards every call to `base`; serialisation comes with the fix.
+/// #1021 fix1 (M2): one login item for every Mado path that changes it (Settings' refreshes, its switch and Retry,
+/// CaptureBarControl's bar-off and launch paths). Calls run one at a time in the order they arrive; a removal asked
+/// for while another is already waiting joins that one, and each removal checks the switch and the status itself
+/// when its turn comes, so an older removal never undoes a newer enable.
 public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
     private let base: any CaptureLoginItemPort
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waitingRemoval: Task<CaptureLoginItemStatus, Never>?
 
     public init(_ base: any CaptureLoginItemPort) { self.base = base }
 
-    /// Test seam: calls waiting behind the one in progress. Stub: nothing waits yet.
-    func pendingWaiters() -> Int { 0 }
+    /// Test seam: calls waiting behind the one in progress.
+    func pendingWaiters() -> Int { waiters.count }
 
-    public func status() async -> CaptureLoginItemStatus { await base.status() }
-    public func register() async throws { try await base.register() }
-    public func unregister() async throws { try await base.unregister() }
+    private func acquire() async {
+        if busy {
+            await withCheckedContinuation { waiters.append($0) }
+        } else {
+            busy = true
+        }
+    }
+
+    private func release() {
+        if waiters.isEmpty { busy = false }
+        else { waiters.removeFirst().resume() }
+    }
+
+    public func status() async -> CaptureLoginItemStatus {
+        await acquire()
+        defer { release() }
+        return await base.status()
+    }
+
+    public func register() async throws {
+        await acquire()
+        defer { release() }
+        try await base.register()
+    }
+
+    public func unregister() async throws {
+        await acquire()
+        defer { release() }
+        try await base.unregister()
+    }
+
     public func openLoginItemsSettings() async { await base.openLoginItemsSettings() }
+
     public func reconcile(barEnabled: Bool, preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
-        await CaptureLoginReconciliation.reconcile(loginItem: base, barEnabled: barEnabled, preferences: preferences)
+        guard !barEnabled else { return await status() }
+        if let waiting = waitingRemoval { return await waiting.value }
+        let removal = Task { await self.removeLeftItem(preferences) }
+        waitingRemoval = removal
+        return await removal.value
+    }
+
+    private func removeLeftItem(_ preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
+        await acquire()
+        // Its turn has come: a later request waits for a fresh check rather than joining this one.
+        waitingRemoval = nil
+        defer { release() }
+        return await CaptureLoginReconciliation.reconcile(loginItem: base, preferences: preferences)
     }
 }
