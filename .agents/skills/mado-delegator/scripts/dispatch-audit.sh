@@ -366,6 +366,8 @@ def parse_adopt(argv):
         if key not in ADOPT_REQUIRED + ADOPT_OPTIONAL or key in opts or len(rest) < 2 or not rest[1]:
             usage(ADOPT_USAGE)
         opts[key], rest = rest[1], rest[2:]
+    if "--reason" not in opts:
+        usage(f"dispatch-audit: adopt needs --reason <text> (why the prompt was sent by hand)\n{ADOPT_USAGE}")
     if any(key not in opts for key in ADOPT_REQUIRED) or opts.get("--only", "gpt") not in ("gpt", "opus"):
         usage(ADOPT_USAGE)
     if any(key in opts and not PANE.fullmatch(opts[key]) for key in ("--gpt-pane", "--opus-pane")):
@@ -397,15 +399,22 @@ def adopt(argv):
     """#1020: record an audit prompt the delegator sent by hand. Read-only on herdr (one `agent list`); refused, with
     nothing written, unless every targeted auditor is `working` now."""
     task, opts = parse_adopt(argv)
+    if not opts["--reason"].strip():
+        raise Refused("--reason is blank; say why the prompt was sent by hand")
     warn_config_override()
     head, reports = checked_inputs(opts)
     record_path, record = load_record(opts, task, head)
     only = opts.get("--only")
     targets = [n for n in AUDITORS if only is None or n.startswith(only)]
+    for name in targets:
+        if record["auditors"].get(name, {}).get("acked"):
+            raise Refused(f"{name} already acknowledged {task} at {head}; nothing to adopt")
     try:
         agents = json.loads(herdr("agent", "list"))["result"]["agents"]
         if not isinstance(agents, list):
             raise TypeError
+    except NotAcked as exc:  # no observation, no record: a refusal, never NOT DONE
+        raise Refused(str(exc)) from exc
     except (KeyError, TypeError, ValueError) as exc:
         raise Refused("herdr agent list did not return an agent list") from exc
     clock = int(time.time())
@@ -414,6 +423,10 @@ def adopt(argv):
     for name in targets:
         req_key, _, pane_key = AUDITORS[name]
         pane = observed(name, opts.get(pane_key), agents)
+        # Stale-report guard: a report already there and older than this second belongs to an earlier turn.
+        if os.path.lexists(reports[name]) and int(os.lstat(reports[name]).st_mtime) < clock:
+            raise Refused(f"{name} report {reports[name]} is older than the adopt time {stamp} (stale report); a round "
+                          "writes a new report (new round ID)")
         entries[name] = {"pane": pane, "request": opts[req_key], "report": reports[name], "head": head,
                          "dispatched_at": stamp, "acked": True, "acked_at": stamp, "manual": True,
                          "manual_reason": opts["--reason"]}
