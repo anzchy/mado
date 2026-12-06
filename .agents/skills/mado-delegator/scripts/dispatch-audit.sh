@@ -10,7 +10,8 @@
 # #1019: cleared = within min(MADO_DISPATCH_CLEAR_SECS (default 10), MADO_DISPATCH_START_SECS) the HUD shows Context 0%,
 # or the HUD shows no Context text (the live HUD drops it after /clear) and the session is PROVEN cleared (fix1): two
 # polls in a row read the same screen, which differs from the screen read before /clear, starts with Claude's banner
-# and has no conversation row (`❯`, `⏺`, `⎿`, a spinner line ...) between the banner and the input box; the box is
+# (its logo row naming Claude Code v<n>) and has only blank rows or right-aligned notices between the banner and the
+# input box (a prompt, a reply or any of its lines is conversation); the box is
 # empty (listen-notify.py's classifier on `pane read --format ansi`; Claude's dim suggestion is not input) and the agent
 # idle or done. An empty box and an idle agent alone are also the screen before /clear, so they prove nothing. A HUD
 # showing Context above 0% is never accepted. The bound is a hard deadline: every herdr call and sleep in the wait is
@@ -155,26 +156,32 @@ def claude_input_state(screen):
     return listen_notify()[0](screen)
 
 
-# #1019 fix1: rows Claude draws for a conversation (user prompt, reply, tool result, spinner and turn summary lines).
-# Not conversation: the banner's logo rows (▐ ▝ ▘ ▛ ▜ ▀ █) and right-aligned notices such as `✘ Auto-update failed`.
-CONVERSATION_ROW = re.compile(r"\s*[❯>⏺●⎿✻✶✳✢✽·*]")
-BANNER = "Claude Code"
+# #1019 fix1: Claude's banner is its logo row naming `Claude Code v<n>` as the first row drawn, then the logo's other rows
+# (live fixtures/claude-screens/idle-fresh.ansi). Under it a cleared session draws only blank rows and right-aligned
+# notices such as `✘ Auto-update failed` until the input box; any other row (a user prompt, a reply, its indented
+# lines, a table) is conversation. Prose that names Claude Code is not the banner.
+LOGO = "\u2580\u2584\u2588\u2596-\u259f"  # ▀ ▄ █ and the quadrant blocks ▖..▟ (▐ ▛ ▜ ▝ ▘)
+BANNER_ROW = re.compile(rf"\s*[{LOGO}\u2590][{LOGO}\u2590 ]*\s+Claude Code v\d")
+LOGO_ROW = re.compile(rf"\s*[{LOGO}\u2590]")
+NOTICE_ROW = re.compile(r" {20,}\S")
 
 
 def fresh_screen(screen, before):
     """(plain screen, None) when the screen proves a cleared session, else (plain, why not): it differs from the screen
-    read before /clear, its first non-blank rows hold Claude's banner, and no conversation row lies between the banner
-    and the input box's top rule."""
+    read before /clear, its first row drawn is Claude's banner, and between the banner's logo rows and the input box's
+    top rule there are only blank rows and right-aligned notices."""
     plain, _, rules = listen_notify()[1](screen)
     text = "\n".join(plain).strip("\n")
     if text == before:
         return text, "unchanged since before /clear"
     top = rules[-2] if len(rules) >= 2 else len(plain)
     drawn = [i for i in range(top) if plain[i].strip()]
-    banner = next((i for i in drawn[:2] if BANNER in plain[i]), None)
-    if banner is None:
+    if not drawn or not BANNER_ROW.match(plain[drawn[0]]):
         return text, "without Claude's banner at the top"
-    if any(CONVERSATION_ROW.match(plain[i]) for i in drawn if i > banner):
+    end = drawn[0] + 1
+    while end < top and LOGO_ROW.match(plain[end]):
+        end += 1
+    if any(not NOTICE_ROW.match(plain[i]) for i in drawn if i >= end):
         return text, "with conversation rows above the box"
     return text, None
 
@@ -188,12 +195,14 @@ def wait_cleared(pane, deadline, before):
     (fresh_screen) with an empty box and the agent idle or done. Context above 0% is never accepted. `deadline` is
     hard: every herdr call and sleep is clamped to the time left, and nothing is accepted after it."""
     bound = min(CLEAR, START)
-    seen = {"percent": None, "box": "unknown", "status": None, "screen": "not read"}
+    seen = {"read": False, "percent": None, "box": "unknown", "status": None, "screen": "not read"}
     agreed = None
 
     def expired():
         within = (f" within {bound:g}s (min of MADO_DISPATCH_CLEAR_SECS, default 10, and MADO_DISPATCH_START_SECS); "
                   "no prompt sent")
+        if not seen["read"]:
+            return NotAcked(f"/clear was not confirmed on {pane} (no screen read finished){within}")
         if seen["percent"] is not None:
             return NotAcked(f"/clear did not reach Context 0% on {pane}{within}")
         return NotAcked(f"/clear was not confirmed on {pane} (no Context in the HUD; input box {seen['box']}, agent "
@@ -214,6 +223,7 @@ def wait_cleared(pane, deadline, before):
 
     while True:
         screen = call(lambda limit: herdr("pane", "read", pane, "--source", "visible", "--format", "ansi", timeout=limit))
+        seen["read"] = True
         seen["percent"] = percent_in(screen)
         if seen["percent"] == 0:
             if left() <= 0:
@@ -237,7 +247,7 @@ def wait_cleared(pane, deadline, before):
         if left() <= 0:
             raise expired()
         if qualifying is None:  # a first qualifying read is confirmed by the next one at once
-            time.sleep(min(POLL, left()))
+            time.sleep(max(0.0, min(POLL, left())))
 
 
 def dispatch_opus(pane, prompt):
