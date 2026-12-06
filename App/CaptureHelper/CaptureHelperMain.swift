@@ -102,11 +102,8 @@ import MadoMacUI
         UserDefaults(suiteName: CaptureBarIdentity.appGroupID)?.bool(forKey: CaptureBarIdentity.enabledKey) == true
     }
 
+    /// Only after `CaptureHelperStartup.launch` found the switch on.
     private func start() {
-        guard Self.barEnabled() else {
-            NSApp.terminate(nil)
-            return
-        }
         let bar = CaptureBarView(captureAction: { [weak self] in self?.capture() },
                                  regionAction: { [weak self] in self?.startSelection(.region) },
                                  windowAction: { [weak self] in self?.startSelection(.window) },

@@ -59,6 +59,7 @@ enum CaptureHelperInstanceClaim: Equatable {
 @MainActor enum CaptureHelperStartup {
     static func launch(lock: any CaptureHelperInstanceLockPort, barEnabled: () -> Bool, exit: () -> Void,
                        start: () -> Void) {
-        if lock.claim() == .heldElsewhere { exit() } else { start() }
+        // #1021: a helper started at login after Quit Capture Bar (the switch off) exits here too, before any bar.
+        if lock.claim() == .heldElsewhere || !barEnabled() { exit() } else { start() }
     }
 }
