@@ -321,6 +321,11 @@ export function checkSmokeInputs(body, files) {
   return { ok: false, reason: 'App inputs changed; Device-Smoke PASS needs inputs=<hash> from scripts/ci/app-inputs-hash.mjs (the head-SHA form is only for tooling-only PRs)' };
 }
 
+// #1016: pure PR-body rule; the CLI supplies the changed files, App diff and catalog.
+export function checkJourneySync(body, files, diff, beforeStrings, afterStrings, manifest, journeys) {
+  throw Error('Journey-Sync rule is not implemented');
+}
+
 // Only the CLI touches git; checkGates receives evidence through this boundary.
 function gitAdapter() {
   const cwd = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
