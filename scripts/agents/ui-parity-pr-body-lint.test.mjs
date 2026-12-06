@@ -66,6 +66,27 @@ test('i1016 n/a refuses changed user-facing xcstrings keys but allows shouldTran
   assert.deepEqual(journey(na, [stringsPath], '', {}, {strings: {'Debug Key': {shouldTranslate: false}}}), {ok: true});
 });
 
+test('i1016 fix1 long malformed updated line returns within a bounded child run', () => {
+  const source = `import {checkJourneySync} from ${JSON.stringify(new URL('./ui-parity-pr-body-lint.mjs', import.meta.url).href)};
+const result = checkJourneySync('Journey-Sync: updated' + ' '.repeat(8200) + 'x', ['App/UI/CaptureView.swift'], '', {}, {}, {states:[]}, '');
+if (result.ok) process.exitCode = 1;`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', source], {encoding: 'utf8', timeout: 1500});
+  assert.equal(run.status, 0, `long line exceeded 1.5s or passed: ${run.error?.message ?? run.stderr}`);
+});
+
+test('i1016 fix1 rejects whitespace-only updated explanations for all separators', () => {
+  for (const dash of ['—', '–', '-']) {
+    const result = journey(`Journey-Sync: updated J5 ${dash}   `, ['App/UI/CaptureView.swift', journeyPath]);
+    assert.equal(result.ok, false, dash);
+  }
+});
+
+test('i1016 fix1 ignores Journey-Sync lines in fenced code blocks', () => {
+  assert.deepEqual(journey('```md\nJourney-Sync: n/a (internal-refactor) — This is quoted guidance, not a declaration.\n```\n' + na,
+    ['App/UI/CaptureView.swift']), {ok:true});
+  assert.equal(journey('```md\n' + na + '\n```', ['App/UI/CaptureView.swift']).ok, false);
+});
+
 const uiFiles = ['App/UI/InspectorPlaceholder.swift', 'App/Commands/CommandMenu.swift', 'Packages/MadoKit/Sources/MadoMacUI/States/ViewerStateHost.swift'];
 const table = '## UI-Parity\n\n| State | Design | Assertion | Status |\n|---|---|---|---|\n| Empty | abc | test | AUTO-PASS |\n';
 const head = '3de39c6012345678901234567890123456789012';

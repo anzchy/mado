@@ -345,12 +345,25 @@ export function checkJourneySync(body, files, diff, beforeStrings, afterStrings,
   const context = `triggered by: ${[...triggers].join(', ')}${changedKeys.length ? `; user-facing keys: ${changedKeys.join(', ')}` : ''}`;
   const examples = 'Use exactly one line: Journey-Sync: updated J5, states/capture-bar.html — <one-line change> (and change states/journeys.html or states/*.html); or Journey-Sync: n/a (internal-refactor|bugfix-no-flow-change|minor-layout-tweak|unused-or-debug-string) — <explanation of at least 20 characters>.';
   const fail = message => ({ok: false, reason: `Journey-Sync: ${message}; ${context}. ${examples}`});
-  const lines = body.split(/\r?\n/).filter(line => line.startsWith('Journey-Sync:'));
+  const lines = stripFencedCodeBlocks(body).split(/\r?\n/).filter(line => line.startsWith('Journey-Sync:'));
   if (lines.length !== 1) return fail('exactly one declaration line required');
-  const separator = String.raw`\s+(?:—|–|-)\s+`;
-  const updated = new RegExp(`^Journey-Sync: updated\\s+(.+?)${separator}(.+)$`).exec(lines[0]);
-  if (updated) {
-    const ids = updated[1].split(',').map(id => id.trim());
+  // Scan each separator once. Overlapping whitespace regex groups on an untrusted
+  // PR body can backtrack for minutes on a long line without a separator.
+  const splitExplanation = value => {
+    let best;
+    for (const dash of ['—', '–', '-']) {
+      for (let at = value.indexOf(dash); at !== -1; at = value.indexOf(dash, at + 1)) {
+        if (at > 0 && at + 1 < value.length && /[ \t]/.test(value[at - 1]) && /[ \t]/.test(value[at + 1]) &&
+            (best === undefined || at < best)) best = at;
+      }
+    }
+    return best === undefined ? undefined : [value.slice(0, best).trim(), value.slice(best + 1).trim()];
+  };
+  const updatedPrefix = /^Journey-Sync: updated[ \t]+/.exec(lines[0]);
+  if (updatedPrefix) {
+    const parts = splitExplanation(lines[0].slice(updatedPrefix[0].length));
+    if (!parts || !parts[1]) return fail('updated needs a nonblank one-line explanation');
+    const ids = parts[0].split(',').map(id => id.trim());
     const stateFiles = new Set((manifest?.states ?? []).map(state => `states/${state.file}`));
     const journeyIDs = new Set([...journeys.matchAll(/\bid:\s*['"](J\d+)['"]/g)].map(match => match[1]));
     if (!ids.length || ids.some(id => !journeyIDs.has(id) && !stateFiles.has(id))) return fail('updated names an unknown or empty journey/state ID');
@@ -358,11 +371,12 @@ export function checkJourneySync(body, files, diff, beforeStrings, afterStrings,
       return fail('updated requires a changed states/journeys.html or states/*.html file');
     return {ok: true};
   }
-  const na = new RegExp(`^Journey-Sync: n/a \\(([^)]+)\\)${separator}(.+)$`).exec(lines[0]);
-  if (!na) return fail('invalid declaration format');
+  const na = /^Journey-Sync: n\/a \(([^)]+)\)/.exec(lines[0]);
+  const explanation = na && splitExplanation(lines[0].slice(na[0].length));
+  if (!na || !explanation || explanation[0]) return fail('invalid declaration format');
   if (!['internal-refactor', 'bugfix-no-flow-change', 'minor-layout-tweak', 'unused-or-debug-string'].includes(na[1]))
     return fail('unknown n/a reason code');
-  if (na[2].trim().length < 20) return fail('n/a explanation must be at least 20 characters');
+  if (explanation[1].length < 20) return fail('n/a explanation must be at least 20 characters');
   if (changedKeys.length) return fail('n/a cannot cover changed user-facing xcstrings keys');
   return {ok: true};
 }
