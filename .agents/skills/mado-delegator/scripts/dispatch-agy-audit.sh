@@ -75,6 +75,55 @@ MODE = re.compile(r"(?:^|\s)(auto|accept-edits|plan) · ")
 CARD = re.compile(r"^\s*(?:>\s*)?[0-9]\.\s+(?:Yes|No)\b|Requesting permission|Allow (?:access to|creation of) this file\?"
                   r"|Run this command\?|↑/↓ Navigate(?! · enter Select)|Navigate · tab Amend|· f full diff")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# #1019: a long prompt wraps over many box rows on a narrow pane. fix1 (M2): only verified framing is removed, never a
+# character of the text: the outer `│` columns of a framed box (every row framed or none), the prompt marker `>` of the
+# first row at column c, and columns c and c+1 of every continuation row, which must all be glyph rows (`>` at c) or all
+# indent rows (blank). Anything else is ambiguous (None): never empty, never equal to a prompt.
+FRAME = "\u2502"
+MARKER = re.compile(r"(\s*)>(?: |$)")
+
+
+def box_text(rows):
+    """The text in agy's input-box rows (payloads joined by a space; "" for an empty box, every row a bare `>`), or None
+    when the layout is ambiguous: no marker on the first row, a half-framed box, a continuation row that is neither a
+    glyph nor an indent row, glyph and indent rows mixed, or a blank or bare-`>` row among text rows. Trailing blank
+    rows are box padding."""
+    rows = [row.rstrip() for row in rows]
+    while rows and not rows[-1].strip():
+        rows.pop()
+    if not rows:
+        return None
+    if rows[0].lstrip().startswith(FRAME):
+        if not all(len(row.strip()) >= 2 and row.lstrip().startswith(FRAME) and row.endswith(FRAME) for row in rows):
+            return None
+        rows = [row.lstrip()[1:-1].rstrip() for row in rows]
+    first = MARKER.match(rows[0])
+    if not first:
+        return None
+    col = len(first.group(1))
+    payloads, kinds = [rows[0][col + 2:]], set()
+    for row in rows[1:]:
+        if not row[:col].strip() and row[col:col + 1] == ">" and row[col + 1:col + 2] in ("", " "):
+            kinds.add("glyph")
+        elif not row[:col + 2].strip():
+            kinds.add("indent")
+        else:
+            return None
+        payloads.append(row[col + 2:])
+    if len(kinds) > 1:
+        return None
+    if not any(payload.strip() for payload in payloads):
+        return ""
+    if not all(payload.strip() for payload in payloads):
+        return None
+    return " ".join(payload.strip() for payload in payloads)
+
+
+def squash(text):
+    """Text with whitespace removed (only whitespace, fix1): what a wrapped box is compared by."""
+    return re.sub(r"\s+", "", text)
+
+
 USAGE = ("usage: dispatch-agy-audit.sh <round> --worktree <wt> --branch <b> --head <sha> --base <sha> --agy-pane <wN:pX> "
          "[--agy-dir <dir>] [--record-dir <dir>]\n"
          "usage: dispatch-agy-audit.sh <round> --check --head <sha> [--record-dir <dir>]")
@@ -278,21 +327,37 @@ class Screen:
         if len(rules) >= 2:
             top, bottom = rules[-2], rules[-1]
             self.above = lines[:top]
-            box = " ".join(line.strip() for line in lines[top + 1:bottom]).strip()
-            self.input = box[1:].strip() if box.startswith(">") else box
+            rows = lines[top + 1:bottom]
+            text = box_text(rows)
+            # An ambiguous box is text, never empty (fix1): it holds something this parser cannot vouch for.
+            self.readable = text is not None
+            self.input = text if text is not None else (" ".join(row.strip() for row in rows if row.strip())
+                                                        or "<an input box this parser cannot read>")
             self.has_box = True
             self.below = lines[bottom + 1:]
         else:
-            self.above, self.input, self.has_box, self.below = lines, "", False, []
+            self.above, self.input, self.has_box, self.below, self.readable = lines, "", False, [], False
 
     def prompts(self):
         """`> ` lines above the input box, except a card's highlighted `> 1. Yes, …` option."""
         return [line for line in self.above if line.lstrip().startswith(">") and not CARD.search(line)]
 
-    def conversation(self):
-        """Everything from the first `> ` line above the input box on, whitespace removed (agy wraps long prompts)."""
-        idx = next((i for i, line in enumerate(self.above) if line.lstrip().startswith(">")), None)
-        return "" if idx is None else re.sub(r"\s+", "", "".join(self.above[idx:]))
+    def shows(self, want):
+        """The conversation above the box draws exactly `want` (whitespace aside, fix1): a block that starts at a `> `
+        row and continues in one layout, read as box_text() reads the box, squashes to it. Work lines under an indented
+        prompt look like continuation rows, so every prefix of the block is tried; equality with the whole prompt is
+        required."""
+        want = squash(want)
+        for i, line in enumerate(self.above):
+            if not MARKER.match(line) or CARD.search(line):
+                continue
+            for j in range(i + 1, len(self.above) + 1):
+                text = box_text(self.above[i:j])
+                if text is None or not want.startswith(squash(text)):
+                    break
+                if squash(text) == want:
+                    return True
+        return False
 
     def mode(self):
         m = MODE.search(self.footer)
@@ -305,11 +370,11 @@ class Screen:
         return any(CARD.search(line) for line in self.lines)
 
     def ready(self, want):
-        """The input box holds exactly `want` (whitespace aside: agy wraps) and nothing is under it but the footer (blank
+        """The input box holds exactly `want` (whitespace and verified framing aside, box_text(): agy wraps, #1019) and nothing is under it but the footer (blank
         lines aside), or, for a typed slash command, agy's slash menu: that command highlighted first, then only other
         command rows and blank lines, then the menu's navigation line. A card replaces the box, so any other
         line under the box means it is not safe to press a key."""
-        if not self.has_box or not self.below or re.sub(r"\s+", "", self.input) != re.sub(r"\s+", "", want):
+        if not self.has_box or not self.below or not self.readable or squash(self.input) != squash(want):
             return False
         # agy's live slash menu (#1007): the highlighted row, other command rows, a blank line, the navigation line.
         rows = [line for line in self.below[:-1] if line.strip()]
@@ -455,17 +520,16 @@ def clear(pane, rename):
 def send(pane, prompt):
     """Type the prompt and press Enter, each keystroke guarded (never `herdr agent prompt`: it presses Enter whatever
     the screen shows, and herdr shows a file card as done, so its blocked check does not see it; fix2 probe)."""
-    want = re.sub(r"\s+", "", prompt)
     guarded(pane, ["send-text", pane, prompt], "", START, "typing the prompt")
     guarded(pane, ["send-keys", pane, "Enter"], prompt, START, "the prompt's Enter")
     view, status, ok = wait(pane, time.monotonic() + START,
-                            lambda v, st: v.card() or (st == "working" and want in v.conversation()))
+                            lambda v, st: v.card() or (st == "working" and v.shows(prompt)))
     if view.card():
         raise NotAcked(f"a permission prompt is waiting on {pane} (status {status}); answer it by hand (never with Enter) "
                        "or press Escape")
     if ok:
         return
-    if want not in view.conversation():
+    if not view.shows(prompt):
         raise NotAcked(f"the conversation on {pane} does not show the prompt within {START:g}s (status {status})")
     raise NotAcked(f"agy-auditor did not reach working within {START:g}s (status {status})")
 
