@@ -137,6 +137,8 @@ function boxRows(p) {
   if (!p.input && scenario.emptyRows) return Array(scenario.emptyRows).fill('>');
   const rows = wrapRows(p.input || '', p.cols, scenario.wrapStyle, true);
   if (p.input && scenario.boxMutate === 'glyphRow') rows.push('>');
+  // The extra row is drawn under a typed prompt only, never under a typed slash command (/clear stays clearable).
+  if (scenario.boxMutate === 'glyphRow' && (p.input || '').startsWith('/') && rows.at(-1) === '>') rows.pop();
   if (p.input && scenario.boxMutate === 'frameBroken' && rows.length > 1) rows[1] = rows[1].replace(/ │$/, '');
   return rows;
 }
