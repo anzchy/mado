@@ -1169,3 +1169,42 @@ test('i1020 R6 no option skips the pane read: unknown, duplicate or valueless op
   }
   assert.equal(fs.existsSync(recordPath(s)), false);
 });
+
+test('i1020 R7 (coverage) adopt usage: no task, an option as task, an unsafe task, a missing option, a bad --only', t => {
+  const s = scenario(t);
+  setStatus(s, { gpt: 'working' });
+  const args = adoptArgs(s, { only: 'gpt' });
+  const noReport = args.filter((a, i) => a !== '--gpt-report' && args[i - 1] !== '--gpt-report');
+  for (const [label, argv, re] of [['no task', ['adopt'], ADOPT_USAGE], ['option as task', ['adopt', '-x', ...args.slice(2)], ADOPT_USAGE],
+    ['missing --gpt-report', noReport, ADOPT_USAGE], ['--only both', adoptArgs(s, { only: 'both' }), ADOPT_USAGE]]) {
+    assertAdoptRefused(s, () => s.runArgs(argv), [re], { usage: true, label });
+  }
+  // An unsafe task ID: the normal path's one-line message, with the adopt usage after it.
+  const unsafe = s.runArgs(['adopt', '../i930', ...args.slice(2)]);
+  assert.equal(unsafe.status, 2);
+  assert.match(unsafe.stderr, /^dispatch-audit: invalid task '\.\.\/i930'; usage: dispatch-audit\.sh adopt /m);
+  assert.equal(fs.existsSync(recordPath(s)), false);
+  assert.deepEqual(s.gptS().events, []);
+});
+
+test('i1020 R8 (coverage) a malformed agent list refuses; a corrupt record is replaced, not trusted', t => {
+  const s = scenario(t);
+  setStatus(s, { gpt: 'working', opus: 'working' });
+  const path0 = s.env.PATH;
+  for (const [label, body] of [['agents not a list', '{"result":{"agents":{}}}'], ['not JSON', 'agent list'], ['no result', '{"id":1}']]) {
+    const bin = path.join(s.dir, `bin-${label.replace(/\W+/g, '-')}`);
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'herdr'), `#!/bin/bash\nprintf '%s\\n' '${body}'\n`, { mode: 0o755 });
+    s.env.PATH = `${bin}:${path0}`;
+    assertAdoptRefused(s, () => adopt(s), [/herdr agent list did not return an agent list/], { label });
+  }
+  s.env.PATH = path0;
+  fs.mkdirSync(s.records, { recursive: true });
+  fs.writeFileSync(recordPath(s), '{ "task": "i930-r1", "auditors": {"gpt-auditor": {"acked": true');
+  const r = adopt(s, { only: 'gpt' });
+  assert.equal(r.status, 1, r.stderr + r.stdout);
+  const rec = s.record();
+  assert.equal(rec.head, s.head);
+  assert.equal(rec.auditors['gpt-auditor'].manual, true);
+  assert.deepEqual(rec.auditors['opus-auditor'], { head: s.head, acked: false, reason: 'not dispatched for this head' });
+});
