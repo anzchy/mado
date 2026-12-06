@@ -30,8 +30,9 @@ func captureCatalog(_ locale: String) throws -> [String: String] {
         #expect(catalog[permissionNote] == expectedNote)
         for (key, value) in expected[locale]! { #expect(catalog[key] == value) }
         let bar = CaptureBarView(localize: { catalog[$0] ?? $0 }, captureAction: {})
-        // #878: icon-only (state 37, owner variant A 2026-11-24): one 297×40 bar in every language.
-        #expect(bar.frame.width == 297)
+        // #878: icon-only (state 37, owner variant A 2026-11-24): one bar width in every language; 333 since the
+        // 「…」 button (#1012), was 297.
+        #expect(bar.frame.width == 333)
         // #685: the grip is a drag handle, not a button (capture-bar.html:109).
         let grip = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "capture.grip" })
         let collapse = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "capture.collapse" } as? NSButton)

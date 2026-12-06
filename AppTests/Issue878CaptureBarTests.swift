@@ -5,6 +5,7 @@ import Testing
 // 2026-11-24 variant A): every button icon-only, its name and shortcut in the tooltip, 截图并识别表格 after
 // 截图并识别文字. Geometry from the page's CSS: padding 4, gap 2, grip and collapse 32×32 (.icon-only), every
 // .action 34×32, the separator 1 px with 2 px margins: 4 + 32 + 5 × 34 + 5 + 34 + 32 + 8 × 2 + 4 = 297 × 40.
+// #1012 adds the 「…」 button (34, after a 2 gap) at the right end: 297 + 36 = 333 × 40 (owner 「Accept ~333 pt」).
 
 @MainActor private func bar878(_ catalog: [String: String], shortcuts: [String: String] = [:]) -> CaptureBarView {
     CaptureBarView(localize: { catalog[$0] ?? $0 }, captureAction: {}, recognizeAction: {}, tableAction: {},
@@ -19,11 +20,11 @@ import Testing
 func issue878BarIsIconOnlyInStateThirtySevensOrderAndSize(_ locale: String) throws {
     let catalog = try captureCatalog(locale)
     let bar = bar878(catalog)
-    #expect(bar.frame.size == CGSize(width: 297, height: 40))
+    #expect(bar.frame.size == CGSize(width: 333, height: 40))  // #1012: was 297
     let ordered = bar.subviews.sorted { $0.frame.minX < $1.frame.minX }.map { $0.accessibilityIdentifier() }
         .filter { !$0.isEmpty }
     #expect(ordered == ["capture.grip", "capture.region", "capture.window", "capture.screen", "capture.text",
-                        "capture.table", "capture.mado", "capture.collapse"])
+                        "capture.table", "capture.mado", "capture.collapse", "capture.more"])
     // capture-bar.html:111-117 aria-label: the full name of each action.
     let names: [(String, String, CGFloat)] = [
         ("capture.region", "Region Capture", 38), ("capture.window", "Window Capture", 74),
