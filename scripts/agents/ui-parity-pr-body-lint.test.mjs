@@ -5,7 +5,66 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkGates, checkUIParity, checkMadoVerifyEvidence, checkSmokeInputs } from './ui-parity-pr-body-lint.mjs';
+import { checkGates, checkUIParity, checkMadoVerifyEvidence, checkSmokeInputs, checkJourneySync } from './ui-parity-pr-body-lint.mjs';
+
+const journeyPath = 'design/prototypes/picsee-browser/states/journeys.html';
+const statePath = 'design/prototypes/picsee-browser/states/capture-bar.html';
+const stringsPath = 'App/Resources/Localizable.xcstrings';
+const catalog = {states: [{file: 'capture-bar.html'}]};
+const journeyHtml = "{ id: 'J5', name: 'Capture' }";
+const updated = 'Journey-Sync: updated J5, states/capture-bar.html — explained the changed capture path';
+const na = 'Journey-Sync: n/a (internal-refactor) — This only rearranges private helpers.';
+const journey = (body, files, diff = '', before = {}, after = {}) =>
+  checkJourneySync(body, files, diff, before, after, catalog, journeyHtml);
+const appDiff = (path, line) => `diff --git a/${path} b/${path}\n+++ b/${path}\n@@ -0,0 +1 @@\n${line}\n`;
+
+test('i1016 triggers on xcstrings, view and chrome files, or added App UI tokens', () => {
+  assert.equal(journey('', [stringsPath], '', {}, {}).ok, false);
+  for (const file of ['App/Viewer/ViewerView.swift', 'Packages/MadoKit/Sources/MadoMacUI/WindowController.swift',
+    'App/Commands/CommandMenuBuilder.swift', 'App/UI/MainToolbarItem.swift', 'App/UI/MainWindowFrame.swift']) {
+    assert.equal(journey('', [file]).ok, false, file);
+  }
+  for (const token of ['Button(', 'Menu(', 'NSMenuItem', 'Text(', '.help(', '.accessibilityLabel(', 'CommandGroup', '.frame(width:']) {
+    assert.equal(journey('', ['App/Logic/Helper.swift'], appDiff('App/Logic/Helper.swift', `+${token}`)).ok, false, token);
+  }
+});
+
+test('i1016 ignores non-view refactors, removed UI tokens and untriggered bodies', () => {
+  assert.deepEqual(journey('', ['App/Logic/Helper.swift'], appDiff('App/Logic/Helper.swift', '+private let count = 1')), {ok: true});
+  assert.deepEqual(journey('', ['App/Logic/Helper.swift'], appDiff('App/Logic/Helper.swift', '-Button(')), {ok: true});
+  assert.deepEqual(journey('', ['scripts/agents/tool.mjs']), {ok: true});
+  assert.deepEqual(journey(updated, ['scripts/agents/tool.mjs']), {ok: true});
+});
+
+test('i1016 accepts updated IDs and typed n/a', () => {
+  assert.deepEqual(journey(updated, ['App/UI/CaptureView.swift', statePath]), {ok: true});
+  assert.deepEqual(journey('Journey-Sync: updated J5 - changed capture flow', ['App/UI/CaptureView.swift', journeyPath]), {ok: true});
+  assert.deepEqual(journey(na, ['App/UI/CaptureView.swift']), {ok: true});
+});
+
+test('i1016 rejects missing, duplicate and malformed Journey-Sync declarations', () => {
+  const files = ['App/UI/CaptureView.swift', statePath];
+  for (const body of ['', `${updated}\n${na}`, 'Journey-Sync: updated J99 — changed flow',
+    'Journey-Sync: updated states/missing.html — changed flow',
+    'Journey-Sync: n/a (internal-refactor) — too short',
+    'Journey-Sync: n/a (made-up) — This is a long enough explanation.']) {
+    const result = journey(body, files);
+    assert.equal(result.ok, false, body);
+    assert.match(result.reason, /App\/UI\/CaptureView\.swift/);
+    assert.match(result.reason, /Journey-Sync: updated/);
+    assert.match(result.reason, /Journey-Sync: n\/a/);
+  }
+  assert.equal(journey(updated, ['App/UI/CaptureView.swift']).ok, false);
+});
+
+test('i1016 n/a refuses changed user-facing xcstrings keys but allows shouldTranslate false', () => {
+  const old = {strings: {'Menu Save': {localizations: {en: {stringUnit: {value: 'Save'}}}}}};
+  const changed = {strings: {'Menu Save': {localizations: {en: {stringUnit: {value: 'Save Copy'}}}}}};
+  const result = journey(na, [stringsPath], '', old, changed);
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /Menu Save/);
+  assert.deepEqual(journey(na, [stringsPath], '', {}, {strings: {'Debug Key': {shouldTranslate: false}}}), {ok: true});
+});
 
 const uiFiles = ['App/UI/InspectorPlaceholder.swift', 'App/Commands/CommandMenu.swift', 'Packages/MadoKit/Sources/MadoMacUI/States/ViewerStateHost.swift'];
 const table = '## UI-Parity\n\n| State | Design | Assertion | Status |\n|---|---|---|---|\n| Empty | abc | test | AUTO-PASS |\n';
@@ -397,8 +456,12 @@ test('deletion-only UI diff requires a table through the CLI', t => {
   const bin=join(repo,'bin');
   mkdirSync(bin);
   writeFileSync(join(bin,'gh'), `#!${process.execPath}\nconsole.log(JSON.stringify({body:process.env.GH_BODY}));\n`,{mode:0o755});
-  const runLint=(base='base')=>spawnSync(process.execPath,[script,'--base',base,'--body-file',body],
-    {cwd:repo,encoding:'utf8',env:{...process.env,PATH:`${bin}:${process.env.PATH}`,GH_BODY:evidenceMarker(git('rev-parse','HEAD').trim())}});
+  const runLint=(base='base')=>{
+    const withJourney = join(repo, 'body-journey.md');
+    writeFileSync(withJourney, readFileSync(body, 'utf8') + '\n' + na + '\n');
+    return spawnSync(process.execPath,[script,'--base',base,'--body-file',withJourney],
+      {cwd:repo,encoding:'utf8',env:{...process.env,PATH:`${bin}:${process.env.PATH}`,GH_BODY:evidenceMarker(git('rev-parse','HEAD').trim())}});
+  };
   const link=evidenceLink(321);
   const result = runLint();
   assert.equal(result.status, 1, result.stdout + result.stderr);
