@@ -13,7 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const freshDir = path.join(here, 'fixtures/fresh-codex');
 const helper = path.join(here, 'start-fresh-codex.sh');
 
-function scenario(t, { name = 'gpt-imple-9', cwd } = {}) {
+function scenario(t, { name = 'gpt-imple-9', cwd, processInfo = {} } = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i901-fc-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bin = path.join(dir, 'bin');
@@ -43,12 +43,13 @@ function scenario(t, { name = 'gpt-imple-9', cwd } = {}) {
   };
   const stateFile = path.join(dir, 'state.json');
   fs.writeFileSync(stateFile, JSON.stringify({ phase: 'old', name, status: 'idle', cwd: cwd?.(dir) ?? paneHome, reads: 0, prompts: 0, events: [] }));
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_SCENARIO: JSON.stringify({ dialog: true }),
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_SCENARIO: JSON.stringify({ dialog: true, ...processInfo }),
     MADO_FIXTURE_STATE: stateFile, MADO_FIXTURE_DIR: freshDir, MADO_FRESH_START_SECS: '0.8',
     MADO_FRESH_CONFIRM_SECS: '0.25', MADO_FRESH_POLL_SECS: '0.02' };
   const run = (...args) => spawnSync('/bin/bash', [helper, ...args], { env, encoding: 'utf8', timeout: 10000 });
   const state = () => JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  return { dir, paneHome, repo, alien, run, state, name };
+  const setState = changes => fs.writeFileSync(stateFile, JSON.stringify({ ...state(), ...changes }));
+  return { dir, paneHome, repo, alien, run, state, setState, name };
 }
 const untouched = s => { assert.equal(s.state().prompts, 0); assert.ok(!s.state().events.includes('send-new'), 'pane was touched'); };
 
@@ -147,4 +148,69 @@ test('#901 fix1 (gpt M3, opus M3) the prompt names the task worktree as a whole 
     const r = ok.run('w1:p5', ok.name, '--cwd', ok.paneHome, '--task-worktree', wt2, '--prompt', prompt.replaceAll(wt, wt2));
     assert.equal(r.status, 0, prompt + r.stderr);
   }
+});
+
+const codex = argv => [{ name: 'codex', argv, pid: 1234 }];
+const restart = (name = 'gpt-imple-9') => `/quit in the pane, then herdr agent start ${name} --kind codex --pane w1:p5 -- -m gpt-6-sol -c model_reasoning_effort=medium -s danger-full-access`;
+
+test('#1018 full form checks the implementer process before sending /new', t => {
+  for (const [argv, accepted] of [
+    [['codex', '-s', 'danger-full-access'], true],
+    [['codex', '--sandbox', 'danger-full-access'], true],
+    [['codex', 'resume', 'abc'], false],
+    [['codex', '-s', 'workspace-write'], false],
+  ]) {
+    const s = scenario(t, { processInfo: { processes: codex(argv) } });
+    const wt = s.repo('651-demo');
+    const r = s.run('w1:p5', s.name, '--cwd', s.paneHome, '--task-worktree', wt, '--prompt', `Worktree: ${wt}`);
+    assert.equal(r.status, accepted ? 0 : 1, r.stderr + r.stdout);
+    if (accepted) assert.equal(s.state().status, 'working');
+    else {
+      assert.equal(r.stderr, `FAIL start-fresh-codex: pane w1:p5 missing -s danger-full-access; ${restart()}\n`);
+      untouched(s);
+    }
+  }
+});
+
+test('#1018 prompt-and-confirm checks the implementer process before prompting', t => {
+  for (const [processInfo, reason] of [
+    [{ processes: codex(['codex', 'resume', 'abc']) }, /missing -s danger-full-access/],
+    [{ processes: [] }, /process.*not found/],
+    [{ processError: true }, /process.*unavailable|process.*unreadable/],
+  ]) {
+    const s = scenario(t, { processInfo });
+    const wt = s.repo('651-demo');
+    s.setState({ phase: 'empty' });
+    const r = s.run('prompt-and-confirm', 'w1:p5', s.name, '--cwd', s.paneHome, '--task-worktree', wt, `Worktree: ${wt}`);
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stderr, reason);
+    assert.ok(r.stderr.includes(restart()));
+    untouched(s);
+  }
+  const s = scenario(t, { processInfo: { processes: codex(['codex', '--sandbox', 'danger-full-access']) } });
+  const wt = s.repo('651-demo');
+  s.setState({ phase: 'empty' });
+  const ok = s.run('prompt-and-confirm', 'w1:p5', s.name, '--cwd', s.paneHome, '--task-worktree', wt, `Worktree: ${wt}`);
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+  assert.equal(s.state().status, 'working');
+});
+
+test('#1018 auditor dispatch does not require a sandbox flag', t => {
+  const s = scenario(t, { name: 'gpt-auditor', processInfo: { processes: codex(['codex', 'resume', 'abc']) } });
+  const r = s.run('w1:p5', s.name, '--cwd', s.paneHome, '--prompt', 'Audit #1018');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(s.state().status, 'working');
+  assert.ok(!s.state().events.includes('process-info'));
+});
+
+test('#1018 ignores child processes when checking the Codex launch flags', t => {
+  const s = scenario(t, { processInfo: { processes: [
+    ...codex(['codex', 'resume', 'abc']),
+    { name: 'codex-code-mode-host', argv: ['codex-code-mode-host', '-s', 'danger-full-access'], pid: 1235 },
+  ] } });
+  const wt = s.repo('651-demo');
+  const r = s.run('w1:p5', s.name, '--cwd', s.paneHome, '--task-worktree', wt, '--prompt', `Worktree: ${wt}`);
+  assert.equal(r.status, 1, r.stderr + r.stdout);
+  assert.equal(r.stderr, `FAIL start-fresh-codex: pane w1:p5 missing -s danger-full-access; ${restart()}\n`);
+  untouched(s);
 });
