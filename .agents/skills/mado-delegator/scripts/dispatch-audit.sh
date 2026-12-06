@@ -346,7 +346,15 @@ def write_record(path, record):
     os.replace(tmp, path)
 
 
+def adopt(argv):
+    """#1020: record a hand-sent audit prompt (stub; not implemented yet)."""
+    print("dispatch-audit: adopt not implemented", file=sys.stderr)
+    return 3
+
+
 def main():
+    if sys.argv[1:2] == ["adopt"]:
+        return adopt(sys.argv[2:])
     task, opts = parse(sys.argv[1:])
     if os.environ.get("MADO_CODEX_CONFIG"):  # #930 fix1 (gpt M1): a test override must never pass unnoticed.
         print(f"dispatch-audit: warning: MADO_CODEX_CONFIG={os.environ['MADO_CODEX_CONFIG']} replaces ~/.codex/config.toml "
