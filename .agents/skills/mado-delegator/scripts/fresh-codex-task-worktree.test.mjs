@@ -240,3 +240,51 @@ test('#1018 fix1 accepts equivalent sandbox option spellings and rejects near mi
     }
   }
 });
+
+test('#1018 fix1 parses sandbox options before -- and lets the last value win', t => {
+  const cases = [
+    [['codex', 'resume', '--', '-s', 'danger-full-access'], false],
+    [['codex', '-m', '--', '-s', 'danger-full-access'], false],
+    [['codex', '-s', '--', '-s', 'danger-full-access'], false],
+    [['codex', '-s', 'danger-full-access', '-s', 'read-only'], false],
+    [['codex', '-s', 'workspace-write', '--sandbox=danger-full-access'], true],
+    [['codex', '-s', 'danger-full-access', '--', '-s', 'read-only'], true],
+    [['codex', '--sandbox=danger-full-access', '-s=workspace-write'], false],
+  ];
+  for (const [argv, accepted] of cases) {
+    const s = scenario(t, { processInfo: { processes: codex(argv) } });
+    const wt = s.repo('651-demo');
+    const r = s.run('w1:p5', s.name, '--cwd', s.paneHome, '--task-worktree', wt, '--prompt', `Worktree: ${wt}`);
+    assert.equal(r.status, accepted ? 0 : 1, `${argv.join(' ')}: ${r.stderr}${r.stdout}`);
+    if (accepted) assert.equal(s.state().status, 'working');
+    else untouched(s);
+  }
+});
+
+test('#1018 fix1 does not treat the value of a known option as a sandbox flag', t => {
+  for (const option of ['-m', '-c', '-p', '-C', '--model', '--config', '--profile', '--cd']) {
+    const s = scenario(t, { processInfo: { processes: codex(['codex', option, '-s', 'danger-full-access']) } });
+    const wt = s.repo('651-demo');
+    const r = s.run('w1:p5', s.name, '--cwd', s.paneHome, '--task-worktree', wt, '--prompt', `Worktree: ${wt}`);
+    assert.equal(r.status, 1, `${option}: ${r.stderr}${r.stdout}`);
+    untouched(s);
+  }
+});
+
+test('#1018 fix1 refuses ambiguous, malformed, or wrong-pane process info before typing', t => {
+  const cases = [
+    [{ processes: [...codex(['codex', '-s', 'danger-full-access']), ...codex(['codex', '-s', 'danger-full-access'])] }, /process not found or ambiguous/],
+    [{ processes: [{ name: 'codex', pid: 1234 }] }, /process not found or ambiguous/],
+    [{ processes: [{ name: 'codex', argv: ['codex', null, '-s', 'danger-full-access'], pid: 1234 }] }, /process not found or ambiguous/],
+    [{ processPaneId: 'w1:p6' }, /process unreadable: wrong pane or process list/],
+  ];
+  for (const [processInfo, reason] of cases) {
+    const s = scenario(t, { processInfo });
+    const wt = s.repo('651-demo');
+    const r = s.run('w1:p5', s.name, '--cwd', s.paneHome, '--task-worktree', wt, '--prompt', `Worktree: ${wt}`);
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stderr, reason);
+    assert.ok(r.stderr.includes(restart()));
+    untouched(s);
+  }
+});

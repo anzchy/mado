@@ -85,7 +85,7 @@ switch (action) {
     event('process-info');
     if (scenario.processError) { process.stderr.write('process info unavailable\n'); save(); process.exit(1); }
     process.stdout.write(JSON.stringify({ result: { type: 'pane_process_info', process_info: {
-      pane_id: 'w1:p5', foreground_processes: scenario.processes ?? [
+      pane_id: scenario.processPaneId ?? 'w1:p5', foreground_processes: scenario.processes ?? [
         { name: 'codex', argv: ['codex', '-m', 'gpt-6-sol', '-s', 'danger-full-access'], pid: 1234 },
       ],
     } } }) + '\n');

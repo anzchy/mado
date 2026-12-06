@@ -66,15 +66,37 @@ def check_implementer_process(pane, name):
         processes = info["foreground_processes"]
         codex = [item for item in processes if isinstance(item, dict) and
                  isinstance(item.get("argv"), list) and item["argv"] and
-                 isinstance(item["argv"][0], str) and os.path.basename(item["argv"][0]) == "codex"]
+                 all(isinstance(arg, str) for arg in item["argv"]) and
+                 os.path.basename(item["argv"][0]) == "codex"]
     except (Refused, KeyError, TypeError, ValueError) as exc:
         raise Refused(f"pane {pane} Codex process unreadable: {exc}; {restart}") from exc
     if len(codex) != 1:
         raise Refused(f"pane {pane} Codex process not found or ambiguous; {restart}")
     argv = codex[0]["argv"]
-    if not any(argv[i:i + 2] in (["-s", "danger-full-access"], ["--sandbox", "danger-full-access"])
-               or argv[i] in ("--sandbox=danger-full-access", "-s=danger-full-access", "-sdanger-full-access")
-               for i in range(len(argv))):
+    value_options = {"-m", "-c", "-p", "-C", "--model", "--config", "--profile", "--cd"}
+    sandbox = None
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            break
+        if arg in value_options:
+            if i + 1 < len(argv) and argv[i + 1] == "--":
+                break
+            i += 2
+            continue
+        if arg in ("-s", "--sandbox"):
+            if i + 1 < len(argv) and argv[i + 1] == "--":
+                break
+            sandbox = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 2
+            continue
+        if arg.startswith("--sandbox="):
+            sandbox = arg[len("--sandbox="):]
+        elif arg.startswith("-s"):
+            sandbox = arg[2:].removeprefix("=")
+        i += 1
+    if sandbox != "danger-full-access":
         raise Refused(f"pane {pane} missing -s danger-full-access; {restart}")
 
 
