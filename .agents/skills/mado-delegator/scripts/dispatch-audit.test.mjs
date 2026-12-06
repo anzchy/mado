@@ -1208,3 +1208,48 @@ test('i1020 R8 (coverage) a malformed agent list refuses; a corrupt record is re
   assert.equal(rec.auditors['gpt-auditor'].manual, true);
   assert.deepEqual(rec.auditors['opus-auditor'], { head: s.head, acked: false, reason: 'not dispatched for this head' });
 });
+
+test('i1020 R9 (coverage) an empty or non-string status is no status; a report from the adopt second is fresh', t => {
+  for (const status of ['', 1]) {
+    const s = scenario(t);
+    setStatus(s, { gpt: status });
+    assertAdoptRefused(s, () => adopt(s, { only: 'gpt' }), [/gpt-auditor on w1:p5 has no status, not working/], { label: JSON.stringify(status) });
+  }
+  // Same second as the adopt: not older, so accepted and left as it is. Retried when the second rolls over mid-run.
+  let checked = false;
+  for (let attempt = 0; attempt < 5 && !checked; attempt++) {
+    const s = scenario(t);
+    setStatus(s, { gpt: 'working' });
+    const file = reportOf(s, 'gpt-auditor');
+    fs.writeFileSync(file, 'Report-Task: i930-r1\n');
+    const t0 = Math.floor(Date.now() / 1000);
+    fs.utimesSync(file, t0, t0);
+    const r = adopt(s, { only: 'gpt' });
+    const t1 = Math.floor(Date.now() / 1000);
+    if (t1 !== t0) continue;
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.equal(s.record().auditors['gpt-auditor'].dispatched_at, new Date(t0 * 1000).toISOString().replace('.000Z', 'Z'));
+    assert.equal(fs.statSync(file).mtimeMs, t0 * 1000);
+    checked = true;
+  }
+  assert.ok(checked, 'every attempt crossed a second boundary');
+});
+
+test('i1020 R10 (coverage) without --record-dir the record goes to realpath(HOME/.mado)/herdr/delegator/dispatch', t => {
+  const s = scenario(t);
+  setStatus(s, { gpt: 'working' });
+  const home = path.join(s.dir, 'home');
+  const real = path.join(s.dir, 'picsee');
+  fs.mkdirSync(home);
+  fs.mkdirSync(real);
+  fs.symlinkSync(real, path.join(home, '.mado'));
+  s.env.HOME = home;
+  const args = adoptBase(s);
+  const at = args.indexOf('--record-dir');
+  args.splice(at, 2);
+  const r = s.runArgs(adoptArgs(s, { args, only: 'gpt' }));
+  assert.equal(r.status, 1, r.stderr + r.stdout);
+  const want = path.join(real, 'herdr', 'delegator', 'dispatch', 'i930-r1-dispatch.json');
+  assert.match(r.stdout, new RegExp(`^record: ${esc1020(want)}$`, 'm'));
+  assert.equal(JSON.parse(fs.readFileSync(want, 'utf8')).auditors['gpt-auditor'].manual, true);
+});
