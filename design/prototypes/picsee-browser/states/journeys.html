@@ -310,7 +310,7 @@ const JOURNEYS = [
               { k: '从菜单栏图标菜单退出：同上 → 35 工具条关闭', q: 'state=collapsed&menu=1', to: 'settings', toQ: 'section=capture&bar=off' }] },
           { id: 'J5-bar-menu', loop: true, p: 'capture-bar', q: 'menu=1', title: '37 工具条菜单', t: '点工具条最右的「更多」（…），或在工具条上右键', outs: [
               { k: '「收起到菜单栏」→ 只剩菜单栏图标', to: 'capture-bar', toQ: 'state=collapsed' }],
-            variants: [['hover=region', '悬停提示']] },
+            variants: [['hover=region', '工具条悬停提示']] },
           { id: 'J5-collapse', loop: true, p: 'capture-bar', q: 'state=collapsed&menu=1', title: '37 收起到菜单栏 · 图标菜单', t: '收起到菜单栏，再点菜单栏图标：出现菜单，不直接恢复', outs: [
               { k: '「显示截图工具条」→ 回到 37', to: 'capture-bar' }],
             variants: [['state=collapsed', '菜单栏图标']] },

@@ -70,8 +70,10 @@ python3 -m http.server 4313 --bind 127.0.0.1 --directory design/prototypes/picse
 | 页面 / URL | 元素 | 值 |
 | --- | --- | --- |
 | 37 `capture-bar.html` | `.capture-bar` | [473.5, 56, 333, 40]：水平居中，顶部 56 = 菜单栏 24 + 32；padding 4，按钮间距 2，圆角 `--radius-popover`；所有按钮只有图标（owner 2026-11-24，选 A），名称和快捷键在悬停提示里；最右的「更多」34×32（#1012，owner 2026-12-05「Accept ~333 pt」） |
-| 37 同上 | 拖动把手 `.grip`；`[data-action=region]` | 把手 32×32；动作按钮 34×32、只有 18 的图标，区域截图按钮 [529.5, 60, 34, 32]；动作依次为区域、窗口、全屏、识别文字、识别表格，分隔线后是打开 Mado、收起 |
-| 37 `?state=collapsed` | 菜单栏图标 `#menubar-icon`；提示 `#tooltip` | 图标 [1162.7, 1, 26, 22]；提示「点按显示截图工具条」右对齐图标，图标下方 6 |
+| 37 同上 | 拖动把手 `.grip`；`[data-action=region]` | 把手 32×32；动作按钮 34×32、只有 18 的图标，区域截图按钮 [511.5, 60, 34, 32]；动作依次为区域、窗口、全屏、识别文字、识别表格，分隔线后是打开 Mado、收起、更多 |
+| 37 `?menu=1` | 工具条菜单 `#bar-menu` | [597, 102, 210, 99] |
+| 37 `?state=collapsed` | 菜单栏图标 `#menubar-icon` | 图标 [1162.7, 1, 26, 22]，可访问名称「截图工具条」；收起状态不画提示 |
+| 37 `?state=collapsed&menu=1` | 图标菜单 `#icon-menu` | [979, 27, 210, 99] |
 | 38 `capture-thumbnail.html` | 角落 `#corner`；缩略图 `.thumb` | 右 20、下 20；缩略图 [1020, 595, 240, 156]，边框 3 `--color-panel`，圆角 8 |
 | 38 `?hover=1` | 关闭按钮 `#thumb-close` | [1027, 602, 20, 20]：距缩略图外框左上 (7, 7)，即边框 3 内再 4 |
 | 38 `?kind=text&panel=1` | 文字面板 `#panel` | 宽 380，右 20、下 20 |
