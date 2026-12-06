@@ -44,9 +44,9 @@ enum SettingsSection: String, CaseIterable {
 actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
     private let defaults: UserDefaults?
 
-    /// Test seam (#1021 fix1): the App Group defaults.
-    init(defaults: UserDefaults? = UserDefaults(suiteName: CaptureBarIdentity.appGroupID)) {
-        self.defaults = defaults
+    /// Test seam (#1021 fix1): makes the App Group defaults (a factory, so no defaults object crosses into the actor).
+    init(defaults: @Sendable () -> UserDefaults? = { UserDefaults(suiteName: CaptureBarIdentity.appGroupID) }) {
+        self.defaults = defaults()
     }
 
     func isCaptureBarEnabled() -> Bool {
