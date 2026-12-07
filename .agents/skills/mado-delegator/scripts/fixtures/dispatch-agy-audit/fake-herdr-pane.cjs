@@ -131,6 +131,7 @@ function convRows(text, cols, style) {
   const rows = wrapRows(shown, cols, style, false);
   if (mutate === 'glyphRow') rows.splice(1, 0, '>');
   if (mutate === 'extraAfter') rows.push('  continuation after the prompt');
+  if (mutate === 'prefixRow') rows.unshift('> extra prefix');
   return rows;
 }
 function boxRows(p) {
@@ -217,6 +218,8 @@ switch (action) {
   case 'agent get': {
     const [id, p] = target(args[2]);
     if (!p.agent) fail('agent_not_found', `agent ${args[2]} not found`);
+    if (scenario.slowClearGuardGet && p.input === '/clear')
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, scenario.slowClearGuardGet * 1000);
     ok('cli:agent:get', { type: 'agent_info', agent: entry(id, p) });
     break;
   }
