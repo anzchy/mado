@@ -179,7 +179,10 @@ import MadoMacUI
 
     /// One tracking area per control, over its frame, for as long as the bar exists, active while the helper is not.
     private func installTooltipAreas() {
-        for area in trackingAreas where area.userInfo?["id"] is String { removeTrackingArea(area) }
+        for area in trackingAreas {
+            guard area.userInfo?["id"] is String else { continue }
+            removeTrackingArea(area)
+        }
         trackers = []
         for view in subviews {
             let id = view.accessibilityIdentifier()
