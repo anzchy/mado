@@ -144,7 +144,8 @@ import MadoMacUI
         self.status = status
         self.panel = panel
         let layout = layout
-        collapse = CaptureBarCollapseController(bar: panel, changed: { collapsed in
+        collapse = CaptureBarCollapseController(bar: panel, changed: { [weak self] collapsed in
+            self?.bar?.hideTooltip()  // the bar is gone: so is its tooltip (#985)
             Task { await layout.setCollapsed(collapsed) }
         }, openMado: { [weak self] in self?.openMado() }, quit: { [quitBar] in Task { await quitBar.quit() } })
         NotificationCenter.default.addObserver(self, selector: #selector(barMoved(_:)), name: NSWindow.didMoveNotification,
@@ -249,6 +250,7 @@ import MadoMacUI
     }
 
     private func shortcutPressed(_ action: CaptureShortcutAction) {
+        bar?.hideTooltip()  // a Capture or a collapse must not find the tooltip on screen (#985)
         switch CaptureHelperCommand.command(for: action) {
         case .selectRegion(let purpose): startSelection(.region, purpose: purpose)
         case .selectWindow: startSelection(.window)
@@ -296,6 +298,8 @@ import MadoMacUI
     }
 
     private func startSelection(_ mode: CaptureSelectionPanel.Mode, purpose: CaptureSelectionPurpose = .capture) {
+        // A shortcut or Mado's table request: the bar's tooltip goes first (#985).
+        CaptureBarView.selectionStarts(on: bar)
         // With Quit pending no drag starts (#1011 fix2 #7b): its Capture would be refused.
         guard collapse?.acceptsCaptures != false, selectionPanels.isEmpty, selectionAdmission.begin() else { return }
         noteFrontApp()
