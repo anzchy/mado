@@ -166,19 +166,138 @@ def screen_state(screen):
     return "waiting"
 
 
-def choose_current_worktree(pane):
+# #1031: the dialog sometimes drops the first Enter. Retry Enter only (never 1 again: once the dialog has closed, 1 would
+# be typed into the composer), only while the dialog is still the latest screen, and at most DIALOG_ENTERS in total.
+DIALOG_ENTERS = 3
+
+
+def dialog_closed(pane, text):
+    return Refused(f"directory dialog closed but the Codex prompt is not empty (composer {shown(text)}); "
+                   f"clear it in {pane} (ctrl+u), then rerun")
+
+
+def answer_dialog(pane, deadline, previous):
+    """Choose option 1 (Use current Git worktree) and confirm the dialog closed to an empty fresh Codex prompt."""
+    # i1031-fix1 (audit H2, M5): dialog text above a composer that holds anything (a draft, /new residue, or text that
+    # cannot be read) is scrollback of a dialog that already closed: no key at all, not even 1.
+    below = live_composer(previous)
+    if below:
+        raise dialog_closed(pane, below)
     herdr("pane", "send-keys", pane, "1")
     herdr("pane", "send-keys", pane, "enter")
-
-
-def wait_empty(pane, deadline, previous=""):
+    enters, entered_at = 1, time.monotonic()
+    retry_after = max(POLL * 2, min(1.0, START / 4))
+    state, screen, after = "dialog", previous, None
     while time.monotonic() < deadline:
         screen = pane_screen(pane)
         state = screen_state(screen)
         if state == "empty" and screen != previous:
             return
+        # fix1 (reviewer M1) and i1031-fix1 (audit H2): a dialog that closed back to this session without a new title
+        # is still the newest marker. Any text in a composer below it, /new residue included, or a composer that
+        # cannot be read, means it closed: no retry Enter may reach that composer.
+        after = live_composer(screen) if state == "dialog" else None
+        if after:
+            break
+        if state == "dialog" and enters < DIALOG_ENTERS and time.monotonic() - entered_at >= retry_after:
+            herdr("pane", "send-keys", pane, "enter")
+            enters, entered_at = enters + 1, time.monotonic()
         time.sleep(POLL)
-    raise Refused("directory dialog did not close to an empty Codex prompt")
+    if state == "dialog" and not after:
+        raise Refused(f"directory dialog still open after {enters} Enter presses on option 1 (Use current Git worktree); "
+                      f"answer it by hand in {pane}, then rerun prompt-and-confirm")
+    text = after or live_composer(screen)
+    if text:
+        raise dialog_closed(pane, text)
+    raise Refused(f"directory dialog did not close to an empty Codex prompt; check {pane} by hand, then rerun prompt-and-confirm")
+
+
+PLACEHOLDER = "Ask Codex to do anything"
+# #1031: what a failed run leaves behind: a slash, then /new typed once or more, with or without its slash, maybe cut
+# short (/new, /newnew as seen 2026-12-07, /new/new, /ne). Nothing else: /newer or x/new is a draft.
+RESIDUE = re.compile(r"/(?:/?new)*(?:/?ne?|/)?")
+
+
+# i1031-fix1 (audit H1): a Codex footer with no readable composer above it is treated as a draft, never as empty.
+UNREADABLE = "\0unreadable"
+COMPOSER_LINES = 20
+
+
+def composer_text(screen):
+    """The composer above the last status footer: its › line plus the wrapped lines under it, joined with spaces.
+    '' for the placeholder; None only when no Codex footer is on screen; UNREADABLE when a footer is there but no
+    › line is reached through non-blank lines (a blank line inside a multi-line draft, or no › line at all)."""
+    lines = screen.splitlines()
+    footer = next((i for i in range(len(lines) - 1, -1, -1) if re.search(r"Context \d+% used", lines[i])), -1)
+    if footer < 0:
+        return None
+    i = footer - 1
+    while i >= 0 and not lines[i].strip():
+        i -= 1
+    parts = []
+    while i >= 0 and len(parts) < COMPOSER_LINES:
+        line = lines[i].strip()
+        if not line:
+            return UNREADABLE
+        if line.startswith("›"):
+            parts.append(line[1:].strip())
+            text = " ".join(reversed(parts)).strip()
+            return "" if text == PLACEHOLDER else text
+        parts.append(line)
+        i -= 1
+    return UNREADABLE
+
+
+def live_composer(screen):
+    """The composer that keys would reach: below the newest directory dialog marker when it is newer than the title."""
+    title = screen.rfind(">_ OpenAI Codex (v")
+    dialog = screen.rfind("Where should the new conversation run?")
+    return composer_text(screen[dialog:] if dialog > title else screen)
+
+
+def shown(text):
+    return "unreadable: a wrapped or multi-line draft?" if text == UNREADABLE else repr(text[:60])
+
+
+def is_residue(text):
+    return bool(text) and len(text) <= 40 and RESIDUE.fullmatch(text) is not None
+
+
+def wait_composer_empty(pane):
+    deadline = time.monotonic() + max(POLL * 4, min(2.0, START / 4))
+    while True:
+        if live_composer(pane_screen(pane)) == "":
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(POLL)
+
+
+def clear_residue(pane, text):
+    """Clear /new residue: ctrl+u, then one backspace per character; confirm the composer is empty after each."""
+    herdr("pane", "send-keys", pane, "ctrl+u")
+    if wait_composer_empty(pane):
+        return
+    herdr("pane", "send-keys", pane, *(["backspace"] * len(text)))
+    if wait_composer_empty(pane):
+        return
+    raise Refused(f"Codex composer in {pane} still holds {text!r} after ctrl+u and backspace; "
+                  "clear it by hand (focus the pane, ctrl+u), then rerun")
+
+
+def check_composer(pane, screen):
+    """#1031: clear /new residue, refuse any other unsent text (a real draft) before a key is sent."""
+    text = live_composer(screen)
+    if not text:
+        return False
+    if text == UNREADABLE:
+        raise Refused(f"Codex composer in {pane} cannot be read (a wrapped or multi-line draft?); it was left alone: "
+                      "send or clear it in the pane (ctrl+u), then rerun")
+    if not is_residue(text):
+        raise Refused(f"Codex composer in {pane} holds unsent text {text[:60]!r}; it is not /new residue, so it was "
+                      "left alone: send or clear it in the pane (ctrl+u), then rerun")
+    clear_residue(pane, text)
+    return True
 
 
 def restore_name(pane, name):
@@ -191,22 +310,14 @@ def restore_name(pane, name):
     return entry
 
 
-def composer_has_new(screen):
-    # The editable composer is the last prompt line immediately before the current status footer.
-    lines = screen.splitlines()
-    footer = next((i for i in range(len(lines) - 1, -1, -1) if re.search(r"Context \d+% used", lines[i])), -1)
-    if footer < 0:
-        return False
-    prompt = next((line.strip() for line in reversed(lines[:footer]) if line.strip()), "")
-    return prompt == "› /new"
-
-
 def start(pane, name):
     prior = agent_for(pane)
     if prior.get("agent_status") not in ("idle", "done"):
         raise Refused(f"agent is {prior.get('agent_status')}, not idle")
     check_cwd(prior.get("cwd"))
     before = pane_screen(pane)
+    if check_composer(pane, before):
+        before = pane_screen(pane)
     herdr("pane", "send-text", pane, "/new")
     deadline = time.monotonic() + START
     enters = 0
@@ -216,23 +327,26 @@ def start(pane, name):
             screen = pane_screen(pane)
             state = screen_state(screen)
             if state == "dialog":
-                choose_current_worktree(pane)
-                wait_empty(pane, deadline, screen)
+                answer_dialog(pane, deadline, screen)
                 break
             if state == "empty" and screen != before:
                 break
-            if composer_has_new(screen):
+            if composer_text(screen) == "/new":
                 if enters == 0 or (enters == 1 and "start a new chat during a conversation" in screen and entered_at is not None and time.monotonic() - entered_at >= min(0.5, START / 3)):
                     herdr("pane", "send-keys", pane, "enter")
                     enters += 1
                     entered_at = time.monotonic()
             time.sleep(POLL)
         else:
-            raise Refused("fresh directory dialog or empty Codex prompt never appeared")
-    except Refused:
-        # A failed dispatch must not leave /new in the editable composer.
-        if composer_has_new(pane_screen(pane)):
-            herdr("pane", "send-keys", pane, "ctrl+u")
+            raise Refused(f"fresh directory dialog or empty Codex prompt never appeared; check {pane} by hand, then rerun prompt-and-confirm")
+    except Refused as exc:
+        # A failed dispatch must not leave /new in the editable composer; a failed clear joins the reason.
+        text = live_composer(pane_screen(pane))
+        if is_residue(text):
+            try:
+                clear_residue(pane, text)
+            except Refused as cleanup:
+                raise Refused(f"{exc}; {cleanup}") from exc
         raise
     restore_name(pane, name)
 
@@ -259,9 +373,13 @@ def prompt_and_confirm(pane, name, prompt):
         raise Refused(f"agent is {entry.get('agent_status')}, not idle")
     screen = pane_screen(pane)
     state = screen_state(screen)
+    # i1031-fix1 (audit M5): the composer check runs before any dialog is answered; on an active dialog it reads the
+    # composer below the dialog marker (none: nothing to check).
+    if check_composer(pane, screen):
+        screen = pane_screen(pane)
+        state = screen_state(screen)
     if state == "dialog":
-        choose_current_worktree(pane)
-        wait_empty(pane, time.monotonic() + START, screen)
+        answer_dialog(pane, time.monotonic() + START, screen)
         restore_name(pane, name)
     elif state != "empty":
         raise Refused("fresh Codex prompt is not empty")
@@ -274,8 +392,7 @@ def prompt_and_confirm(pane, name, prompt):
         screen = pane_screen(pane)
         state = screen_state(screen)
         if state == "dialog":
-            choose_current_worktree(pane)
-            wait_empty(pane, time.monotonic() + START, screen)
+            answer_dialog(pane, time.monotonic() + START, screen)
             restore_name(pane, name)
         elif state != "empty":
             raise Refused("prompt was submitted but agent did not reach working")

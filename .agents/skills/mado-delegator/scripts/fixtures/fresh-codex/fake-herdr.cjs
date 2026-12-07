@@ -26,28 +26,51 @@ switch (action) {
     positional(4);
     if (args[3] !== '/new') process.exit(91);
     event('send-new');
+    // #1031: /new typed over text already in the composer appends to it (seen 2026-12-07: /new then /newnew).
+    if (state.phase === 'composer' && state.composer) { state.composer += '/new'; break; }
     state.phase = scenario.popup ? 'popup' : 'starting';
     state.reads = 0;
     state.enters = 0;
     if (scenario.lostName) state.name = 'codex';
     break;
   case 'pane send-keys':
-    positional(4);
-    const wasStarting = state.phase === 'starting';
-    event(`key-${args[3]}`);
-    if (args[3]?.toLowerCase() === 'enter' && state.phase === 'starting') {
-      state.enters++;
-      if ((scenario.delayReads ?? 1) <= 1) state.phase = scenario.dialog ? 'dialog' : 'empty';
-    }
-    if (args[3] === 'ctrl+u' && state.phase === 'popup') state.phase = 'cleared';
-    if (args[3]?.toLowerCase() === 'enter' && state.phase === 'popup') {
-      state.enters++;
-      if (!scenario.stuckPopup && state.enters >= (scenario.swallowNewEnter ? 2 : 1)) state.phase = scenario.dialog ? 'dialog' : 'empty';
-    }
-    if (args[3] === '1' && state.phase === 'dialog' && !scenario.ignoreOne) state.selectedOne = true;
-    if (args[3]?.toLowerCase() === 'enter' && state.phase === 'dialog' && !wasStarting) {
-      if (!state.selectedOne) state.cwd = path.join(os.homedir(), 'wrong-worktree');
-      state.phase = 'empty';
+    // herdr pane send-keys <pane> <KEY>...: every key is validated before any is written.
+    if (args.length < 4 || args.slice(2).some(a => a === '--' || a.startsWith('-'))) invalid();
+    // i1031-fix1 (audit M3): key names herdr 0.9.5 accepts (probed 2026-12-07); C-u, BSpace, delete, home, end are rejected.
+    const unknown = args.slice(3).find(k => !/^(?:enter|Enter|esc|escape|tab|backspace|Backspace|ctrl\+[a-z]|[0-9a-z])$/.test(k));
+    if (unknown) { process.stdout.write(JSON.stringify({ error: { code: 'invalid_key', message: `unsupported key ${unknown}` }, id: 'cli:request' }) + '\n'); process.exit(1); }
+    for (const key of args.slice(3)) {
+      // #1031: keys typed into a composer that holds text edit that text.
+      if (state.phase === 'composer') {
+        event(`key-${key}`);
+        if (key === 'ctrl+u' && !scenario.residueStuck && !scenario.ctrlUIgnored) state.composer = '';
+        if (key.toLowerCase() === 'backspace' && !scenario.residueStuck) state.composer = state.composer.slice(0, -1);
+        // i1031-fix1 (audit M3): Enter submits whatever the composer holds, so prompts === 0 proves nothing was submitted.
+        if (key.toLowerCase() === 'enter' && state.composer) { state.prompts++; event('submit-draft'); state.composer = ''; }
+        if (!state.composer) state.phase = 'old';
+        continue;
+      }
+      const wasStarting = state.phase === 'starting';
+      event(`key-${key}`);
+      if (key?.toLowerCase() === 'enter' && state.phase === 'starting') {
+        state.enters++;
+        if ((scenario.delayReads ?? 1) <= 1) state.phase = scenario.dialog ? 'dialog' : 'empty';
+      }
+      if (key === 'ctrl+u' && state.phase === 'popup' && !scenario.residueStuck) state.phase = 'cleared';
+      if (key?.toLowerCase() === 'enter' && state.phase === 'popup') {
+        state.enters++;
+        if (!scenario.stuckPopup && state.enters >= (scenario.swallowNewEnter ? 2 : 1)) state.phase = scenario.dialog ? 'dialog' : 'empty';
+      }
+      if (key === '1' && state.phase === 'dialog' && !scenario.ignoreOne) state.selectedOne = true;
+      if (key?.toLowerCase() === 'enter' && state.phase === 'dialog' && !wasStarting) {
+        // #1031: an Enter the dialog drops (dropDialogEnters times, or always when stuckDialog) leaves it open.
+        state.dialogEnters = (state.dialogEnters ?? 0) + 1;
+        if (scenario.stuckDialog || state.dialogEnters <= (scenario.dropDialogEnters ?? 0)) continue;
+        if (!state.selectedOne) state.cwd = path.join(os.homedir(), 'wrong-worktree');
+        if (scenario.dialogLeaves) { state.phase = 'composer'; state.composer = scenario.dialogLeaves; }
+        else if (scenario.dialogClosesTo) state.phase = scenario.dialogClosesTo;
+        else state.phase = 'empty';
+      }
     }
     break;
   case 'pane read':
@@ -56,7 +79,18 @@ switch (action) {
       if (state.enters && state.reads >= (scenario.delayReads ?? 1)) state.phase = scenario.dialog ? 'dialog' : 'empty';
     }
     if (scenario.invalidUtf8) { process.stdout.write(Buffer.from([0xff])); break; }
-    if (scenario.staleNew && state.phase === 'popup') {
+    if (state.phase === 'composer') {
+      // #1031: an idle session whose composer holds text (residue or a draft).
+      // dialogScrollback: the dialog closed back to this session without a new title, so its text stays above the composer.
+      const dialog = scenario.dialogScrollback ? fs.readFileSync(path.join(fixtureDir, 'pane-dialog.txt'), 'utf8') : '';
+      // A multi-line or wrapped draft: only its first line carries the › prompt mark.
+      const [first, ...rest] = state.composer.split('\n');
+      const body = [`› ${first}`, ...rest.map(line => line ? `  ${line}` : '')].join('\n');
+      process.stdout.write(`>_ OpenAI Codex (v0.166.0)\n~/fixture-worktree\n› Audit #1000\n• Done.\n${dialog}\n${body}\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n`.replaceAll('~/fixture-worktree', (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~')));
+    } else if (state.phase === 'blank') {
+      // i1031-fix1: the dialog closed to a screen that is neither the dialog nor a Codex prompt (no footer).
+      process.stdout.write('Loading session…\n');
+    } else if (scenario.staleNew && state.phase === 'popup') {
       process.stdout.write('› /new\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n\n› unrelated input\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n');
     } else {
       const name = state.phase === 'old' ? (scenario.realIdle ? 'real-idle' : 'old') : state.phase === 'starting' ? 'starting' : state.phase === 'cleared' ? 'old' : state.phase === 'empty' && scenario.warningHint ? 'real-warning-idle' : state.phase === 'empty' && scenario.startupTip ? 'tip' : state.phase === 'empty' && scenario.realIdle ? 'real-idle' : state.phase;
