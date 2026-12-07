@@ -40,6 +40,11 @@ public enum CaptureBarTooltip {
         return frames.min { distance($0) < distance($1) }
     }
 
+    /// The tooltip's origin for a control on a bar (#985 fix1 M2): the display is the bar's, not the control's.
+    public static func origin(size: CGSize, control: CGRect, bar: CGRect, visibleFrames: [CGRect]) -> CGPoint {
+        .zero  // Stub-For: i985-fix1-M2
+    }
+
     /// The tooltip's origin in screen coordinates (y up): under the control, or above it when there is no room
     /// below, kept inside the control's display (the low edge wins when it does not fit). Without a display the
     /// unclamped place under the control.

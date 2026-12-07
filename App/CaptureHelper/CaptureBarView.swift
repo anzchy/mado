@@ -108,6 +108,12 @@ import MadoMacUI
         tooltip.hide()
     }
 
+    /// Called first by every selection start in the helper (#985 fix1 M6): bar buttons, global shortcuts and
+    /// Mado's table request.
+    static func selectionStarts(on bar: CaptureBarView?) {
+        // Stub-For: i985-fix1-M6
+    }
+
     /// What draws this bar's tooltip.
     var tooltipPresenter: CaptureBarTooltipPresenting { tooltip.presenter }
 
