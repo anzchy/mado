@@ -109,7 +109,8 @@ if (action === 'agent list') {
   const r = codex();
   if (r.status !== 0) { process.stderr.write(r.stderr); process.exit(r.status); }
   const envelope = JSON.parse(r.stdout);
-  envelope.result.agents.push({ agent: 'claude', name: state.name, pane_id: 'w1:p6', agent_status: state.status, cwd: state.cwd });
+  // #1020: the opus state may set `agent` (default claude) to put another agent kind on w1:p6.
+  envelope.result.agents.push({ agent: state.agent ?? 'claude', name: state.name, pane_id: 'w1:p6', agent_status: state.status, cwd: state.cwd });
   process.stdout.write(JSON.stringify(envelope) + '\n');
   process.exit(0);
 }

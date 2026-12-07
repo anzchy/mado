@@ -1119,3 +1119,106 @@ test('#1019 fix1 A6 round trip: any prompt, width and style reads back; any chan
     assert.equal(s.finalRecord().attempts[0].acked, ok, label);
   }
 });
+
+// #1020: a stage-1 record written by `dispatch-audit.sh adopt` (the delegator sent the audit prompt by hand) is judged
+// like any other: stage 2 accepts it only when each report is valid and not older than its dispatched_at, which adopt
+// sets to the moment it saw the agent working. G1-G4 run the real adopt on this file's fake panes (an independent
+// herdr fake from the one dispatch-audit.test.mjs uses), then the real stage 2 on the record adopt wrote.
+const adoptScript = path.join(here, 'dispatch-audit.sh');
+const ADOPT_REASON = 'prompt sent by hand after dispatch-audit.sh failed';
+function adoptedScenario(t, { only } = {}) {
+  const s = scenario(t);
+  s.editState(st => {
+    st.panes['w1:p5'] = { cwd: path.join(s.dir, 'picsee-wt', 'gpt-auditor'), agent: { agent: 'codex', name: 'gpt-auditor', status: 'working' },
+      argv: ['codex'], mode: '', input: '', conversation: [], prompt: null };
+    st.panes['w1:p6'].agent.status = only === 'gpt' ? 'idle' : 'working';
+  });
+  const config = path.join(s.dir, 'codex-config.toml');
+  fs.writeFileSync(config, `[sandbox_workspace_write]\nwritable_roots = [\n  "${s.herdrDir}",\n]\n`);
+  fs.rmSync(s.stage1Path);
+  for (const name of AUDITORS) fs.rmSync(s.reports[name]);
+  const before = s.changing().length;
+  const r = spawnSync('/bin/bash', [adoptScript, 'adopt', ROUND, '--worktree', s.wt, '--branch', BRANCH, '--head', s.head,
+    '--gpt-request', s.requests['gpt-auditor'], '--gpt-report', s.reports['gpt-auditor'],
+    '--opus-request', s.requests['opus-auditor'], '--opus-report', s.reports['opus-auditor'],
+    '--reason', ADOPT_REASON, '--record-dir', s.records, ...(only ? ['--only', only] : [])],
+    { env: { ...s.env, MADO_CODEX_CONFIG: config }, encoding: 'utf8', timeout: 30000 });
+  assert.equal(r.status, only ? 1 : 0, `adopt: ${out(r)}`);
+  assert.deepEqual(s.changing().slice(before), [], 'adopt changed a pane');
+  s.editState(st => { st.panes['w1:p5'].agent.status = 'done'; st.panes['w1:p6'].agent.status = 'idle'; });
+  const rec = readJSON(s.stage1Path, 'the adopted stage-1 record');
+  const D = Date.parse(rec.auditors['gpt-auditor'].dispatched_at) / 1000;
+  return { s, rec, D };
+}
+
+test('i1020 G1 an adopted record with fresh valid reports goes to stage 2 like a dispatched one', t => {
+  const { s, rec, D } = adoptedScenario(t);
+  assert.equal(rec.done, true);
+  for (const name of AUDITORS) {
+    assert.equal(rec.auditors[name].manual, true, name);
+    assert.equal(rec.auditors[name].manual_reason, ADOPT_REASON, name);
+    assert.equal(rec.auditors[name].report, s.reports[name], name);
+    s.writeReport(name, s.stage1Text(name), D + 5);
+  }
+  const r = s.run();
+  assertDispatched(s, r, 1);
+  noLeak(r, 'G1');
+  const at = s.finalRecord().attempts[0];
+  assert.equal(at.acked, true);
+  assert.equal(at.head, s.head);
+  assert.deepEqual(at.stage1, { gpt: s.reports['gpt-auditor'], opus: s.reports['opus-auditor'] });
+});
+
+test('i1020 G2 an adopted record with a report older than its dispatched_at is refused, per auditor, nothing written', t => {
+  for (const [stale, fresh] of [['gpt-auditor', 'opus-auditor'], ['opus-auditor', 'gpt-auditor']]) {
+    const { s, D } = adoptedScenario(t);
+    s.writeReport(stale, s.stage1Text(stale), D - 1);
+    s.writeReport(fresh, s.stage1Text(fresh), D + 5);
+    assertConserved(s, () => s.run(), new RegExp(`${stale} report .* is older than its dispatched_at`), { label: `G2 ${stale}` });
+    assert.equal(fs.existsSync(s.finalPath), false);
+  }
+});
+
+test('i1020 G3 a report written in the adopt second is fresh', t => {
+  const { s, D } = adoptedScenario(t);
+  for (const name of AUDITORS) s.writeReport(name, s.stage1Text(name), D);
+  assertDispatched(s, s.run(), 1);
+});
+
+test('i1020 G4 an adopted record that is not done, or whose report is not written yet, is refused', t => {
+  const a = adoptedScenario(t, { only: 'gpt' });
+  assert.equal(a.rec.done, false);
+  a.s.writeReport('gpt-auditor', a.s.stage1Text('gpt-auditor'), a.D + 5);
+  assertConserved(a.s, () => a.s.run(), /is not done \(done=False\)/, { label: 'G4a' });
+  const b = adoptedScenario(t);
+  b.s.writeReport('opus-auditor', b.s.stage1Text('opus-auditor'), b.D + 5);
+  assertConserved(b.s, () => b.s.run(), /gpt-auditor report .* is not a file/, { label: 'G4b' });
+});
+
+test('i1020 G5 manual keys never change the stage-2 verdict; only the report ages do (seed 1020)', t => {
+  const rand = mulberry32(1020);
+  const chars = ['"', "'", '$', 'é', '「', ' ', 'x', ';'];
+  const manual = rec => {
+    const reason = Array.from({ length: 12 }, () => chars[Math.floor(rand() * chars.length)]).join('');
+    for (const e of Object.values(rec.auditors)) Object.assign(e, { manual: true, manual_reason: reason, acked_at: e.dispatched_at });
+    return rec;
+  };
+  const verdict = r => r.status === 0 ? r.stdout.split('\n')[0] : (/^dispatch-agy-audit: refused: (.*)$/m.exec(r.stderr)?.[1] ?? out(r));
+  for (const [g, o] of [[0, 0], [5, 5], [-1, 5], [5, -1], [-1, -1]]) {
+    const accept = g >= 0 && o >= 0;
+    const results = [];
+    const one = s0 => s0 ?? scenario(t);
+    let s = null;
+    for (const variant of [false, true]) {
+      if (accept || s === null) s = one(null);
+      const rec = s.stage1Record();
+      s.writeStage1(variant ? manual(rec) : rec);
+      s.writeReport('gpt-auditor', s.stage1Text('gpt-auditor'), s.T + g);
+      s.writeReport('opus-auditor', s.stage1Text('opus-auditor'), s.T + o);
+      const r = s.run();
+      assert.equal(r.status, accept ? 0 : 2, `offsets ${g},${o} manual=${variant}: ${out(r)}`);
+      results.push(verdict(r).split(s.dir).join('<dir>').split(s.head).join('<head>'));
+    }
+    assert.equal(results[1], results[0], `offsets ${g},${o}`);
+  }
+});
