@@ -634,3 +634,27 @@ private struct Issue985Random: RandomNumberGenerator {
         #expect(rig.presenter.visible == nil, "\(name.rawValue): new window")
     }
 }
+
+// Coverage audit (#985): a press reaches the button's mouseDown even when the control is disabled and no action
+// runs; the press alone hides the tooltip and calls off a waiting one. Right-click the same.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue985PressingADisabledControlHidesTheTooltip() throws {
+    for right in [false, true] {
+        let rig = Rig985(enabled: false)
+        let button = rig.button("capture.text")
+        #expect(!button.isEnabled)
+        rig.enter("capture.text")
+        rig.scheduler.fire()
+        #expect(rig.presenter.visible != nil, "right: \(right)")
+        let c = button.frame
+        let event = try #require(NSEvent.mouseEvent(with: right ? .rightMouseDown : .leftMouseDown,
+                                                    location: NSPoint(x: c.midX, y: c.midY), modifierFlags: [],
+                                                    timestamp: 0, windowNumber: rig.panel.windowNumber, context: nil,
+                                                    eventNumber: 0, clickCount: 1, pressure: 1))
+        if right { button.rightMouseDown(with: event) } else { button.mouseDown(with: event) }
+        #expect(rig.presenter.visible == nil, "right: \(right)")
+        rig.scheduler.fireIncludingCancelled()
+        #expect(rig.presenter.visible == nil, "right: \(right)")
+        #expect(rig.presenter.showCount == 1, "right: \(right)")
+        #expect(rig.actions["capture.text"] == nil, "right: \(right)")
+    }
+}

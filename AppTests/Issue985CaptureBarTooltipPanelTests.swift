@@ -233,3 +233,19 @@ private struct Issue985PanelRandom: RandomNumberGenerator {
         #expect(!presenter.panel.isVisible)
     }
 }
+
+// Coverage audit (#985): the colour the layer is given when AppKit redraws it, in light and dark.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue985TooltipBackgroundLayerTakesThePanelColour() throws {
+    let background = CaptureBarTooltipBackground()
+    #expect(background.wantsUpdateLayer)
+    for (appearance, expected) in [(NSAppearance.Name.aqua, [CGFloat(255), 255, 255]), (.darkAqua, [20, 24, 33])] {
+        var drawn: [CGFloat] = []
+        NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+            background.updateLayer()
+            if let cg = background.layer?.backgroundColor, let c = NSColor(cgColor: cg)?.usingColorSpace(.sRGB) {
+                drawn = [c.redComponent, c.greenComponent, c.blueComponent].map { ($0 * 255 * 100).rounded() / 100 }
+            }
+        }
+        #expect(drawn == expected, "\(appearance.rawValue)")
+    }
+}
