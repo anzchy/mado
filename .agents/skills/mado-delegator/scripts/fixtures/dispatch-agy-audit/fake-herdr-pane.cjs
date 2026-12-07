@@ -28,8 +28,8 @@
 //   workLines    lines agy prints under a submitted prompt (default 1), to push it off a short screen
 //   wrapStyle    #1019, with a pane `cols`: how a box or conversation prompt longer than the pane wraps (word wrap, long
 //                words cut): 'glyph' (default; every row starts with `> `, as a Bubble Tea textarea draws its prompt on
-//                each row: a hypothesis, no live narrow capture exists), 'indent' (continuation rows indented),
-//                'border' (box rows framed `│ … │`; conversation rows as 'indent')
+//                each row: a hypothesis), 'indent' (continuation rows indented; the live narrow capture),
+//                'border' (a framed-layout hypothesis: box rows `│ … │`; conversation rows as 'indent')
 //   emptyRows    #1019: an empty box drawn as this many `>` rows
 //   boxMutate    #1019: what the box shows after a typed prompt (and what Enter then submits): 'word' (one word
 //                changed, same length), 'extraBefore' / 'extraAfter' (text before or after the prompt), 'truncate'

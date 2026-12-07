@@ -9,11 +9,12 @@
 # cleared before its prompt, which is retried once only while the screen still shows Context 0%.
 # #1019: cleared = within min(MADO_DISPATCH_CLEAR_SECS (default 10), MADO_DISPATCH_START_SECS) the HUD shows Context 0%,
 # or the HUD shows no Context text (the live HUD drops it after /clear) and the session is PROVEN cleared (fix1): two
-# polls in a row read the same screen, which differs from the screen read before /clear, starts with Claude's banner
+# polls in a row read the same screen. A newly cleared screen differs from the pre-/clear read and starts with Claude's banner
 # (its logo row naming Claude Code v<n>) and has only blank rows or right-aligned notices between the banner and the
 # input box (a prompt, a reply or any of its lines is conversation); the box is
 # empty (listen-notify.py's classifier on `pane read --format ansi`; Claude's dim suggestion is not input) and the agent
-# idle or done. An already fresh pane can remain identical: only a full clean banner or the exact short-pane logo tail,
+# idle or done. The supported logo and notice layouts are deliberately narrow; unknown variants fail closed. An already
+# fresh pane can remain identical: only a full clean banner or the exact short-pane logo tail,
 # no other content above the empty box, and two agreeing post-/clear polls qualify. The short-tail case requires the
 # pre-/clear screen to be identical; an arbitrary changed or blank screen never qualifies. A HUD
 # showing Context above 0% is never accepted. The bound is a hard deadline: every herdr call and sleep in the wait is
