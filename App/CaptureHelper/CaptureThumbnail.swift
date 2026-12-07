@@ -299,10 +299,25 @@ final class CaptureThumbnailPanel: NSPanel {
 }
 
 private final class ThumbnailButton: NSButton {
+    var pressed: (() -> Void)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        pressed?()
+        super.mouseDown(with: event)
+    }
+    override func rightMouseDown(with event: NSEvent) {
+        pressed?()
+        super.rightMouseDown(with: event)
+    }
 }
 
+typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDraggingItem], NSEvent) -> Void
+
 @MainActor final class CaptureThumbnailView: NSView, NSDraggingSource {
+    static let defaultDragStarter: CaptureThumbnailDragStarter = { view, items, event in
+        view.beginDraggingSession(with: items, event: event, source: view)
+    }
+    var beginDrag: CaptureThumbnailDragStarter = defaultDragStarter
     var onHover: (Bool) -> Void = { _ in }
     var onAction: (CaptureThumbnailAction) -> Void = { _ in }
     var onClose: () -> Void = {}
@@ -323,13 +338,24 @@ private final class ThumbnailButton: NSButton {
     private var mouseDownEvent: NSEvent?
     private let localize: (String) -> String
     private var hovered = false
+    private let tooltip: CaptureBarTooltipController
+    private var hoveredTooltipID: String?
 
     var dragOperationMask: NSDragOperation { .copy }
     var actionButtons: [NSButton] { buttons }
 
-    init(localize: @escaping (String) -> String) {
+    init(localize: @escaping (String) -> String,
+         tooltipPresenter: CaptureBarTooltipPresenting? = nil,
+         tooltipScheduler: @escaping CaptureBarTooltipScheduler = CaptureBarTooltipController.defaultScheduler,
+         tooltipVisibleFrames: @escaping @MainActor () -> [CGRect] = CaptureBarTooltipController.defaultVisibleFrames) {
         self.localize = localize
+        tooltip = CaptureBarTooltipController(presenter: tooltipPresenter ?? CaptureBarTooltipPanel(),
+                                              scheduler: tooltipScheduler, visibleFrames: tooltipVisibleFrames)
         super.init(frame: .zero)
+        tooltip.content = { [weak self] id in self?.tooltipContent(id) }
+        tooltip.anchor = { [weak self] id in self?.tooltipAnchor(id) }
+        // Keep the tooltip on the thumbnail panel's display when a control straddles displays.
+        tooltip.bar = { [weak self] in self?.window?.frame }
         wantsLayer = true
         shadowHost.wantsLayer = true
         shadowHost.layer?.cornerRadius = CaptureThumbnailLayout.radius
@@ -363,6 +389,7 @@ private final class ThumbnailButton: NSButton {
         closeButton.contentTintColor = .white
         closeButton.target = self
         closeButton.action = #selector(close(_:))
+        closeButton.pressed = { [weak self] in self?.hideTooltip() }
         closeButton.toolTip = localize("Close Thumbnail")
         closeButton.setAccessibilityLabel(localize("Close Thumbnail"))
         closeButton.setAccessibilityIdentifier("capture.thumbnail.close")
@@ -384,6 +411,61 @@ private final class ThumbnailButton: NSButton {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        hideTooltip()
+        for name in Self.windowMoves {
+            NotificationCenter.default.removeObserver(self, name: name, object: window)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        for name in Self.windowMoves {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowMoves(_:)), name: name, object: window)
+        }
+    }
+
+    private static let windowMoves = [NSWindow.willMoveNotification, NSWindow.didMoveNotification]
+
+    @objc private func windowMoves(_ notification: Notification) { hideTooltip() }
+
+    func hideTooltip() { tooltip.hide() }
+
+    private func tooltipContent(_ id: String) -> CaptureBarTooltip.Content? {
+        switch id {
+        case "capture.thumbnail.close": closeButton.toolTip.map { .init(name: $0, shortcut: nil) }
+        case "capture.thumbnail.thumb": thumb.toolTip.map { .init(name: $0, shortcut: nil) }
+        default: nil
+        }
+    }
+
+    private func tooltipAnchor(_ id: String) -> CGRect? {
+        guard let window else { return nil }
+        let control: NSView
+        switch id {
+        case "capture.thumbnail.close": control = closeButton
+        case "capture.thumbnail.thumb": control = thumb
+        default: return nil
+        }
+        return window.convertToScreen(control.convert(control.bounds, to: nil))
+    }
+
+    private func tooltipID(at point: NSPoint) -> String? {
+        guard thumb.convert(thumb.bounds, to: self).contains(point) else { return nil }
+        if closeButton.convert(closeButton.bounds, to: self).contains(point) { return "capture.thumbnail.close" }
+        return "capture.thumbnail.thumb"
+    }
+
+    private func updateTooltip(at point: NSPoint) {
+        let id = tooltipID(at: point)
+        guard id != hoveredTooltipID else { return }
+        if let hoveredTooltipID { tooltip.exited(hoveredTooltipID) }
+        hoveredTooltipID = id
+        if let id { tooltip.entered(id) }
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -447,6 +529,7 @@ private final class ThumbnailButton: NSButton {
         buttons = actions.map { action in
             let button = ThumbnailButton(title: localize(CaptureThumbnailText.title(action)), target: self,
                                          action: #selector(performAction(_:)))
+            button.pressed = { [weak self] in self?.hideTooltip() }
             button.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
             button.setAccessibilityIdentifier("capture.thumbnail.action.\(action.rawValue)")
             button.isBordered = false
@@ -478,7 +561,7 @@ private final class ThumbnailButton: NSButton {
 
     private func installTrackingArea(_ rect: NSRect) {
         if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways], owner: self)
         addTrackingArea(area)
         trackingArea = area
     }
@@ -487,32 +570,59 @@ private final class ThumbnailButton: NSButton {
         self.hovered = hovered
         overlay.isHidden = !hovered
         closeButton.isHidden = !hovered
+        if !hovered {
+            hideTooltip()
+            hoveredTooltipID = nil
+        }
     }
 
-    override func mouseEntered(with event: NSEvent) { onHover(true) }
-    override func mouseExited(with event: NSEvent) { onHover(false) }
+    override func mouseEntered(with event: NSEvent) {
+        onHover(true)
+        updateTooltip(at: convert(event.locationInWindow, from: nil))
+    }
+    override func mouseMoved(with event: NSEvent) {
+        updateTooltip(at: convert(event.locationInWindow, from: nil))
+    }
+    override func mouseExited(with event: NSEvent) {
+        hideTooltip()
+        hoveredTooltipID = nil
+        onHover(false)
+    }
 
-    override func mouseDown(with event: NSEvent) { mouseDownEvent = event }
+    override func mouseDown(with event: NSEvent) {
+        hideTooltip()
+        mouseDownEvent = event
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        hideTooltip()
+        super.rightMouseDown(with: event)
+    }
 
     override func mouseDragged(with event: NSEvent) {
+        hideTooltip()
         guard let start = mouseDownEvent else { return }
         mouseDownEvent = nil
         let item = NSDraggingItem(pasteboardWriter: CaptureThumbnailDrag.writer(for: payload()))
         let snapshot = NSImage(size: thumb.bounds.size)
         if let contents = image.layer?.contents { snapshot.addRepresentation(NSBitmapImageRep(cgImage: contents as! CGImage)) }
         item.setDraggingFrame(thumb.frame, contents: snapshot)
-        beginDraggingSession(with: [item], event: start, source: self)
+        beginDrag(self, [item], start)
     }
 
     nonisolated func draggingSession(_ session: NSDraggingSession,
                                      sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 
     @objc private func performAction(_ sender: NSButton) {
+        hideTooltip()
         guard let raw = sender.identifier?.rawValue, let action = CaptureThumbnailAction(rawValue: raw) else { return }
         onAction(action)
     }
 
-    @objc private func close(_ sender: NSButton) { onClose() }
+    @objc private func close(_ sender: NSButton) {
+        hideTooltip()
+        onClose()
+    }
 }
 
 @MainActor final class CaptureThumbnailController {
@@ -548,6 +658,10 @@ private final class ThumbnailButton: NSButton {
          opener: any CaptureOpenPort = CaptureMadoLauncher(),
          handoff: any CaptureAnnotateHandoffPort = CaptureAnnotateHandoffStores.shared(),
          frontApp: CaptureTableRequest.FrontApp? = nil,
+         tooltipPresenter: CaptureBarTooltipPresenting? = nil,
+         tooltipScheduler: @escaping CaptureBarTooltipScheduler = CaptureBarTooltipController.defaultScheduler,
+         tooltipVisibleFrames: @escaping @MainActor () -> [CGRect] = CaptureBarTooltipController.defaultVisibleFrames,
+         beginDrag: @escaping CaptureThumbnailDragStarter = CaptureThumbnailView.defaultDragStarter,
          recogniseTable: @escaping (Data, NSRect, CaptureTableRequest.FrontApp?) -> Void = { _, _, _ in }) {
         image = decodeImage(model.state.png)
         self.frontApp = frontApp
@@ -571,7 +685,9 @@ private final class ThumbnailButton: NSButton {
         panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         if #available(macOS 26, *) { panel.collectionBehavior.insert(.canJoinAllApplications) }
-        thumbnailView = CaptureThumbnailView(localize: localize)
+        thumbnailView = CaptureThumbnailView(localize: localize, tooltipPresenter: tooltipPresenter,
+                                             tooltipScheduler: tooltipScheduler, tooltipVisibleFrames: tooltipVisibleFrames)
+        thumbnailView.beginDrag = beginDrag
         view = thumbnailView
         panel.contentView = thumbnailView
         thumbnailView.onHover = { [weak self] inside in inside ? self?.pointerEntered() : self?.pointerExited() }
@@ -604,6 +720,7 @@ private final class ThumbnailButton: NSButton {
     func close() {
         guard isOpen else { return }
         isOpen = false
+        thumbnailView.hideTooltip()
         timer?.invalidate()
         timer = nil
         panel.orderOut(nil)
