@@ -105,3 +105,33 @@ test('#1031 a failed start whose /new cannot be cleared reports both reasons on 
   assert.equal(f.count('key-backspace'), 4);
   assert.equal(f.state().prompts, 0);
 });
+
+test('#1031 fix1 /new is sent exactly once after the residue clear, after ctrl+u', t => {
+  for (const residue of ['/new', '/newnew']) {
+    const f = fresh(t, { dialog: true }, composer(residue));
+    const r = f.start();
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const { events } = f.state();
+    assert.equal(f.count('send-new'), 1, residue);
+    assert.ok(events.indexOf('key-ctrl+u') < events.indexOf('send-new'), residue);
+  }
+});
+
+test('#1031 fix1 generated drafts: any character outside the /new residue alphabet is never cleared', t => {
+  // Reviewer M3: the law, over a fixed pseudo-random sample (deterministic seed): residue-shaped text with one
+  // foreign character inserted is a draft, refused with no key sent.
+  let seed = 1031;
+  const next = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  const foreign = 'abcdxyz0189 .-_#ABCé';
+  for (let i = 0; i < 8; i++) {
+    const base = ['/new', '/newnew', '/new/new', '/ne'][next(4)];
+    const at = 1 + next(base.length);
+    const draft = base.slice(0, at) + foreign[next(foreign.length)] + base.slice(at);
+    if (/^\/(?:\/?new)*(?:\/?ne?|\/)?$/.test(draft)) continue;
+    const f = fresh(t, { dialog: true }, composer(draft));
+    const r = f.start();
+    assert.equal(r.status, 1, draft);
+    assert.ok(!f.state().events.some(e => e.startsWith('key-')), `${draft}: no key sent`);
+    assert.ok(!f.state().events.includes('send-new'), draft);
+  }
+});

@@ -177,20 +177,28 @@ def answer_dialog(pane, deadline, previous):
     herdr("pane", "send-keys", pane, "enter")
     enters, entered_at = 1, time.monotonic()
     retry_after = max(POLL * 2, min(1.0, START / 4))
-    state, screen = "dialog", previous
+    state, screen, after = "dialog", previous, None
     while time.monotonic() < deadline:
         screen = pane_screen(pane)
         state = screen_state(screen)
         if state == "empty" and screen != previous:
             return
+        # fix1 (reviewer M1): a dialog that closed back to this session without a new title is still the newest
+        # marker. Non-residue text in a composer below it means it closed, so no retry Enter may submit that text.
+        # /new residue below it does not stop the retry (no live capture shows what a live dialog draws below it,
+        # and an Enter on /new only reopens the dialog).
+        after = composer_text(screen[screen.rfind("Where should the new conversation run?"):]) if state == "dialog" else None
+        if after and not is_residue(after):
+            break
+        after = None
         if state == "dialog" and enters < DIALOG_ENTERS and time.monotonic() - entered_at >= retry_after:
             herdr("pane", "send-keys", pane, "enter")
             enters, entered_at = enters + 1, time.monotonic()
         time.sleep(POLL)
-    if state == "dialog":
+    if state == "dialog" and not after:
         raise Refused(f"directory dialog still open after {enters} Enter presses on option 1 (Use current Git worktree); "
                       f"answer it by hand in {pane}, then rerun prompt-and-confirm")
-    text = composer_text(screen)
+    text = after or composer_text(screen)
     if text:
         raise Refused(f"directory dialog closed but the Codex prompt is not empty (composer {text[:60]!r}); "
                       f"clear it in {pane} (ctrl+u), then rerun")

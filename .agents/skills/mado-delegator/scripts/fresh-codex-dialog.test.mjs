@@ -64,3 +64,14 @@ test('#1031 dialog that closes to a composer holding text is refused naming the 
   assert.equal(f.state().prompts, 0);
   assert.equal(f.count('key-ctrl+u'), 0, '1 is not /new residue, so the helper leaves it alone');
 });
+
+test('#1031 fix1 dialog closed back without a new title: no retry Enter goes into the non-empty composer', t => {
+  // Reviewer M1: the dialog text stays the newest marker in scrollback, above a composer that now holds text.
+  const f = fresh(t, { dialog: true, dialogLeaves: '1', dialogScrollback: true });
+  const r = f.start();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^FAIL start-fresh-codex: directory dialog closed but the Codex prompt is not empty \(composer '1'\); clear it in w1:p5 \(ctrl\+u\), then rerun/);
+  assert.ok(oneLine(r));
+  assert.equal(f.count('key-enter'), 2, 'the /new Enter and one dialog Enter; no retry into the composer');
+  assert.equal(f.state().prompts, 0);
+});

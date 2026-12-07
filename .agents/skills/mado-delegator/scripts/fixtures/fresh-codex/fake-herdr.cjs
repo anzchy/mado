@@ -75,7 +75,9 @@ switch (action) {
     if (scenario.invalidUtf8) { process.stdout.write(Buffer.from([0xff])); break; }
     if (state.phase === 'composer') {
       // #1031: an idle session whose composer holds text (residue or a draft).
-      process.stdout.write(`>_ OpenAI Codex (v0.166.0)\n~/fixture-worktree\n› Audit #1000\n• Done.\n\n› ${state.composer}\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n`.replaceAll('~/fixture-worktree', (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~')));
+      // dialogScrollback: the dialog closed back to this session without a new title, so its text stays above the composer.
+      const dialog = scenario.dialogScrollback ? fs.readFileSync(path.join(fixtureDir, 'pane-dialog.txt'), 'utf8') : '';
+      process.stdout.write(`>_ OpenAI Codex (v0.166.0)\n~/fixture-worktree\n› Audit #1000\n• Done.\n${dialog}\n› ${state.composer}\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n`.replaceAll('~/fixture-worktree', (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~')));
     } else if (scenario.staleNew && state.phase === 'popup') {
       process.stdout.write('› /new\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n\n› unrelated input\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n');
     } else {
