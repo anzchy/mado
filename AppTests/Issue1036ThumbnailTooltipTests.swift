@@ -237,6 +237,19 @@ private struct Issue1036Screen: CaptureScreenPort {
     #expect(rig.controller.isOpen)
 }
 
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1036Fix1ButtonRightPressHidesBeforeParentCanHandleIt() {
+    let rig = Issue1036Rig()
+    defer { rig.controller.close() }
+    rig.enter("capture.thumbnail.close")
+    rig.scheduler.run()
+    #expect(rig.presenter.visible?.0.name == "Close Thumbnail")
+    let close = rig.child("capture.thumbnail.close") as! NSButton
+    let event = rig.event(.rightMouseDown, rig.point("capture.thumbnail.close"))
+    close.removeFromSuperview()  // Isolate the button callback; the parent right-click handler must not mask it.
+    close.rightMouseDown(with: event)
+    #expect(rig.presenter.visible == nil)
+}
+
 @MainActor @Test(.timeLimit(.minutes(3))) func issue1036Fix1ViewRemovalCancelsPendingAndShownTooltips() {
     for shown in [false, true] {
         let rig = Issue1036Rig()
