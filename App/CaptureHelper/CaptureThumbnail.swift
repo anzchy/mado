@@ -548,6 +548,9 @@ private final class ThumbnailButton: NSButton {
          opener: any CaptureOpenPort = CaptureMadoLauncher(),
          handoff: any CaptureAnnotateHandoffPort = CaptureAnnotateHandoffStores.shared(),
          frontApp: CaptureTableRequest.FrontApp? = nil,
+         tooltipPresenter: CaptureBarTooltipPresenting? = nil,
+         tooltipScheduler: @escaping CaptureBarTooltipScheduler = CaptureBarTooltipController.defaultScheduler,
+         tooltipVisibleFrames: @escaping @MainActor () -> [CGRect] = CaptureBarTooltipController.defaultVisibleFrames,
          recogniseTable: @escaping (Data, NSRect, CaptureTableRequest.FrontApp?) -> Void = { _, _, _ in }) {
         image = decodeImage(model.state.png)
         self.frontApp = frontApp
@@ -572,6 +575,9 @@ private final class ThumbnailButton: NSButton {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         if #available(macOS 26, *) { panel.collectionBehavior.insert(.canJoinAllApplications) }
         thumbnailView = CaptureThumbnailView(localize: localize)
+        _ = tooltipPresenter
+        _ = tooltipScheduler
+        _ = tooltipVisibleFrames
         view = thumbnailView
         panel.contentView = thumbnailView
         thumbnailView.onHover = { [weak self] inside in inside ? self?.pointerEntered() : self?.pointerExited() }
