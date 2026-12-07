@@ -35,12 +35,14 @@
 # one read-only `herdr agent list`, then each targeted auditor (both, or --only) must be found (on --<x>-pane, else the
 # one agent named gpt-auditor/opus-auditor), be the right kind (codex/claude) and be `working` at that moment. Its entry
 # in the same stage-1 record gets the normal fields with dispatched_at = acked_at = that second (UTC), plus manual: true
-# and manual_reason (--reason verbatim); the other auditor's entry for this head is kept, done = both acknowledged, as
-# above. Printed: `adopted <task> @ <head>: <auditor> acknowledged by hand (manual: <reason>)` per auditor (for the PR
-# audit row), then the same done or NOT DONE lines and exit 0/1. Refused (exit 2, nothing written): no or blank
-# --reason, the checks above (preconditions, requests, report paths), an auditor already acknowledged for this head,
-# herdr failing, no unique entry, another agent kind, any status but `working`, or a report that already exists and is
-# older than the adopt second (stage 2 judges a newer one by its content). No option skips the pane read. `adopt` is
+# and manual_reason (--reason with every control character and line separator flattened to a space, as printed:
+# i1020-fix1); the other auditor's entry for this head is kept, done = both acknowledged, as above. Printed:
+# `adopted <task> @ <head>: <auditor> acknowledged by hand (manual: <reason>)` per auditor (for the PR audit row), then
+# the same done or NOT DONE lines and exit 0/1. Refused (exit 2, nothing written): no or blank --reason, the checks
+# above (preconditions, requests, report paths), an auditor already acknowledged for this head, herdr failing, no
+# unique entry, an entry found by name without a valid pane id, another agent kind, any status but `working`, or a
+# report that already exists and is older than the adopt second (stage 2 judges a newer one by its content). No option
+# skips the pane read. `adopt` is
 # therefore not usable as a task ID.
 MADO_DISPATCH_DIR=$(cd "$(dirname "$0")" && pwd -P) exec python3 - "$@" <<'PY'
 import importlib.util
@@ -50,6 +52,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 
 HERE = os.environ["MADO_DISPATCH_DIR"]
 USAGE = ("usage: dispatch-audit.sh <task> --worktree <wt> --branch <b> --head <sha> --gpt-pane <p> --gpt-cwd <dir> "
@@ -389,6 +392,12 @@ def parse_adopt(argv):
     return task, opts
 
 
+def flat(text):
+    """i1020-fix1 (gpt M1 / opus M1): one line. Every control character and line or paragraph separator becomes one
+    space, so a hand-written reason can never start a `report:`, `record:` or `dispatched` line of its own."""
+    return "".join(" " if unicodedata.category(c) in ("Cc", "Zl", "Zp") else c for c in text)
+
+
 def observed(name, pane, agents):
     """The one herdr entry for an auditor: on the given pane, else the one agent with the auditor's name; it must be the
     auditor's agent kind and `working` now (the hand-sent prompt started). Anything else refuses."""
@@ -396,10 +405,12 @@ def observed(name, pane, agents):
     matches = [a for a in entries if a.get("pane_id") == pane] if pane else [a for a in entries if a.get("name") == name]
     if len(matches) != 1:
         where = f"pane {pane}" if pane else f"the name {name}"
-        raise Refused(f"{name}: herdr agent list has no unique agent for {where} ({len(matches)} found); "
-                      f"pass --{name.split('-')[0]}-pane")
+        hint = "" if pane else f"; pass --{name.split('-')[0]}-pane"  # i1020-fix1 (opus L2): only when not given
+        raise Refused(f"{name}: herdr agent list has no unique agent for {where} ({len(matches)} found){hint}")
     entry = matches[0]
     on = entry.get("pane_id")
+    if not isinstance(on, str) or not PANE.fullmatch(on):  # i1020-fix1 (gpt M2): a pane id, like a given --<x>-pane
+        raise Refused(f"{name}: herdr agent list entry for {name} has no valid pane id ({flat(repr(on))[:60]})")
     if entry.get("agent") != KIND[name]:
         raise Refused(f"{name} on {on} is a {entry.get('agent')} agent, not {KIND[name]}")
     status = entry.get("agent_status")
@@ -413,6 +424,7 @@ def adopt(argv):
     """#1020: record an audit prompt the delegator sent by hand. Read-only on herdr (one `agent list`); refused, with
     nothing written, unless every targeted auditor is `working` now."""
     task, opts = parse_adopt(argv)
+    opts["--reason"] = flat(opts["--reason"])  # printed and stored flattened (i1020-fix1)
     if not opts["--reason"].strip():
         raise Refused("--reason is blank; say why the prompt was sent by hand")
     warn_config_override()
@@ -447,7 +459,7 @@ def adopt(argv):
     record["auditors"].update(entries)
     lines = [f"report: {name} {reports[name]}" for name in targets]
     lines += [f"adopted {task} @ {head}: {name} acknowledged by hand (manual: {opts['--reason']})" for name in targets]
-    return finish(task, head, record, record_path, AUDITORS, lines)
+    return finish(task, head, record, record_path, lines)
 
 
 AUDITORS = {"gpt-auditor": ("--gpt-request", "--gpt-report", "--gpt-pane"),
@@ -499,7 +511,7 @@ def load_record(opts, task, head):
     return record_path, record
 
 
-def finish(task, head, record, record_path, auditors, report_lines):
+def finish(task, head, record, record_path, report_lines):
     """Placeholders for auditors without an entry, done = both acknowledged, one write, then the printed result."""
     for name in AUDITORS:
         record["auditors"].setdefault(name, {"head": head, "acked": False, "reason": "not dispatched for this head"})
@@ -549,7 +561,7 @@ def main():
         record["auditors"][name] = entry
         record["done"] = all(record["auditors"].get(n, {}).get("acked") for n in auditors)
         write_record(record_path, record)
-    return finish(task, head, record, record_path, auditors, [f"report: {name} {reports[name]}" for name in auditors])
+    return finish(task, head, record, record_path, [f"report: {name} {reports[name]}" for name in auditors])
 
 
 START = timer("MADO_DISPATCH_START_SECS", "45")
