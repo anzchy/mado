@@ -73,7 +73,8 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! grep -q '^export function checkGates' ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs; then
+          if ! grep -q '^export function checkGates' ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs ||
+             ! grep -q '^export function checkPRKind' ../trusted/scripts/agents/pr-kind-lint.mjs; then
             echo 'trusted PR-body lint lacks checkGates; refusing to use a pre-Gates validator' >&2
             exit 1
           fi

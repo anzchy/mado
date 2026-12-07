@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('./local-pr-lint.mjs', import.meta.url));
 const realValidator = readFileSync(new URL('./ui-parity-pr-body-lint.mjs', import.meta.url), 'utf8');
+const realClassifier = readFileSync(new URL('./pr-kind-lint.mjs', import.meta.url), 'utf8');
 const lanes = ['package-tests', 'package-coverage', 'app-tests', 'unsigned-build', 'node-tooling', 'ledger', 'diff-check', 'design-check', 'audit', 'device-smoke'];
 const gates = sha => '## Gates\n\n| Lane | Status | SHA | Source |\n| --- | --- | --- | --- |\n' +
   lanes.map(lane => `| ${lane} | PASS | ${sha} | local evidence |`).join('\n');
@@ -23,6 +24,15 @@ test('i1016 local mirror runs the trusted Journey-Sync rule on the topic App dif
   assert.match(result.stderr, /Journey-Sync: n\/a/);
 });
 
+test('i1038 local mirror applies the trusted PR-kind classifier to final diff and all commits', t => {
+  const f = fixture(t, realValidator);
+  f.write('docs/validation/P-device.md', 'Tested-source-SHA: ' + f.base + '\n');
+  f.git('add', 'docs/validation/P-device.md');
+  f.git('commit', '-qm', 'validation without trailer');
+  writeFileSync(f.body, gates(f.git('rev-parse', 'HEAD')));
+  status(f.run('--expect', f.git('rev-parse', 'HEAD')), 1, /mixed PR.*scripts\/tool.mjs|mixed PR.*docs\/validation/);
+});
+
 function fixture(t, validator = 'export function checkGates() {}\nconsole.log("BASE validator");\n') {
   const root = mkdtempSync(join(tmpdir(), 'picsee-local-lint-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -36,6 +46,7 @@ function fixture(t, validator = 'export function checkGates() {}\nconsole.log("B
     mkdirSync(join(repo, path, '..'), { recursive: true }); writeFileSync(join(repo, path), content);
   };
   write('scripts/agents/ui-parity-pr-body-lint.mjs', validator);
+  write('scripts/agents/pr-kind-lint.mjs', realClassifier);
   write('scripts/agents/helper.mjs', 'export const result = 1;\n');
   git('add', '.'); git('commit', '-qm', 'base');
   const base = git('rev-parse', 'HEAD');

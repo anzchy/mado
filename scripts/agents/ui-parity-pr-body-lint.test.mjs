@@ -301,6 +301,17 @@ const completeGates = (currentHead = head) => {
   ]);
 };
 
+test('i1038 keeps Gates, Journey-Sync, Device-Smoke and UI-Parity checks independent', () => {
+  assert.deepEqual(checkGates(completeGates(head), head), {ok:true});
+  assert.deepEqual(journey('', ['scripts/agents/pr-kind-lint.mjs']), {ok:true});
+  assert.deepEqual(checkSmokeInputs('', ['scripts/agents/pr-kind-lint.mjs']), {ok:true});
+  assert.deepEqual(checkUIParity('', ['scripts/agents/pr-kind-lint.mjs']), {ok:true});
+  assert.equal(checkGates(completeGates(head).replace('| ledger | PASS |', '| ledger | FAIL |'), head).ok,false);
+  assert.equal(journey('', ['App/UI/CaptureView.swift']).ok,false);
+  assert.equal(checkUIParity('', uiFiles).ok,false);
+  assert.equal(checkSmokeInputs('Device-Smoke: PASS ' + head + ' run=1 — smoke', ['App/MadoApp.swift']).ok,false);
+});
+
 test('PR template Gates rows satisfy checkGates and follow the emitted lane order', () => {
   const template = readFileSync(new URL('../../.agents/skills/pr/SKILL.md', import.meta.url), 'utf8');
   const gates = template.match(/## Gates\n([\s\S]*?)\nDevice-Smoke:/)?.[1];

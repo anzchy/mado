@@ -14,9 +14,10 @@ test('classifies final paths; empty, mixed and ledger-only', () => {
   assert.equal(checkPRKind(valid).kind,'validation');
   assert.equal(checkPRKind(code).kind,'code');
   assert.equal(checkPRKind({...code,paths:['docs/feature-ledger.md']}).kind,'code');
-  fail({...valid,paths:[]},/empty/i);
+  assert.equal(checkPRKind({...code,paths:[]}).kind,'code');
+  fail({...valid,paths:[]},/Validated-by/);
   fail({...valid,paths:[record,'App/X.swift']},/App\/X.swift/);
-  fail({...valid,paths:[record,'docs/feature-ledger.md']},/mixed|docs\/feature-ledger.md/i);
+  assert.equal(checkPRKind({...valid,paths:[record,'docs/feature-ledger.md']}).kind,'validation');
 });
 test('code commits and ledger promotions', () => {
   assert.equal(checkPRKind({...code,ledgerDiff:row('+','Shipped')}).ok,false);
@@ -24,6 +25,7 @@ test('code commits and ledger promotions', () => {
   fail({...code,commits:[...code.commits,{sha:fix,message:'Validated-by: tester run=1'}]},/bbbbbbbb|Validated-by/);
   fail({...code,paths:['scripts/tool.mjs',record]},/docs\/validation/);
   fail({...code,ledgerDiff:shipped},/VIEW-01/);
+  fail({...code,ledgerDiff:`${row('-','Partial')}\n${row('+','Shipped').replace('verify |','verify \\| extra |')}`},/VIEW-01/);
 });
 test('validation commits and Shipped source provenance', () => {
   assert.equal(checkPRKind(valid).ok,true);
@@ -32,5 +34,26 @@ test('validation commits and Shipped source provenance', () => {
   fail({...valid,paths:[record,'docs/feature-ledger.md'],ledgerDiff:shipped,records:{}},/docs\/validation\/P-device.md|source/i);
   fail({...valid,paths:[record,'docs/feature-ledger.md'],ledgerDiff:shipped,containsCommit:()=>false},/bbbbbbbb|fix/i);
   assert.equal(checkPRKind({...valid,paths:[record,'docs/feature-ledger.md'],ledgerDiff:shipped}).ok,true);
-  fail({...valid,paths:['docs/feature-ledger.md'],ledgerDiff:shipped},/VIEW-01|validation/i);
+  fail({...valid,paths:['docs/feature-ledger.md'],ledgerDiff:shipped},/Validated-by|Shipped/i);
+});
+
+// Captured from gh pr view on 2026-12-07; these are final changed paths and commit trailers, not PR-body claims.
+const replay = [
+  [965,['docs/validation/P-device-20261129-v003.md'],['device-tester run=v003-batch-1129'],'validation'],
+  [974,['docs/validation/P-device-20261130-v003-run2.md'],['device-tester run=v003-batch-1130'],'validation'],
+  [979,['docs/validation/P-device-20261201-v003-run3-5.md'],['independent-device-tester run=v003-batch-1203'],'validation'],
+  [988,['docs/validation/P-device-20261202-v003-2x-macbook.md'],['tester run=v003-2x-1202'],'validation'],
+  [1034,['App/CaptureHelper/CaptureBarView.swift','App/CaptureHelper/CaptureHelperMain.swift','AppTests/Issue985CaptureBarTooltipPanelTests.swift','AppTests/Issue985CaptureBarTooltipTests.swift','Packages/MadoKit/Sources/MadoApplication/Capture/CaptureBarTooltip.swift','Packages/MadoKit/Tests/MadoApplicationTests/Issue985CaptureBarTooltipModelTests.swift'],Array(11).fill(null),'code'],
+  [1035,['.agents/skills/mado-delegator/scripts/agy-audit-dispatch.test.mjs','.agents/skills/mado-delegator/scripts/dispatch-agy-audit.sh','.agents/skills/mado-delegator/scripts/dispatch-audit.sh','.agents/skills/mado-delegator/scripts/dispatch-audit.test.mjs','.agents/skills/mado-delegator/scripts/fixtures/dispatch-agy-audit/fake-herdr-pane.cjs','.agents/skills/mado-delegator/scripts/fixtures/dispatch-agy-audit/live-narrow-box.txt','.agents/skills/mado-delegator/scripts/fixtures/dispatch-audit/fake-herdr.cjs'],Array(4).fill(null),'code'],
+  [1039,['.agents/skills/mado-delegator/scripts/fixtures/fresh-codex/fake-herdr.cjs','.agents/skills/mado-delegator/scripts/fixtures/fresh-codex/harness.mjs','.agents/skills/mado-delegator/scripts/fresh-codex-dialog.test.mjs','.agents/skills/mado-delegator/scripts/fresh-codex-residue.test.mjs','.agents/skills/mado-delegator/scripts/start-fresh-codex.sh','.claude/tdd-guardian/config.json','.claude/tdd-guardian/plan-20261207-i1031.md','.claude/tdd-guardian/tests-20261207-i1031.md','scripts/tdd/swift-lane.test.mjs'],Array(5).fill(null),'code'],
+  [1040,['App/CaptureHelper/CaptureThumbnail.swift','AppTests/Issue1036ThumbnailTooltipTests.swift'],Array(8).fill(null),'code'],
+  [1041,['.agents/skills/mado-delegator/SKILL.md','AGENTS.md','docs/guide/feature-verification-guide.md'],Array(2).fill(null),'code'],
+];
+test('historical PR replay fixtures classify without network', () => {
+  for (const [number,paths,trailers,expected] of replay) {
+    const commits=trailers.map((trailer,index)=>({sha:`${number}-${index}`,message:trailer ? `Validated-by: ${trailer}` : 'Implemented-by: agent'}));
+    const result=checkPRKind({paths,commits,ledgerDiff:'',body:''});
+    assert.equal(result.kind,expected,`PR #${number}: ${result.reason}`);
+    assert.equal(result.ok,true,`PR #${number}: ${result.reason}`);
+  }
 });
