@@ -3,7 +3,13 @@ import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { posix } from 'node:path';
-import { checkPRKind } from './pr-kind-lint.mjs';
+// Pre-rule trusted bases used by the local pre-push hook have no classifier. CI
+// requires this file explicitly; once merged, both entry points load this copy.
+let checkPRKind;
+try { ({ checkPRKind } = await import('./pr-kind-lint.mjs')); }
+catch (error) {
+  if (error.code !== 'ERR_MODULE_NOT_FOUND' || !error.message.includes('/pr-kind-lint.mjs')) throw error;
+}
 // Issue 734: the App-inputs hash module is loaded only where the Device-Smoke rule needs it. Callers that copy this file
 // without scripts/ci (test fixtures of local-pr-lint and merge-gate) keep working; where the rule applies, a missing
 // module fails closed (no hash comparison, no App-input decision).
@@ -492,7 +498,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
           result = checkGates(body, head, gitAdapter());
           if (result.ok) result = checkCheckerChange(body, files, head);
           if (result.ok) result = checkMadoVerifyEvidence(body, files, head, commentAdapter);
-          if (result.ok) result = checkPRKind({paths:files, commits, ledgerDiff, body, records, containsCommit});
+          if (result.ok && checkPRKind) result = checkPRKind({paths:files, commits, ledgerDiff, body, records, containsCommit});
         }
       }
       if (!result.ok) { console.error(result.reason); process.exitCode = 1; }
