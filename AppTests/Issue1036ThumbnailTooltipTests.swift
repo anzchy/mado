@@ -177,6 +177,103 @@ private struct Issue1036Screen: CaptureScreenPort {
     #expect(rig.root.dragOperationMask == .copy)
 }
 
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1036Fix1ActionButtonPressHidesShownAndPendingTooltip() {
+    for shown in [false, true] {
+        let rig = Issue1036Rig()
+        defer { rig.controller.close() }
+        rig.enter("capture.thumbnail.thumb")
+        if shown {
+            rig.scheduler.run()
+            #expect(rig.presenter.visible != nil)
+        } else {
+            #expect(rig.scheduler.items.count == 1)
+        }
+        let button = rig.root.actionButtons[0]
+        button.target = nil
+        button.action = nil
+        let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: rig.root)
+        button.mouseDown(with: rig.event(.leftMouseDown, point))
+        rig.scheduler.runCancelled()
+        #expect(rig.presenter.visible == nil, "shown=\(shown)")
+        #expect(rig.presenter.shows == (shown ? 1 : 0), "shown=\(shown)")
+        #expect(rig.controller.isOpen)
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1036Fix1CloseButtonPressHidesWithoutInvokingClose() {
+    let rig = Issue1036Rig()
+    defer { rig.controller.close() }
+    rig.enter("capture.thumbnail.close")
+    rig.scheduler.run()
+    #expect(rig.presenter.visible?.0.name == "Close Thumbnail")
+    let close = rig.child("capture.thumbnail.close") as! NSButton
+    close.target = nil
+    close.action = nil
+    close.mouseDown(with: rig.event(.leftMouseDown, rig.point("capture.thumbnail.close")))
+    #expect(rig.presenter.visible == nil)
+    #expect(rig.controller.isOpen)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1036Fix1RightClickHidesImageAndButtonTooltips() {
+    let rig = Issue1036Rig()
+    defer { rig.controller.close() }
+    rig.enter("capture.thumbnail.thumb")
+    rig.scheduler.run()
+    #expect(rig.presenter.visible != nil)
+    rig.root.rightMouseDown(with: rig.event(.rightMouseDown, rig.point("capture.thumbnail.thumb")))
+    #expect(rig.presenter.visible == nil)
+
+    rig.enter("capture.thumbnail.close")
+    rig.scheduler.run()
+    #expect(rig.presenter.visible != nil)
+    let close = rig.child("capture.thumbnail.close") as! NSButton
+    close.target = nil
+    close.action = nil
+    close.rightMouseDown(with: rig.event(.rightMouseDown, rig.point("capture.thumbnail.close")))
+    #expect(rig.presenter.visible == nil)
+    #expect(rig.controller.isOpen)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1036Fix1ViewRemovalCancelsPendingAndShownTooltips() {
+    for shown in [false, true] {
+        let rig = Issue1036Rig()
+        rig.enter("capture.thumbnail.thumb")
+        if shown { rig.scheduler.run() }
+        #expect(shown ? rig.presenter.visible != nil : rig.scheduler.items.count == 1)
+        rig.controller.panel.contentView = NSView()
+        rig.scheduler.runCancelled()
+        #expect(rig.presenter.visible == nil, "shown=\(shown)")
+        #expect(rig.presenter.shows == (shown ? 1 : 0), "shown=\(shown)")
+        rig.controller.close()
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1036Fix1BothWindowMoveEventsCancelTooltips() {
+    let rig = Issue1036Rig()
+    defer { rig.controller.close() }
+    rig.enter("capture.thumbnail.thumb")
+    #expect(rig.scheduler.items.count == 1)
+    NotificationCenter.default.post(name: NSWindow.willMoveNotification, object: rig.controller.panel)
+    rig.scheduler.runCancelled()
+    #expect(rig.presenter.visible == nil)
+    #expect(rig.presenter.shows == 0)
+    rig.enter("capture.thumbnail.thumb")
+    rig.scheduler.run()
+    #expect(rig.presenter.visible != nil)
+    NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: rig.controller.panel)
+    #expect(rig.presenter.visible == nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1036Fix1TrackingAreaDeliversMovementWhileInactive() {
+    let rig = Issue1036Rig()
+    defer { rig.controller.close() }
+    let area = rig.root.trackingAreas.first { $0.rect.contains(rig.point("capture.thumbnail.thumb")) }
+    #expect(area != nil)
+    #expect(area?.options.contains(.activeAlways) == true)
+    #expect(area?.options.contains(.mouseEnteredAndExited) == true)
+    #expect(area?.options.contains(.mouseMoved) == true)
+}
+
 @MainActor @Test(.timeLimit(.minutes(3))) func issue1036ThumbnailAutoCloseCancelsPendingTooltip() {
     var now = Date(timeIntervalSinceReferenceDate: 10_000)
     let scheduler = Issue1036Scheduler()
@@ -193,11 +290,11 @@ private struct Issue1036Screen: CaptureScreenPort {
     let root = controller.view as! CaptureThumbnailView
     let thumb = root.subviews.first { $0.accessibilityIdentifier() == "capture.thumbnail.thumb" }!
     let point = thumb.convert(NSPoint(x: thumb.bounds.midX, y: thumb.bounds.midY), to: root)
-    let entered = NSEvent.enterExitEvent(with: .mouseEntered, location: point, modifierFlags: [], timestamp: 0,
-                                        windowNumber: controller.panel.windowNumber, context: nil, eventNumber: 0,
-                                        trackingNumber: 0, userData: nil)!
-    root.mouseEntered(with: entered)
-    controller.pointerExited()
+    let moved = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0,
+                                  windowNumber: controller.panel.windowNumber, context: nil, eventNumber: 0,
+                                  clickCount: 0, pressure: 0)!
+    root.mouseMoved(with: moved)
+    #expect(scheduler.items.count == 1)
     now += 5
     controller.tick()
     scheduler.runCancelled()
