@@ -36,12 +36,17 @@ switch (action) {
   case 'pane send-keys':
     // herdr pane send-keys <pane> <KEY>...: every key is validated before any is written.
     if (args.length < 4 || args.slice(2).some(a => a === '--' || a.startsWith('-'))) invalid();
+    // i1031-fix1 (audit M3): key names herdr 0.9.5 accepts (probed 2026-12-07); C-u, BSpace, delete, home, end are rejected.
+    const unknown = args.slice(3).find(k => !/^(?:enter|Enter|esc|escape|tab|backspace|Backspace|ctrl\+[a-z]|[0-9a-z])$/.test(k));
+    if (unknown) { process.stdout.write(JSON.stringify({ error: { code: 'invalid_key', message: `unsupported key ${unknown}` }, id: 'cli:request' }) + '\n'); process.exit(1); }
     for (const key of args.slice(3)) {
       // #1031: keys typed into a composer that holds text edit that text.
       if (state.phase === 'composer') {
         event(`key-${key}`);
         if (key === 'ctrl+u' && !scenario.residueStuck && !scenario.ctrlUIgnored) state.composer = '';
         if (key.toLowerCase() === 'backspace' && !scenario.residueStuck) state.composer = state.composer.slice(0, -1);
+        // i1031-fix1 (audit M3): Enter submits whatever the composer holds, so prompts === 0 proves nothing was submitted.
+        if (key.toLowerCase() === 'enter' && state.composer) { state.prompts++; event('submit-draft'); state.composer = ''; }
         if (!state.composer) state.phase = 'old';
         continue;
       }
@@ -63,6 +68,7 @@ switch (action) {
         if (scenario.stuckDialog || state.dialogEnters <= (scenario.dropDialogEnters ?? 0)) continue;
         if (!state.selectedOne) state.cwd = path.join(os.homedir(), 'wrong-worktree');
         if (scenario.dialogLeaves) { state.phase = 'composer'; state.composer = scenario.dialogLeaves; }
+        else if (scenario.dialogClosesTo) state.phase = scenario.dialogClosesTo;
         else state.phase = 'empty';
       }
     }
@@ -77,7 +83,13 @@ switch (action) {
       // #1031: an idle session whose composer holds text (residue or a draft).
       // dialogScrollback: the dialog closed back to this session without a new title, so its text stays above the composer.
       const dialog = scenario.dialogScrollback ? fs.readFileSync(path.join(fixtureDir, 'pane-dialog.txt'), 'utf8') : '';
-      process.stdout.write(`>_ OpenAI Codex (v0.166.0)\n~/fixture-worktree\n› Audit #1000\n• Done.\n${dialog}\n› ${state.composer}\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n`.replaceAll('~/fixture-worktree', (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~')));
+      // A multi-line or wrapped draft: only its first line carries the › prompt mark.
+      const [first, ...rest] = state.composer.split('\n');
+      const body = [`› ${first}`, ...rest.map(line => line ? `  ${line}` : '')].join('\n');
+      process.stdout.write(`>_ OpenAI Codex (v0.166.0)\n~/fixture-worktree\n› Audit #1000\n• Done.\n${dialog}\n${body}\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n`.replaceAll('~/fixture-worktree', (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~')));
+    } else if (state.phase === 'blank') {
+      // i1031-fix1: the dialog closed to a screen that is neither the dialog nor a Codex prompt (no footer).
+      process.stdout.write('Loading session…\n');
     } else if (scenario.staleNew && state.phase === 'popup') {
       process.stdout.write('› /new\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n\n› unrelated input\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n');
     } else {

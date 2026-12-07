@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fresh, oneLine } from './fresh-codex-harness.mjs';
+import { fresh, oneLine } from './fixtures/fresh-codex/harness.mjs';
 
 // #1031 item 2: a composer that already holds text (2026-12-07: /new, then /newnew in gpt-auditor after a failed run)
 // is cleared only when the text is /new residue, and confirmed empty; residue that cannot be cleared, and any other
@@ -100,7 +100,7 @@ test('#1031 a failed start whose /new cannot be cleared reports both reasons on 
   const f = fresh(t, { popup: true, stuckPopup: true, residueStuck: true });
   const r = f.start();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /^FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared; Codex composer in w1:p5 still holds '\/new' after ctrl\+u and backspace; clear it by hand/);
+  assert.match(r.stderr, /^FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared; check w1:p5 by hand, then rerun prompt-and-confirm; Codex composer in w1:p5 still holds '\/new' after ctrl\+u and backspace; clear it by hand/);
   assert.ok(oneLine(r));
   assert.equal(f.count('key-backspace'), 4);
   assert.equal(f.state().prompts, 0);
@@ -134,4 +134,43 @@ test('#1031 fix1 generated drafts: any character outside the /new residue alphab
     assert.ok(!f.state().events.some(e => e.startsWith('key-')), `${draft}: no key sent`);
     assert.ok(!f.state().events.includes('send-new'), draft);
   }
+});
+
+// i1031-fix1 (audit H1): a composer above a Codex footer that does not read as one › line is a draft: refused before
+// any key or /new. Only a screen without a Codex footer stays permissive.
+for (const [draft, reason] of [['please review the long\nwrapped tail', /holds unsent text 'please review the long wrapped tail'/],
+  ['first\n\nthird', /Codex composer in w1:p5 cannot be read \(a wrapped or multi-line draft\?\); it was left alone: send or clear it in the pane \(ctrl\+u\), then rerun/],
+  ['/new\nmore', /holds unsent text '\/new more'/]]) {
+  test(`#1031 fix1 (H1) multi-line or wrapped composer ${JSON.stringify(draft)} is refused before any key or /new`, t => {
+    for (const run of ['start', 'promptOnly']) {
+      const f = fresh(t, { dialog: true }, composer(draft));
+      const r = f[run]();
+      assert.equal(r.status, 1, run);
+      assert.match(r.stderr, reason, run);
+      assert.ok(oneLine(r), run);
+      assert.ok(!f.state().events.some(e => e.startsWith('key-')), `${run}: no key: ${f.state().events}`);
+      assert.ok(!f.state().events.includes('send-new'), run);
+      assert.equal(f.state().prompts, 0, run);
+    }
+  });
+}
+
+// i1031-fix1 (audit M3): the fake's own contract, so the tests above prove what they claim.
+test('#1031 fix1 (M3) fake herdr rejects key names real herdr rejects, before writing any key', t => {
+  const f = fresh(t, {}, composer('draft'));
+  for (const key of ['C-u', 'BSpace', 'delete', 'home', 'end']) {
+    const r = f.herdr('pane', 'send-keys', 'w1:p5', 'ctrl+u', key);
+    assert.equal(r.status, 1, key);
+    assert.match(r.stdout, new RegExp(`unsupported key ${key}`), key);
+  }
+  assert.deepEqual(f.state().events, [], 'nothing written, not even the valid ctrl+u before the bad key');
+  assert.equal(f.state().composer, 'draft');
+});
+
+test('#1031 fix1 (M3) fake herdr: Enter in a composer that holds text submits it', t => {
+  const f = fresh(t, {}, composer('draft'));
+  const r = f.herdr('pane', 'send-keys', 'w1:p5', 'enter');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(f.state().prompts, 1);
+  assert.equal(f.count('submit-draft'), 1);
 });
