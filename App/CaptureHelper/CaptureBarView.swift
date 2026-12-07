@@ -1,4 +1,5 @@
 import AppKit
+import MadoApplication
 import MadoMacUI
 
 /// The expanded page 37 toolbar (#680; icon-only since #878, owner variant A 2026-11-24): every button shows only its
@@ -13,7 +14,11 @@ import MadoMacUI
          collapseAction: (() -> Void)? = nil, madoAction: (() -> Void)? = nil,
          menuAction: ((CaptureStatusMenu.Action) -> Void)? = nil,
          showMenu: @escaping @MainActor (NSMenu, NSView) -> Void = CaptureBarView.popUp,
-         shortcuts: [String: String] = [:]) {
+         shortcuts: [String: String] = [:],
+         tooltipPresenter: CaptureBarTooltipPresenting? = nil,
+         tooltipScheduler: @escaping CaptureBarTooltipScheduler = CaptureBarTooltipController.defaultScheduler,
+         visibleFrames: @escaping @MainActor () -> [CGRect] = CaptureBarTooltipController.defaultVisibleFrames,
+         gripDrag: @escaping @MainActor (NSWindow?, NSEvent) -> Void = { $0?.performDrag(with: $1) }) {
         self.captureAction = captureAction
         self.regionAction = regionAction
         self.windowAction = windowAction
@@ -42,6 +47,7 @@ import MadoMacUI
         grip.toolTip = localize("Drag Capture Bar")
         grip.setAccessibilityLabel(grip.toolTip)
         grip.setAccessibilityIdentifier("capture.grip")
+        grip.drag = gripDrag
         addSubview(grip)
         x += 34
         for (key, symbol, id, enabled) in [
@@ -78,6 +84,11 @@ import MadoMacUI
             guard let name = names[id] else { continue }
             button.toolTip = shortcuts[id].map { "\(name) \($0)" } ?? name
         }
+    }
+
+    /// Hides the tooltip and calls off one about to show (#985): the bar collapses, or a Capture starts.
+    func hideTooltip() {
+        // stub (#985 WI-2)
     }
 
     override var mouseDownCanMoveWindow: Bool { true }
@@ -173,8 +184,44 @@ import MadoMacUI
     }
 }
 
+/// A show waiting for its delay; `cancel()` calls it off (#985).
+@MainActor protocol CaptureBarTooltipTimer: AnyObject {
+    func cancel()
+}
+
+/// Runs `fire` once after `delay` seconds on the main actor, unless the returned timer is cancelled first.
+typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @escaping @MainActor () -> Void)
+    -> CaptureBarTooltipTimer
+
+/// What draws the tooltip (#985): its size for some content, and showing it at a screen origin or hiding it.
+@MainActor protocol CaptureBarTooltipPresenting: AnyObject {
+    func size(for content: CaptureBarTooltip.Content) -> CGSize
+    func show(_ content: CaptureBarTooltip.Content, at origin: CGPoint)
+    func hide()
+}
+
+/// The bar's self-drawn tooltip (#985, CAP-01): AppKit shows no `toolTip` in the bar's non-activating panel while
+/// the helper is not active, which is always, so the bar draws its own.
+@MainActor final class CaptureBarTooltipController {
+    /// A main-actor task that sleeps for the delay; cancelling it stops the fire.
+    static let defaultScheduler: CaptureBarTooltipScheduler = { _, _ in
+        StubTimer()  // stub (#985 WI-2)
+    }
+
+    /// The visible frames of the displays, read at every show so a display change is followed.
+    static func defaultVisibleFrames() -> [CGRect] {
+        []  // stub (#985 WI-2)
+    }
+
+    private final class StubTimer: CaptureBarTooltipTimer {
+        func cancel() {}
+    }
+}
+
 /// The drag handle: not a control, so a press on it moves the window.
 @MainActor final class CaptureBarGrip: NSImageView {
+    /// Starts the window drag; tests inject a recorder (#985).
+    var drag: @MainActor (NSWindow?, NSEvent) -> Void = { $0?.performDrag(with: $1) }
     override var mouseDownCanMoveWindow: Bool { true }
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    override func mouseDown(with event: NSEvent) { drag(window, event) }
 }
