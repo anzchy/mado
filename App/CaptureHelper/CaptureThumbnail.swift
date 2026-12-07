@@ -305,6 +305,10 @@ private final class ThumbnailButton: NSButton {
         pressed?()
         super.mouseDown(with: event)
     }
+    override func rightMouseDown(with event: NSEvent) {
+        pressed?()
+        super.rightMouseDown(with: event)
+    }
 }
 
 typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDraggingItem], NSEvent) -> Void
@@ -350,6 +354,7 @@ typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDra
         super.init(frame: .zero)
         tooltip.content = { [weak self] id in self?.tooltipContent(id) }
         tooltip.anchor = { [weak self] id in self?.tooltipAnchor(id) }
+        // Keep the tooltip on the thumbnail panel's display when a control straddles displays.
         tooltip.bar = { [weak self] in self?.window?.frame }
         wantsLayer = true
         shadowHost.wantsLayer = true
@@ -524,6 +529,7 @@ typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDra
         buttons = actions.map { action in
             let button = ThumbnailButton(title: localize(CaptureThumbnailText.title(action)), target: self,
                                          action: #selector(performAction(_:)))
+            button.pressed = { [weak self] in self?.hideTooltip() }
             button.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
             button.setAccessibilityIdentifier("capture.thumbnail.action.\(action.rawValue)")
             button.isBordered = false
@@ -586,6 +592,11 @@ typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDra
     override func mouseDown(with event: NSEvent) {
         hideTooltip()
         mouseDownEvent = event
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        hideTooltip()
+        super.rightMouseDown(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
