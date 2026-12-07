@@ -34,6 +34,7 @@ import MadoMacUI
         super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 40))
         tooltip.content = { [weak self] id in self?.tooltipContent(id) }
         tooltip.anchor = { [weak self] id in self?.screenRect(of: id) }
+        tooltip.bar = { [weak self] in self?.window?.frame }
         material = .popover
         blendingMode = .behindWindow
         state = .active
@@ -84,9 +85,12 @@ import MadoMacUI
         frame.size.width = x + 34 + 4
         if menuAction != nil { attach(makeMenu(), to: self) }
         // A right-click shows the bar menu (#1012); a tooltip at its level would sit over it (#985).
+        // While it tracks, a hover shows nothing; the next hover after it closes does (fix1 M1).
         if let menu {
             NotificationCenter.default.addObserver(self, selector: #selector(barMenuBegan(_:)),
                                                    name: NSMenu.didBeginTrackingNotification, object: menu)
+            NotificationCenter.default.addObserver(self, selector: #selector(barMenuEnded(_:)),
+                                                   name: NSMenu.didEndTrackingNotification, object: menu)
         }
         setShortcuts(shortcuts)
         installTooltipAreas()
@@ -108,10 +112,10 @@ import MadoMacUI
         tooltip.hide()
     }
 
-    /// Called first by every selection start in the helper (#985 fix1 M6): bar buttons, global shortcuts and
-    /// Mado's table request.
+    /// Called first by the helper's `startSelection` (#985 fix1 M6), which the bar's buttons, the global shortcuts
+    /// and Mado's table request all reach: no selection starts with the tooltip on screen or about to show.
     static func selectionStarts(on bar: CaptureBarView?) {
-        // Stub-For: i985-fix1-M6
+        bar?.hideTooltip()
     }
 
     /// What draws this bar's tooltip.
@@ -211,7 +215,11 @@ import MadoMacUI
     }
 
     @objc private func barMenuBegan(_ notification: Notification) {
-        hideTooltip()
+        tooltip.suspend()
+    }
+
+    @objc private func barMenuEnded(_ notification: Notification) {
+        tooltip.resume()
     }
 
     private func addButton(_ name: String, symbol: String, id: String, x: CGFloat, width: CGFloat, enabled: Bool) {
@@ -321,6 +329,8 @@ typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @esc
     var content: (String) -> CaptureBarTooltip.Content? = { _ in nil }
     /// The control's rectangle on screen; nil when it is not in a window.
     var anchor: (String) -> CGRect? = { _ in nil }
+    /// The bar's window frame on screen: its display is the tooltip's (fix1 M2). Nil falls back to the control's.
+    var bar: () -> CGRect? = { nil }
 
     let presenter: CaptureBarTooltipPresenting
     private let scheduler: CaptureBarTooltipScheduler
@@ -331,6 +341,8 @@ typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @esc
     /// Moves on with every hide, so a fire already on its way when it was cancelled shows nothing.
     private var generation = 0
     private var shown = false
+    /// The bar menu is tracking: no tooltip shows or waits until it ends (fix1 M1).
+    private var suspended = false
 
     init(presenter: CaptureBarTooltipPresenting, scheduler: @escaping CaptureBarTooltipScheduler,
          visibleFrames: @escaping @MainActor () -> [CGRect]) {
@@ -343,6 +355,7 @@ typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @esc
     func entered(_ id: String) {
         hide()
         current = id
+        guard !suspended else { return }
         let generation = generation
         timer = scheduler(CaptureBarTooltip.showDelay) { [weak self] in
             guard let self, self.generation == generation, self.current == id else { return }
@@ -367,6 +380,17 @@ typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @esc
         presenter.hide()
     }
 
+    /// The bar menu began tracking: the tooltip goes, and none shows until `resume()`.
+    func suspend() {
+        suspended = true
+        hide()
+    }
+
+    /// The bar menu ended tracking: the next enter shows again; the control under the pointer waits for it.
+    func resume() {
+        suspended = false
+    }
+
     /// The text changed (a shortcut was rebound or cleared): a shown tooltip shows the new text, at once.
     func refresh() {
         guard shown, let current else { return }
@@ -376,7 +400,8 @@ typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @esc
     private func show(_ id: String) {
         guard let content = content(id), let control = anchor(id) else { return }
         let size = presenter.size(for: content)
-        presenter.show(content, at: CaptureBarTooltip.origin(size: size, control: control, visibleFrames: visibleFrames()))
+        presenter.show(content, at: CaptureBarTooltip.origin(size: size, control: control, bar: bar() ?? control,
+                                                             visibleFrames: visibleFrames()))
         shown = true
     }
 }

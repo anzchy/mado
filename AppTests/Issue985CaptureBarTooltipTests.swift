@@ -171,6 +171,10 @@ private let chinese985 = ["capture.grip": "拖动工具条", "capture.region": "
         NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: bar.menu)
     }
 
+    func closeBarMenu() {
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: bar.menu)
+    }
+
     func screenRect(_ id: String) -> CGRect {
         let view = control(id)
         return panel.convertToScreen(view.convert(view.bounds, to: nil))
@@ -372,6 +376,8 @@ func issue985TooltipNamesComeFromTheCatalogForAllNineControls(_ locale: String) 
     }
 }
 
+// Fix round 1, M1 (#985): while the bar menu tracks, a hover shows nothing (a `.screenSaver` tooltip would sit over
+// the menu); the next hover after the menu closes shows again.
 @MainActor @Test(.timeLimit(.minutes(3))) func issue985OpeningTheBarMenuHidesTheTooltip() throws {
     let rig = Rig985()
     #expect(rig.bar.menu != nil)
@@ -382,24 +388,142 @@ func issue985TooltipNamesComeFromTheCatalogForAllNineControls(_ locale: String) 
     rig.scheduler.fireIncludingCancelled()
     #expect(rig.presenter.visible == nil)
     // Pending: called off.
+    rig.closeBarMenu()
     rig.exit("capture.region")
     rig.enter("capture.window")
     rig.openBarMenu()
     rig.scheduler.fireIncludingCancelled()
     #expect(rig.presenter.visible == nil)
     #expect(rig.presenter.showCount == 1)
-    // Another menu: nothing changes.
+    // A hover while the menu is open: nothing (M1).
+    rig.exit("capture.window")
+    rig.enter("capture.window")
+    rig.scheduler.fire()
+    #expect(rig.presenter.visible == nil)
+    #expect(rig.presenter.showCount == 1)
+    rig.closeBarMenu()
+    // Another menu's begin and end change nothing.
     rig.exit("capture.window")
     rig.enter("capture.region")
     rig.scheduler.fire()
     NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: NSMenu())
     #expect(rig.presenter.visible?.content.name == "Region Capture")
-    // The next hover shows again.
+    // After the bar menu closes, the next hover shows again.
     rig.openBarMenu()
+    rig.closeBarMenu()
     rig.exit("capture.region")
     rig.enter("capture.region")
     rig.scheduler.fire()
     #expect(rig.presenter.visible?.content.name == "Region Capture")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue985Fix1NoTooltipWhileTheBarMenuTracks() {
+    let rig = Rig985(shortcuts: ["capture.window": "⌃⌥2"])
+    rig.openBarMenu()
+    // begin → enter → fire: nothing, on every control, and no show is left waiting.
+    for id in ids985 {
+        rig.enter(id)
+        rig.scheduler.fireIncludingCancelled()
+        #expect(rig.presenter.visible == nil, "\(id) during tracking")
+        rig.exit(id)
+    }
+    rig.enter("capture.window")
+    rig.scheduler.fireIncludingCancelled()
+    rig.bar.setShortcuts(["capture.window": "⌘⇧2"])  // a rebind during tracking shows nothing either
+    #expect(rig.presenter.showCount == 0)
+    #expect(rig.scheduler.live.isEmpty)
+    // Another menu ending does not end the bar menu's tracking.
+    NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: NSMenu())
+    rig.exit("capture.window")
+    rig.enter("capture.window")
+    rig.scheduler.fireIncludingCancelled()
+    #expect(rig.presenter.showCount == 0)
+    // end: the pointer still resting on the control shows nothing until the next enter.
+    rig.closeBarMenu()
+    rig.scheduler.fireIncludingCancelled()
+    #expect(rig.presenter.showCount == 0)
+    // end → enter → fire: the tooltip.
+    rig.exit("capture.window")
+    rig.enter("capture.window")
+    #expect(rig.presenter.visible == nil)
+    rig.scheduler.fire()
+    #expect(rig.presenter.visible?.content == Content(name: "Window Capture", shortcut: "⌘⇧2"))
+    // A second tracking round suppresses again.
+    rig.openBarMenu()
+    #expect(rig.presenter.visible == nil)
+    rig.exit("capture.window")
+    rig.enter("capture.region")
+    rig.scheduler.fire()
+    #expect(rig.presenter.visible == nil)
+    rig.closeBarMenu()
+    rig.exit("capture.region")
+    rig.enter("capture.region")
+    rig.scheduler.fire()
+    #expect(rig.presenter.visible?.content.name == "Region Capture")
+}
+
+// Fix round 1, M2 (#985): the tooltip is kept on the bar's display, whichever control is hovered. Displays A
+// [0, 1000] and B [1000, 2000]; the bar (333 × 40 at 800, 600) is 200 pt on A, 133 on B.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue985Fix1StraddlingBarKeepsTheTooltipOnTheBarsDisplay() {
+    let a = CGRect(x: 0, y: 0, width: 1000, height: 900), b = CGRect(x: 1000, y: 0, width: 1000, height: 900)
+    for frames in [[a, b], [b, a]] {
+        let rig = Rig985(origin: CGPoint(x: 800, y: 600))
+        rig.frames = frames
+        #expect(rig.screenRect("capture.more") == CGRect(x: 1095, y: 604, width: 34, height: 32))
+        for id in ids985 {
+            rig.enter(id)
+            rig.scheduler.fire()
+            let shown = rig.presenter.visible
+            let size = rig.presenter.size(for: shown?.content ?? Content(name: "", shortcut: nil))
+            let control = rig.screenRect(id)
+            #expect(shown?.origin == CGPoint(x: min(control.minX, a.maxX - size.width), y: 572), "\(id)")
+            rig.exit(id)
+        }
+        // More: 38 wide, clamped to A's right edge, not placed on B.
+        rig.enter("capture.more")
+        rig.scheduler.fire()
+        #expect(rig.presenter.visible?.origin == CGPoint(x: 962, y: 572))
+    }
+}
+
+// Fix round 1, M6 (#985): every selection start hides the tooltip first. The bar's buttons hide it themselves; a
+// global shortcut and Mado's table request (`tableSelectNotification`) reach the helper's `startSelection`, which
+// calls `CaptureBarView.selectionStarts(on:)` before anything else.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue985Fix1SelectionStartHidesTheTooltip() throws {
+    let rig = Rig985()
+    rig.enter("capture.region")
+    rig.scheduler.fire()
+    #expect(rig.presenter.visible != nil)
+    CaptureBarView.selectionStarts(on: rig.bar)
+    #expect(rig.presenter.visible == nil)
+    // Waiting: called off, even a fire already on its way.
+    rig.exit("capture.region")
+    rig.enter("capture.window")
+    CaptureBarView.selectionStarts(on: rig.bar)
+    rig.scheduler.fireIncludingCancelled()
+    #expect(rig.presenter.visible == nil)
+    #expect(rig.presenter.showCount == 1)
+    CaptureBarView.selectionStarts(on: nil)  // no bar: nothing to hide, no crash
+    // The next hover shows again.
+    rig.exit("capture.window")
+    rig.enter("capture.window")
+    rig.scheduler.fire()
+    #expect(rig.presenter.visible?.content.name == "Window Capture")
+}
+
+/// The helper's `startSelection` is not in the test bundle (CaptureHelperMain.swift is the helper's @main): its
+/// first statement is read from the source.
+@Test(.timeLimit(.minutes(3))) func issue985Fix1HelperStartSelectionHidesTheTooltipFirst() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    let source = try String(contentsOf: root.appendingPathComponent("App/CaptureHelper/CaptureHelperMain.swift"),
+                            encoding: .utf8)
+    let lines = source.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    let start = try #require(lines.firstIndex { $0.hasPrefix("private func startSelection(") })
+    let body = lines[(start + 1)...].filter { !$0.isEmpty && !$0.hasPrefix("//") }
+    #expect(body.first == "CaptureBarView.selectionStarts(on: bar)")
+    // Both other routes go through it: Mado's table request and the shortcuts' selections.
+    #expect(source.contains("case CaptureBarIdentity.tableSelectNotification: startSelection(.region, purpose: .recogniseTable)"))
+    #expect(source.contains("case .selectRegion(let purpose): startSelection(.region, purpose: purpose)"))
 }
 
 @MainActor @Test(.timeLimit(.minutes(3))) func issue985HideIsIdempotentAndReEnterShowsAgain() {
@@ -508,6 +632,7 @@ private struct Issue985Random: RandomNumberGenerator {
         var pending = false
         var visible: Content?
         var shortcuts: [String: String] = [:]
+        var tracking = false  // the bar menu is open (fix round 1, M1)
         func content(_ id: String) -> Content { Content(name: english985[id]!, shortcut: shortcuts[id]) }
         func hidden() {
             visible = nil
@@ -522,7 +647,7 @@ private struct Issue985Random: RandomNumberGenerator {
                 log.append("enter \(id)")
                 rig.enter(id)
                 visible = nil
-                pending = true
+                pending = !tracking
                 current = id
             case 1:
                 log.append("exit \(id)")
@@ -548,9 +673,12 @@ private struct Issue985Random: RandomNumberGenerator {
                 rig.gripDown()
                 hidden()
             case 6:
-                log.append("menu")
-                rig.openBarMenu()
-                hidden()
+                log.append(tracking ? "menu end" : "menu begin")
+                if tracking { rig.closeBarMenu() } else {
+                    rig.openBarMenu()
+                    hidden()
+                }
+                tracking.toggle()
             case 7:
                 log.append("hideTooltip")
                 rig.bar.hideTooltip()
@@ -569,7 +697,7 @@ private struct Issue985Random: RandomNumberGenerator {
             #expect(rig.presenter.visible?.content == visible, message)
             if let shown = rig.presenter.visible, let current {
                 #expect(shown.origin == CaptureBarTooltip.origin(size: rig.presenter.size(for: shown.content),
-                                                                 control: rig.screenRect(current),
+                                                                 control: rig.screenRect(current), bar: rig.panel.frame,
                                                                  visibleFrames: rig.frames), message)
             }
             #expect(rig.scheduler.live.count <= 1, message)

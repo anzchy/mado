@@ -298,6 +298,8 @@ import MadoMacUI
     }
 
     private func startSelection(_ mode: CaptureSelectionPanel.Mode, purpose: CaptureSelectionPurpose = .capture) {
+        // A shortcut or Mado's table request: the bar's tooltip goes first (#985).
+        CaptureBarView.selectionStarts(on: bar)
         // With Quit pending no drag starts (#1011 fix2 #7b): its Capture would be refused.
         guard collapse?.acceptsCaptures != false, selectionPanels.isEmpty, selectionAdmission.begin() else { return }
         noteFrontApp()

@@ -300,3 +300,66 @@ private func generatedCase(_ random: inout Issue985Random, oversize: Bool)
     }
     #expect(checked > 200)
 }
+
+// MARK: - Fix round 1, M2: the bar's display, not the hovered control's
+
+private let displayA = CGRect(x: 0, y: 0, width: 1000, height: 900)
+private let displayB = CGRect(x: 1000, y: 0, width: 1000, height: 900)
+/// 333 × 40 at (800, 600): 200 pt on A, 133 on B, so the bar is on A.
+private let straddling = CGRect(x: 800, y: 600, width: 333, height: 40)
+
+@Test(.timeLimit(.minutes(2))) func issue985Fix1StraddlingBarClampsEveryControlToTheBarsDisplay() {
+    let size = CGSize(width: 100, height: 22)
+    // The audit's case: More at (1095, 604) is on B, the bar is on A; the tooltip is clamped to A's right edge.
+    let more = CGRect(x: 1095, y: 604, width: 34, height: 32)
+    #expect(CaptureBarTooltip.origin(size: size, control: more, bar: straddling, visibleFrames: [displayA, displayB])
+            == CGPoint(x: 900, y: 572))
+    #expect(CaptureBarTooltip.origin(size: size, control: more, bar: straddling, visibleFrames: [displayB, displayA])
+            == CGPoint(x: 900, y: 572))
+    // Without the bar, the control's own display (B) would be used: the difference this fix is about.
+    #expect(CaptureBarTooltip.origin(size: size, control: more, visibleFrames: [displayA, displayB])
+            == CGPoint(x: 1095, y: 572))
+    // Every control along the bar, on either side of the seam: one display, A.
+    for x in stride(from: CGFloat(804), through: 1095, by: 1) {
+        let at = CaptureBarTooltip.origin(size: size, control: CGRect(x: x, y: 604, width: 34, height: 32),
+                                          bar: straddling, visibleFrames: [displayA, displayB])
+        #expect(at == CGPoint(x: min(x, 900), y: 572), "control at x \(x)")
+    }
+    // The same bar moved 150 pt right is mostly on B (50 on A, 283 on B): every control clamps to B.
+    let onB = straddling.offsetBy(dx: 150, dy: 0)
+    #expect(CaptureBarTooltip.origin(size: size, control: CGRect(x: 1104, y: 604, width: 34, height: 32), bar: onB,
+                                     visibleFrames: [displayA, displayB]) == CGPoint(x: 1104, y: 572))
+    #expect(CaptureBarTooltip.origin(size: size, control: CGRect(x: 954, y: 604, width: 34, height: 32), bar: onB,
+                                     visibleFrames: [displayA, displayB]) == CGPoint(x: 1000, y: 572))
+}
+
+@Test(.timeLimit(.minutes(2))) func issue985Fix1BarOriginKeepsFlipAboveNegativeOriginAndNoDisplay() {
+    // Flip above on the bar's display: the bar sits 4 pt off A's bottom, the control 8 pt.
+    let low = CGRect(x: 800, y: 4, width: 333, height: 40)
+    #expect(CaptureBarTooltip.origin(size: s, control: CGRect(x: 1095, y: 8, width: 34, height: 32), bar: low,
+                                     visibleFrames: [displayA, displayB]) == CGPoint(x: 880, y: 50))
+    // A display left of the main one, negative x: the bar is on it.
+    let bar = CGRect(x: -400, y: 600, width: 333, height: 40)
+    #expect(CaptureBarTooltip.origin(size: s, control: CGRect(x: -105, y: 604, width: 34, height: 32), bar: bar,
+                                     visibleFrames: [main, left]) == CGPoint(x: -120, y: 572))
+    // No display at all: the unclamped place under the control.
+    #expect(CaptureBarTooltip.origin(size: s, control: control(338, 20), bar: CGRect(x: 300, y: 16, width: 333, height: 40),
+                                     visibleFrames: []) == CGPoint(x: 338, y: -12))
+}
+
+@Test(.timeLimit(.minutes(2))) func issue985Fix1PropertyBarOriginIsTheControlOriginOnTheBarsDisplayAlone() {
+    var random = Issue985Random(seed: 0x985_F102)
+    for index in 0..<400 {
+        let frames = (0..<Int.random(in: 1...3, using: &random)).map { _ in
+            CGRect(x: random.int(-3000...3000), y: random.int(-1500...1500),
+                   width: random.int(0...2000), height: random.int(0...1500))
+        }
+        let bar = CGRect(x: random.int(-4000...4000), y: random.int(-2000...2000), width: 333, height: 40)
+        let c = CGRect(x: bar.minX + random.int(4...295), y: bar.minY + 4, width: 34, height: 32)
+        let size = CGSize(width: random.int(1...400), height: random.int(1...60))
+        let message = Comment(rawValue: "seed 0x985_F102 index \(index)")
+        let at = CaptureBarTooltip.origin(size: size, control: c, bar: bar, visibleFrames: frames)
+        let display = CaptureBarTooltip.visibleFrame(containing: bar, in: frames)
+        #expect(at == origin(c, display.map { [$0] } ?? [], size: size), message)
+    }
+}

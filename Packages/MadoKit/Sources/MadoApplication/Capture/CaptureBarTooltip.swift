@@ -40,17 +40,23 @@ public enum CaptureBarTooltip {
         return frames.min { distance($0) < distance($1) }
     }
 
-    /// The tooltip's origin for a control on a bar (#985 fix1 M2): the display is the bar's, not the control's.
+    /// The tooltip's origin for a control on a bar (#985 fix1 M2): placed by the control, kept on the bar's display
+    /// (the one `visibleFrame(containing: bar, in:)` picks), so on a bar across two displays every control's tooltip
+    /// stays on the same one.
     public static func origin(size: CGSize, control: CGRect, bar: CGRect, visibleFrames: [CGRect]) -> CGPoint {
-        .zero  // Stub-For: i985-fix1-M2
+        origin(size: size, control: control, display: visibleFrame(containing: bar, in: visibleFrames))
     }
 
     /// The tooltip's origin in screen coordinates (y up): under the control, or above it when there is no room
     /// below, kept inside the control's display (the low edge wins when it does not fit). Without a display the
     /// unclamped place under the control.
     public static func origin(size: CGSize, control: CGRect, visibleFrames: [CGRect]) -> CGPoint {
+        origin(size: size, control: control, display: visibleFrame(containing: control, in: visibleFrames))
+    }
+
+    private static func origin(size: CGSize, control: CGRect, display: CGRect?) -> CGPoint {
         let below = CGPoint(x: control.minX, y: control.minY - gap - size.height)
-        guard let frame = visibleFrame(containing: control, in: visibleFrames) else { return below }
+        guard let frame = display else { return below }
         let y = below.y < frame.minY ? control.maxY + gap : below.y
         func fit(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { max(low, min(value, max(low, high))) }
         return CGPoint(x: fit(below.x, frame.minX, frame.maxX - size.width),
