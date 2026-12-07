@@ -192,6 +192,7 @@ private struct Issue1036Screen: CaptureScreenPort {
         button.target = nil
         button.action = nil
         let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: rig.root)
+        NSApp.postEvent(rig.event(.leftMouseUp, point), atStart: true)
         button.mouseDown(with: rig.event(.leftMouseDown, point))
         rig.scheduler.runCancelled()
         #expect(rig.presenter.visible == nil, "shown=\(shown)")
@@ -209,6 +210,7 @@ private struct Issue1036Screen: CaptureScreenPort {
     let close = rig.child("capture.thumbnail.close") as! NSButton
     close.target = nil
     close.action = nil
+    NSApp.postEvent(rig.event(.leftMouseUp, rig.point("capture.thumbnail.close")), atStart: true)
     close.mouseDown(with: rig.event(.leftMouseDown, rig.point("capture.thumbnail.close")))
     #expect(rig.presenter.visible == nil)
     #expect(rig.controller.isOpen)
@@ -229,6 +231,7 @@ private struct Issue1036Screen: CaptureScreenPort {
     let close = rig.child("capture.thumbnail.close") as! NSButton
     close.target = nil
     close.action = nil
+    NSApp.postEvent(rig.event(.rightMouseUp, rig.point("capture.thumbnail.close")), atStart: true)
     close.rightMouseDown(with: rig.event(.rightMouseDown, rig.point("capture.thumbnail.close")))
     #expect(rig.presenter.visible == nil)
     #expect(rig.controller.isOpen)
@@ -257,6 +260,7 @@ private struct Issue1036Screen: CaptureScreenPort {
     rig.scheduler.runCancelled()
     #expect(rig.presenter.visible == nil)
     #expect(rig.presenter.shows == 0)
+    rig.root.mouseExited(with: rig.event(.mouseExited, NSPoint(x: -10, y: -10)))
     rig.enter("capture.thumbnail.thumb")
     rig.scheduler.run()
     #expect(rig.presenter.visible != nil)
