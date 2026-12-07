@@ -171,8 +171,18 @@ def screen_state(screen):
 DIALOG_ENTERS = 3
 
 
+def dialog_closed(pane, text):
+    return Refused(f"directory dialog closed but the Codex prompt is not empty (composer {shown(text)}); "
+                   f"clear it in {pane} (ctrl+u), then rerun")
+
+
 def answer_dialog(pane, deadline, previous):
     """Choose option 1 (Use current Git worktree) and confirm the dialog closed to an empty fresh Codex prompt."""
+    # i1031-fix1 (audit H2, M5): dialog text above a composer that holds anything (a draft, /new residue, or text that
+    # cannot be read) is scrollback of a dialog that already closed: no key at all, not even 1.
+    below = live_composer(previous)
+    if below:
+        raise dialog_closed(pane, below)
     herdr("pane", "send-keys", pane, "1")
     herdr("pane", "send-keys", pane, "enter")
     enters, entered_at = 1, time.monotonic()
@@ -183,14 +193,12 @@ def answer_dialog(pane, deadline, previous):
         state = screen_state(screen)
         if state == "empty" and screen != previous:
             return
-        # fix1 (reviewer M1): a dialog that closed back to this session without a new title is still the newest
-        # marker. Non-residue text in a composer below it means it closed, so no retry Enter may submit that text.
-        # /new residue below it does not stop the retry (no live capture shows what a live dialog draws below it,
-        # and an Enter on /new only reopens the dialog).
-        after = composer_text(screen[screen.rfind("Where should the new conversation run?"):]) if state == "dialog" else None
-        if after and not is_residue(after):
+        # fix1 (reviewer M1) and i1031-fix1 (audit H2): a dialog that closed back to this session without a new title
+        # is still the newest marker. Any text in a composer below it, /new residue included, or a composer that
+        # cannot be read, means it closed: no retry Enter may reach that composer.
+        after = live_composer(screen) if state == "dialog" else None
+        if after:
             break
-        after = None
         if state == "dialog" and enters < DIALOG_ENTERS and time.monotonic() - entered_at >= retry_after:
             herdr("pane", "send-keys", pane, "enter")
             enters, entered_at = enters + 1, time.monotonic()
@@ -198,11 +206,10 @@ def answer_dialog(pane, deadline, previous):
     if state == "dialog" and not after:
         raise Refused(f"directory dialog still open after {enters} Enter presses on option 1 (Use current Git worktree); "
                       f"answer it by hand in {pane}, then rerun prompt-and-confirm")
-    text = after or composer_text(screen)
+    text = after or live_composer(screen)
     if text:
-        raise Refused(f"directory dialog closed but the Codex prompt is not empty (composer {text[:60]!r}); "
-                      f"clear it in {pane} (ctrl+u), then rerun")
-    raise Refused("directory dialog did not close to an empty Codex prompt")
+        raise dialog_closed(pane, text)
+    raise Refused(f"directory dialog did not close to an empty Codex prompt; check {pane} by hand, then rerun prompt-and-confirm")
 
 
 PLACEHOLDER = "Ask Codex to do anything"
@@ -211,18 +218,45 @@ PLACEHOLDER = "Ask Codex to do anything"
 RESIDUE = re.compile(r"/(?:/?new)*(?:/?ne?|/)?")
 
 
+# i1031-fix1 (audit H1): a Codex footer with no readable composer above it is treated as a draft, never as empty.
+UNREADABLE = "\0unreadable"
+COMPOSER_LINES = 20
+
+
 def composer_text(screen):
-    """The live composer: the last non-blank line above the last status footer, if it is a › prompt line.
-    '' for the placeholder, None when unreadable (no footer, or the line above it is not a › line)."""
+    """The composer above the last status footer: its › line plus the wrapped lines under it, joined with spaces.
+    '' for the placeholder; None only when no Codex footer is on screen; UNREADABLE when a footer is there but no
+    › line is reached through non-blank lines (a blank line inside a multi-line draft, or no › line at all)."""
     lines = screen.splitlines()
     footer = next((i for i in range(len(lines) - 1, -1, -1) if re.search(r"Context \d+% used", lines[i])), -1)
     if footer < 0:
         return None
-    line = next((line.strip() for line in reversed(lines[:footer]) if line.strip()), "")
-    if not line.startswith("›"):
-        return None
-    text = line[1:].strip()
-    return "" if text == PLACEHOLDER else text
+    i = footer - 1
+    while i >= 0 and not lines[i].strip():
+        i -= 1
+    parts = []
+    while i >= 0 and len(parts) < COMPOSER_LINES:
+        line = lines[i].strip()
+        if not line:
+            return UNREADABLE
+        if line.startswith("›"):
+            parts.append(line[1:].strip())
+            text = " ".join(reversed(parts)).strip()
+            return "" if text == PLACEHOLDER else text
+        parts.append(line)
+        i -= 1
+    return UNREADABLE
+
+
+def live_composer(screen):
+    """The composer that keys would reach: below the newest directory dialog marker when it is newer than the title."""
+    title = screen.rfind(">_ OpenAI Codex (v")
+    dialog = screen.rfind("Where should the new conversation run?")
+    return composer_text(screen[dialog:] if dialog > title else screen)
+
+
+def shown(text):
+    return "unreadable: a wrapped or multi-line draft?" if text == UNREADABLE else repr(text[:60])
 
 
 def is_residue(text):
@@ -232,7 +266,7 @@ def is_residue(text):
 def wait_composer_empty(pane):
     deadline = time.monotonic() + max(POLL * 4, min(2.0, START / 4))
     while True:
-        if composer_text(pane_screen(pane)) == "":
+        if live_composer(pane_screen(pane)) == "":
             return True
         if time.monotonic() >= deadline:
             return False
@@ -253,9 +287,12 @@ def clear_residue(pane, text):
 
 def check_composer(pane, screen):
     """#1031: clear /new residue, refuse any other unsent text (a real draft) before a key is sent."""
-    text = composer_text(screen)
+    text = live_composer(screen)
     if not text:
         return False
+    if text == UNREADABLE:
+        raise Refused(f"Codex composer in {pane} cannot be read (a wrapped or multi-line draft?); it was left alone: "
+                      "send or clear it in the pane (ctrl+u), then rerun")
     if not is_residue(text):
         raise Refused(f"Codex composer in {pane} holds unsent text {text[:60]!r}; it is not /new residue, so it was "
                       "left alone: send or clear it in the pane (ctrl+u), then rerun")
@@ -271,16 +308,6 @@ def restore_name(pane, name):
         raise Refused(f"agent name was not restored for {pane}")
     check_cwd(entry.get("cwd"))
     return entry
-
-
-def composer_has_new(screen):
-    # The editable composer is the last prompt line immediately before the current status footer.
-    lines = screen.splitlines()
-    footer = next((i for i in range(len(lines) - 1, -1, -1) if re.search(r"Context \d+% used", lines[i])), -1)
-    if footer < 0:
-        return False
-    prompt = next((line.strip() for line in reversed(lines[:footer]) if line.strip()), "")
-    return prompt == "› /new"
 
 
 def start(pane, name):
@@ -304,17 +331,17 @@ def start(pane, name):
                 break
             if state == "empty" and screen != before:
                 break
-            if composer_has_new(screen):
+            if composer_text(screen) == "/new":
                 if enters == 0 or (enters == 1 and "start a new chat during a conversation" in screen and entered_at is not None and time.monotonic() - entered_at >= min(0.5, START / 3)):
                     herdr("pane", "send-keys", pane, "enter")
                     enters += 1
                     entered_at = time.monotonic()
             time.sleep(POLL)
         else:
-            raise Refused("fresh directory dialog or empty Codex prompt never appeared")
+            raise Refused(f"fresh directory dialog or empty Codex prompt never appeared; check {pane} by hand, then rerun prompt-and-confirm")
     except Refused as exc:
         # A failed dispatch must not leave /new in the editable composer; a failed clear joins the reason.
-        text = composer_text(pane_screen(pane))
+        text = live_composer(pane_screen(pane))
         if is_residue(text):
             try:
                 clear_residue(pane, text)
@@ -346,7 +373,9 @@ def prompt_and_confirm(pane, name, prompt):
         raise Refused(f"agent is {entry.get('agent_status')}, not idle")
     screen = pane_screen(pane)
     state = screen_state(screen)
-    if state != "dialog" and check_composer(pane, screen):
+    # i1031-fix1 (audit M5): the composer check runs before any dialog is answered; on an active dialog it reads the
+    # composer below the dialog marker (none: nothing to check).
+    if check_composer(pane, screen):
         screen = pane_screen(pane)
         state = screen_state(screen)
     if state == "dialog":
