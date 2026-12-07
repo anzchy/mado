@@ -108,6 +108,9 @@ import MadoMacUI
         tooltip.hide()
     }
 
+    /// What draws this bar's tooltip.
+    var tooltipPresenter: CaptureBarTooltipPresenting { tooltip.presenter }
+
     override var mouseDownCanMoveWindow: Bool { true }
 
     override func updateTrackingAreas() {
@@ -298,7 +301,7 @@ typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @esc
     /// The control's rectangle on screen; nil when it is not in a window.
     var anchor: (String) -> CGRect? = { _ in nil }
 
-    private let presenter: CaptureBarTooltipPresenting
+    let presenter: CaptureBarTooltipPresenting
     private let scheduler: CaptureBarTooltipScheduler
     private let visibleFrames: @MainActor () -> [CGRect]
     /// The control the pointer is on, from its enter to its exit.
@@ -355,6 +358,27 @@ typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @esc
         presenter.show(content, at: CaptureBarTooltip.origin(size: size, control: control, visibleFrames: visibleFrames()))
         shown = true
     }
+}
+
+/// The drawn tooltip (#985; state 37, capture-bar.html `.tooltip`).
+@MainActor final class CaptureBarTooltipPanel: NSPanel, CaptureBarTooltipPresenting {
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)  // stub (#985 WI-3)
+    }
+
+    func size(for content: CaptureBarTooltip.Content) -> CGSize { .zero }  // stub (#985 WI-3)
+    func show(_ content: CaptureBarTooltip.Content, at origin: CGPoint) {}  // stub (#985 WI-3)
+    func hide() {}  // stub (#985 WI-3)
+    /// Lays the tooltip out and moves it, without putting it on screen.
+    func prepare(_ content: CaptureBarTooltip.Content, at origin: CGPoint) {}  // stub (#985 WI-3)
+
+    /// capture-bar.html `.tooltip`: `padding: 3px 8px`; the `kbd` margin is the same 8.
+    static let padding = CGSize.zero  // stub (#985 WI-3)
+}
+
+/// The tooltip's rounded panel-coloured background.
+@MainActor final class CaptureBarTooltipBackground: NSView {
+    let fill = NSColor.clear  // stub (#985 WI-3)
 }
 
 /// Receives one control's enter and exit (#985); the tracking area names it as its owner.
