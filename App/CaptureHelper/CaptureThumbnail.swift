@@ -302,7 +302,13 @@ private final class ThumbnailButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDraggingItem], NSEvent) -> Void
+
 @MainActor final class CaptureThumbnailView: NSView, NSDraggingSource {
+    static let defaultDragStarter: CaptureThumbnailDragStarter = { view, items, event in
+        view.beginDraggingSession(with: items, event: event, source: view)
+    }
+    var beginDrag: CaptureThumbnailDragStarter = defaultDragStarter
     var onHover: (Bool) -> Void = { _ in }
     var onAction: (CaptureThumbnailAction) -> Void = { _ in }
     var onClose: () -> Void = {}
@@ -501,7 +507,7 @@ private final class ThumbnailButton: NSButton {
         let snapshot = NSImage(size: thumb.bounds.size)
         if let contents = image.layer?.contents { snapshot.addRepresentation(NSBitmapImageRep(cgImage: contents as! CGImage)) }
         item.setDraggingFrame(thumb.frame, contents: snapshot)
-        beginDraggingSession(with: [item], event: start, source: self)
+        beginDrag(self, [item], start)
     }
 
     nonisolated func draggingSession(_ session: NSDraggingSession,
@@ -551,6 +557,7 @@ private final class ThumbnailButton: NSButton {
          tooltipPresenter: CaptureBarTooltipPresenting? = nil,
          tooltipScheduler: @escaping CaptureBarTooltipScheduler = CaptureBarTooltipController.defaultScheduler,
          tooltipVisibleFrames: @escaping @MainActor () -> [CGRect] = CaptureBarTooltipController.defaultVisibleFrames,
+         beginDrag: @escaping CaptureThumbnailDragStarter = CaptureThumbnailView.defaultDragStarter,
          recogniseTable: @escaping (Data, NSRect, CaptureTableRequest.FrontApp?) -> Void = { _, _, _ in }) {
         image = decodeImage(model.state.png)
         self.frontApp = frontApp
@@ -575,6 +582,7 @@ private final class ThumbnailButton: NSButton {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         if #available(macOS 26, *) { panel.collectionBehavior.insert(.canJoinAllApplications) }
         thumbnailView = CaptureThumbnailView(localize: localize)
+        thumbnailView.beginDrag = beginDrag
         _ = tooltipPresenter
         _ = tooltipScheduler
         _ = tooltipVisibleFrames
