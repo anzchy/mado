@@ -68,8 +68,12 @@ const BANNER = [' ▐▛███▛█   Claude Code v2.1.310', '▝▜██�
 const USER = ['❯ Audit round i930-r0 at head 0000000: read and follow the old request.', ''];
 const REPLY = ['⏺ Read 3 files', '  ⎿  Done', '', '⏺ Report written.', '', '✻ Worked for 2m 3s', ''];
 const above = after => {
-  if (!after) return scenario.preFresh ? BANNER : [...BANNER, ...USER, ...REPLY];
+  if (!after) return scenario.preFresh ? (scenario.halfCleared === 'short' ? ['', '', '    ▝▝   ▝▝', '', ''] : BANNER) : [...BANNER, ...USER, ...REPLY];
   if (scenario.halfCleared === 'tail') return [...BANNER, ...REPLY];
+  if (scenario.halfCleared === 'indented') return [...BANNER, '                        old conversation tail'];
+  if (scenario.halfCleared === 'blocks') return [...BANNER, ' ▐▛███▛█ old conversation tail'];
+  if (scenario.halfCleared === 'bannerSuffix') return [`${BANNER[0]} old conversation tail`, ...BANNER.slice(1)];
+  if (scenario.halfCleared === 'short') return ['', '', '    ▝▝   ▝▝', '', ''];
   if (scenario.halfCleared === 'blank') return ['', '', ''];
   if (scenario.halfCleared === 'user') return [...BANNER, ...USER];
   if (scenario.halfCleared === 'prose') return ['The fix ships in Claude Code v2.1.310 and later, so the HUD', '  drops Context after /clear.', '  │ old │ new │', ''];
@@ -96,6 +100,7 @@ const screen = (percent, after = isAfter()) => {
   else if (after && scenario.flicker === 'typing' && (state.ansiReads || 0) % 2 === 1) box = '❯ x';
   else if (after && scenario.dimSuggestion) box = `❯ ${sgr('0')}${sgr('2')}Try "fix typecheck errors"${sgr('0')}`;
   if (after && scenario.notice) lines.push(`${' '.repeat(40)}✘ Auto-update failed · Try claude doctor`);
+  if (after && scenario.noticeTail) lines.push(`${' '.repeat(40)}old conversation tail`);
   if (!(after && scenario.noBox)) lines.push(RULE, box, RULE);
   else lines.push(box);
   lines.push(...hud(percent, after), '  ⏵⏵ auto mode on (shift+tab to cycle)');

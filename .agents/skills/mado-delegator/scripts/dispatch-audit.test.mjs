@@ -533,9 +533,30 @@ test('#1019 fix1 N3 a half-cleared redraw is not cleared: conversation rows unde
   }
 });
 
-test('#1019 fix1 N11 a screen identical to the one before /clear proves nothing, even when it looks fresh', t => {
-  refusedNoContext(opusOnly(t, { preNoContext: true, preFresh: true, hudNoContext: true }, { MADO_DISPATCH_CLEAR_SECS: '0.3' }),
-    0.3, 'N11', 'empty', 'idle');
+test('#1029 notice and block glyph tails refuse without a prompt', t => {
+  for (const opus of [{ hudNoContext: true, halfCleared: 'indented' }, { hudNoContext: true, halfCleared: 'blocks' },
+    { hudNoContext: true, noticeTail: true }]) {
+    const run = opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: '0.3' });
+    assertOpusRefused(run, JSON.stringify(opus));
+    assert.equal(run.opus.prompts, 0);
+    assert.equal(run.s.record().auditors['opus-auditor'].acked, false);
+  }
+});
+
+test('#1029 a banner with appended conversation text is not a banner', t => {
+  const run = opusOnly(t, { hudNoContext: true, halfCleared: 'bannerSuffix' }, { MADO_DISPATCH_CLEAR_SECS: '0.3' });
+  assertOpusRefused(run);
+});
+
+test('#1029 already fresh short pane has a safe path', t => {
+  const run = opusOnly(t, { preNoContext: true, preFresh: true, hudNoContext: true, halfCleared: 'short' },
+    { MADO_DISPATCH_CLEAR_SECS: '3', MADO_DISPATCH_START_SECS: '3' });
+  assertOpusAcked(run);
+});
+
+test('#1029 N11 a screen already proven fresh before /clear can remain identical', t => {
+  assertOpusAcked(opusOnly(t, { preNoContext: true, preFresh: true, hudNoContext: true },
+    { MADO_DISPATCH_CLEAR_SECS: '3', MADO_DISPATCH_START_SECS: '3' }));
 });
 
 test('#1019 fix1 N4 a /clear that lands after three stale reads: one prompt, sent only once the cleared screen showed', t => {
