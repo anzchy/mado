@@ -173,6 +173,23 @@ Validated-by: <设备测试角色> run=20261105-143012-VIEW-02-03
 不能替代拖窗入口。因此 VIEW-02 记 `Partial`，限制同时写明 `@2x MacBook SSH/tmux 未验` 和
 `从 @2x 拖到 @1x 未验`；VIEW-03 两个入口在 @1x 都过了，但 2× 未验，仍记 `Partial`。
 
+### PR 层规则：代码 PR 与验证记录 PR
+
+上面的提交层规则不变：验证记录单独提交，只改 `docs/` 并带 `Validated-by:`；账簿更新仍单独提交。
+PR 层再按最终差异分成两类，不把实现和真机验收记录放进同一个 PR：
+
+- **代码 PR** 可以改代码、测试、脚本和文档，但不得改 `docs/validation/**`，任何提交都不得带 `Validated-by:`；新增或升级的账簿状态最多到 `Partial`。
+- **验证记录 PR** 至少有一份 `docs/validation/**` 记录，且只改 `docs/validation/**`、对应的 `docs/feature-ledger.md` 行及生成的 `docs/feature-ledger.html`。每个提交（包括单独的账簿更新提交）都带 `Validated-by: <角色> run=<运行 ID>`。升到 `Shipped` 时，同 PR 必须有支持该行的 `docs/validation/**` 记录；记录须引用代码 PR 的 squash 提交 SHA 和实际被测源码 SHA，不能用未包含相关修复的旧源码验收新状态。
+- **混合 PR** 违反规则，拆成代码 PR 和验证记录 PR。合并方式仍统一为 squash；已合并的历史 PR 不追溯。
+
+以下三条是 Codex 建议的处理口径，**owner 尚未逐条确认，合并本规则前须定稿**：
+
+1. 只改账簿文字的 PR 和每日 gardener PR 算代码 PR，不增设第三类；已是 `Shipped` 的行只改文字可保留状态，但不得借此新升到 `Shipped`。改「怎么确认」仍须明确的 owner 决定，并按现有规则单独提交。
+2. 真机验收发现代码缺陷时，另开代码 PR 修复，验证记录 PR 只引用它；修复合并后重新验收包含修复的源码。修复前的失败记录可以保留，但不能证明修复后的通过结论。
+3. 不设通用豁免标签；只有 owner 在 PR 正文写明豁免的规则、原因和适用范围才算例外，新增提交后须重新确认。agent 或贡献者自行写“owner 同意”不生效。
+
+`Validated-by:` 只是声明，lint 无法证明填写者确实是独立验收者，也无法证明 run 的真实性；owner 必须核对独立验收者与运行记录后才批准升级。
+
 ### ⑥ 跑 doc gardener
 
 gardener 不再随 PR 运行（用户 2026-11-04：「之后mado-doc-gardener 每天跑一次，当前跑得太频繁了」）。验证记录 PR 的描述写 `Ledger-Gardener: DAILY <base7>..<head7> (covered by the daily sweep)`；合入 main 后，delegator 每天的扫描会覆盖它（规程「When it runs」）。
