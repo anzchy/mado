@@ -130,9 +130,11 @@ function convRows(text, cols, style) {
   const shown = mutate === 'boxChar' ? text.replace(/\bround\b/, 'rou─nd') : mutate === 'extraBefore' ? `x ${text}` : text;
   const rows = wrapRows(shown, cols, style, false);
   if (mutate === 'glyphRow') rows.splice(1, 0, '>');
+  if (mutate === 'extraAfter') rows.push('  continuation after the prompt');
   return rows;
 }
 function boxRows(p) {
+  if (scenario.emptyNoMarker && !p.input) return [];
   if (scenario.boxRaw) return scenario.boxRaw;
   if (!p.input && scenario.emptyRows) return Array(scenario.emptyRows).fill('>');
   const rows = wrapRows(p.input || '', p.cols, scenario.wrapStyle, true);
@@ -150,7 +152,7 @@ function screen(id, p) {
       '    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (Medium)', `   ▄▀▀    ▀▀▄     ${p.cwd}`, '  ▄▀▀      ▀▀▄');
     for (const text of p.conversation || []) {
       lines.push('────────────────────────────', ...convRows(text, p.cols, scenario.wrapStyle === 'border' ? 'indent' : scenario.wrapStyle));
-      for (let i = 0; i < (scenario.workLines ?? 1); i++) lines.push(`  (agy works on it ${i})`);
+      for (let i = 0; i < (scenario.workLines ?? 1); i++) lines.push(`○ agy works on it ${i}`);
     }
     if (p.prompt) lines.push(...CARDS[p.prompt]);
     else {
@@ -236,6 +238,8 @@ switch (action) {
   case 'pane read': {
     if (scenario.readFails) fail('pane_read_failed', 'cannot read');
     const p = pane(args[2]);
+    if (scenario.slowSubmittedRead && p.conversation.length && p.agent?.status === 'working')
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, scenario.slowSubmittedRead * 1000);
     const lagging = p.lag > 0;
     if (lagging) p.lag -= 1;
     save();

@@ -981,6 +981,32 @@ test('#1019 W6 an empty narrow box is still empty; leftover text in a narrow box
   assertConserved(s, () => s.run(), /the agy input box on w1:pF has text/);
 });
 
+test('#1029 live narrow capture pins indented continuation and empty marker box', t => {
+  const rows = fs.readFileSync(path.join(fakeDir, 'live-narrow-box.txt'), 'utf8').split('\n');
+  const rules = rows.map((row, i) => (/^─{10,}$/.test(row) ? i : -1)).filter(i => i >= 0);
+  assert.deepEqual(rows.slice(rules.at(-2) + 1, rules.at(-1)), ['>']);
+  assert.match(rows.slice(rules[0] + 1, rules.at(-2)).join('\n'), /^> Final audit round TASK at head\n  HASH/m);
+  assert.ok(rows.slice(rules[0] + 1, rules.at(-2)).some(row => /^  with exactly one line Report-Task:/.test(row)));
+  const s = narrow(t, 40, { wrapStyle: 'indent' });
+  assertDispatched(s, s.run(), 1);
+});
+
+test('#1029 empty agy box without a marker can be cleared and dispatched', t => {
+  const s = scenario(t, { scenario: { emptyNoMarker: true } });
+  assertDispatched(s, s.run(), 1);
+});
+
+test('#1029 pre-wait pane read stays inside the acknowledgment deadline', t => {
+  const s = scenario(t, { scenario: { slowSubmittedRead: 2 } });
+  s.env.MADO_DISPATCH_START_SECS = '0.8';
+  const start = performance.now();
+  const r = s.run();
+  const ms = performance.now() - start;
+  assert.equal(r.status, 1, out(r));
+  assert.ok(ms < 3500, `the 0.8s wait took ${Math.round(ms)}ms including setup`);
+  assert.equal(s.finalRecord().attempts[0].acked, false);
+});
+
 test('#1019 W8 a `>` inside the prompt survives: only a row\'s leading glyph is dropped', t => {
   const s = scenario(t, { agyParent: 'a>b' });
   s.editPane(p => { p.cols = 40; });
@@ -1066,7 +1092,7 @@ test('#1019 fix1 A4/G6 a content `>` at the start of a continuation row is kept:
 });
 
 test('#1019 fix1 A5/G7 a conversation that does not draw exactly the prompt is not an acknowledgment', t => {
-  for (const convMutate of ['glyphRow', 'boxChar', 'extraBefore']) {
+  for (const convMutate of ['glyphRow', 'boxChar', 'extraBefore', 'extraAfter']) {
     const s = narrow(t, 40, { wrapStyle: 'glyph', convMutate });
     const r = s.run();
     assert.equal(r.status, 1, `${convMutate}\n${out(r)}`);
