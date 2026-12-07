@@ -29,7 +29,11 @@ import MadoMacUI
         self.menuAction = menuAction
         self.showMenu = showMenu
         barMenu = CaptureStatusMenu.bar(localize: localize)
+        tooltip = CaptureBarTooltipController(presenter: tooltipPresenter ?? CaptureBarTooltipController.NoPresenter(),
+                                              scheduler: tooltipScheduler, visibleFrames: visibleFrames)
         super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 40))
+        tooltip.content = { [weak self] id in self?.tooltipContent(id) }
+        tooltip.anchor = { [weak self] id in self?.screenRect(of: id) }
         material = .popover
         blendingMode = .behindWindow
         state = .active
@@ -47,7 +51,12 @@ import MadoMacUI
         grip.toolTip = localize("Drag Capture Bar")
         grip.setAccessibilityLabel(grip.toolTip)
         grip.setAccessibilityIdentifier("capture.grip")
-        grip.drag = gripDrag
+        // A press on the grip starts a window drag: the tooltip goes first (#985).
+        grip.drag = { [weak self] window, event in
+            self?.hideTooltip()
+            gripDrag(window, event)
+        }
+        names["capture.grip"] = grip.toolTip
         addSubview(grip)
         x += 34
         for (key, symbol, id, enabled) in [
@@ -74,7 +83,13 @@ import MadoMacUI
         addButton(localize("More"), symbol: "ellipsis", id: "capture.more", x: x, width: 34, enabled: menuAction != nil)
         frame.size.width = x + 34 + 4
         if menuAction != nil { attach(makeMenu(), to: self) }
+        // A right-click shows the bar menu (#1012); a tooltip at its level would sit over it (#985).
+        if let menu {
+            NotificationCenter.default.addObserver(self, selector: #selector(barMenuBegan(_:)),
+                                                   name: NSMenu.didBeginTrackingNotification, object: menu)
+        }
         setShortcuts(shortcuts)
+        installTooltipAreas()
     }
 
     /// Re-labels the tooltips after a rebind, without rebuilding the bar. A button without a shortcut shows its name.
@@ -84,14 +99,27 @@ import MadoMacUI
             guard let name = names[id] else { continue }
             button.toolTip = shortcuts[id].map { "\(name) \($0)" } ?? name
         }
+        self.shortcuts = shortcuts
+        tooltip.refresh()
     }
 
     /// Hides the tooltip and calls off one about to show (#985): the bar collapses, or a Capture starts.
     func hideTooltip() {
-        // stub (#985 WI-2)
+        tooltip.hide()
     }
 
     override var mouseDownCanMoveWindow: Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        installTooltipAreas()
+    }
+
+    /// Taken out of its window (the bar is removed): no tooltip stays behind.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        hideTooltip()
+    }
 
     /// Where a menu shown for `anchor` puts its top-left corner, in the anchor's coordinates: its bottom-left corner
     /// (OQ-1). Near the bottom of the screen AppKit moves the menu up itself.
@@ -119,13 +147,47 @@ import MadoMacUI
     private let menuAction: ((CaptureStatusMenu.Action) -> Void)?
     private let showMenu: @MainActor (NSMenu, NSView) -> Void
     private let barMenu: CaptureStatusMenu
-    /// Each button's name, by id: its tooltip before the shortcut and its accessibility label.
+    /// Each control's name, by id: its tooltip before the shortcut and its accessibility label.
     private var names: [String: String] = [:]
+    /// Each button's shortcut by id, as last relabelled; the drawn tooltip reads it when it shows.
+    private var shortcuts: [String: String] = [:]
+    private let tooltip: CaptureBarTooltipController
+    /// The owners of the tooltip tracking areas, one per control; a tracking area does not keep its owner.
+    private var trackers: [CaptureBarTooltipTracker] = []
+
+    /// One tracking area per control, over its frame, for as long as the bar exists, active while the helper is not.
+    private func installTooltipAreas() {
+        for area in trackingAreas where area.userInfo?["id"] is String { removeTrackingArea(area) }
+        trackers = []
+        for view in subviews {
+            let id = view.accessibilityIdentifier()
+            guard names[id] != nil else { continue }
+            let tracker = CaptureBarTooltipTracker(id: id, controller: tooltip)
+            trackers.append(tracker)
+            addTrackingArea(NSTrackingArea(rect: view.frame, options: [.activeAlways, .mouseEnteredAndExited],
+                                           owner: tracker, userInfo: ["id": id]))
+        }
+    }
+
+    private func tooltipContent(_ id: String) -> CaptureBarTooltip.Content? {
+        names[id].map { CaptureBarTooltip.Content(name: $0, shortcut: shortcuts[id]) }
+    }
+
+    /// The control's rectangle on screen; nil while the bar has no window.
+    private func screenRect(of id: String) -> CGRect? {
+        guard let window, let view = subviews.first(where: { $0.accessibilityIdentifier() == id }) else { return nil }
+        return window.convertToScreen(view.convert(view.bounds, to: nil))
+    }
+
+    @objc private func barMenuBegan(_ notification: Notification) {
+        hideTooltip()
+    }
 
     private func addButton(_ name: String, symbol: String, id: String, x: CGFloat, width: CGFloat, enabled: Bool) {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 18, weight: .regular)) ?? NSImage()
-        let button = NSButton(image: image, target: self, action: #selector(activate(_:)))
+        let button = CaptureBarButton(image: image, target: self, action: #selector(activate(_:)))
+        button.pressed = { [weak self] in self?.hideTooltip() }
         button.frame = NSRect(x: x, y: 4, width: width, height: 32)
         button.isBordered = false
         button.title = ""
@@ -140,6 +202,7 @@ import MadoMacUI
     }
 
     @objc private func activate(_ sender: NSButton) {
+        hideTooltip()  // before the action: a Capture or a menu must not find the tooltip on screen (#985)
         switch sender.accessibilityIdentifier() {
         case "capture.region": regionAction()
         case "capture.window": windowAction()
@@ -204,17 +267,125 @@ typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @esc
 /// the helper is not active, which is always, so the bar draws its own.
 @MainActor final class CaptureBarTooltipController {
     /// A main-actor task that sleeps for the delay; cancelling it stops the fire.
-    static let defaultScheduler: CaptureBarTooltipScheduler = { _, _ in
-        StubTimer()  // stub (#985 WI-2)
+    static let defaultScheduler: CaptureBarTooltipScheduler = { delay, fire in
+        TaskTimer(Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            fire()
+        })
     }
 
     /// The visible frames of the displays, read at every show so a display change is followed.
     static func defaultVisibleFrames() -> [CGRect] {
-        []  // stub (#985 WI-2)
+        NSScreen.screens.map(\.visibleFrame)
     }
 
-    private final class StubTimer: CaptureBarTooltipTimer {
-        func cancel() {}
+    /// Shows nothing: the bar's presenter until one is given.
+    final class NoPresenter: CaptureBarTooltipPresenting {
+        func size(for content: CaptureBarTooltip.Content) -> CGSize { .zero }
+        func show(_ content: CaptureBarTooltip.Content, at origin: CGPoint) {}
+        func hide() {}
+    }
+
+    private final class TaskTimer: CaptureBarTooltipTimer {
+        private let task: Task<Void, Never>
+        init(_ task: Task<Void, Never>) { self.task = task }
+        func cancel() { task.cancel() }
+    }
+
+    /// The text of a control's tooltip; nil for an unknown id.
+    var content: (String) -> CaptureBarTooltip.Content? = { _ in nil }
+    /// The control's rectangle on screen; nil when it is not in a window.
+    var anchor: (String) -> CGRect? = { _ in nil }
+
+    private let presenter: CaptureBarTooltipPresenting
+    private let scheduler: CaptureBarTooltipScheduler
+    private let visibleFrames: @MainActor () -> [CGRect]
+    /// The control the pointer is on, from its enter to its exit.
+    private var current: String?
+    private var timer: CaptureBarTooltipTimer?
+    /// Moves on with every hide, so a fire already on its way when it was cancelled shows nothing.
+    private var generation = 0
+    private var shown = false
+
+    init(presenter: CaptureBarTooltipPresenting, scheduler: @escaping CaptureBarTooltipScheduler,
+         visibleFrames: @escaping @MainActor () -> [CGRect]) {
+        self.presenter = presenter
+        self.scheduler = scheduler
+        self.visibleFrames = visibleFrames
+    }
+
+    /// The pointer came onto a control: any tooltip goes, and this control's shows after the delay.
+    func entered(_ id: String) {
+        hide()
+        current = id
+        let generation = generation
+        timer = scheduler(CaptureBarTooltip.showDelay) { [weak self] in
+            guard let self, self.generation == generation, self.current == id else { return }
+            self.timer = nil
+            self.show(id)
+        }
+    }
+
+    /// The pointer left a control; a late exit from one it left before changes nothing.
+    func exited(_ id: String) {
+        guard id == current else { return }
+        hide()
+        current = nil
+    }
+
+    func hide() {
+        generation += 1
+        timer?.cancel()
+        timer = nil
+        guard shown else { return }
+        shown = false
+        presenter.hide()
+    }
+
+    /// The text changed (a shortcut was rebound or cleared): a shown tooltip shows the new text, at once.
+    func refresh() {
+        guard shown, let current else { return }
+        show(current)
+    }
+
+    private func show(_ id: String) {
+        guard let content = content(id), let control = anchor(id) else { return }
+        let size = presenter.size(for: content)
+        presenter.show(content, at: CaptureBarTooltip.origin(size: size, control: control, visibleFrames: visibleFrames()))
+        shown = true
+    }
+}
+
+/// Receives one control's enter and exit (#985); the tracking area names it as its owner.
+@MainActor final class CaptureBarTooltipTracker: NSResponder {
+    let id: String
+    private weak var controller: CaptureBarTooltipController?
+
+    init(id: String, controller: CaptureBarTooltipController) {
+        self.id = id
+        self.controller = controller
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func mouseEntered(with event: NSEvent) { controller?.entered(id) }
+    override func mouseExited(with event: NSEvent) { controller?.exited(id) }
+}
+
+/// A bar button: a press hides the tooltip before AppKit tracks the click (#985).
+@MainActor final class CaptureBarButton: NSButton {
+    var pressed: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        pressed?()
+        super.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        pressed?()
+        super.rightMouseDown(with: event)
     }
 }
 
