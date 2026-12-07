@@ -31,6 +31,8 @@ test('validation commits and Shipped source provenance', () => {
   assert.equal(checkPRKind(valid).ok,true);
   fail({...valid,commits:[{sha,message:'no trailer'}]},/aaaaaaaa|Validated-by/);
   fail({...valid,commits:[{sha,message:'Validated-by: tester'}]},/aaaaaaaa|run=/);
+  fail({...valid,records:{[record]:''}},/docs\/validation\/P-device.md/);
+  fail({...valid,records:{[record]:'run details only'}},/Tested-source-SHA/);
   fail({...valid,paths:[record,'docs/feature-ledger.md'],ledgerDiff:shipped,records:{}},/docs\/validation\/P-device.md|source/i);
   fail({...valid,paths:[record,'docs/feature-ledger.md'],ledgerDiff:shipped,containsCommit:()=>false},/bbbbbbbb|fix/i);
   assert.equal(checkPRKind({...valid,paths:[record,'docs/feature-ledger.md'],ledgerDiff:shipped}).ok,true);

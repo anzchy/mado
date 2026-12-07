@@ -34,6 +34,12 @@ export function checkPRKind({paths, commits, ledgerDiff='', body='', records={},
       if (!/^Validated-by:\s*\S+(?:\s+.*)?\srun=\S+\s*$/im.test(commit.message ?? ''))
         return fail(kind, `validation commit ${commit.sha ?? 'unknown'} needs Validated-by: <role> run=<id>`);
     }
+    for (const path of recordFiles) {
+      if (Object.hasOwn(records, path) && !records[path])
+        return fail(kind, `${path} is deleted or empty; validation PR needs a record file`);
+      if (Object.hasOwn(records, path) && !/^Tested-source-SHA:\s*[0-9a-f]{40}\s*$/im.test(records[path]))
+        return fail(kind, `${path} needs Tested-source-SHA: <40-hex commit>`);
+    }
   }
   const promotions = ledgerPromotions(ledgerDiff);
   if (promotions.length && kind === 'code') return fail(kind, `ledger row ${promotions[0]} promoted to Shipped in code PR`);
