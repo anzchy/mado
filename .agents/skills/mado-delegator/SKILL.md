@@ -233,7 +233,8 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    NEEDS-OWNER → one small `docs(ledger): garden <b>..<h>` PR (限制/在哪 only; acceptance changes only in a separate
    commit quoting the user); BLOCK → tell the user, open an issue. Record the swept head. Keep the weekly `full` run
    (`docs/agents/doc-gardening.md` §When it runs).
-8. **PR & merge** — Merge audited PRs oldest first, with one exception: **conflict-aware ordering** (#916). When two
+8. **PR & merge** — Apply the [PR-level code/validation-record split](../../../docs/guide/feature-verification-guide.md) before merge; split mixed PRs.
+   Merge audited PRs oldest first, with one exception: **conflict-aware ordering** (#916). When two
    ready PRs conflict or overlap (`overlap-check.py trial` shows `CODE` or `OVERLAP` between them), land the smaller one
    first, then rebase the bigger one once. Why: PR #909 was rebased twice before it landed, and each rebase cost gates,
    PR-lint `CODE same` rows and a `/mado-verify` re-record on the big branch. Post-rebase refresh stays manual (decision
