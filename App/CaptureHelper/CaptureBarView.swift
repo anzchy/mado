@@ -122,6 +122,25 @@ import MadoMacUI
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         hideTooltip()
+        for name in Self.windowMoves {
+            NotificationCenter.default.removeObserver(self, name: name, object: window)
+        }
+    }
+
+    /// A drag by the bar's background, or by the grip without a mouseDown, moves the window with no exit: the
+    /// window moving hides the tooltip (#985).
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        for name in Self.windowMoves {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowMoves(_:)), name: name, object: window)
+        }
+    }
+
+    private static let windowMoves = [NSWindow.willMoveNotification, NSWindow.didMoveNotification]
+
+    @objc private func windowMoves(_ notification: Notification) {
+        hideTooltip()
     }
 
     /// Where a menu shown for `anchor` puts its top-left corner, in the anchor's coordinates: its bottom-left corner

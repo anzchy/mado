@@ -598,3 +598,39 @@ private struct Issue985Random: RandomNumberGenerator {
     try await Task.sleep(for: .milliseconds(600))
     #expect(cancelled.value == 0)
 }
+
+// Review fix 1 (#985): a window drag by the bar's background, or by the grip when AppKit moves the window without
+// sending mouseDown, gives no exit; the bar's window moving hides the tooltip and calls off a waiting one.
+@MainActor @Test(.timeLimit(.minutes(3))) func issue985MovingTheBarWindowHidesTheTooltip() {
+    for name in [NSWindow.willMoveNotification, NSWindow.didMoveNotification] {
+        let rig = Rig985()
+        rig.enter("capture.grip")
+        rig.scheduler.fire()
+        #expect(rig.presenter.visible?.content.name == "Drag Capture Bar", "\(name.rawValue)")
+        // Another window moving changes nothing.
+        let other = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.borderless],
+                            backing: .buffered, defer: true)
+        NotificationCenter.default.post(name: name, object: other)
+        #expect(rig.presenter.visible?.content.name == "Drag Capture Bar", "\(name.rawValue)")
+        NotificationCenter.default.post(name: name, object: rig.panel)
+        #expect(rig.presenter.visible == nil, "\(name.rawValue)")
+        // Waiting: called off, even if the timer had already fired its work.
+        rig.exit("capture.grip")
+        rig.enter("capture.region")
+        NotificationCenter.default.post(name: name, object: rig.panel)
+        rig.scheduler.fireIncludingCancelled()
+        #expect(rig.presenter.visible == nil, "\(name.rawValue)")
+        #expect(rig.presenter.showCount == 1, "\(name.rawValue)")
+        // Moved into another window: that window's moves count, the old one's do not.
+        rig.exit("capture.region")
+        let host = NSPanel(contentRect: NSRect(x: 400, y: 700, width: 333, height: 40),
+                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        host.contentView = rig.bar
+        rig.enter("capture.region")
+        rig.scheduler.fire()
+        NotificationCenter.default.post(name: name, object: rig.panel)
+        #expect(rig.presenter.visible?.content.name == "Region Capture", "\(name.rawValue): old window")
+        NotificationCenter.default.post(name: name, object: host)
+        #expect(rig.presenter.visible == nil, "\(name.rawValue): new window")
+    }
+}
