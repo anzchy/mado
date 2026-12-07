@@ -182,7 +182,7 @@ PR 层再按最终差异分成两类，不把实现和真机验收记录放进�
 - **验证记录 PR** 至少有一份 `docs/validation/**` 记录，且只改 `docs/validation/**`、对应的 `docs/feature-ledger.md` 行及生成的 `docs/feature-ledger.html`。每个提交（包括单独的账簿更新提交）都带 `Validated-by: <角色> run=<运行 ID>`。升到 `Shipped` 时，同 PR 必须有支持该行的 `docs/validation/**` 记录；记录须引用代码 PR 的 squash 提交 SHA 和实际被测源码 SHA，不能用未包含相关修复的旧源码验收新状态。
 - **混合 PR** 违反规则，拆成代码 PR 和验证记录 PR。合并方式仍统一为 squash；已合并的历史 PR 不追溯。
 
-以下三条是 Codex 建议的处理口径，**owner 尚未逐条确认，合并本规则前须定稿**：
+以下三条处理口径，owner 2026-12-07 在 AskUserQuestion 中选择「三条都采用」：
 
 1. 只改账簿文字的 PR 和每日 gardener PR 算代码 PR，不增设第三类；已是 `Shipped` 的行只改文字可保留状态，但不得借此新升到 `Shipped`。改「怎么确认」仍须明确的 owner 决定，并按现有规则单独提交。
 2. 真机验收发现代码缺陷时，另开代码 PR 修复，验证记录 PR 只引用它；修复合并后重新验收包含修复的源码。修复前的失败记录可以保留，但不能证明修复后的通过结论。
