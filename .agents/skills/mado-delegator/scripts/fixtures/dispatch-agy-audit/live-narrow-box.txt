@@ -1,0 +1,19 @@
+# Sanitized `herdr pane read w1:pF --lines 40`, 2026-12-06. Account, path, and task text replaced.
+────────────────────────────────────────
+> Final audit round TASK at head
+  HASH
+  :
+  read and follow
+  /SANITIZED/request.md
+  with the file read tool (no shell
+  commands). Write your report only to
+  /SANITIZED/report.md,
+  with exactly one line Report-Task:
+  TASK-agy1.
+
+○ Thought for 23.2s (Examining files)
+● Explored 12 files
+───────────────────────────────────────────
+>
+───────────────────────────────────────────
+esc to cancel        Gemini 4 Neon · medium

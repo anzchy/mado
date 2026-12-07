@@ -981,6 +981,81 @@ test('#1019 W6 an empty narrow box is still empty; leftover text in a narrow box
   assertConserved(s, () => s.run(), /the agy input box on w1:pF has text/);
 });
 
+test('#1029 live narrow capture pins indented continuation and empty marker box', t => {
+  const rows = fs.readFileSync(path.join(fakeDir, 'live-narrow-box.txt'), 'utf8').split('\n');
+  const rules = rows.map((row, i) => (/^─{10,}$/.test(row) ? i : -1)).filter(i => i >= 0);
+  assert.deepEqual(rows.slice(rules.at(-2) + 1, rules.at(-1)), ['>']);
+  assert.match(rows.slice(rules[0] + 1, rules.at(-2)).join('\n'), /^> Final audit round TASK at head\n  HASH/m);
+  assert.ok(rows.slice(rules[0] + 1, rules.at(-2)).some(row => /^  with exactly one line Report-Task:/.test(row)));
+  const s = narrow(t, 40, { wrapStyle: 'indent' });
+  assertDispatched(s, s.run(), 1);
+});
+
+test('#1029 fix1 live narrow fixture drives the production Screen parser', () => {
+  const fixture = path.join(fakeDir, 'live-narrow-box.txt');
+  const probe = String.raw`
+import ast, json, os, sys
+source = open(sys.argv[1], encoding='utf-8').read().split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+tree = ast.parse(source)
+stop = next(i for i, node in enumerate(tree.body) if isinstance(node, ast.Assign) and
+            any(isinstance(t, ast.Name) and t.id == 'START' for t in node.targets))
+scope = {}
+exec(compile(ast.Module(body=tree.body[:stop], type_ignores=[]), sys.argv[1], 'exec'), scope)
+raw = open(sys.argv[2], encoding='utf-8').read()
+want = ('Final audit round TASK at head HASH : read and follow /SANITIZED/request.md '
+        'with the file read tool (no shell commands). Write your report only to '
+        '/SANITIZED/report.md, with exactly one line Report-Task: TASK-agy1.')
+Screen = scope['Screen']
+base = Screen(raw)
+prefix = Screen(raw.replace('> Final audit', '> extra prefix\n> Final audit', 1))
+broken = Screen(raw.replace('\n>\n────────────────', '\nx\n────────────────', 1))
+print(json.dumps({'shown': base.shows(want), 'empty': base.has_box and base.readable and base.input == '',
+                  'prefixShown': prefix.shows(want), 'brokenReadable': broken.readable}))
+`;
+  const r = spawnSync('python3', ['-c', probe, helper, fixture], {
+    env: { ...env0, MADO_DISPATCH_DIR: here }, encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), { shown: true, empty: true, prefixShown: false, brokenReadable: false });
+});
+
+test('#1029 fix1 a preceding complete prompt row is part of the same maximal block', t => {
+  for (const wrapStyle of ['glyph', 'indent']) {
+    const s = narrow(t, 40, { wrapStyle, convMutate: 'prefixRow' });
+    const r = s.run();
+    assert.equal(r.status, 1, `${wrapStyle}\n${out(r)}`);
+    assert.match(NOT_DONE.exec(r.stderr)?.[1] ?? '', CONV_RE, wrapStyle);
+    assert.deepEqual(entersAfterPrompt(s), [['pane', 'send-keys', PANE, 'Enter']], wrapStyle);
+    assert.equal(s.finalRecord().attempts[0].acked, false, wrapStyle);
+  }
+});
+
+test('#1029 fix1 slow herdr in the /clear Enter guard cannot pass its deadline', t => {
+  const s = scenario(t, { scenario: { slowClearGuardGet: 2 } });
+  s.env.MADO_DISPATCH_CLEAR_SECS = '0.4';
+  const r = s.run();
+  assert.equal(r.status, 2, out(r));
+  assert.match(r.stderr, /cannot clear the agy-auditor conversation/);
+  assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear']]);
+  assert.equal(fs.existsSync(s.finalPath), false);
+});
+
+test('#1029 empty agy box without a marker can be cleared and dispatched', t => {
+  const s = scenario(t, { scenario: { emptyNoMarker: true } });
+  assertDispatched(s, s.run(), 1);
+});
+
+test('#1029 pre-wait pane read stays inside the acknowledgment deadline', t => {
+  const s = scenario(t, { scenario: { slowSubmittedRead: 2 } });
+  s.env.MADO_DISPATCH_START_SECS = '0.8';
+  const start = performance.now();
+  const r = s.run();
+  const ms = performance.now() - start;
+  assert.equal(r.status, 1, out(r));
+  assert.ok(ms < 3500, `the 0.8s wait took ${Math.round(ms)}ms including setup`);
+  assert.equal(s.finalRecord().attempts[0].acked, false);
+});
+
 test('#1019 W8 a `>` inside the prompt survives: only a row\'s leading glyph is dropped', t => {
   const s = scenario(t, { agyParent: 'a>b' });
   s.editPane(p => { p.cols = 40; });
@@ -1066,7 +1141,7 @@ test('#1019 fix1 A4/G6 a content `>` at the start of a continuation row is kept:
 });
 
 test('#1019 fix1 A5/G7 a conversation that does not draw exactly the prompt is not an acknowledgment', t => {
-  for (const convMutate of ['glyphRow', 'boxChar', 'extraBefore']) {
+  for (const convMutate of ['glyphRow', 'boxChar', 'extraBefore', 'extraAfter']) {
     const s = narrow(t, 40, { wrapStyle: 'glyph', convMutate });
     const r = s.run();
     assert.equal(r.status, 1, `${convMutate}\n${out(r)}`);

@@ -92,7 +92,7 @@ def box_text(rows):
     while rows and not rows[-1].strip():
         rows.pop()
     if not rows:
-        return None
+        return ""  # Live agy can draw a genuinely empty box with no `>` marker.
     if rows[0].lstrip().startswith(FRAME):
         if not all(len(row.strip()) >= 2 and row.lstrip().startswith(FRAME) and row.endswith(FRAME) for row in rows):
             return None
@@ -307,9 +307,9 @@ def run_herdr(args, error, timeout=20):
     return result.stdout
 
 
-def herdr_json(args, error=Refused):
+def herdr_json(args, error=Refused, timeout=20):
     try:
-        return json.loads(run_herdr(args, error))["result"]
+        return json.loads(run_herdr(args, error, timeout=timeout))["result"]
     except (KeyError, TypeError, ValueError) as exc:
         raise error(f"herdr {' '.join(args[:2])} output is not readable") from exc
 
@@ -343,20 +343,23 @@ class Screen:
         return [line for line in self.above if line.lstrip().startswith(">") and not CARD.search(line)]
 
     def shows(self, want):
-        """The conversation above the box draws exactly `want` (whitespace aside, fix1): a block that starts at a `> `
-        row and continues in one layout, read as box_text() reads the box, squashes to it. Work lines under an indented
-        prompt look like continuation rows, so every prefix of the block is tried; equality with the whole prompt is
-        required."""
+        """Match one complete submitted block, never a suffix starting at a continuation marker. The block starts
+        at `> ` and includes all adjacent glyph or indent continuation rows. A card makes the screen ineligible."""
         want = squash(want)
-        for i, line in enumerate(self.above):
-            if not MARKER.match(line) or CARD.search(line):
+        if self.card():
+            return False
+        i = 0
+        while i < len(self.above):
+            if not MARKER.match(self.above[i]):
+                i += 1
                 continue
-            for j in range(i + 1, len(self.above) + 1):
-                text = box_text(self.above[i:j])
-                if text is None or not want.startswith(squash(text)):
-                    break
-                if squash(text) == want:
-                    return True
+            j = i + 1
+            while j < len(self.above) and (MARKER.match(self.above[j]) or self.above[j].startswith("  ")):
+                j += 1
+            text = box_text(self.above[i:j])
+            if text is not None and squash(text) == want:
+                return True
+            i = j
         return False
 
     def mode(self):
@@ -385,11 +388,11 @@ class Screen:
                 and all(re.match(r"\s+/\S", line) for line in rows[1:-1]))
 
 
-def screen(pane, error, source="recent"):
+def screen(pane, error, source="recent", timeout=20):
     """`visible` is what the pane shows now; `recent` adds the scrollback, where a long prompt or agy's first output
     lines may have scrolled to (/clear empties both)."""
     extra = ["--lines", str(RECENT_LINES)] if source == "recent" else []
-    return Screen(run_herdr(["pane", "read", pane, "--source", source, *extra], error))
+    return Screen(run_herdr(["pane", "read", pane, "--source", source, *extra], error, timeout=timeout))
 
 
 def expected_settings(directory, workspace):
@@ -461,14 +464,28 @@ def check_pane(pane, directory):
 
 
 def wait(pane, deadline, done):
+    def left():
+        return deadline - time.monotonic()
+
+    last = (Screen(""), None)
     while True:
-        view = screen(pane, NotAcked)
-        status = herdr_json(["agent", "get", AGENT], NotAcked).get("agent", {}).get("agent_status")
+        if left() <= 0:
+            return *last, False
+        try:
+            view = screen(pane, NotAcked, timeout=min(20, left()))
+            if left() <= 0:
+                return view, None, False
+            status = herdr_json(["agent", "get", AGENT], NotAcked, timeout=min(20, left())).get("agent", {}).get("agent_status")
+        except NotAcked:
+            if left() <= 0:
+                return *last, False
+            raise
+        last = (view, status)
+        if left() <= 0:
+            return view, status, False
         if done(view, status):
             return view, status, True
-        if time.monotonic() >= deadline:
-            return view, status, False
-        time.sleep(POLL)
+        time.sleep(min(POLL, max(0, left())))
 
 
 def guarded(pane, keys, want, timeout, what):
@@ -478,22 +495,43 @@ def guarded(pane, keys, want, timeout, what):
     Stopped, nothing more is sent. herdr has no conditional send, so a window remains between the screen read and the
     keystroke: at least one herdr call plus agy's render lag, unbounded under load (#1005 fix2/fix3)."""
     deadline = time.monotonic() + timeout
+    shown = f"`{want}`" + (" with it highlighted in the slash menu" if want.startswith("/") else "") if want else "empty"
+
+    def left():
+        return deadline - time.monotonic()
+
+    def expired():
+        raise NotAcked(f"the agy input box on {pane} was not {shown} with only the footer under it within {timeout:g}s; "
+                       f"{what} not sent")
+
     while True:
-        status = herdr_json(["agent", "get", AGENT], NotAcked).get("agent", {}).get("agent_status")
-        view = screen(pane, NotAcked, "visible")
+        if left() <= 0:
+            expired()
+        try:
+            status = herdr_json(["agent", "get", AGENT], NotAcked, timeout=min(20, left())).get("agent", {}).get("agent_status")
+            if left() <= 0:
+                expired()
+            view = screen(pane, NotAcked, "visible", timeout=min(20, left()))
+        except NotAcked:
+            if left() <= 0:
+                expired()
+            raise
+        if left() <= 0:
+            expired()
         if view.card():
             raise Stopped(f"a permission prompt appeared on {pane} before {what}; nothing more sent (answer it by hand, "
                           "never with Enter)")
         if status not in ("idle", "done"):
             raise Stopped(f"agy-auditor on {pane} turned {status} before {what}; nothing more sent")
         if view.ready(want):
-            run_herdr(["pane", *keys], NotAcked)
+            try:
+                run_herdr(["pane", *keys], NotAcked, timeout=min(20, left()))
+            except NotAcked:
+                if left() <= 0:
+                    expired()
+                raise
             return
-        if time.monotonic() >= deadline:
-            shown = f"`{want}`" + (" with it highlighted in the slash menu" if want.startswith("/") else "") if want else "empty"
-            raise NotAcked(f"the agy input box on {pane} was not {shown} with only the footer under it within {timeout:g}s; "
-                           f"{what} not sent")
-        time.sleep(POLL)
+        time.sleep(min(POLL, max(0, left())))
 
 
 def clear(pane, rename):

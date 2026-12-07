@@ -9,11 +9,14 @@
 # cleared before its prompt, which is retried once only while the screen still shows Context 0%.
 # #1019: cleared = within min(MADO_DISPATCH_CLEAR_SECS (default 10), MADO_DISPATCH_START_SECS) the HUD shows Context 0%,
 # or the HUD shows no Context text (the live HUD drops it after /clear) and the session is PROVEN cleared (fix1): two
-# polls in a row read the same screen, which differs from the screen read before /clear, starts with Claude's banner
+# polls in a row read the same screen. A newly cleared screen differs from the pre-/clear read and starts with Claude's banner
 # (its logo row naming Claude Code v<n>) and has only blank rows or right-aligned notices between the banner and the
 # input box (a prompt, a reply or any of its lines is conversation); the box is
 # empty (listen-notify.py's classifier on `pane read --format ansi`; Claude's dim suggestion is not input) and the agent
-# idle or done. An empty box and an idle agent alone are also the screen before /clear, so they prove nothing. A HUD
+# idle or done. The supported logo and notice layouts are deliberately narrow; unknown variants fail closed. An already
+# fresh pane can remain identical: only a full clean banner or the exact short-pane logo tail,
+# no other content above the empty box, and two agreeing post-/clear polls qualify. The short-tail case requires the
+# pre-/clear screen to be identical; an arbitrary changed or blank screen never qualifies. A HUD
 # showing Context above 0% is never accepted. The bound is a hard deadline: every herdr call and sleep in the wait is
 # clamped to the time left. Not cleared: no prompt, NOT DONE (the reason names the bound and both variables).
 # Exit 0 prints `dispatched <task> @ <head>: gpt-auditor acknowledged, opus-auditor acknowledged` only when both
@@ -178,27 +181,32 @@ def claude_input_state(screen):
 # notices such as `✘ Auto-update failed` until the input box; any other row (a user prompt, a reply, its indented
 # lines, a table) is conversation. Prose that names Claude Code is not the banner.
 LOGO = "\u2580\u2584\u2588\u2596-\u259f"  # ▀ ▄ █ and the quadrant blocks ▖..▟ (▐ ▛ ▜ ▝ ▘)
-BANNER_ROW = re.compile(rf"\s*[{LOGO}\u2590][{LOGO}\u2590 ]*\s+Claude Code v\d")
-LOGO_ROW = re.compile(rf"\s*[{LOGO}\u2590]")
-NOTICE_ROW = re.compile(r" {20,}\S")
+BANNER_ROW = re.compile(rf"\s*[{LOGO}\u2590][{LOGO}\u2590 ]*\s+Claude Code v\d+(?:\.\d+)*\s*")
+LOGO_ROWS = (re.compile(rf"\s*[{LOGO}\u2590][{LOGO}\u2590 ]*\s+(?:Opus|Sonnet|Haiku) [\d.]+ · Claude Max\s*"),
+             re.compile(r"\s*▝▝\s+▝▝\s+(?:~/|/…/)[^\s]+\s*"))
+SHORT_LOGO = re.compile(r"\s*▝▝\s+▝▝\s*")
+NOTICE_ROW = re.compile(r" {20,}✘ Auto-update failed · (?:Run|Try) claude doctor\s*")
 
 
 def fresh_screen(screen, before):
-    """(plain screen, None) when the screen proves a cleared session, else (plain, why not): it differs from the screen
-    read before /clear, its first row drawn is Claude's banner, and between the banner's logo rows and the input box's
-    top rule there are only blank rows and right-aligned notices."""
+    """(plain screen, None) only for a supported clean banner layout, or an identical, already-fresh short logo tail.
+    Above the box, only the bounded logo and an explicitly recognized right-aligned notice may appear."""
     plain, _, rules = listen_notify()[1](screen)
     text = "\n".join(plain).strip("\n")
-    if text == before:
-        return text, "unchanged since before /clear"
+    same = text == before
     top = rules[-2] if len(rules) >= 2 else len(plain)
     drawn = [i for i in range(top) if plain[i].strip()]
-    if not drawn or not BANNER_ROW.match(plain[drawn[0]]):
+    if same and len(drawn) == 1 and SHORT_LOGO.fullmatch(plain[drawn[0]]):
+        return text, None
+    if not drawn or not BANNER_ROW.fullmatch(plain[drawn[0]]):
         return text, "without Claude's banner at the top"
     end = drawn[0] + 1
-    while end < top and LOGO_ROW.match(plain[end]):
-        end += 1
-    if any(not NOTICE_ROW.match(plain[i]) for i in drawn if i >= end):
+    for pattern in LOGO_ROWS:
+        if end < top and pattern.fullmatch(plain[end]):
+            end += 1
+        else:
+            break
+    if any(not NOTICE_ROW.fullmatch(plain[i]) for i in drawn if i >= end):
         return text, "with conversation rows above the box"
     return text, None
 

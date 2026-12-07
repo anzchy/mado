@@ -28,8 +28,8 @@
 //   workLines    lines agy prints under a submitted prompt (default 1), to push it off a short screen
 //   wrapStyle    #1019, with a pane `cols`: how a box or conversation prompt longer than the pane wraps (word wrap, long
 //                words cut): 'glyph' (default; every row starts with `> `, as a Bubble Tea textarea draws its prompt on
-//                each row: a hypothesis, no live narrow capture exists), 'indent' (continuation rows indented),
-//                'border' (box rows framed `│ … │`; conversation rows as 'indent')
+//                each row: a hypothesis), 'indent' (continuation rows indented; the live narrow capture),
+//                'border' (a framed-layout hypothesis: box rows `│ … │`; conversation rows as 'indent')
 //   emptyRows    #1019: an empty box drawn as this many `>` rows
 //   boxMutate    #1019: what the box shows after a typed prompt (and what Enter then submits): 'word' (one word
 //                changed, same length), 'extraBefore' / 'extraAfter' (text before or after the prompt), 'truncate'
@@ -130,9 +130,12 @@ function convRows(text, cols, style) {
   const shown = mutate === 'boxChar' ? text.replace(/\bround\b/, 'rou─nd') : mutate === 'extraBefore' ? `x ${text}` : text;
   const rows = wrapRows(shown, cols, style, false);
   if (mutate === 'glyphRow') rows.splice(1, 0, '>');
+  if (mutate === 'extraAfter') rows.push('  continuation after the prompt');
+  if (mutate === 'prefixRow') rows.unshift('> extra prefix');
   return rows;
 }
 function boxRows(p) {
+  if (scenario.emptyNoMarker && !p.input) return [];
   if (scenario.boxRaw) return scenario.boxRaw;
   if (!p.input && scenario.emptyRows) return Array(scenario.emptyRows).fill('>');
   const rows = wrapRows(p.input || '', p.cols, scenario.wrapStyle, true);
@@ -150,7 +153,7 @@ function screen(id, p) {
       '    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (Medium)', `   ▄▀▀    ▀▀▄     ${p.cwd}`, '  ▄▀▀      ▀▀▄');
     for (const text of p.conversation || []) {
       lines.push('────────────────────────────', ...convRows(text, p.cols, scenario.wrapStyle === 'border' ? 'indent' : scenario.wrapStyle));
-      for (let i = 0; i < (scenario.workLines ?? 1); i++) lines.push(`  (agy works on it ${i})`);
+      for (let i = 0; i < (scenario.workLines ?? 1); i++) lines.push(`○ agy works on it ${i}`);
     }
     if (p.prompt) lines.push(...CARDS[p.prompt]);
     else {
@@ -215,6 +218,8 @@ switch (action) {
   case 'agent get': {
     const [id, p] = target(args[2]);
     if (!p.agent) fail('agent_not_found', `agent ${args[2]} not found`);
+    if (scenario.slowClearGuardGet && p.input === '/clear')
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, scenario.slowClearGuardGet * 1000);
     ok('cli:agent:get', { type: 'agent_info', agent: entry(id, p) });
     break;
   }
@@ -236,6 +241,8 @@ switch (action) {
   case 'pane read': {
     if (scenario.readFails) fail('pane_read_failed', 'cannot read');
     const p = pane(args[2]);
+    if (scenario.slowSubmittedRead && p.conversation.length && p.agent?.status === 'working')
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, scenario.slowSubmittedRead * 1000);
     const lagging = p.lag > 0;
     if (lagging) p.lag -= 1;
     save();
