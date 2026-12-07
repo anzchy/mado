@@ -29,7 +29,7 @@ import MadoMacUI
         self.menuAction = menuAction
         self.showMenu = showMenu
         barMenu = CaptureStatusMenu.bar(localize: localize)
-        tooltip = CaptureBarTooltipController(presenter: tooltipPresenter ?? CaptureBarTooltipController.NoPresenter(),
+        tooltip = CaptureBarTooltipController(presenter: tooltipPresenter ?? CaptureBarTooltipPanel(),
                                               scheduler: tooltipScheduler, visibleFrames: visibleFrames)
         super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 40))
         tooltip.content = { [weak self] id in self?.tooltipContent(id) }
@@ -283,13 +283,6 @@ typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @esc
         NSScreen.screens.map(\.visibleFrame)
     }
 
-    /// Shows nothing: the bar's presenter until one is given.
-    final class NoPresenter: CaptureBarTooltipPresenting {
-        func size(for content: CaptureBarTooltip.Content) -> CGSize { .zero }
-        func show(_ content: CaptureBarTooltip.Content, at origin: CGPoint) {}
-        func hide() {}
-    }
-
     private final class TaskTimer: CaptureBarTooltipTimer {
         private let task: Task<Void, Never>
         init(_ task: Task<Void, Never>) { self.task = task }
@@ -360,25 +353,110 @@ typealias CaptureBarTooltipScheduler = @MainActor (_ delay: Double, _ fire: @esc
     }
 }
 
-/// The drawn tooltip (#985; state 37, capture-bar.html `.tooltip`).
+/// The drawn tooltip (#985; state 37, capture-bar.html `.tooltip`): a borderless non-activating panel above the bar that
+/// never takes key or main and lets the pointer through, so the app in front stays in front. Padding 3 × 8, radius
+/// 4 (`inner`), the panel colour, 12 pt text; the shortcut follows the name 8 pt on, monospaced and muted (`kbd`).
 @MainActor final class CaptureBarTooltipPanel: NSPanel, CaptureBarTooltipPresenting {
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let shortcutLabel = NSTextField(labelWithString: "")
+
     init() {
-        super.init(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)  // stub (#985 WI-3)
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        level = .screenSaver
+        hidesOnDeactivate = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        ignoresMouseEvents = true
+        isReleasedWhenClosed = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]  // as the bar (CaptureHelperMain)
+        if #available(macOS 26, *) { collectionBehavior.insert(.canJoinAllApplications) }
+        let background = CaptureBarTooltipBackground()
+        background.setAccessibilityElement(false)
+        for (label, id, font, color) in [
+            (nameLabel, "capture.tooltip.name", DesignMetrics.font("uiSmall"), DesignColor.textPrimary),
+            (shortcutLabel, "capture.tooltip.shortcut", DesignMetrics.font("uiSmall", monospaced: true),
+             DesignColor.textSecondary)
+        ] {
+            label.identifier = NSUserInterfaceItemIdentifier(id)
+            label.font = font
+            label.textColor = color.nsColor
+            label.setAccessibilityElement(false)
+            background.addSubview(label)
+        }
+        contentView = background
     }
 
-    func size(for content: CaptureBarTooltip.Content) -> CGSize { .zero }  // stub (#985 WI-3)
-    func show(_ content: CaptureBarTooltip.Content, at origin: CGPoint) {}  // stub (#985 WI-3)
-    func hide() {}  // stub (#985 WI-3)
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    func size(for content: CaptureBarTooltip.Content) -> CGSize {
+        let name = Self.measure(content.name, nameLabel.font)
+        guard let shortcut = content.shortcut else {
+            return CGSize(width: Self.padding.width * 2 + name.width, height: Self.padding.height * 2 + name.height)
+        }
+        let keys = Self.measure(shortcut, shortcutLabel.font)
+        return CGSize(width: Self.padding.width * 3 + name.width + keys.width,
+                      height: Self.padding.height * 2 + max(name.height, keys.height))
+    }
+
+    func show(_ content: CaptureBarTooltip.Content, at origin: CGPoint) {
+        prepare(content, at: origin)
+        orderFrontRegardless()  // never key, never activating the helper
+    }
+
+    func hide() {
+        orderOut(nil)
+    }
+
     /// Lays the tooltip out and moves it, without putting it on screen.
-    func prepare(_ content: CaptureBarTooltip.Content, at origin: CGPoint) {}  // stub (#985 WI-3)
+    func prepare(_ content: CaptureBarTooltip.Content, at origin: CGPoint) {
+        let size = size(for: content)
+        let line = size.height - Self.padding.height * 2
+        let name = Self.measure(content.name, nameLabel.font)
+        nameLabel.stringValue = content.name
+        nameLabel.frame = NSRect(x: Self.padding.width, y: Self.padding.height + (line - name.height) / 2,
+                                 width: name.width, height: name.height)
+        shortcutLabel.isHidden = content.shortcut == nil
+        shortcutLabel.stringValue = content.shortcut ?? ""
+        if let shortcut = content.shortcut {
+            let keys = Self.measure(shortcut, shortcutLabel.font)
+            shortcutLabel.frame = NSRect(x: nameLabel.frame.maxX + Self.padding.width,
+                                         y: Self.padding.height + (line - keys.height) / 2,
+                                         width: keys.width, height: keys.height)
+        }
+        setFrame(NSRect(origin: origin, size: size), display: false)
+    }
 
     /// capture-bar.html `.tooltip`: `padding: 3px 8px`; the `kbd` margin is the same 8.
-    static let padding = CGSize.zero  // stub (#985 WI-3)
+    static let padding = CGSize(width: 8, height: 3)
+
+    private static func measure(_ text: String, _ font: NSFont?) -> CGSize {
+        let label = NSTextField(labelWithString: text)
+        label.font = font
+        let size = label.fittingSize
+        return CGSize(width: ceil(size.width), height: ceil(size.height))
+    }
 }
 
-/// The tooltip's rounded panel-coloured background.
+/// The tooltip's rounded panel-coloured background, redrawn in the current light or dark appearance.
 @MainActor final class CaptureBarTooltipBackground: NSView {
-    let fill = NSColor.clear  // stub (#985 WI-3)
+    let fill = DesignColor.popoverBackground.nsColor
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = CGFloat(DesignMetrics.radii["inner"]!)
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = fill.cgColor
+    }
 }
 
 /// Receives one control's enter and exit (#985); the tracking area names it as its owner.
