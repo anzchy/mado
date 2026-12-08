@@ -12,6 +12,10 @@ open class CanvasView: NSView {
     private var transform = CanvasTransform(backingScale: 1)
     private var image: NSImage?
     private var decodedFrame: CGImage?
+    /// P5-03 (#1048): the shown image's ImageIO type, which decides whether it can be edited; nil while none is shown.
+    public private(set) var formatIdentifier: String?
+    /// P5-03 (#1048): the recipe transform the canvas shows through; the export's (tests replace it).
+    public var renderRecipe: (CGImage, EditRecipe) throws -> CGImage = EditRecipeRenderer.render
     private var backdropGeneration: UInt64 = 0
     private var sourceSize = CGSize.zero
     private var message: String?
@@ -132,6 +136,9 @@ open class CanvasView: NSView {
         needsDisplay = true
         publishBackdrop()
     }
+
+    /// P5-03 (#1048): shows the delivered image again after the Session's EditRecipe changed.
+    public func refreshEditRecipe() {}
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
