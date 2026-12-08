@@ -234,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
     /// Test seam for a Launch Services table hand-off without starting app-wide receivers.
     func issue841PrepareDeferredViewerForTest() {}
+    var issue841ActivationRequestForTest: (() -> Void)?
     #endif
 
     func makeSettingsWindow(defaults: UserDefaults = .standard,
