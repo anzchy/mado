@@ -147,6 +147,14 @@ _Avoid_: edit state, project file, sidecar
 The rotation (in 90° steps) combined with an optional mirror flip of the current image; eight possible values. A **Crop** box is measured on the image after the Orientation is applied.
 _Avoid_: angle, transform
 
+**Edit Session**（编辑会话）:
+Everything pending on the one image a window is showing: its **EditRecipe**, any annotation marks and any draft not yet confirmed. It has one dirty state, compared with its last **Save Copy** (initially the untouched original), so undoing back to the start is clean again. It ends when the user leaves the image; it is never kept for later.
+_Avoid_: document, project, unsaved changes list
+
+**Save Copy**（保存副本）:
+Writing the current **Edit Session** to a new file next to the original (the same action as ⌘S); the original is never changed. Choosing 「导出…」 is a separate, fuller way to write a file and does not by itself make the session clean.
+_Avoid_: save, overwrite, write back
+
 **Cut-out**（删中段拼接）:
 A kind of **Crop** in which the user drags a full-width horizontal band across the image to remove it; the part above and the part below join into one image, and the lower part is shifted sideways so the table borders line up. Meant for a table split across pages, where the band holds the page footer, the page gap and the next page's header.
 _Avoid_: stitch, remove band, edit
