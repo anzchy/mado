@@ -152,6 +152,13 @@ private enum Unrenderable: Error { case noBitmap }
     try #require(condition(), what)
 }
 
+/// Waits for `condition` with no wall-clock deadline; the test's time limit bounds it. In the full parallel package run
+/// the main actor can be busy for tens of seconds, so `eventually`'s five seconds ran out before a render reached the
+/// gate (owner-gates i1048-fix1-8b7a949); `eventually` then only confirms.
+@MainActor private func whenever(_ condition: () -> Bool) async throws {
+    while !condition() { try await Task.sleep(for: .milliseconds(10)) }
+}
+
 @Test(.timeLimit(.minutes(2))) @MainActor func issue1048Fix1RenderRunsOffTheMainActor() async {
     let (canvas, session) = showingCanvas()
     let onMain = OSAllocatedUnfairLock<[Bool]>(initialState: [])
@@ -178,10 +185,12 @@ private enum Unrenderable: Error { case noBitmap }
     canvas.refreshEditRecipe()
     setRecipe(session, quarterTurns: 2)
     canvas.refreshEditRecipe()
+    try await whenever { gate.count == 2 }
     try await eventually("both renders reached the executor") { gate.count == 2 }
     #expect(rows(canvas.backdropFrame.image) == source, "the shown image stays until a render returns")
 
     gate.release(1)
+    try await whenever { rows(canvas.backdropFrame.image) == ["FED", "CBA"] }
     try await eventually("the newer recipe is shown") { rows(canvas.backdropFrame.image) == ["FED", "CBA"] }
     gate.release(0)
     await canvas.waitForRecipeRenders()
@@ -198,6 +207,7 @@ private enum Unrenderable: Error { case noBitmap }
     let gate = gated(canvas)
     setRecipe(session, quarterTurns: 1)
     canvas.refreshEditRecipe()
+    try await whenever { gate.count == 1 }
     try await eventually("the render reached the executor") { gate.count == 1 }
 
     // Another image arrives with its own (identity) recipe while the turn for the image before is still drawing.
@@ -215,6 +225,7 @@ private enum Unrenderable: Error { case noBitmap }
     // An opening that starts while a render is pending is not filled by it either.
     setRecipe(session, quarterTurns: 1)
     canvas.refreshEditRecipe()
+    try await whenever { gate.count == 2 }
     try await eventually("the second render reached the executor") { gate.count == 2 }
     canvas.beginOpening()
     gate.release(1)
