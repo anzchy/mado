@@ -1,4 +1,5 @@
 import AppKit
+import os
 import Testing
 import MadoCore
 @testable import MadoApplication
@@ -60,7 +61,7 @@ private func rows(_ image: CGImage?) -> [String] {
 
 private enum Unrenderable: Error { case noBitmap }
 
-@Test(.timeLimit(.minutes(2))) @MainActor func issue1048CanvasShowsTheImageThroughTheRecipe() {
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1048CanvasShowsTheImageThroughTheRecipe() async {
     let (canvas, session) = showingCanvas()
     #expect(canvas.formatIdentifier == "public.png")
     #expect(rows(canvas.backdropFrame.image) == source)
@@ -68,6 +69,7 @@ private enum Unrenderable: Error { case noBitmap }
 
     setRecipe(session, quarterTurns: 1)
     canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
     #expect(rows(canvas.backdropFrame.image) == ["DA",
                                                  "EB",
                                                  "FC"])
@@ -75,35 +77,39 @@ private enum Unrenderable: Error { case noBitmap }
 
     setRecipe(session, quarterTurns: 2)
     canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
     #expect(rows(canvas.backdropFrame.image) == ["FED",
                                                  "CBA"])
     #expect(canvas.backdropFrame.sourceSize == CGSize(width: 3, height: 2))
 }
 
-@Test(.timeLimit(.minutes(2))) @MainActor func issue1048CanvasAnnotateModeSeesTheImageAsDecoded() {
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1048CanvasAnnotateModeSeesTheImageAsDecoded() async {
     let (canvas, session) = showingCanvas()
     setRecipe(session, quarterTurns: 1)
     session.annotateMode = AnnotateModeState(itemID: nil, fileURL: nil)
     canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
     #expect(rows(canvas.backdropFrame.image) == source)
     #expect(canvas.backdropFrame.sourceSize == CGSize(width: 3, height: 2))
 }
 
-@Test(.timeLimit(.minutes(2))) @MainActor func issue1048CanvasUnrenderableRecipeShowsTheDecodedImage() {
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1048CanvasUnrenderableRecipeShowsTheDecodedImage() async {
     let (canvas, session) = showingCanvas()
     canvas.renderRecipe = { _, _ in throw Unrenderable.noBitmap }
     setRecipe(session, quarterTurns: 1)
     canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
     #expect(rows(canvas.backdropFrame.image) == source, "the decoded image, never a blank canvas")
     #expect(canvas.backdropFrame.sourceSize == CGSize(width: 3, height: 2), "the size matches what is shown")
 }
 
-@Test(.timeLimit(.minutes(2))) @MainActor func issue1048CanvasForgetsTheImageWhenAnotherOpensOrFails() {
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1048CanvasForgetsTheImageWhenAnotherOpensOrFails() async {
     let (canvas, session) = showingCanvas()
     canvas.beginOpening()
     #expect(canvas.formatIdentifier == nil)
     setRecipe(session, quarterTurns: 1)
     canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
     #expect(canvas.backdropFrame.image == nil, "nothing delivered, nothing to show again")
 
     canvas.install(DecodedImage(image: fixture(source), sourcePixelSize: CGSize(width: 3, height: 2),
@@ -112,5 +118,125 @@ private enum Unrenderable: Error { case noBitmap }
     canvas.showFailure()
     #expect(canvas.formatIdentifier == nil)
     canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
     #expect(canvas.backdropFrame.image == nil)
+}
+
+// #1048 fix1 (gpt M1 / opus L2): the recipe is drawn off the main actor; only the newest request for the image shown
+// now is installed, and a recipe that cannot be drawn shows the image as decoded and is reported.
+
+/// Holds each recipe render until the test releases it, so completions can arrive in any order.
+@MainActor private final class RenderGate {
+    private var waiting: [CheckedContinuation<Void, Never>?] = []
+    var count: Int { waiting.count }
+    func wait() async { await withCheckedContinuation { waiting.append($0) } }
+    func release(_ index: Int) {
+        waiting[index]?.resume()
+        waiting[index] = nil
+    }
+}
+
+@MainActor private func gated(_ canvas: CanvasView) -> RenderGate {
+    let gate = RenderGate()
+    canvas.recipeRenderExecutor = { work in
+        await gate.wait()
+        return try work()
+    }
+    return gate
+}
+
+/// Waits (at most five seconds) for `condition`; a render that never reaches the executor fails here, not by timeout.
+@MainActor private func eventually(_ what: Comment, _ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    try #require(condition(), what)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1048Fix1RenderRunsOffTheMainActor() async {
+    let (canvas, session) = showingCanvas()
+    let onMain = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+    canvas.renderRecipe = { image, recipe in
+        onMain.withLock { $0.append(Thread.isMainThread) }
+        return try EditRecipeRenderer.render(image, recipe: recipe)
+    }
+    setRecipe(session, quarterTurns: 1)
+    canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
+    #expect(onMain.withLock { $0 } == [false], "the transform ran once, off the main thread")
+    #expect(rows(canvas.backdropFrame.image) == ["DA",
+                                                 "EB",
+                                                 "FC"])
+    #expect(canvas.backdropFrame.sourceSize == CGSize(width: 2, height: 3))
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1048Fix1RenderStaleResultNeverInstalls() async throws {
+    let (canvas, session) = showingCanvas()
+    var published: [[String]] = []
+    canvas.onBackdropChange = { published.append(rows($0.image)) }
+    let gate = gated(canvas)
+    setRecipe(session, quarterTurns: 1)
+    canvas.refreshEditRecipe()
+    setRecipe(session, quarterTurns: 2)
+    canvas.refreshEditRecipe()
+    try await eventually("both renders reached the executor") { gate.count == 2 }
+    #expect(rows(canvas.backdropFrame.image) == source, "the shown image stays until a render returns")
+
+    gate.release(1)
+    try await eventually("the newer recipe is shown") { rows(canvas.backdropFrame.image) == ["FED", "CBA"] }
+    gate.release(0)
+    await canvas.waitForRecipeRenders()
+    #expect(rows(canvas.backdropFrame.image) == ["FED",
+                                                 "CBA"], "the newer recipe wins")
+    #expect(canvas.backdropFrame.sourceSize == CGSize(width: 3, height: 2))
+    #expect(!published.contains(["DA", "EB", "FC"]), "the stale quarter turn was never shown")
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1048Fix1RenderNewImageWinsOverAPendingRender() async throws {
+    let (canvas, session) = showingCanvas()
+    var published: [[String]] = []
+    canvas.onBackdropChange = { published.append(rows($0.image)) }
+    let gate = gated(canvas)
+    setRecipe(session, quarterTurns: 1)
+    canvas.refreshEditRecipe()
+    try await eventually("the render reached the executor") { gate.count == 1 }
+
+    // Another image arrives with its own (identity) recipe while the turn for the image before is still drawing.
+    session.editRecipeState = nil
+    canvas.install(DecodedImage(image: fixture(["FE", "DC"]), sourcePixelSize: CGSize(width: 2, height: 2),
+                                formatIdentifier: "public.png"))
+    #expect(rows(canvas.backdropFrame.image) == ["FE", "DC"])
+    gate.release(0)
+    await canvas.waitForRecipeRenders()
+    #expect(rows(canvas.backdropFrame.image) == ["FE",
+                                                 "DC"], "a render for the image before never replaces this one")
+    #expect(canvas.backdropFrame.sourceSize == CGSize(width: 2, height: 2))
+    #expect(!published.contains(["DA", "EB", "FC"]))
+
+    // An opening that starts while a render is pending is not filled by it either.
+    setRecipe(session, quarterTurns: 1)
+    canvas.refreshEditRecipe()
+    try await eventually("the second render reached the executor") { gate.count == 2 }
+    canvas.beginOpening()
+    gate.release(1)
+    await canvas.waitForRecipeRenders()
+    #expect(canvas.backdropFrame.image == nil, "the opening shows nothing until its image is delivered")
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1048Fix1RenderFailureShowsDecodedAndReports() async {
+    let (canvas, session) = showingCanvas()
+    setRecipe(session, quarterTurns: 2)
+    canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
+    #expect(rows(canvas.backdropFrame.image) == ["FED", "CBA"])
+
+    var failures: [any Error] = []
+    canvas.recipeRenderFailed = { failures.append($0) }
+    canvas.renderRecipe = { _, _ in throw Unrenderable.noBitmap }
+    setRecipe(session, quarterTurns: 1)
+    canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
+    #expect(rows(canvas.backdropFrame.image) == source, "the decoded image, not the last turn and not a blank canvas")
+    #expect(canvas.backdropFrame.sourceSize == CGSize(width: 3, height: 2), "the size matches what is shown")
+    #expect(failures.count == 1, "the failure is reported once")
+    #expect(failures.first as? Unrenderable == .noBitmap)
 }
