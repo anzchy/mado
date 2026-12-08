@@ -122,3 +122,22 @@ private func issue841Fixture(_ name: String) -> URL {
     _ = issue841Reopen(delegate, hasVisibleWindows: true)
     #expect(port.startCount == 1)
 }
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue841ReopenInactiveAppActivatesIt() async throws {
+    _ = NSApplication.shared
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("issue841-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let delegate = AppDelegate()
+    let existing = Set(NSApp.windows.map(\.windowNumber))
+    let (_, window) = try await issue841OpenViewer(delegate, in: base, existing: existing)
+    defer { window.close() }
+    window.close()
+    NSApp.deactivate()
+    #expect(!NSApp.isActive, "the App test host observed an inactive app before reopen")
+
+    _ = issue841Reopen(delegate, hasVisibleWindows: false)
+
+    #expect(window.isVisible)
+    #expect(NSApp.isActive, "reopen activates the previously inactive app")
+}
