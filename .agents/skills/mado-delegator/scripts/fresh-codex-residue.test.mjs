@@ -100,7 +100,7 @@ test('#1031 a failed start whose /new cannot be cleared reports both reasons on 
   const f = fresh(t, { popup: true, stuckPopup: true, residueStuck: true });
   const r = f.start();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /^FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared; check w1:p5 by hand, then rerun prompt-and-confirm; Codex composer in w1:p5 still holds '\/new' after ctrl\+u and backspace; clear it by hand/);
+  assert.match(r.stderr, /^FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared \(.+\); check w1:p5 by hand, then rerun prompt-and-confirm; Codex composer in w1:p5 still holds '\/new' after ctrl\+u and backspace; clear it by hand/);
   assert.ok(oneLine(r));
   assert.equal(f.count('key-backspace'), 4);
   assert.equal(f.state().prompts, 0);
