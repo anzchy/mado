@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 
 // The completion ladder is shared by the evidence writer and the manual `evidence.mjs check`.
-export const MANDATORY_GATES = Object.freeze(['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design']);
+export const MANDATORY_GATES = Object.freeze(['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design', 'source-scans']);
 
 // Codex sandboxed panes cannot get a key window, so hosted App focus tests cannot run there. Such a run is recorded as
 // NOT VERIFIED with a reason; the delegator's owner-gates run in the desktop session is the binding App test result.
@@ -27,14 +27,18 @@ export function gateVerdict(gates, { today } = {}) {
     if (byName.has(gate.name)) problems.push(`duplicate ${gate.name}`);
     byName.set(gate.name, gate);
   }
+  // An implementer may skip node only for a product-only diff (validated by evidence.mjs check).
+  // owner-gates runs source-scans in exactly that case; tooling diffs run node instead.
+  const node = byName.get('node');
   for (const name of MANDATORY_GATES) {
+    if (name === 'source-scans' && !node?.scopeSkip) continue;
     const gate = byName.get(name);
-    if (!gate) problems.push(`missing ${name}`);
-    else if (gate.exitCode !== 0 && !notVerifiedEscape(gate) && !gate.disposition) problems.push(`failed ${name}: ${gate.exitCode}`);
+    const kind = name === 'source-scans' ? ' for product-only diff' : '';
+    if (!gate) problems.push(`missing ${name}${kind}`);
+    else if (gate.exitCode !== 0 && !notVerifiedEscape(gate) && !gate.disposition) problems.push(`failed ${name}: ${gate.exitCode}${kind}`);
   }
   // #892 fix1 review M1: a skipped node lane is recorded only as a scopeSkip, which evidence.mjs check judges (role and diff);
   // a skip copied into keyLine or command would bypass that check.
-  const node = byName.get('node');
   if (node && !node.scopeSkip && nodeTextSaysLaneSkipped(`${node.keyLine ?? ''} ${node.command ?? ''}`))
     problems.push('node: a skipped node lane must be recorded as scopeSkip (evidence.mjs check judges it)');
   // #892: a flake disposition is checked wherever it appears; only a valid one on a failed node gate counts.
