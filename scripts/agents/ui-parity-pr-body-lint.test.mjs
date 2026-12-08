@@ -56,6 +56,54 @@ test('i1038 fix1 trusted CLI accepts a record rename and rejects delete-only', t
   assert.match(run().stderr,/docs\/validation.*record present at HEAD/);
 });
 
+test('i1038 fix2 trusted CLI rejects cross-boundary renames regardless of rename config', t => {
+  const repo=mkdtempSync(join(tmpdir(),'pr-kind-boundary-'));
+  t.after(()=>rmSync(repo,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim();
+  const write=(path,content)=>{mkdirSync(join(repo,path,'..'),{recursive:true});writeFileSync(join(repo,path),content);};
+  git('init','-q','-b','topic');git('config','user.email','test@example.invalid');git('config','user.name','Test');
+  git('config','core.hooksPath','/dev/null');git('config','diff.renames','true');
+  write('seed.txt','seed\n');git('add','.');git('commit','-qm','seed');const source=git('rev-parse','HEAD');
+  const content=`Tested-source-SHA: ${source}\n`;
+  write('docs/ordinary.md',content);write('docs/validation/old.md',content);
+  git('add','.');git('commit','-qm','base');git('branch','base');
+  const script=fileURLToPath(new URL('./ui-parity-pr-body-lint.mjs',import.meta.url));
+  const body=join(repo,'.git','body.md');
+  const run=()=>{writeFileSync(body,completeGates(git('rev-parse','HEAD'))+'\nDevice-Smoke: n/a — no UI change\n');return spawnSync(process.execPath,[script,'--base','base','--body-file',body],{cwd:repo,encoding:'utf8'});};
+  git('checkout','-q','-b','into-validation','base');
+  git('mv','docs/ordinary.md','docs/validation/new.md');
+  git('commit','-qm','move into validation','-m','Validated-by: tester run=move-in');
+  assert.match(run().stderr,/mixed PR.*docs\/ordinary\.md/);
+  git('checkout','-q','-b','out-of-validation','base');
+  git('mv','docs/validation/old.md','docs/moved.md');
+  git('commit','-qm','move out of validation','-m','Validated-by: tester run=move-out');
+  assert.match(run().stderr,/mixed PR.*docs\/moved\.md/);
+});
+
+test('i1038 fix2 trusted CLI uses actual final Git trailers', t => {
+  const repo=mkdtempSync(join(tmpdir(),'pr-kind-trailers-'));
+  t.after(()=>rmSync(repo,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim();
+  const write=(path,content)=>{mkdirSync(join(repo,path,'..'),{recursive:true});writeFileSync(join(repo,path),content);};
+  git('init','-q','-b','topic');git('config','user.email','test@example.invalid');git('config','user.name','Test');git('config','core.hooksPath','/dev/null');
+  write('seed.txt','seed\n');git('add','.');git('commit','-qm','seed');const source=git('rev-parse','HEAD');git('branch','base');
+  const script=fileURLToPath(new URL('./ui-parity-pr-body-lint.mjs',import.meta.url));
+  const body=join(repo,'.git','body.md');
+  const run=()=>{writeFileSync(body,completeGates(git('rev-parse','HEAD'))+'\nDevice-Smoke: n/a — no UI change\n');return spawnSync(process.execPath,[script,'--base','base','--body-file',body],{cwd:repo,encoding:'utf8'});};
+  git('checkout','-q','-b','code-example','base');
+  write('scripts/tool.mjs','// code\n');git('add','.');
+  git('commit','-qm','explain','-m','Validated-by: tester run=example\n\nThis was an example, not a trailer.');
+  assert.equal(run().status,0,'a body example is not a trailer');
+  git('checkout','-q','-b','folded-record','base');
+  write('docs/validation/run.md',`Tested-source-SHA: ${source}\n`);git('add','.');
+  git('commit','-qm','record','-m','Validated-by: tester\n run=run-1');
+  assert.equal(run().status,0,'folded trailer is accepted');
+  git('checkout','-q','-b','broken-fold','base');
+  write('docs/validation/run.md',`Tested-source-SHA: ${source}\n`);git('add','.');
+  git('commit','-qm','record','-m','Validated-by: tester run=run-1\n invalid');
+  assert.match(run().stderr,/Validated-by/);
+});
+
 const journeyPath = 'design/prototypes/picsee-browser/states/journeys.html';
 const statePath = 'design/prototypes/picsee-browser/states/capture-bar.html';
 const stringsPath = 'App/Resources/Localizable.xcstrings';

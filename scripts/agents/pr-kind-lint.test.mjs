@@ -85,6 +85,22 @@ test('fix1 trailer parsing rejects split values and prose examples', () => {
   fail({...valid,commits:[{sha,message:'docs: record\n\nValidated-by: tester run=example\n\nThis was an example, not a trailer.'}]},/Validated-by/);
   fail({...code,commits:[{sha,message:'chore: explain\n\n  Validated-by: tester run=1'}]},/Validated-by/);
 });
+test('i1038 fix2 classifies both sides of cross-boundary renames', () => {
+  for (const paths of [
+    ['docs/ordinary.md', record],
+    [record, 'docs/ordinary.md'],
+  ]) fail({...valid,paths,records:{[record]:valid.records[record]}},/mixed PR.*docs\/ordinary\.md/);
+});
+test('i1038 fix2 applies rules only to unfolded final Git trailers', () => {
+  for (const message of [
+    'chore: explain\n\nValidated-by: tester run=example\n\nThis was an example, not a trailer.',
+    'chore: explain\n\n  Validated-by: tester run=example\n\nMore explanation.',
+  ]) assert.equal(checkPRKind({...code,commits:[{sha,message}]}).ok,true,message);
+  fail({...code,commits:[{sha,message:'chore: explain\n\nValidated-by: tester run=run-1'}]},/Validated-by/);
+  assert.equal(checkPRKind({...valid,commits:[{sha,message:'docs: record\n\nValidated-by: tester\n run=run-1'}]}).ok,true);
+  fail({...valid,commits:[{sha,message:'docs: record\n\nValidated-by: tester run=run-1\n invalid'}]},/Validated-by/);
+  fail({...valid,commits:[{sha,message:'docs: record\n\nValidated-by: tester run=run-1\nValidated-by: other run=run-2'}]},/Validated-by/);
+});
 test('fix1 renamed and replaced records use final HEAD records', () => {
   const old='docs/validation/old.md', next='docs/validation/new.md';
   assert.equal(checkPRKind({...valid,paths:[old,next],records:{[next]:valid.records[record]}}).ok,true);
