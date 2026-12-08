@@ -615,14 +615,17 @@ extension CanvasWindowController: AnnotateSaveHost {
 
 extension CanvasWindowController: NSMenuItemValidation {
     /// Edit › Undo/Redo/Copy reach the window controller only when no text field claims them.
-    /// Page 39's sheet blocks them like a native sheet would.
+    /// Page 39's sheet blocks them like a native sheet would. Outside Annotate Mode they step the window's undo
+    /// manager, which holds the viewer's rotations (#1048 fix1); in Annotate Mode they step the marks.
     @objc func undo(_ sender: Any?) {
         guard !annotateSheetShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
+        guard session.isAnnotating else { window?.undoManager?.undo(); return }
         session.undoAnnotation()
         syncAnnotateUI()
     }
     @objc func redo(_ sender: Any?) {
         guard !annotateSheetShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
+        guard session.isAnnotating else { window?.undoManager?.redo(); return }
         session.redoAnnotation()
         syncAnnotateUI()
     }
@@ -636,6 +639,14 @@ extension CanvasWindowController: NSMenuItemValidation {
         // resize they are off (#692 fix r1).
         let blocked = annotateSheetShown || annotateViews.overlay?.isEditingText == true || annotateDragging
         let state = blocked ? nil : session.annotateMode
+        if !blocked, !session.isAnnotating {
+            // #1048 fix1: outside Annotate Mode, Undo/Redo follow the window's undo manager (the rotations).
+            switch item.action {
+            case #selector(undo(_:)): return window?.undoManager?.canUndo == true
+            case #selector(redo(_:)): return window?.undoManager?.canRedo == true
+            default: break
+            }
+        }
         switch item.action {
         case #selector(undo(_:)): return state?.document.canUndo == true
         case #selector(redo(_:)): return state?.document.canRedo == true
