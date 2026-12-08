@@ -101,23 +101,32 @@ public actor CaptureBarControl {
     public func setEnabled(_ enabled: Bool) async throws {
         await acquire()
         defer { release() }
-        await preferences.setCaptureBarEnabled(enabled)
+        await writeSwitch(enabled)
         if enabled {
             do {
                 try await process.startCaptureBar()
             } catch {
-                await preferences.setCaptureBarEnabled(false)
+                await writeSwitch(false)
                 throw error
             }
         } else {
             do {
                 try await process.stopCaptureBar()
             } catch {
-                await preferences.setCaptureBarEnabled(true)
+                await writeSwitch(true)
                 throw error
             }
             // A failure here leaves a login item that starts the helper, which then exits because the switch is off.
             try? await loginItem?.unregister()
+        }
+    }
+
+    /// #1026: through the login item, so a removal running at the same time sees a bar-on write.
+    private func writeSwitch(_ enabled: Bool) async {
+        if let loginItem {
+            await loginItem.setCaptureBarEnabled(enabled, preferences: preferences)
+        } else {
+            await preferences.setCaptureBarEnabled(enabled)
         }
     }
 
