@@ -1,6 +1,7 @@
 import AppKit
 import MadoCore
 import MadoApplication
+import os
 
 /// Reusable renderer and input adapter. Geometry is pure; zoom intent belongs to the Session.
 @MainActor
@@ -19,13 +20,21 @@ open class CanvasView: NSView {
     /// P5-03 (#1048): the recipe transform the canvas shows through; the export's (tests replace it).
     public var renderRecipe: @Sendable (CGImage, EditRecipe) throws -> CGImage = EditRecipeRenderer.render
     /// P5-03 (#1048 fix1): where `renderRecipe` runs; off the main actor. Tests replace it to order completions.
-    public var recipeRenderExecutor: @Sendable (@escaping @Sendable () throws -> CGImage) async throws -> CGImage = {
-        try $0()
+    public var recipeRenderExecutor: @Sendable (@escaping @Sendable () throws -> CGImage) async throws -> CGImage = { work in
+        try await Task.detached(priority: .userInitiated) { try work() }.value
     }
     /// P5-03 (#1048 fix1): told when a recipe cannot be drawn; the canvas then shows the image as decoded.
-    public var recipeRenderFailed: (any Error) -> Void = { _ in }
+    public var recipeRenderFailed: (any Error) -> Void = { error in
+        Logger(subsystem: "io.github.anzchy.mado", category: "render")
+            .error("EditRecipe render failed: \(String(describing: error), privacy: .public)")
+    }
     /// P5-03 (#1048 fix1): returns once no recipe render is in flight.
-    public func waitForRecipeRenders() async {}
+    public func waitForRecipeRenders() async {
+        while let render = recipeRenders.values.first { await render.value }
+    }
+    /// Bumped by every present, opening and failure: only the render started by the newest one is installed.
+    private var recipeRenderToken: UInt64 = 0
+    private var recipeRenders: [UInt64: Task<Void, Never>] = [:]
     private var backdropGeneration: UInt64 = 0
     private var sourceSize = CGSize.zero
     private var message: String?
@@ -110,6 +119,7 @@ open class CanvasView: NSView {
         decodedFrame = nil
         delivered = nil
         formatIdentifier = nil
+        recipeRenderToken &+= 1
         dragPoint = nil
         let generation = openingGeneration?() ?? UUID()
         if generation != previousOpeningGeneration {
@@ -128,6 +138,7 @@ open class CanvasView: NSView {
         decodedFrame = nil
         delivered = nil
         formatIdentifier = nil
+        recipeRenderToken &+= 1
         sourceSize = .zero
         message = nil
         needsDisplay = true
@@ -148,14 +159,33 @@ open class CanvasView: NSView {
 
     /// Shows `result` through the Session's EditRecipe, with the same transform an export uses. Annotate Mode works on
     /// the image as decoded (EDIT-07 is separate), so the recipe is not applied while it is active.
+    /// #1048 fix1: a recipe other than the identity is drawn off the main actor; until it returns, the image shown
+    /// before stays. Only the newest present's render is installed: a newer recipe, image, opening or failure wins.
     private func present(_ result: DecodedImage) {
+        recipeRenderToken &+= 1
+        let token = recipeRenderToken
         let recipe = session.isAnnotating ? EditRecipe.identity : session.editRecipe
-        // A recipe that cannot be drawn (no bitmap context) shows the image as decoded rather than a wrong size.
-        let rendered = try? renderRecipe(result.image, recipe)
-        let shown = rendered ?? result.image
-        let turned = rendered != nil && !recipe.orientation.quarterTurns.isMultiple(of: 2)
-        let size = turned ? CGSize(width: result.sourcePixelSize.height, height: result.sourcePixelSize.width)
-            : result.sourcePixelSize
+        guard !recipe.isIdentity else { show(result.image, size: result.sourcePixelSize); return }
+        let render = renderRecipe, execute = recipeRenderExecutor, source = result.image
+        recipeRenders[token] = Task { [weak self] in
+            let outcome: Result<CGImage, any Error>
+            do { outcome = .success(try await execute { try render(source, recipe) }) } catch { outcome = .failure(error) }
+            guard let self else { return }
+            defer { self.recipeRenders[token] = nil }
+            guard token == self.recipeRenderToken else { return }
+            switch outcome {
+            case .success(let shown):
+                let size = result.sourcePixelSize, turned = !recipe.orientation.quarterTurns.isMultiple(of: 2)
+                self.show(shown, size: turned ? CGSize(width: size.height, height: size.width) : size)
+            case .failure(let error):
+                // A recipe that cannot be drawn (no bitmap context) shows the image as decoded, at its own size.
+                self.recipeRenderFailed(error)
+                self.show(result.image, size: result.sourcePixelSize)
+            }
+        }
+    }
+
+    private func show(_ shown: CGImage, size: CGSize) {
         let changedSize = sourceSize != size
         sourceSize = size
         image = NSImage(cgImage: shown, size: NSSize(width: shown.width, height: shown.height))
