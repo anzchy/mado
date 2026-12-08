@@ -123,7 +123,7 @@ test('#1031 fix1 (M4) dialog closing to neither dialog nor prompt names the pane
   const f = fresh(t, { dialog: true, dialogClosesTo: 'blank' });
   const r = f.start();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /^FAIL start-fresh-codex: directory dialog did not close to an empty Codex prompt; check w1:p5 by hand, then rerun prompt-and-confirm\n$/);
+  assert.match(r.stderr, /^FAIL start-fresh-codex: directory dialog did not close to an empty Codex prompt \(no Codex title row '>_ OpenAI Codex \(v…' after the last \/new\); check w1:p5 by hand, then rerun prompt-and-confirm\n$/);
   assert.equal(f.state().prompts, 0);
 });
 
@@ -131,6 +131,97 @@ test('#1031 fix1 (M4) a dialog or prompt that never appears names the pane and t
   const f = fresh(t, { dialog: true, delayReads: 1000 });
   const r = f.start();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /^FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared; check w1:p5 by hand, then rerun prompt-and-confirm/);
+  assert.match(r.stderr, /^FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared \(.+\); check w1:p5 by hand, then rerun prompt-and-confirm/);
   assert.ok(oneLine(r));
+});
+
+// #1046: a fresh session whose footer path wraps over two or more rows in a narrow pane (real capture 2026-12-07,
+// fixtures/fresh-codex/pane-real-wrapped-idle.txt) is an empty fresh composer. The footer is the `Context N% used` row
+// plus the rows its path wrapped onto; anything else under it, a draft above it, a dialog or a working session still
+// refuses, and the reason names the row or shape. No ctrl+c ever reaches an empty composer (the fake exits 93 on one).
+const keys = f => f.state().events.filter(e => e.startsWith('key-') || e === 'send-new' || e === 'ctrl-c-empty-composer');
+const checkFresh = f => f.run('check-fresh', 'w1:p5', 'gpt-auditor', '--cwd', process.env.HOME + '/fixture-worktree');
+
+for (const wrapRows of [2, 3]) {
+  test(`#1046 dialog closes to a fresh session whose footer wraps over ${wrapRows} rows: empty, one prompt, working`, t => {
+    const f = fresh(t, { dialog: true, emptyPane: 'real-wrapped-idle', wrapRows });
+    const r = f.start();
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.equal(f.state().prompts, 1);
+    assert.equal(f.state().status, 'working');
+    assert.equal(f.count('ctrl-c-empty-composer'), 0);
+  });
+}
+
+test('#1046 check-fresh: the wrapped-footer fresh session is reported empty, read-only (no key, no prompt, no rename)', t => {
+  for (const wrapRows of [2, 3]) {
+    const f = fresh(t, { emptyPane: 'real-wrapped-idle', wrapRows }, { phase: 'empty' });
+    const r = checkFresh(f);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.equal(r.stdout, 'fresh empty Codex prompt in w1:p5\n');
+    assert.deepEqual(f.state().events.filter(e => e !== 'agent-list'), [], `read-only: ${f.state().events}`);
+    assert.equal(f.state().prompts, 0);
+  }
+});
+
+for (const [label, scenario, initial, reason] of [
+  ['/new residue', { freshComposer: true }, { phase: 'composer', composer: '/new' }, /Codex composer in w1:p5 holds '\/new'; not an empty composer/],
+  ['/newnew residue', { freshComposer: true }, { phase: 'composer', composer: '/newnew' }, /Codex composer in w1:p5 holds '\/newnew'; not an empty composer/],
+  ['a draft', { freshComposer: true }, { phase: 'composer', composer: 'my draft' }, /Codex composer in w1:p5 holds 'my draft'; not an empty composer/],
+  ['a live directory dialog', { dialogAbove: 'real-wrapped-idle' }, { phase: 'dialog' }, /pane w1:p5 is not a fresh empty Codex prompt \(the directory dialog is open\)/],
+  ['a working session (agent working)', { emptyPane: 'real-wrapped-live' }, { phase: 'empty', status: 'working' }, /agent is working, not idle/],
+  ['a working session (agent idle, screen still working)', { emptyPane: 'real-wrapped-live' }, { phase: 'empty' }, /pane w1:p5 is not a fresh empty Codex prompt \(no Codex title row/],
+  ['a continuation row that looks like a prompt', { emptyPane: 'real-wrapped-idle', footerTail: '› Audit #1046' }, { phase: 'empty' }, /pane w1:p5 is not a fresh empty Codex prompt \(row '› Audit #1046' under the footer is neither its wrapped path nor a hint\)/],
+  ['a continuation row with another path tail', { emptyPane: 'real-wrapped-idle', footerTail: 'worktree-old' }, { phase: 'empty' }, /screen cwd .*fixture-worktree-old != expected/],
+  ['an old session (Context 38%)', {}, { phase: 'old' }, /pane w1:p5 is not a fresh empty Codex prompt \(no 'Context 0% used' footer row under the Codex title\)/],
+]) {
+  test(`#1046 check-fresh refuses a wrapped footer over ${label}, sending nothing`, t => {
+    const f = fresh(t, scenario, initial);
+    const r = checkFresh(f);
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stderr, /^FAIL start-fresh-codex: /);
+    assert.match(r.stderr, reason);
+    assert.ok(oneLine(r));
+    assert.deepEqual(keys(f), [], 'no key, no /new');
+    assert.equal(f.state().prompts, 0);
+  });
+}
+
+test('#1046 dialog closes to a wrapped footer whose next row is a › prompt line: refused, the message names the row', t => {
+  const f = fresh(t, { dialog: true, emptyPane: 'real-wrapped-idle', footerTail: '› Audit #1046' });
+  const r = f.start();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^FAIL start-fresh-codex: directory dialog did not close to an empty Codex prompt \(row '› Audit #1046' under the footer is neither its wrapped path nor a hint\); check w1:p5 by hand, then rerun prompt-and-confirm\n$/);
+  assert.equal(f.state().prompts, 0);
+  assert.equal(f.count('ctrl-c-empty-composer'), 0);
+});
+
+test('#1046 dialog closes to a working session over a wrapped footer: refused, the message names the shape', t => {
+  const f = fresh(t, { dialog: true, emptyPane: 'real-wrapped-live' });
+  const r = f.start();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^FAIL start-fresh-codex: directory dialog did not close to an empty Codex prompt \(no Codex title row '>_ OpenAI Codex \(v…' after the last \/new\); check w1:p5/);
+  assert.equal(f.state().prompts, 0);
+});
+
+test('#1046 prompt-and-confirm on an old session names the footer it did not recognise', t => {
+  const f = fresh(t, {}, { phase: 'old' });
+  const r = f.promptOnly();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /fresh Codex prompt is not empty \(no 'Context 0% used' footer row under the Codex title\)/);
+  assert.equal(f.state().prompts, 0);
+});
+
+test('#1046 a failed run after a prompt was sent says so (the dispatch fallback never re-prompts it)', t => {
+  const f = fresh(t, { dialog: true, neverStarts: true });
+  const r = f.start();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /agent never reached working after two prompt attempts; 2 prompts already sent\n$/);
+});
+
+test('#1046 fake herdr: ctrl+c into an empty composer fails hard', t => {
+  const f = fresh(t, {}, { phase: 'empty' });
+  const r = f.herdr('pane', 'send-keys', 'w1:p5', 'ctrl+c');
+  assert.equal(r.status, 93);
+  assert.equal(f.count('ctrl-c-empty-composer'), 1);
 });

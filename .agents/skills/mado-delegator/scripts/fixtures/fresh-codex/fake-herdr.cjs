@@ -16,9 +16,21 @@ const positional = (count, options = false) => {
 };
 const save = () => fs.writeFileSync(statePath, JSON.stringify(state));
 const event = value => state.events.push(value);
-const show = name => process.stdout.write(fs.readFileSync(path.join(fixtureDir, `pane-${name}.txt`), 'utf8')
-  .replaceAll('~/fixture-worktree', (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~'))
-  .replaceAll('~/Documents/mac-app/picsee-wt/gpt-imple-1', (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~')));
+const shownCwd = () => (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~');
+// #1046: a narrow pane wraps the footer path over wrapRows rows (default 2), breaking after a '-' or '/' as Codex did
+// (2026-12-07: `…/picsee-wt/gpt-` then `auditor`). footerTail replaces the continuation rows (one row per line).
+const footerCwd = () => {
+  const cwd = shownCwd();
+  const breaks = [...cwd.matchAll(/[-/](?=.)/g)].map(m => m.index + 1).slice(1).slice(-((scenario.wrapRows ?? 2) - 1));
+  const pieces = [0, ...breaks].map((at, i, all) => cwd.slice(at, all[i + 1]));
+  if (scenario.footerTail !== undefined) pieces.splice(1, pieces.length - 1, ...scenario.footerTail.split('\n'));
+  return pieces.join('\n  ');
+};
+const render = name => fs.readFileSync(path.join(fixtureDir, `pane-${name}.txt`), 'utf8')
+  .replaceAll('{{footer-cwd}}', footerCwd())
+  .replaceAll('~/fixture-worktree', shownCwd())
+  .replaceAll('~/Documents/mac-app/picsee-wt/gpt-imple-1', shownCwd());
+const show = name => process.stdout.write(render(name));
 state.cwd ??= path.join(os.homedir(), 'fixture-worktree');
 
 switch (action) {
@@ -26,6 +38,8 @@ switch (action) {
     positional(4);
     if (args[3] !== '/new') process.exit(91);
     event('send-new');
+    // #1046: a session that ignores /new (the screen does not change): start-fresh-codex.sh refuses, the pane stays as it is.
+    if (scenario.newIgnored) break;
     // #1031: /new typed over text already in the composer appends to it (seen 2026-12-07: /new then /newnew).
     if (state.phase === 'composer' && state.composer) { state.composer += '/new'; break; }
     state.phase = scenario.popup ? 'popup' : 'starting';
@@ -40,6 +54,11 @@ switch (action) {
     const unknown = args.slice(3).find(k => !/^(?:enter|Enter|esc|escape|tab|backspace|Backspace|ctrl\+[a-z]|[0-9a-z])$/.test(k));
     if (unknown) { process.stdout.write(JSON.stringify({ error: { code: 'invalid_key', message: `unsupported key ${unknown}` }, id: 'cli:request' }) + '\n'); process.exit(1); }
     for (const key of args.slice(3)) {
+      // #1046: ctrl+c into an empty composer interrupts or quits Codex; no path may send it. The fake fails hard.
+      if (key === 'ctrl+c' && !(state.phase === 'composer' && state.composer) && !['popup', 'starting'].includes(state.phase)) {
+        event('ctrl-c-empty-composer'); save();
+        process.stderr.write('fake herdr: ctrl+c sent to an empty Codex composer\n'); process.exit(93);
+      }
       // #1031: keys typed into a composer that holds text edit that text.
       if (state.phase === 'composer') {
         event(`key-${key}`);
@@ -86,14 +105,18 @@ switch (action) {
       // A multi-line or wrapped draft: only its first line carries the › prompt mark.
       const [first, ...rest] = state.composer.split('\n');
       const body = [`› ${first}`, ...rest.map(line => line ? `  ${line}` : '')].join('\n');
-      process.stdout.write(`>_ OpenAI Codex (v0.166.0)\n~/fixture-worktree\n› Audit #1000\n• Done.\n${dialog}\n${body}\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n`.replaceAll('~/fixture-worktree', (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~')));
+      // #1046 freshComposer: a fresh session (no prior prompt, Context 0%, footer wrapped) whose composer holds the text.
+      if (scenario.freshComposer) process.stdout.write(`>_ OpenAI Codex (v0.167.0)\n~/fixture-worktree\n\n${body}\n\n  GPT-6.1-Sol medium · Context 0% used · {{footer-cwd}}\n  ← for agents · ? for shortcuts\n`.replaceAll('{{footer-cwd}}', footerCwd()).replaceAll('~/fixture-worktree', shownCwd()));
+      else process.stdout.write(`>_ OpenAI Codex (v0.166.0)\n~/fixture-worktree\n› Audit #1000\n• Done.\n${dialog}\n${body}\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n`.replaceAll('~/fixture-worktree', shownCwd()));
     } else if (state.phase === 'blank') {
       // i1031-fix1: the dialog closed to a screen that is neither the dialog nor a Codex prompt (no footer).
       process.stdout.write('Loading session…\n');
     } else if (scenario.staleNew && state.phase === 'popup') {
       process.stdout.write('› /new\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n\n› unrelated input\n\n  GPT-6-Sol medium · Context 38% used · ~/fixture-worktree\n');
     } else {
-      const name = state.phase === 'old' ? (scenario.realIdle ? 'real-idle' : 'old') : state.phase === 'starting' ? 'starting' : state.phase === 'cleared' ? 'old' : state.phase === 'empty' && scenario.warningHint ? 'real-warning-idle' : state.phase === 'empty' && scenario.startupTip ? 'tip' : state.phase === 'empty' && scenario.realIdle ? 'real-idle' : state.phase;
+      // #1046 emptyPane: the fixture an empty (fresh) phase shows; dialogAbove: a fixture drawn above the dialog text.
+      if (state.phase === 'dialog' && scenario.dialogAbove) process.stdout.write(render(scenario.dialogAbove) + '\n');
+      const name = state.phase === 'empty' && scenario.emptyPane ? scenario.emptyPane : state.phase === 'old' ? (scenario.realIdle ? 'real-idle' : 'old') : state.phase === 'starting' ? 'starting' : state.phase === 'cleared' ? 'old' : state.phase === 'empty' && scenario.warningHint ? 'real-warning-idle' : state.phase === 'empty' && scenario.startupTip ? 'tip' : state.phase === 'empty' && scenario.realIdle ? 'real-idle' : state.phase;
       show(name);
     }
     break;
@@ -129,6 +152,7 @@ switch (action) {
     event('agent-prompt');
     if (args[2] !== state.name) { process.stdout.write('not_found\n'); save(); process.exit(1); }
     state.prompts++;
+    state.lastPrompt = args[3];
     if (scenario.lateDialog && state.prompts === 1) state.phase = 'dialog';
     else if (scenario.acceptedSlow) state.phase = 'submitted';
     else if (!scenario.neverStarts && (!scenario.swallowFirst || state.prompts > 1)) state.status = 'working';
