@@ -5,8 +5,10 @@
 # #930 item 3: the one way to send an audit or confirm round. Both auditors get the round (dual audit); each one's
 # acknowledgment (its agent reached `working` on a prompt that names the head, the request and the report) is recorded,
 # bound to the head, in <record-dir>/<task>-dispatch.json (default ~/.mado/herdr/delegator/dispatch, real path).
-# gpt-auditor starts through start-fresh-codex.sh (/new, #804); opus-auditor is cleared with /clear and must show it
-# cleared before its prompt, which is retried once only while the screen still shows Context 0%.
+# gpt-auditor starts through start-fresh-codex.sh (/new, #804; #1046: when it refuses before sending a prompt and its
+# read-only check-fresh verifies an idle, empty, fresh composer with no dialog, prompt-and-confirm runs and the record's
+# gpt-auditor entry names it in `fallback`; otherwise today's NOT DONE reason); opus-auditor is cleared with /clear and
+# must show it cleared before its prompt, which is retried once only while the screen still shows Context 0%.
 # #1019: cleared = within min(MADO_DISPATCH_CLEAR_SECS (default 10), MADO_DISPATCH_START_SECS) the HUD shows Context 0%,
 # or the HUD shows no Context text (the live HUD drops it after /clear) and the session is PROVEN cleared (fix1): two
 # polls in a row read the same screen. A newly cleared screen differs from the pre-/clear read and starts with Claude's banner
@@ -299,18 +301,37 @@ def dispatch_opus(pane, prompt):
     raise NotAcked("prompt sent but the agent never reached working")
 
 
-def dispatch_gpt(opts, prompt):
-    args = ["bash", os.path.join(HERE, "start-fresh-codex.sh"), opts["--gpt-pane"], "gpt-auditor", "--cwd", opts["--gpt-cwd"]]
-    if "--gpt-screen-cwd" in opts:
-        args += ["--screen-cwd", opts["--gpt-screen-cwd"]]
-    args += ["--prompt", prompt]
+def fresh_codex(*args, what="start-fresh-codex.sh"):
     try:
-        result = subprocess.run(args, text=True, capture_output=True, timeout=START + 2 * CONFIRM + 120)
+        result = subprocess.run(["bash", os.path.join(HERE, "start-fresh-codex.sh"), *args], text=True,
+                                capture_output=True, timeout=START + 2 * CONFIRM + 120)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise NotAcked(f"start-fresh-codex.sh did not finish: {type(exc).__name__}") from exc
-    if result.returncode != 0:
-        detail = (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1]
+        raise NotAcked(f"{what} did not finish: {type(exc).__name__}") from exc
+    return result.returncode, (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1]
+
+
+def dispatch_gpt(opts, prompt):
+    """start-fresh-codex.sh (/new). #1046: when it refuses before any prompt was sent, `check-fresh` (read-only, the same
+    screen parser) must verify an idle agent with an empty composer in a fresh session, no dialog; only then
+    prompt-and-confirm runs. Returns the fallback note for the record, or None."""
+    pane = [opts["--gpt-pane"], "gpt-auditor", "--cwd", opts["--gpt-cwd"]]
+    if "--gpt-screen-cwd" in opts:
+        pane += ["--screen-cwd", opts["--gpt-screen-cwd"]]
+    code, detail = fresh_codex(*pane, "--prompt", prompt)
+    if code == 0:
+        return None
+    if re.search(r"; \d+ prompts? already sent$", detail):
         raise NotAcked(f"start-fresh-codex.sh: {detail}")
+    try:
+        checked, _ = fresh_codex("check-fresh", *pane, what="start-fresh-codex.sh check-fresh")
+    except NotAcked:
+        checked = 1
+    if checked != 0:
+        raise NotAcked(f"start-fresh-codex.sh: {detail}")
+    code, retry = fresh_codex("prompt-and-confirm", *pane, prompt, what="fallback prompt-and-confirm")
+    if code != 0:
+        raise NotAcked(f"start-fresh-codex.sh: {detail}; fallback prompt-and-confirm: {retry}")
+    return f"prompt-and-confirm after check-fresh verified an empty fresh composer; start-fresh-codex.sh had refused: {detail}"
 
 
 def prompt_for(task, head, request, report):
@@ -559,11 +580,10 @@ def main():
         entry = {"pane": opts[pane_key], "request": opts[req_key], "report": reports[name], "head": head,
                  "dispatched_at": now(), "acked": False}
         try:
-            if name == "gpt-auditor":
-                dispatch_gpt(opts, prompt)
-            else:
-                dispatch_opus(opts[pane_key], prompt)
+            fallback = dispatch_gpt(opts, prompt) if name == "gpt-auditor" else dispatch_opus(opts[pane_key], prompt)
             entry.update(acked=True, acked_at=now())
+            if fallback:
+                entry["fallback"] = fallback  # #1046: which fallback ran
         except NotAcked as exc:
             entry["reason"] = str(exc).replace("\n", " ")
         record["auditors"][name] = entry

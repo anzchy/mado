@@ -123,47 +123,82 @@ def pane_screen(pane):
     return ANSI.sub("", herdr("pane", "read", pane, "--source", "recent-unwrapped", "--lines", "2000"))
 
 
-def screen_state(screen):
+HINTS = {"? for shortcuts", "? for help", "? for commands", "← for agents · ? for shortcuts"}
+
+
+def is_hint(line):
+    return line in HINTS or bool(re.fullmatch(r"(?:← for agents · )?\? for (?:shortcuts|help|commands)\s+⚠\s+\d+ warnings?(?:\s+·\s+f\d+ to view)?", line))
+
+
+# #1046: a narrow pane wraps the footer's path over more rows (2026-12-07: `… · ~/Documents/mac-app/picsee-wt/gpt-`, then
+# `auditor`). A continuation row is one path piece (no space, no ›, no ·) at the footer row's indent; the pieces join
+# back into the path, which check_cwd then compares with the expected cwd, so another tail refuses.
+FOOTER_PIECE = re.compile(r"[^\s›·]+")
+FOOTER_ROWS = 4
+
+
+def footer_block(lines, footer):
+    """The footer row's cwd joined with the rows its path wrapped onto, and the index of the first row after them."""
+    cwd = lines[footer].rsplit("·", 1)[-1].strip()
+    indent = len(lines[footer]) - len(lines[footer].lstrip())
+    i = footer + 1
+    while i < len(lines) and i <= footer + FOOTER_ROWS and FOOTER_PIECE.fullmatch(lines[i].strip()) and \
+            len(lines[i]) - len(lines[i].lstrip()) == indent:
+        cwd += lines[i].strip()
+        i += 1
+    return cwd, i
+
+
+def row(line):
+    return repr(line[:60])
+
+
+def screen_verdict(screen):
+    """(state, why): why names the row or shape that kept the screen from reading as an empty fresh prompt."""
     title = screen.rfind(">_ OpenAI Codex (v")
     dialog = screen.rfind("Where should the new conversation run?")
     if dialog > title:
         if "1. Use current Git worktree" not in screen[dialog:]:
             raise Refused("directory dialog has no current-worktree option 1")
-        return "dialog"
+        return "dialog", "the directory dialog is open"
     new_echo = screen.rfind("/new")
-    if title >= 0 and title > new_echo:
-        lines = screen[title:].splitlines()
-        if len(lines) < 4:
-            return "waiting"
-        cwd = lines[1].strip()
-        footer = next((i for i in range(len(lines) - 1, 1, -1) if "Context 0% used" in lines[i]), -1)
-        if footer < 0:
-            return "waiting"
-        placeholder = "› Ask Codex to do anything"
-        body = [line.strip() for line in lines[2:footer] if line.strip()]
-        hints = {"? for shortcuts", "? for help", "? for commands", "← for agents · ? for shortcuts"}
-        def is_hint(line):
-            return line in hints or bool(re.fullmatch(r"(?:← for agents · )?\? for (?:shortcuts|help|commands)\s+⚠\s+\d+ warnings?(?:\s+·\s+f\d+ to view)?", line))
-        header = re.compile(r"(?:permissions: .+|model: .+)")
-        def logo(line):
-            return bool(line) and all(ch.isspace() or "\u2500" <= ch <= "\u259f" or "\u2800" <= ch <= "\u28ff" for ch in line)
-        if body.count(placeholder) != 1:
-            return "waiting"
-        index = body.index(placeholder)
-        before = body[:index]
-        if sum(line.startswith("Tip:") for line in before) > 1:
-            return "submitted"
-        if any(not is_hint(line) and not line.startswith("Tip:") and not header.fullmatch(line) and not logo(line) for line in before):
-            return "submitted"
-        if any(not is_hint(line) for line in body[index + 1:]):
-            return "submitted"
-        if any(line.strip() and not is_hint(line.strip()) for line in lines[footer + 1:]):
-            return "submitted"
-        footer_cwd = lines[footer].rsplit("·", 1)[-1].strip()
-        check_cwd(cwd, "screen")
-        check_cwd(footer_cwd, "screen")
-        return "empty"
-    return "waiting"
+    if title < 0 or title <= new_echo:
+        return "waiting", "no Codex title row '>_ OpenAI Codex (v…' after the last /new"
+    lines = screen[title:].splitlines()
+    if len(lines) < 4:
+        return "waiting", "fewer than 4 rows under the Codex title"
+    cwd = lines[1].strip()
+    footer = next((i for i in range(len(lines) - 1, 1, -1) if "Context 0% used" in lines[i]), -1)
+    if footer < 0:
+        return "waiting", "no 'Context 0% used' footer row under the Codex title"
+    placeholder = "› Ask Codex to do anything"
+    body = [line.strip() for line in lines[2:footer] if line.strip()]
+    header = re.compile(r"(?:permissions: .+|model: .+)")
+    def logo(line):
+        return bool(line) and all(ch.isspace() or "\u2500" <= ch <= "\u259f" or "\u2800" <= ch <= "\u28ff" for ch in line)
+    if body.count(placeholder) != 1:
+        return "waiting", f"{body.count(placeholder)} placeholder rows {placeholder!r} above the footer, expected 1"
+    index = body.index(placeholder)
+    before = body[:index]
+    if sum(line.startswith("Tip:") for line in before) > 1:
+        return "submitted", "more than one Tip row above the composer"
+    other = next((line for line in before if not is_hint(line) and not line.startswith("Tip:") and not header.fullmatch(line) and not logo(line)), None)
+    if other is not None:
+        return "submitted", f"row {row(other)} above the composer is not a header, hint, tip or logo row"
+    other = next((line for line in body[index + 1:] if not is_hint(line)), None)
+    if other is not None:
+        return "submitted", f"row {row(other)} between the composer and the footer is not a hint"
+    footer_cwd, after = footer_block(lines, footer)
+    other = next((line.strip() for line in lines[after:] if line.strip() and not is_hint(line.strip())), None)
+    if other is not None:
+        return "submitted", f"row {row(other)} under the footer is neither its wrapped path nor a hint"
+    check_cwd(cwd, "screen")
+    check_cwd(footer_cwd, "screen")
+    return "empty", None
+
+
+def screen_state(screen):
+    return screen_verdict(screen)[0]
 
 
 # #1031: the dialog sometimes drops the first Enter. Retry Enter only (never 1 again: once the dialog has closed, 1 would
@@ -209,7 +244,8 @@ def answer_dialog(pane, deadline, previous):
     text = after or live_composer(screen)
     if text:
         raise dialog_closed(pane, text)
-    raise Refused(f"directory dialog did not close to an empty Codex prompt; check {pane} by hand, then rerun prompt-and-confirm")
+    raise Refused(f"directory dialog did not close to an empty Codex prompt ({screen_verdict(screen)[1]}); "
+                  f"check {pane} by hand, then rerun prompt-and-confirm")
 
 
 PLACEHOLDER = "Ask Codex to do anything"
@@ -338,7 +374,8 @@ def start(pane, name):
                     entered_at = time.monotonic()
             time.sleep(POLL)
         else:
-            raise Refused(f"fresh directory dialog or empty Codex prompt never appeared; check {pane} by hand, then rerun prompt-and-confirm")
+            raise Refused(f"fresh directory dialog or empty Codex prompt never appeared ({screen_verdict(screen)[1]}); "
+                          f"check {pane} by hand, then rerun prompt-and-confirm")
     except Refused as exc:
         # A failed dispatch must not leave /new in the editable composer; a failed clear joins the reason.
         text = live_composer(pane_screen(pane))
@@ -382,8 +419,9 @@ def prompt_and_confirm(pane, name, prompt):
         answer_dialog(pane, time.monotonic() + START, screen)
         restore_name(pane, name)
     elif state != "empty":
-        raise Refused("fresh Codex prompt is not empty")
+        raise Refused(f"fresh Codex prompt is not empty ({screen_verdict(screen)[1]})")
     for attempt in (1, 2):
+        PROMPTS_SENT.append(attempt)  # #1046: counted before the call; a failed run reports it (no fallback re-prompt)
         herdr("agent", "prompt", name, prompt)
         if wait_working(pane, name):
             return
@@ -397,6 +435,25 @@ def prompt_and_confirm(pane, name, prompt):
         elif state != "empty":
             raise Refused("prompt was submitted but agent did not reach working")
     raise Refused("agent never reached working after two prompt attempts")
+
+
+PROMPTS_SENT = []
+
+
+def check_fresh(pane):
+    """#1046: read-only. Exit 0 only for an idle agent whose live composer is empty in a fresh session (the same parser
+    as the start path: Codex title, Context 0% footer with its wrapped path, no prior prompt, no dialog). No key."""
+    entry = agent_for(pane)
+    if entry.get("agent_status") not in ("idle", "done"):
+        raise Refused(f"agent is {entry.get('agent_status')}, not idle")
+    check_cwd(entry.get("cwd"))
+    screen = pane_screen(pane)
+    text = live_composer(screen)
+    if text:
+        raise Refused(f"Codex composer in {pane} holds {shown(text)}; not an empty composer")
+    state, why = screen_verdict(screen)
+    if state != "empty":
+        raise Refused(f"pane {pane} is not a fresh empty Codex prompt ({why})")
 
 
 TASK_NAME = re.compile(r"[1-9][0-9]*-[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -497,7 +554,18 @@ try:
             raise Refused("invalid --task-worktree arguments")
         task_worktree = args[at + 1]
         del args[at:at + 2]
-    if args and args[0] == "prompt-and-confirm":
+    check_only = bool(args) and args[0] == "check-fresh"
+    if check_only:
+        # #1046: check-fresh <pane> <agent-name> --cwd <worktree> [--screen-cwd <path>]
+        if len(args) == 5 and args[3] == "--cwd":
+            _, pane, name, _, expected = args
+            screen_expected = expected
+        elif len(args) == 7 and args[3] == "--cwd" and args[5] == "--screen-cwd":
+            _, pane, name, _, expected, _, screen_expected = args
+        else:
+            raise Refused("invalid check-fresh arguments")
+        prompt, start_mode = None, False
+    elif args and args[0] == "prompt-and-confirm":
         if len(args) == 6 and args[3] == "--cwd":
             _, pane, name, _, expected, prompt = args
             screen_expected = expected
@@ -520,7 +588,7 @@ try:
         prompt = args[7] if len(args) == 8 else None
         start_mode = True
     else:
-        raise Refused("usage: start-fresh-codex.sh <pane> <agent-name> --cwd <worktree> [--screen-cwd <path>] [--task-worktree <path>] [--prompt <text>] | prompt-and-confirm <pane> <agent-name> --cwd <worktree> [--screen-cwd <path>] [--task-worktree <path>] <text>")
+        raise Refused("usage: start-fresh-codex.sh <pane> <agent-name> --cwd <worktree> [--screen-cwd <path>] [--task-worktree <path>] [--prompt <text>] | check-fresh <pane> <agent-name> --cwd <worktree> [--screen-cwd <path>] | prompt-and-confirm <pane> <agent-name> --cwd <worktree> [--screen-cwd <path>] [--task-worktree <path>] <text>")
     if not re.fullmatch(r"w[0-9]+:p[A-Za-z0-9]+", pane) or not re.fullmatch(r"[a-z][a-z0-9-]+", name):
         raise Refused("invalid pane or agent name")
     EXPECTED_CWD = normalized_cwd(expected)
@@ -529,6 +597,10 @@ try:
     if prompt is not None and prompt.startswith("-"):
         raise Refused("task prompt starts with -; herdr agent prompt has no safe option-like text argument")
     check_implementer_process(pane, name)
+    if check_only:
+        check_fresh(pane)
+        print(f"fresh empty Codex prompt in {pane}")
+        sys.exit(0)
     if start_mode:
         start(pane, name)
     if prompt is not None:
@@ -537,6 +609,7 @@ try:
     else:
         print(f"fresh Codex {name} ready in {pane}; prompt-and-confirm required")
 except Refused as exc:
-    print(f"FAIL start-fresh-codex: {str(exc).replace(chr(10), ' ')}", file=sys.stderr)
+    sent = f"; {len(PROMPTS_SENT)} prompt{'s' if len(PROMPTS_SENT) != 1 else ''} already sent" if PROMPTS_SENT else ""
+    print(f"FAIL start-fresh-codex: {str(exc).replace(chr(10), ' ')}{sent}", file=sys.stderr)
     sys.exit(1)
 PY
