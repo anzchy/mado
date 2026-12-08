@@ -136,9 +136,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// would have, and starts updates.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         logger.notice("reopen visible=\(flag, privacy: .public)")
+        if deferredViewer {
+            showDeferredViewer()
+            return false
+        }
         if flag { return true }
-        if deferredViewer { showDeferredViewer() }
-        else { viewer().showWindow(nil) }
+        let controller = viewer()
+        if controller.window?.isMiniaturized == true { controller.window?.deminiaturize(nil) }
+        controller.showWindow(nil)
+        sender.activate(ignoringOtherApps: true)
+        #if DEBUG
+        issue841ActivationRequestForTest?()
+        #endif
         return false
     }
 
@@ -233,7 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if DEBUG
     /// Test seam for a Launch Services table hand-off without starting app-wide receivers.
-    func issue841PrepareDeferredViewerForTest() {}
+    func issue841PrepareDeferredViewerForTest() { deferredViewer = true }
     var issue841ActivationRequestForTest: (() -> Void)?
     #endif
 
