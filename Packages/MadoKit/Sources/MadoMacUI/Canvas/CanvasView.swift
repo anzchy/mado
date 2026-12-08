@@ -12,6 +12,8 @@ open class CanvasView: NSView {
     private var transform = CanvasTransform(backingScale: 1)
     private var image: NSImage?
     private var decodedFrame: CGImage?
+    /// P5-03 (#1048): the last decoded image as delivered, before the EditRecipe; nil while opening or failed.
+    private var delivered: DecodedImage?
     /// P5-03 (#1048): the shown image's ImageIO type, which decides whether it can be edited; nil while none is shown.
     public private(set) var formatIdentifier: String?
     /// P5-03 (#1048): the recipe transform the canvas shows through; the export's (tests replace it).
@@ -98,6 +100,8 @@ open class CanvasView: NSView {
         if !preserveKeyboardFocusRingForOpening { hideKeyboardFocusRing() }
         image = nil
         decodedFrame = nil
+        delivered = nil
+        formatIdentifier = nil
         dragPoint = nil
         let generation = openingGeneration?() ?? UUID()
         if generation != previousOpeningGeneration {
@@ -114,6 +118,8 @@ open class CanvasView: NSView {
         dragPoint = nil
         image = nil
         decodedFrame = nil
+        delivered = nil
+        formatIdentifier = nil
         sourceSize = .zero
         message = nil
         needsDisplay = true
@@ -121,10 +127,31 @@ open class CanvasView: NSView {
     }
 
     public func install(_ result: DecodedImage) {
-        let changedSize = sourceSize != result.sourcePixelSize
-        sourceSize = result.sourcePixelSize
-        image = NSImage(cgImage: result.image, size: NSSize(width: result.image.width, height: result.image.height))
-        decodedFrame = result.image
+        delivered = result
+        formatIdentifier = result.formatIdentifier
+        present(result)
+    }
+
+    /// P5-03 (#1048): shows the delivered image again after the Session's EditRecipe changed.
+    public func refreshEditRecipe() {
+        guard let delivered else { return }
+        present(delivered)
+    }
+
+    /// Shows `result` through the Session's EditRecipe, with the same transform an export uses. Annotate Mode works on
+    /// the image as decoded (EDIT-07 is separate), so the recipe is not applied while it is active.
+    private func present(_ result: DecodedImage) {
+        let recipe = session.isAnnotating ? EditRecipe.identity : session.editRecipe
+        // A recipe that cannot be drawn (no bitmap context) shows the image as decoded rather than a wrong size.
+        let rendered = try? renderRecipe(result.image, recipe)
+        let shown = rendered ?? result.image
+        let turned = rendered != nil && !recipe.orientation.quarterTurns.isMultiple(of: 2)
+        let size = turned ? CGSize(width: result.sourcePixelSize.height, height: result.sourcePixelSize.width)
+            : result.sourcePixelSize
+        let changedSize = sourceSize != size
+        sourceSize = size
+        image = NSImage(cgImage: shown, size: NSSize(width: shown.width, height: shown.height))
+        decodedFrame = shown
         message = nil
         if changedSize {
             session.beginCanvasImage()
@@ -136,9 +163,6 @@ open class CanvasView: NSView {
         needsDisplay = true
         publishBackdrop()
     }
-
-    /// P5-03 (#1048): shows the delivered image again after the Session's EditRecipe changed.
-    public func refreshEditRecipe() {}
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

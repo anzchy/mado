@@ -103,6 +103,12 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let recentFolders = NSMenu(title: String(localized: "Open Recent"))
     private let recentTarget = RecentFolderMenuTarget()
     private let extensionMenu = NSMenu(title: String(localized: "Extensions"))
+    /// #1048: says (disabled) why Rotate Left/Right are off for a shown GIF, PDF or RAW image. It is in the View menu
+    /// only while such an image is shown; `menuNeedsUpdate` puts it under Rotate Right or takes it out.
+    private let rotateReason = NSMenuItem(title: String(localized: "Only still images can be rotated (not GIF, PDF or RAW)"),
+                                          action: nil, keyEquivalent: "")
+    private var viewMenu: NSMenu?
+    private var rotateRightItem: NSMenuItem?
 
     init(preferencesStore: any DisplayPreferencesStore, openWithoutWindow: @escaping () -> Void,
          openSettings: @escaping () -> Void, openDiagnostics: @escaping () -> Void,
@@ -232,6 +238,23 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         annotate.target = self
         annotate.identifier = NSUserInterfaceItemIdentifier("annotate.enter.menu")
         annotate.setAccessibilityIdentifier("annotate.enter.menu")
+        // #1048 (P5-03): rotate the shown image through its EditRecipe; one undo step each. ⌥⌘R / ⌘R, as in Photos.
+        let rotateLeft = view.addItem(withTitle: String(localized: "Rotate Left"),
+            action: #selector(rotateLeft(_:)), keyEquivalent: "r")
+        rotateLeft.keyEquivalentModifierMask = [.option, .command]
+        rotateLeft.target = self
+        rotateLeft.identifier = NSUserInterfaceItemIdentifier("viewer.rotate-left.menu")
+        rotateLeft.setAccessibilityIdentifier("viewer.rotate-left.menu")
+        let rotateRight = view.addItem(withTitle: String(localized: "Rotate Right"),
+            action: #selector(rotateRight(_:)), keyEquivalent: "r")
+        rotateRight.keyEquivalentModifierMask = [.command]
+        rotateRight.target = self
+        rotateRight.identifier = NSUserInterfaceItemIdentifier("viewer.rotate-right.menu")
+        rotateRight.setAccessibilityIdentifier("viewer.rotate-right.menu")
+        rotateReason.identifier = NSUserInterfaceItemIdentifier("viewer.rotate-unavailable.menu")
+        rotateReason.setAccessibilityIdentifier("viewer.rotate-unavailable.menu")
+        viewMenu = view
+        rotateRightItem = rotateRight
         let recognise = view.addItem(withTitle: String(localized: "Recognise Text"),
             action: #selector(recogniseText(_:)), keyEquivalent: "")
         recognise.target = self
@@ -355,6 +378,8 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     @objc private func showSettings(_ item: NSMenuItem) { openSettings() }
     @objc private func enterAnnotate(_ item: NSMenuItem) { windowController()?.enterAnnotateMode() }
     @objc private func recogniseText(_ item: NSMenuItem) { windowController()?.recogniseText() }
+    @objc private func rotateLeft(_ item: NSMenuItem) { windowController()?.rotate(.left, actionName: item.title) }
+    @objc private func rotateRight(_ item: NSMenuItem) { windowController()?.rotate(.right, actionName: item.title) }
     @objc private func recogniseTable(_ item: NSMenuItem) { windowController()?.recogniseTable() }
     @objc private func saveAnnotatedCopy(_ item: NSMenuItem) { windowController()?.saveAnnotatedCopy() }
     @objc private func showDiagnostics(_ item: NSMenuItem) { openDiagnostics() }
@@ -405,6 +430,9 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             || item.action == #selector(showShortcuts(_:)) || item.action == #selector(reportIssue(_:)) { return true }
         if item.action == #selector(enterAnnotate(_:)) { return windowController()?.canEnterAnnotateFromMenu == true }
         if item.action == #selector(recogniseText(_:)) { return windowController()?.canRecogniseTextFromMenu == true }
+        if item.action == #selector(rotateLeft(_:)) || item.action == #selector(rotateRight(_:)) {
+            return windowController()?.canRotateFromMenu == true
+        }
         if item.action == #selector(recogniseTable(_:)) { return windowController()?.canRecogniseTableFromMenu == true }
         if item.action == #selector(saveAnnotatedCopy(_:)) { return windowController()?.canSaveAnnotatedCopyFromMenu == true }
         if let raw = item.representedObject as? String, let entry = EntryPoint(rawValue: raw), entry.state == .comingSoon {
@@ -454,6 +482,7 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             commandModified: item.keyEquivalentModifierMask.contains(.command)) ?? (id == .open)
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === viewMenu { updateRotateReason(in: menu); return }
         guard menu === extensionMenu else { return }
         extensionMenu.removeAllItems()
         addFolderItem(.clearFilter, to: extensionMenu)
@@ -463,6 +492,14 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         for value in FolderMenuPolicy.extensionChoices(available: available) {
             addFolderItem(.extensionType(value), to: extensionMenu)
         }
+    }
+    /// #1048: the reason line (no action, so always disabled) sits under Rotate Right only while a GIF, PDF or RAW
+    /// image is shown; it is never a hidden item, so it carries no key and adds nothing to the menu otherwise.
+    private func updateRotateReason(in menu: NSMenu) {
+        if rotateReason.menu === menu { menu.removeItem(rotateReason) }
+        guard windowController()?.showsRotateUnavailableReason == true, let rotateRightItem,
+              case let index = menu.index(of: rotateRightItem), index >= 0 else { return }
+        menu.insertItem(rotateReason, at: index + 1)
     }
     func menuWillOpen(_ menu: NSMenu) {
         trackingMenus.insert(ObjectIdentifier(menu))
