@@ -34,7 +34,7 @@ test('validation commits and Shipped source provenance', () => {
   fail({...valid,records:{[record]:''}},/docs\/validation\/P-device.md/);
   fail({...valid,records:{[record]:'run details only'}},/Tested-source-SHA/);
   fail({...valid,paths:[record,'docs/feature-ledger.md'],ledgerDiff:shipped,records:{}},/docs\/validation\/P-device.md|source/i);
-  fail({...valid,paths:[record,'docs/feature-ledger.md'],ledgerDiff:shipped,containsCommit:()=>false},/bbbbbbbb|fix/i);
+  fail({...valid,paths:[record,'docs/feature-ledger.md'],ledgerDiff:shipped,containsCommit:(a,b)=>a===sha&&b===valid.base},/bbbbbbbb|fix/i);
   assert.equal(checkPRKind({...valid,paths:[record,'docs/feature-ledger.md'],ledgerDiff:shipped}).ok,true);
   fail({...valid,paths:['docs/feature-ledger.md'],ledgerDiff:shipped},/Validated-by|Shipped/i);
 });
@@ -106,4 +106,5 @@ test('fix1 non-Markdown validation data can accompany a valid Markdown record', 
 });
 test('fix1 tested source must be a real base ancestor even without Shipped', () => {
   fail({...valid,containsCommit:()=>false},/Tested-source-SHA.*base/);
+  fail({...valid,containsCommit:(a,b)=>a===sha&&b===valid.base},/Fix-SHA.*base/);
 });
