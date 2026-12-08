@@ -4,7 +4,7 @@ import { checkPRKind } from './pr-kind-lint.mjs';
 
 const sha = 'a'.repeat(40), fix = 'b'.repeat(40);
 const record = 'docs/validation/P-device.md';
-const valid = { paths: [record], commits: [{sha, message:'Validated-by: tester run=run-1'}], ledgerDiff:'', body:'', records:{[record]:`Tested-source-SHA: ${sha}\nFix-SHA: ${fix}`}, containsCommit: () => true };
+const valid = { paths: [record], commits: [{sha, message:'Validated-by: tester run=run-1'}], ledgerDiff:'', body:'', records:{[record]:`Tested-source-SHA: ${sha}\nFix-SHA: ${fix}`}, base:'c'.repeat(40), containsCommit: () => true };
 const code = { ...valid, paths:['scripts/tool.mjs'], commits:[{sha,message:'Implemented-by: agent'}], records:{} };
 const row = (sign, status) => `${sign}| VIEW-01 | viewer | ${status} | 单元 | P1-01 | x | verify |`;
 const shipped = `${row('-', 'Partial')}\n${row('+', 'Shipped')}`;
@@ -51,12 +51,20 @@ const replay = [
   [1040,['App/CaptureHelper/CaptureThumbnail.swift','AppTests/Issue1036ThumbnailTooltipTests.swift'],Array(8).fill(null),'code'],
   [1041,['.agents/skills/mado-delegator/SKILL.md','AGENTS.md','docs/guide/feature-verification-guide.md'],Array(2).fill(null),'code'],
 ];
-test('historical PR replay fixtures classify without network', () => {
+const legacyRecord = new Map([
+  [965,'| 构建 | `main` 的 `8d12d7b5`（#963 合并后），签名 Debug |'],
+  [974,'| 构建 | `main` 的 `aaab2084`（#972 合并后），签名 Debug |'],
+  [979,'| `v003-batch-1203` | main `f220e63f`（#978 之后） |'],
+  [988,'Build: the notarised rc.1 as installed, Mado 0.0.3, CFBundleVersion 2428 (no rebuild).'],
+]);
+test('historical PR replay uses real-shaped records and empty ledger hunks; legacy fields are not retroactive', () => {
   for (const [number,paths,trailers,expected] of replay) {
     const commits=trailers.map((trailer,index)=>({sha:`${number}-${index}`,message:trailer ? `Validated-by: ${trailer}` : 'Implemented-by: agent'}));
-    const result=checkPRKind({paths,commits,ledgerDiff:'',body:''});
+    const records=legacyRecord.has(number)?{[paths[0]]:legacyRecord.get(number)}:{};
+    const result=checkPRKind({paths,commits,ledgerDiff:'',records,base:'c'.repeat(40)});
     assert.equal(result.kind,expected,`PR #${number}: ${result.reason}`);
-    assert.equal(result.ok,true,`PR #${number}: ${result.reason}`);
+    if (legacyRecord.has(number)) assert.match(result.reason,/Tested-source-SHA/,`PR #${number} is pre-rule`);
+    else assert.equal(result.ok,true,`PR #${number}: ${result.reason}`);
   }
 });
 
@@ -95,4 +103,7 @@ test('fix1 Shipped fields live in record and both SHAs are merged commits', () =
 test('fix1 non-Markdown validation data can accompany a valid Markdown record', () => {
   const data='docs/validation/measurements.tsv';
   assert.equal(checkPRKind({...valid,paths:[record,data],records:{...valid.records,[data]:'numbers only'}}).ok,true);
+});
+test('fix1 tested source must be a real base ancestor even without Shipped', () => {
+  fail({...valid,containsCommit:()=>false},/Tested-source-SHA.*base/);
 });
