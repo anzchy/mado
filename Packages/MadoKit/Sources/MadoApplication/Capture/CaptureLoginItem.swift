@@ -109,16 +109,32 @@ public enum CaptureLoginReconciliation {
 /// for while another is already waiting joins that one, and each removal checks the switch and the status itself
 /// when its turn comes, so an older removal never undoes a newer enable.
 ///
-/// #1026: every call waits at most its bound (`deadline`), queued or in progress. Past it the caller gets a refusal
-/// (`CaptureLoginItemError.timedOut`; a status read or a reconcile reads the system's status instead) while the
-/// system call, which cannot be cancelled, keeps the queue until it returns, so two calls never overlap. A call whose
-/// caller is gone (cancelled or refused) before its turn never runs; a removal runs only while one of its waiters is
-/// still there. The bar switch write goes through `setCaptureBarEnabled(_:preferences:)`: a bar-on write overlapping a
-/// removal makes that removal register the item again when the switch still reads on afterwards.
+/// #1026: a caller waits at most its bound (`deadline`) for its call, queued or in progress. Past it the caller gets
+/// a refusal (`CaptureLoginItemError.timedOut`) while the system call, which cannot be cancelled, keeps the queue until
+/// it returns, so two calls never overlap. A refused register or unregister can therefore still take effect after its
+/// caller was told it failed; when it does, the serialiser logs it, and the next status read shows it.
+/// A status read or a reconcile is never refused: past the bound it reads the system's status directly, under a
+/// second bound of the same length; when that read does not return either, it answers the last status this
+/// serialiser read, or with none read yet `.notRegistered` for a status read and `.enabled` for a reconcile (a removal
+/// it cannot confirm: Settings shows the removal-failed row and its Retry). A caller can so wait up to two bounds.
+/// A call whose callers are all gone (cancelled or refused) never starts its system call: one queued is skipped at its
+/// turn, and a removal checks again after its read-only checks, right before it unregisters.
+/// The bar switch write goes through `setCaptureBarEnabled(_:preferences:)`: a removal waits for switch writes in
+/// progress to finish before it reads the switch and again after it unregisters, and registers the item again when a
+/// bar-on write began during it and the switch still reads on.
 public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
     private enum Call: Sendable {
         case status, register, unregister
         case removal(any CaptureBarPreferencePort)
+
+        var name: String {
+            switch self {
+            case .status: "status"
+            case .register: "register"
+            case .unregister: "unregister"
+            case .removal: "removal"
+            }
+        }
     }
 
     private struct Entry: Sendable {
@@ -126,6 +142,7 @@ public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
         let call: Call
         var gates: [CallGate]
         var isLive: Bool { gates.contains { !$0.isSettled } }
+        var wasRefused: Bool { gates.contains(where: \.wasRefused) }
     }
 
     private let base: any CaptureLoginItemPort
@@ -134,8 +151,11 @@ public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
     private var queue: [Entry] = []
     private var lastID = 0
     private var waitingRemoval: Int?
-    private var barOnWritesInFlight = 0
-    private var barOnWriteMark = 0
+    private var lastStatus: CaptureLoginItemStatus?
+    /// Switch writes in progress, and how many bar-on writes have begun (a removal compares it before and after).
+    private var writesInFlight = 0
+    private var barOnWritesBegun = 0
+    private var writesSettled: [CheckedContinuation<Void, Never>] = []
     private let log: @Sendable (String) -> Void
 
     /// `log` (test seam): where a refused call that finished later is reported.
@@ -160,7 +180,7 @@ public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
 
     public func status() async -> CaptureLoginItemStatus {
         if case .done(.success(.status(let status))) = await submit(.status) { return status }
-        return await base.status()
+        return await boundedStatus(unknown: .notRegistered)
     }
 
     public func register() async throws { try await mutate(.register) }
@@ -173,17 +193,19 @@ public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
         guard !barEnabled else { return await status() }
         if case .done(.success(.status(let status))) = await submit(.removal(preferences)) { return status }
         // Refused or cancelled: the status as the system reports it now, which shows a removal not done.
-        return await base.status()
+        return await boundedStatus(unknown: .enabled)
     }
 
     /// Not queued, so a removal that does not return cannot hold up the switch.
     public func setCaptureBarEnabled(_ enabled: Bool, preferences: any CaptureBarPreferencePort) async {
-        guard enabled else { return await preferences.setCaptureBarEnabled(false) }
-        barOnWritesInFlight += 1
-        barOnWriteMark &+= 1
-        await preferences.setCaptureBarEnabled(true)
-        barOnWritesInFlight -= 1
-        barOnWriteMark &+= 1
+        writesInFlight += 1
+        if enabled { barOnWritesBegun &+= 1 }
+        await preferences.setCaptureBarEnabled(enabled)
+        writesInFlight -= 1
+        guard writesInFlight == 0 else { return }
+        let waiting = writesSettled
+        writesSettled = []
+        for waiter in waiting { waiter.resume() }
     }
 
     private func mutate(_ call: Call) async throws {
@@ -208,6 +230,11 @@ public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
             if case .removal = call { waitingRemoval = lastID }
             startNext()
         }
+        return await wait(for: gate)
+    }
+
+    /// `gate`'s outcome, or `.timedOut` once the bound passes, or `.cancelled` when the caller is cancelled first.
+    private func wait(for gate: CallGate) async -> CallGate.Outcome {
         let timer = Task { [deadline] in
             do { try await deadline.elapse() } catch { return }
             gate.settle(.timedOut)
@@ -220,19 +247,27 @@ public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
         }
     }
 
-    /// Starts the first call whose caller is still waiting. It runs in its own task so a caller past its bound can
-    /// return while the system call goes on; that task exists only while the call runs.
+    /// The fallback past a status read's or a reconcile's bound: the system's status read directly, under its own
+    /// bound. A read that does not return keeps running in its task; the caller gets the last status read instead.
+    private func boundedStatus(unknown: CaptureLoginItemStatus) async -> CaptureLoginItemStatus {
+        let known = lastStatus ?? unknown
+        if Task.isCancelled { return known }
+        let gate = CallGate()
+        Task { [base] in gate.settle(.done(.success(.status(await base.status())))) }
+        guard case .done(.success(.status(let status))) = await wait(for: gate) else { return known }
+        lastStatus = status
+        return status
+    }
+
+    /// Starts the next queued call in its own task, so a caller past its bound can return while the system call goes
+    /// on; that task exists only while the call runs.
     private func startNext() {
-        guard !busy else { return }
-        while !queue.isEmpty {
-            let entry = queue.removeFirst()
-            // Its turn has come: a later request waits for a fresh check rather than joining this one.
-            if entry.id == waitingRemoval { waitingRemoval = nil }
-            guard entry.isLive else { continue }
-            busy = true
-            Task { await self.run(entry) }
-            return
-        }
+        guard !busy, !queue.isEmpty else { return }
+        let entry = queue.removeFirst()
+        // Its turn has come: a later request waits for a fresh check rather than joining this one.
+        if entry.id == waitingRemoval { waitingRemoval = nil }
+        busy = true
+        Task { await self.run(entry) }
     }
 
     private func run(_ entry: Entry) async {
@@ -240,36 +275,69 @@ public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
             busy = false
             startNext()
         }
+        // Every caller gone before its turn: the call never runs.
         guard entry.isLive else { return }
         let result: Result<CallGate.Payload, any Error>
+        var changed = false
         switch entry.call {
         case .status:
-            result = .success(.status(await base.status()))
+            result = .success(.status(await readStatus()))
         case .register:
-            do { try await base.register(); result = .success(.finished) } catch { result = .failure(error) }
+            do {
+                try await base.register()
+                result = .success(.finished)
+                changed = true
+            } catch { result = .failure(error) }
         case .unregister:
-            do { try await base.unregister(); result = .success(.finished) } catch { result = .failure(error) }
+            do {
+                try await base.unregister()
+                result = .success(.finished)
+                changed = true
+            } catch { result = .failure(error) }
         case .removal(let preferences):
-            result = .success(.status(await removeLeftItem(preferences)))
+            let outcome = await removeLeftItem(entry, preferences)
+            result = .success(.status(outcome.status))
+            changed = outcome.removed
         }
         for gate in entry.gates { gate.settle(.done(result)) }
+        if changed, entry.wasRefused {
+            log("Mado's capture login item changed after its caller was refused (timed out): \(entry.call.name)")
+        }
     }
 
-    /// `CaptureLoginReconciliation.reconcile(loginItem:preferences:)` on the base, plus #1026 item 3: a bar-on write
-    /// that overlapped the switch check or the removal, and still holds afterwards, gets its login item back.
-    private func removeLeftItem(_ preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
+    private func readStatus() async -> CaptureLoginItemStatus {
         let status = await base.status()
-        guard status == .enabled || status == .requiresApproval else { return status }
-        let mark = barOnWriteMark
-        let writingAtCheck = barOnWritesInFlight > 0
-        guard await preferences.isCaptureBarEnabled() == false else { return status }
+        lastStatus = status
+        return status
+    }
+
+    /// Returns once no switch write is in progress.
+    private func writesFinished() async {
+        while writesInFlight > 0 {
+            await withCheckedContinuation { writesSettled.append($0) }
+        }
+    }
+
+    /// `CaptureLoginReconciliation.reconcile(loginItem:preferences:)` on the base, plus #1026: no unregister once every
+    /// caller has left (F1), and a bar-on write that began during the removal and still holds once it has committed
+    /// gets its login item back (item 3, F2). `removed`: the unregister ran and succeeded.
+    private func removeLeftItem(_ entry: Entry, _ preferences: any CaptureBarPreferencePort)
+        async -> (status: CaptureLoginItemStatus, removed: Bool) {
+        let status = await readStatus()
+        guard status == .enabled || status == .requiresApproval else { return (status, false) }
+        // The switch read sees every write already begun committed; a write that begins later moves the count.
+        await writesFinished()
+        let barOnMark = barOnWritesBegun
+        guard await preferences.isCaptureBarEnabled() == false else { return (status, false) }
+        // The checks above were read-only; with every caller gone by now, no mutation starts.
+        guard entry.isLive else { return (status, false) }
         // A refusal is not thrown: the status read again shows Settings' removal-failed row and its Retry.
-        do { try await base.unregister() } catch { return await base.status() }
-        let barOnOverlapped = writingAtCheck || barOnWriteMark != mark || barOnWritesInFlight > 0
-        if barOnOverlapped, await preferences.isCaptureBarEnabled() {
+        do { try await base.unregister() } catch { return (await readStatus(), false) }
+        await writesFinished()
+        if barOnWritesBegun != barOnMark, await preferences.isCaptureBarEnabled() {
             try? await base.register()
         }
-        return await base.status()
+        return (await readStatus(), true)
     }
 }
 
@@ -291,6 +359,13 @@ private final class CallGate: @unchecked Sendable {
     private var waiter: CheckedContinuation<Outcome, Never>?
 
     var isSettled: Bool { lock.withLock { outcome != nil } }
+    /// Its caller got a refusal (the bound passed before the result).
+    var wasRefused: Bool {
+        lock.withLock {
+            if case .timedOut = outcome { return true }
+            return false
+        }
+    }
 
     func settle(_ value: Outcome) {
         let waiter: CheckedContinuation<Outcome, Never>? = lock.withLock {
