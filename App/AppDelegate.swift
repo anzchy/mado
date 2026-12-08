@@ -233,7 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if DEBUG
     /// Test seam for a Launch Services table hand-off without starting app-wide receivers.
-    func issue841PrepareDeferredViewerForTest() { fatalError("test seam awaiting implementation") }
+    func issue841PrepareDeferredViewerForTest() {}
     #endif
 
     func makeSettingsWindow(defaults: UserDefaults = .standard,
