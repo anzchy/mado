@@ -13,14 +13,51 @@ struct EditRecipeState {
 /// identity recipe, and it is dropped with the Session (ADR-0007). Each rotation is one undo step.
 extension ViewerSession {
     /// The recipe of the shown image; the identity recipe when it has none.
-    public var editRecipe: EditRecipe { .identity }
+    public var editRecipe: EditRecipe {
+        guard let editRecipeState, editRecipeState.generation == imageLoader.generation else { return .identity }
+        return editRecipeState.recipe
+    }
 
-    /// Viewer rotate commands: only while viewing a shown, static image outside Annotate Mode.
-    public func canEditRecipe(formatIdentifier: String?) -> Bool { false }
+    /// Viewer rotate commands: only while viewing a shown, static image outside Annotate Mode (never while typing).
+    public func canEditRecipe(formatIdentifier: String?) -> Bool {
+        guard !isAnnotating, imageLoader.presented != nil, EditRecipe.isEditable(formatIdentifier: formatIdentifier)
+        else { return false }
+        return AnnotateModeState.canEnter(mode: mode, hasImage: host?.hasImage == true, status: imageStatus,
+                                          focus: inspectorFocus.focus)
+    }
 
-    /// Turns the shown image 90°; one undo step on `undoManager`.
-    public func rotate(_ direction: RotationDirection, undoManager: UndoManager?) {}
+    /// Turns the shown image 90°; one undo step on `undoManager`. Nothing happens without a shown image or in
+    /// Annotate Mode, which keeps its own crop and undo (EDIT-07).
+    public func rotate(_ direction: RotationDirection, undoManager: UndoManager?) {
+        guard !isAnnotating, imageLoader.presented != nil else { return }
+        let orientation = editRecipe.orientation
+        var recipe = editRecipe
+        recipe.orientation = direction == .right ? orientation.rotatedRight() : orientation.rotatedLeft()
+        setEditRecipe(recipe, undoManager: undoManager)
+    }
 
     /// Forgets the recipe and its undo steps (the image changed or the window closes).
-    public func dropEditRecipe(undoManager: UndoManager?) {}
+    public func dropEditRecipe(undoManager: UndoManager?) {
+        undoManager?.removeAllActions(withTarget: self)
+        let changed = !editRecipe.isIdentity
+        editRecipeState = nil
+        if changed { onEditRecipeChange?() }
+    }
+
+    /// Records `recipe` for the shown image; Undo puts back the recipe before it, and Redo this one again.
+    private func setEditRecipe(_ recipe: EditRecipe, undoManager: UndoManager?) {
+        let previous = editRecipe, generation = imageLoader.generation
+        if let undoManager {
+            // One step per change even where no run-loop event groups it; Undo and Redo group their own.
+            let grouping = !undoManager.isUndoing && !undoManager.isRedoing
+            if grouping { undoManager.beginUndoGrouping() }
+            undoManager.registerUndo(withTarget: self) { [weak undoManager] session in
+                guard session.imageLoader.generation == generation else { return }
+                session.setEditRecipe(previous, undoManager: undoManager)
+            }
+            if grouping { undoManager.endUndoGrouping() }
+        }
+        editRecipeState = EditRecipeState(generation: generation, recipe: recipe)
+        onEditRecipeChange?()
+    }
 }
