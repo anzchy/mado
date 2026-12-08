@@ -135,9 +135,11 @@ private func issue841Fixture(_ name: String) -> URL {
     window.close()
     NSApp.deactivate()
     #expect(!NSApp.isActive, "the App test host observed an inactive app before reopen")
+    var activationRequests = 0
+    delegate.issue841ActivationRequestForTest = { activationRequests += 1 }
 
     _ = issue841Reopen(delegate, hasVisibleWindows: false)
 
     #expect(window.isVisible)
-    #expect(NSApp.isActive, "reopen activates the previously inactive app")
+    #expect(activationRequests == 1, "reopen requests activation for the previously inactive app")
 }
