@@ -231,6 +231,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Launched for a table hand-off and not yet opened by the user (#878 fix1 WI-3).
     private var deferredViewer = false
 
+    #if DEBUG
+    /// Test seam for a Launch Services table hand-off without starting app-wide receivers.
+    func issue841PrepareDeferredViewerForTest() { fatalError("test seam awaiting implementation") }
+    #endif
+
     func makeSettingsWindow(defaults: UserDefaults = .standard,
                             cloudRecognition: CloudRecognitionSettingsEnvironment? = nil,
                             tableRecognition: TableRecognitionSettingsEnvironment? = nil) -> SettingsPanelWindow {
