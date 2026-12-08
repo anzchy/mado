@@ -360,5 +360,9 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
                           userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])
     #expect(ExportWriter.map(wrapped) == .diskFull)
     #expect(ExportWriter.map(CocoaError(.userCancelled)) == .cancelled)
+    #expect(ExportWriter.map(CocoaError(.fileWriteNoPermission)) == .permissionDenied)
+    #expect(ExportWriter.map(CocoaError(.fileWriteVolumeReadOnly)) == .permissionDenied)
+    #expect(ExportWriter.map(CocoaError(.fileWriteOutOfSpace)) == .diskFull)
+    #expect(ExportWriter.map(CocoaError(.fileWriteUnknown)) == .writeFailed, "an unclassified error is a write failure")
     #expect(ExportWriter.map(ExportWriteError.sourceIsTarget) == .sourceIsTarget, "typed errors pass through")
 }
