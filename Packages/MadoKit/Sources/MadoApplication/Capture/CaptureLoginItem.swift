@@ -13,12 +13,38 @@ public protocol CaptureLoginItemPort: Sendable {
     /// #1021: the status after removing an item left with the bar off. `barEnabled` is the switch the caller read
     /// once for this refresh; the switch is read again right before any removal.
     func reconcile(barEnabled: Bool, preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus
+    /// #1026: writes the bar switch. A serialiser orders the write with its removals; anything else writes it directly.
+    func setCaptureBarEnabled(_ enabled: Bool, preferences: any CaptureBarPreferencePort) async
 }
 
 public extension CaptureLoginItemPort {
     func reconcile(barEnabled: Bool, preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
         await CaptureLoginReconciliation.reconcile(loginItem: self, barEnabled: barEnabled, preferences: preferences)
     }
+
+    func setCaptureBarEnabled(_ enabled: Bool, preferences: any CaptureBarPreferencePort) async {
+        await preferences.setCaptureBarEnabled(enabled)
+    }
+}
+
+/// #1026: a login-item call that did not finish within its bound. Callers surface it like any other refusal.
+public enum CaptureLoginItemError: Error, Equatable, Sendable {
+    case timedOut
+}
+
+/// #1026: how long one login-item call may wait, queued or in progress, before its caller gets a refusal.
+public protocol CaptureLoginDeadline: Sendable {
+    /// Returns once the bound has passed; throws when the waiting task is cancelled first.
+    func elapse() async throws
+}
+
+/// The default bound: a few seconds on the continuous clock.
+public struct CaptureLoginSleepDeadline: CaptureLoginDeadline {
+    public let bound: Duration
+
+    public init(_ bound: Duration = .seconds(10)) { self.bound = bound }
+
+    public func elapse() async throws { try await Task.sleep(for: bound) }
 }
 
 /// What the 「登录时启动」 row shows. The switch reflects the system's status, not a stored flag; it is greyed while
@@ -84,8 +110,12 @@ public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var waitingRemoval: Task<CaptureLoginItemStatus, Never>?
+    private let deadline: any CaptureLoginDeadline
 
-    public init(_ base: any CaptureLoginItemPort) { self.base = base }
+    public init(_ base: any CaptureLoginItemPort, deadline: any CaptureLoginDeadline = CaptureLoginSleepDeadline()) {
+        self.base = base
+        self.deadline = deadline
+    }
 
     /// Test seam: calls waiting behind the one in progress.
     func pendingWaiters() -> Int { waiters.count }
