@@ -7,6 +7,55 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkGates, checkUIParity, checkMadoVerifyEvidence, checkSmokeInputs, checkJourneySync } from './ui-parity-pr-body-lint.mjs';
 
+test('i1038 fix1 trusted CLI enforces shipped provenance and code commit trailers', t => {
+  const repo=mkdtempSync(join(tmpdir(),'pr-kind-cli-'));
+  t.after(()=>rmSync(repo,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim();
+  const write=(path,content)=>{mkdirSync(join(repo,path,'..'),{recursive:true});writeFileSync(join(repo,path),content);};
+  git('init','-q','-b','topic');git('config','user.email','test@example.invalid');git('config','user.name','Test');
+  git('config','core.hooksPath','/dev/null');
+  write('docs/feature-ledger.md','| VIEW-01 | viewer | Partial | 单元 | P1-01 | x | verify |\n');
+  git('add','.');git('commit','-qm','base');const base=git('rev-parse','HEAD');git('branch','base');
+  const script=fileURLToPath(new URL('./ui-parity-pr-body-lint.mjs',import.meta.url));
+  const body=join(repo,'.git','body.md');
+  const run=(extra='')=>{writeFileSync(body,completeGates(git('rev-parse','HEAD'))+`\nDevice-Smoke: n/a — no UI change\n${extra}`);return spawnSync(process.execPath,[script,'--base','base','--body-file',body],{cwd:repo,encoding:'utf8'});};
+  write('docs/feature-ledger.md','| VIEW-01 | viewer | Shipped | 真机 | P1-01 | x | verify |\n');
+  write('docs/validation/run.md',`Tested-source-SHA: ${base}\nFix-SHA: ${base}\n`);
+  git('add','.');git('commit','-qm','record','-m','Validated-by: tester run=run-1');
+  assert.equal(run().status,0,'trusted CLI accepts a merged tested source and record fix');
+  write('docs/validation/run.md',`Tested-source-SHA: ${base}\n`);
+  git('add','.');git('commit','-qm','remove fix','-m','Validated-by: tester run=run-2');
+  assert.match(run(`Fix-SHA: ${base}`).stderr,/docs\/validation\/run.md.*Fix-SHA/);
+  git('checkout','-q','-b','code','base');
+  write('scripts/tool.mjs','// code\n');git('add','.');git('commit','-qm','code','-m','  Validated-by: tester run=wrong');
+  assert.match(run().stderr,/commit.*Validated-by/);
+  git('checkout','-q','-b','ledger','base');
+  write('docs/feature-ledger.md','| VIEW-01 | viewer \\| crop | Shipped | 真机 | P1-01 | x | verify |\n');
+  git('add','.');git('commit','-qm','promote without record');
+  assert.match(run().stderr,/docs\/feature-ledger.md row VIEW-01.*Shipped/);
+});
+
+test('i1038 fix1 trusted CLI accepts a record rename and rejects delete-only', t => {
+  const repo=mkdtempSync(join(tmpdir(),'pr-kind-rename-'));
+  t.after(()=>rmSync(repo,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim();
+  const write=(path,content)=>{mkdirSync(join(repo,path,'..'),{recursive:true});writeFileSync(join(repo,path),content);};
+  git('init','-q','-b','topic');git('config','user.email','test@example.invalid');git('config','user.name','Test');
+  git('config','core.hooksPath','/dev/null');
+  write('seed.txt','seed\n');git('add','.');git('commit','-qm','seed');const source=git('rev-parse','HEAD');
+  write('docs/validation/old.md',`Tested-source-SHA: ${source}\n`);
+  git('add','.');git('commit','-qm','base record');git('branch','base');
+  const script=fileURLToPath(new URL('./ui-parity-pr-body-lint.mjs',import.meta.url));
+  const body=join(repo,'.git','body.md');
+  const run=()=>{writeFileSync(body,completeGates(git('rev-parse','HEAD'))+'\nDevice-Smoke: n/a — no UI change\n');return spawnSync(process.execPath,[script,'--base','base','--body-file',body],{cwd:repo,encoding:'utf8'});};
+  git('mv','docs/validation/old.md','docs/validation/new.md');
+  git('commit','-qm','rename record','-m','Validated-by: tester run=rename');
+  assert.equal(run().status,0,'renamed final record passes trusted CLI');
+  git('checkout','-q','-b','deletion','base');
+  git('rm','docs/validation/old.md');git('commit','-qm','delete record','-m','Validated-by: tester run=delete');
+  assert.match(run().stderr,/docs\/validation.*record present at HEAD/);
+});
+
 const journeyPath = 'design/prototypes/picsee-browser/states/journeys.html';
 const statePath = 'design/prototypes/picsee-browser/states/capture-bar.html';
 const stringsPath = 'App/Resources/Localizable.xcstrings';

@@ -73,10 +73,18 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! grep -q '^export function checkGates' ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs ||
-             ! grep -q '^export function checkPRKind' ../trusted/scripts/agents/pr-kind-lint.mjs; then
+          if ! grep -q '^export function checkGates' ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs; then
             echo 'trusted PR-body lint lacks checkGates; refusing to use a pre-Gates validator' >&2
             exit 1
+          fi
+          if [ -e ../trusted/scripts/agents/pr-kind-lint.mjs ] &&
+             ! grep -q '^export function checkPRKind' ../trusted/scripts/agents/pr-kind-lint.mjs; then
+            echo 'trusted scripts/agents/pr-kind-lint.mjs lacks export function checkPRKind' >&2
+            exit 1
+          fi
+          if [ ! -e ../trusted/scripts/agents/pr-kind-lint.mjs ] &&
+             ! grep -q 'predatesKindClassifier' ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs; then
+            echo 'pr-kind-lint: trusted base predates the classifier; kind check skipped for this migration PR'
           fi
           printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
           node ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs --base origin/main --body-file "$RUNNER_TEMP/pr-body.md"

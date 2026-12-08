@@ -45,6 +45,29 @@ test('fix1 trusted module with missing export fails naming the file and export',
   assert.notEqual(result.status,0);
   assert.match(result.stderr,/pr-kind-lint\.mjs.*checkPRKind/);
 });
+test('fix1 old trusted validator also refuses a present malformed classifier module', t => {
+  const f=fixture(t,'export function checkGates() {}\nconsole.log("BASE validator");\n','export const wrong = true;\n');
+  status(f.run('--expect',f.head),2,/pr-kind-lint\.mjs.*checkPRKind/);
+});
+test('fix1 CI trusted-base preflight has the same migration and malformed-module decisions', t => {
+  const root=mkdtempSync(join(tmpdir(),'pr-kind-ci-step-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const trusted=join(root,'trusted','scripts','agents'), prHead=join(root,'pr-head');
+  mkdirSync(trusted,{recursive:true});mkdirSync(prHead);
+  writeFileSync(join(trusted,'ui-parity-pr-body-lint.mjs'),'export function checkGates() {}\n');
+  const workflow=readFileSync(new URL('../../.github/workflows/pr-body.yml',import.meta.url),'utf8');
+  const step=workflow.split('      - name: Check PR body gates\n')[1];
+  assert.ok(step,'missing CI step');
+  const preflight=step.split('        run: |\n')[1].split('          printf ')[0]
+    .split('\n').map(line=>line.replace(/^          /,'')).join('\n');
+  const run=()=>spawnSync('bash',['-c',preflight],{cwd:prHead,encoding:'utf8'});
+  let result=run();status(result,0,/pr-kind-lint: trusted base predates the classifier/);
+  writeFileSync(join(trusted,'pr-kind-lint.mjs'),'export const wrong=true;\n');
+  result=run();status(result,1,/pr-kind-lint\.mjs.*checkPRKind/);
+  writeFileSync(join(trusted,'pr-kind-lint.mjs'),'export function checkPRKind() {}\n');
+  result=run();status(result,0);
+  assert.doesNotMatch(result.stdout,/kind check skipped/);
+});
 
 function fixture(t, validator = 'export function checkGates() {}\nconsole.log("BASE validator");\n', classifier = realClassifier) {
   const root = mkdtempSync(join(tmpdir(), 'picsee-local-lint-test-'));
