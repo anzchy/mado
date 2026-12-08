@@ -24,9 +24,9 @@ extension CanvasWindowController {
     func rotate(_ direction: RotationDirection, actionName: String) {
         guard canRotateFromMenu else { return }
         observeEditRecipe()
-        let undoManager = window?.undoManager
-        session.rotate(direction, undoManager: undoManager)
-        undoManager?.setActionName(actionName)
+        // The name is set inside the rotation's own undo group (#1048 fix1); naming it afterwards on the window's
+        // event-grouped undo manager opened an empty group that the next Undo took.
+        session.rotate(direction, undoManager: window?.undoManager, actionName: actionName)
     }
 
     /// Wired on the first rotation; before it the recipe is the identity and nothing needs redrawing.

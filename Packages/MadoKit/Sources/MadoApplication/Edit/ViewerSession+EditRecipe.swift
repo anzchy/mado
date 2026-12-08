@@ -26,14 +26,14 @@ extension ViewerSession {
                                           focus: inspectorFocus.focus)
     }
 
-    /// Turns the shown image 90°; one undo step on `undoManager`. Nothing happens without a shown image or in
-    /// Annotate Mode, which keeps its own crop and undo (EDIT-07).
-    public func rotate(_ direction: RotationDirection, undoManager: UndoManager?) {
+    /// Turns the shown image 90°; one undo step on `undoManager`, named `actionName` (Edit › Undo <name>). Nothing
+    /// happens without a shown image or in Annotate Mode, which keeps its own crop and undo (EDIT-07).
+    public func rotate(_ direction: RotationDirection, undoManager: UndoManager?, actionName: String? = nil) {
         guard !isAnnotating, imageLoader.presented != nil else { return }
         let orientation = editRecipe.orientation
         var recipe = editRecipe
         recipe.orientation = direction == .right ? orientation.rotatedRight() : orientation.rotatedLeft()
-        setEditRecipe(recipe, undoManager: undoManager)
+        setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
     }
 
     /// Forgets the recipe and its undo steps (the image changed or the window closes).
@@ -45,17 +45,29 @@ extension ViewerSession {
     }
 
     /// Records `recipe` for the shown image; Undo puts back the recipe before it, and Redo this one again.
-    private func setEditRecipe(_ recipe: EditRecipe, undoManager: UndoManager?) {
+    private func setEditRecipe(_ recipe: EditRecipe, undoManager: UndoManager?, actionName: String?) {
         let previous = editRecipe, generation = imageLoader.generation
         if let undoManager {
-            // One step per change even where no run-loop event groups it; Undo and Redo group their own.
+            // One step per change, whether or not a run-loop event groups it; Undo and Redo group their own. A window's
+            // undo manager groups by event: opening a group there also opens the event's group, so two changes in one
+            // event turn would be one step, and naming the action after the group closed opens an empty event group
+            // that the next Undo would take (#1048 fix1). So event grouping is off while this group is made, and the
+            // name is set inside it.
             let grouping = !undoManager.isUndoing && !undoManager.isRedoing
-            if grouping { undoManager.beginUndoGrouping() }
+            let byEvent = undoManager.groupsByEvent
+            if grouping {
+                undoManager.groupsByEvent = false
+                undoManager.beginUndoGrouping()
+            }
             undoManager.registerUndo(withTarget: self) { [weak undoManager] session in
                 guard session.imageLoader.generation == generation else { return }
-                session.setEditRecipe(previous, undoManager: undoManager)
+                session.setEditRecipe(previous, undoManager: undoManager, actionName: actionName)
             }
-            if grouping { undoManager.endUndoGrouping() }
+            if let actionName { undoManager.setActionName(actionName) }
+            if grouping {
+                undoManager.endUndoGrouping()
+                undoManager.groupsByEvent = byEvent
+            }
         }
         editRecipeState = EditRecipeState(generation: generation, recipe: recipe)
         onEditRecipeChange?()
