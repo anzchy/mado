@@ -238,16 +238,17 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         annotate.target = self
         annotate.identifier = NSUserInterfaceItemIdentifier("annotate.enter.menu")
         annotate.setAccessibilityIdentifier("annotate.enter.menu")
-        // #1048 (P5-03): rotate the shown image through its EditRecipe; one undo step each. ⌥⌘R / ⌘R, as in Photos.
+        // #1048 (P5-03): rotate the shown image through its EditRecipe; one undo step each. As in Photos, ⌘R turns
+        // counterclockwise (Rotate Left) and ⌥⌘R clockwise (Rotate Right); owner's choice, 2026-12-08.
         let rotateLeft = view.addItem(withTitle: String(localized: "Rotate Left"),
             action: #selector(rotateLeft(_:)), keyEquivalent: "r")
-        rotateLeft.keyEquivalentModifierMask = [.option, .command]
+        rotateLeft.keyEquivalentModifierMask = [.command]
         rotateLeft.target = self
         rotateLeft.identifier = NSUserInterfaceItemIdentifier("viewer.rotate-left.menu")
         rotateLeft.setAccessibilityIdentifier("viewer.rotate-left.menu")
         let rotateRight = view.addItem(withTitle: String(localized: "Rotate Right"),
             action: #selector(rotateRight(_:)), keyEquivalent: "r")
-        rotateRight.keyEquivalentModifierMask = [.command]
+        rotateRight.keyEquivalentModifierMask = [.option, .command]
         rotateRight.target = self
         rotateRight.identifier = NSUserInterfaceItemIdentifier("viewer.rotate-right.menu")
         rotateRight.setAccessibilityIdentifier("viewer.rotate-right.menu")

@@ -4,7 +4,7 @@ import MadoApplication
 import MadoCore
 import MadoMacUI
 
-/// #1048 (P5-03, EDIT-01): View › Rotate Left/Right (⌥⌘R / ⌘R) on the shown image's EditRecipe. No edit mode: the
+/// #1048 (P5-03, EDIT-01): View › Rotate Left/Right (⌘R / ⌥⌘R) on the shown image's EditRecipe. No edit mode: the
 /// canvas shows the image through the recipe, each rotation is one step on the window's undo manager (Edit › Undo,
 /// ⌘Z / ⇧⌘Z), and the source file is never written. Untested native wiring; the recipe, its undo steps and the
 /// transform are package-tested.
