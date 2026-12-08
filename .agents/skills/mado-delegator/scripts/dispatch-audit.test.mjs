@@ -1396,7 +1396,9 @@ test('#1046 D2 start-fresh-codex refuses but the pane is a verified fresh empty 
   const gpt = s.record().auditors['gpt-auditor'];
   assert.equal(gpt.acked, true);
   assert.equal(gpt.reason, undefined);
-  assert.match(gpt.fallback, /^prompt-and-confirm after check-fresh verified an empty fresh composer; start-fresh-codex\.sh had refused: FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared/);
+  assert.equal(gpt.fallback, 'prompt-and-confirm after check-fresh verified an empty fresh composer; start-fresh-codex.sh had refused: FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared (empty Codex prompt, screen unchanged since before /new); check w1:p5 by hand, then rerun prompt-and-confirm');
+  // i1046-fix1 (audit M2 gpt = M1 opus): no refusal or record text names None.
+  assert.doesNotMatch(JSON.stringify(s.record()) + r.stderr + r.stdout, /None/);
   assert.equal(s.gptS().prompts, 1);
   assert.equal(s.gptS().events.filter(e => e === 'send-new').length, 1, '/new is not sent again by the fallback');
   assert.deepEqual(gptKeys(s), [], 'no key at all, no ctrl+c');
@@ -1419,6 +1421,7 @@ for (const [label, gpt, initial, reason] of [
     assert.match(r.stderr, /^NOT DONE i930-r1: gpt-auditor not acknowledged \(start-fresh-codex\.sh: FAIL start-fresh-codex: [^\n]*\)$/m);
     assert.match(r.stderr, reason);
     assert.doesNotMatch(r.stderr, /fallback/);
+    assert.doesNotMatch(r.stderr + JSON.stringify(s.record()), /None/);
     const gpt1 = s.record().auditors['gpt-auditor'];
     assert.equal(gpt1.acked, false);
     assert.equal(gpt1.fallback, undefined);
@@ -1444,4 +1447,28 @@ test('#1046 D5 the fallback prompt-and-confirm fails: NOT DONE names both, exit 
   assert.match(r.stderr, /gpt-auditor not acknowledged \(start-fresh-codex\.sh: FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared [^\n]*; fallback prompt-and-confirm: FAIL start-fresh-codex: agent never reached working after two prompt attempts; 2 prompts already sent\)/);
   assert.equal(s.gptS().prompts, 2);
   assert.equal(s.record().auditors['gpt-auditor'].acked, false);
+  assert.doesNotMatch(r.stderr + JSON.stringify(s.record()), /None/);
 });
+
+// i1046-fix1 (audit M1 gpt): only a handled refusal that reports prompts-sent=0 may fall back. start-fresh-codex.sh
+// dies after its prompt was sent and swallowed (the pane is still an idle, empty fresh composer, so check-fresh would
+// pass): NOT DONE with today's reason, no check-fresh, no prompt-and-confirm, no second prompt.
+for (const [label, abortAfterPrompt, reason] of [
+  ['killed by a signal', 'signal', /gpt-auditor not acknowledged \(start-fresh-codex\.sh: exit -15\)$/m],
+  ['ended in an uncaught exception', 'exception', /gpt-auditor not acknowledged \(start-fresh-codex\.sh: AttributeError: [^\n]*\)$/m],
+]) {
+  test(`#1046 fix1 D6 start-fresh-codex ${label} after a prompt: NOT DONE, no fallback, no second prompt`, t => {
+    const s = scenario(t, { gpt: { emptyPane: 'real-wrapped-idle', abortAfterPrompt } });
+    const r = s.run();
+    assert.equal(r.status, 1, r.stderr + r.stdout);
+    assert.match(r.stderr, reason);
+    assert.doesNotMatch(r.stderr, /fallback/);
+    // No check-fresh or prompt-and-confirm ran: neither read the pane after the prompt (the opus-auditor dispatch also
+    // lists agents through the shared fake, so agent-list events prove nothing here).
+    assert.deepEqual(s.gptS().events.filter(e => e === 'read-after-abort'), [], `${s.gptS().events}`);
+    assert.equal(s.gptS().prompts, 1, 'only the start path prompt');
+    const gpt = s.record().auditors['gpt-auditor'];
+    assert.equal(gpt.acked, false);
+    assert.equal(gpt.fallback, undefined);
+  });
+}

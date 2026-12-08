@@ -93,6 +93,8 @@ switch (action) {
     }
     break;
   case 'pane read':
+    // i1046-fix1: after an abortAfterPrompt prompt, every pane read (check-fresh, prompt-and-confirm) is recorded.
+    if (scenario.abortAfterPrompt && state.prompts > 0) event('read-after-abort');
     if (state.phase === 'starting') {
       state.reads++;
       if (state.enters && state.reads >= (scenario.delayReads ?? 1)) state.phase = scenario.dialog ? 'dialog' : 'empty';
@@ -132,6 +134,7 @@ switch (action) {
   case 'agent list':
     positional(2);
     event('agent-list');
+    if (state.brokenList) { state.brokenList = false; process.stdout.write(JSON.stringify({ result: { type: 'agent_list', agents: ['broken'] } }) + '\n'); break; }
     process.stdout.write(JSON.stringify({ id: 'cli:agent:list', result: { type: 'agent_list', agents: [
       { agent: scenario.nonCodex ? 'claude' : 'codex', name: state.name, pane_id: 'w1:p5', agent_status: state.status, cwd: state.cwd },
       ...(scenario.duplicateName && state.name === 'gpt-auditor' ? [{ agent: 'codex', name: 'gpt-auditor', pane_id: 'w1:p6', agent_status: 'idle', cwd: state.cwd }] : [])
@@ -155,7 +158,22 @@ switch (action) {
     state.lastPrompt = args[3];
     if (scenario.lateDialog && state.prompts === 1) state.phase = 'dialog';
     else if (scenario.acceptedSlow) state.phase = 'submitted';
-    else if (!scenario.neverStarts && (!scenario.swallowFirst || state.prompts > 1)) state.status = 'working';
+    else if (!scenario.neverStarts && !scenario.abortAfterPrompt && (!scenario.swallowFirst || state.prompts > 1)) state.status = 'working';
+    // i1046-fix1 (audit M1): the helper dies abnormally after this prompt was sent and swallowed (the pane stays an idle,
+    // empty fresh composer). 'signal': SIGTERM to the nearest python ancestor (start-fresh-codex.sh; under
+    // dispatch-audit.sh the dispatch fake sits between). 'exception': the next agent list is malformed once, so the
+    // helper ends in an uncaught AttributeError instead of a handled refusal.
+    if (scenario.abortAfterPrompt === 'exception') state.brokenList = true;
+    if (scenario.abortAfterPrompt === 'signal') {
+      save();
+      const { execFileSync } = require('node:child_process');
+      let pid = process.ppid;
+      for (let i = 0; i < 4 && pid > 1; i++) {
+        const [ppid, ...command] = execFileSync('ps', ['-o', 'ppid=', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/);
+        if (/python/.test(command.join(' '))) { process.kill(pid, 'SIGTERM'); break; }
+        pid = Number(ppid);
+      }
+    }
     process.stdout.write('agent_prompted\n');
     break;
   default:

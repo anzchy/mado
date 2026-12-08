@@ -225,3 +225,52 @@ test('#1046 fake herdr: ctrl+c into an empty composer fails hard', t => {
   assert.equal(r.status, 93);
   assert.equal(f.count('ctrl-c-empty-composer'), 1);
 });
+
+// i1046-fix1 (audit M2 gpt = M1 opus): a session that ignores /new and was already an empty fresh prompt refuses with
+// an explicit reason, never "(None)". Audit M1 gpt: every handled refusal prints the structured stdout marker
+// `start-fresh-codex: prompts-sent=N` when MADO_FRESH_PROMPTS_MARKER=1 (dispatch-audit.sh sets it), the only evidence
+// dispatch-audit.sh accepts that no prompt was attempted; without it the refusal stays one line.
+// Audit L3: a deadline that passes before the first poll still refuses cleanly (no NameError).
+const marker = { MADO_FRESH_PROMPTS_MARKER: '1' };
+
+test('#1046 fix1 an empty fresh prompt that ignores /new: the refusal says the screen is unchanged, never None', t => {
+  const f = fresh(t, { newIgnored: true, emptyPane: 'real-wrapped-idle' }, { phase: 'empty' }, marker);
+  const r = f.start();
+  assert.equal(r.status, 1);
+  assert.equal(r.stderr, 'FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared (empty Codex prompt, screen unchanged since before /new); check w1:p5 by hand, then rerun prompt-and-confirm\n');
+  assert.doesNotMatch(r.stderr + r.stdout, /None/);
+  assert.equal(r.stdout, 'start-fresh-codex: prompts-sent=0\n');
+  assert.equal(f.state().prompts, 0);
+});
+
+test('#1046 fix1 every handled refusal prints prompts-sent=N on stdout: 0 before a prompt, 2 after two attempts', t => {
+  const before = fresh(t, { dialog: true, delayReads: 1000 }, {}, marker);
+  const r0 = before.start();
+  assert.equal(r0.status, 1);
+  assert.equal(r0.stdout, 'start-fresh-codex: prompts-sent=0\n');
+  const after = fresh(t, { dialog: true, neverStarts: true }, {}, marker);
+  assert.equal(fresh(t, { dialog: true, neverStarts: true }).start().stdout, '', 'no marker unless asked for');
+  const r2 = after.start();
+  assert.equal(r2.status, 1);
+  assert.equal(r2.stdout, 'start-fresh-codex: prompts-sent=2\n');
+  assert.equal(after.state().prompts, 2);
+});
+
+test('#1046 fix1 an abnormal exit after a prompt prints no prompts-sent marker', t => {
+  for (const abortAfterPrompt of ['signal', 'exception']) {
+    const f = fresh(t, { emptyPane: 'real-wrapped-idle', abortAfterPrompt }, {}, marker);
+    const r = f.start();
+    assert.notEqual(r.status, 0, abortAfterPrompt);
+    assert.equal(f.state().prompts, 1, abortAfterPrompt);
+    assert.doesNotMatch(r.stdout, /prompts-sent/, abortAfterPrompt);
+  }
+});
+
+test('#1046 fix1 (L3) a deadline that passes before the first poll refuses with a named reason, no traceback', t => {
+  const f = fresh(t, {}, {}, { MADO_FRESH_START_SECS: '0.000000001' });
+  const r = f.start();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared \(.+\); check w1:p5 by hand, then rerun prompt-and-confirm/);
+  assert.doesNotMatch(r.stderr, /Traceback|NameError|None/);
+  assert.equal(f.state().prompts, 0);
+});
