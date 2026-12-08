@@ -139,6 +139,14 @@ _Avoid_: edited image, overwrite, project file
 A non-destructive change to what part of the current image is kept, made in the viewer; the original file is never changed.
 _Avoid_: trim, edit mode
 
+**EditRecipe**（编辑配方）:
+The non-destructive list of changes the viewer applies to the current image: an **Orientation**, then an optional rectangular **Crop**. The screen preview and the exported image come from the same recipe. It is not kept across closing the window or relaunching.
+_Avoid_: edit state, project file, sidecar
+
+**Orientation**（方向）:
+The rotation (in 90° steps) combined with an optional mirror flip of the current image; eight possible values. A **Crop** box is measured on the image after the Orientation is applied.
+_Avoid_: angle, transform
+
 **Cut-out**（删中段拼接）:
 A kind of **Crop** in which the user drags a full-width horizontal band across the image to remove it; the part above and the part below join into one image, and the lower part is shifted sideways so the table borders line up. Meant for a table split across pages, where the band holds the page footer, the page gap and the next page's header.
 _Avoid_: stitch, remove band, edit
