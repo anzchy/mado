@@ -135,8 +135,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A hand-off launch kept the viewer back (#878 fix1 WI-3); the user opening Mado shows it, as a normal launch
     /// would have, and starts updates.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        logger.notice("reopen visible=\(flag, privacy: .public)")
+        if flag { return true }
         if deferredViewer { showDeferredViewer() }
-        return true
+        else { viewer().showWindow(nil) }
+        return false
     }
 
     private func showDeferredViewer() {
