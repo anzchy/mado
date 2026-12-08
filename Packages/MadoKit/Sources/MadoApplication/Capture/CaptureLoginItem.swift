@@ -1,3 +1,5 @@
+import Foundation
+
 /// `SMAppService.Status` for the helper's login item, without importing ServiceManagement here.
 public enum CaptureLoginItemStatus: Equatable, Sendable {
     case enabled, notRegistered, requiresApproval, notFound
@@ -105,67 +107,196 @@ public enum CaptureLoginReconciliation {
 /// CaptureBarControl's bar-off and launch paths). Calls run one at a time in the order they arrive; a removal asked
 /// for while another is already waiting joins that one, and each removal checks the switch and the status itself
 /// when its turn comes, so an older removal never undoes a newer enable.
+///
+/// #1026: every call waits at most its bound (`deadline`), queued or in progress. Past it the caller gets a refusal
+/// (`CaptureLoginItemError.timedOut`; a status read or a reconcile reads the system's status instead) while the
+/// system call, which cannot be cancelled, keeps the queue until it returns, so two calls never overlap. A call whose
+/// caller is gone (cancelled or refused) before its turn never runs; a removal runs only while one of its waiters is
+/// still there. The bar switch write goes through `setCaptureBarEnabled(_:preferences:)`: a bar-on write overlapping a
+/// removal makes that removal register the item again when the switch still reads on afterwards.
 public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
+    private enum Call: Sendable {
+        case status, register, unregister
+        case removal(any CaptureBarPreferencePort)
+    }
+
+    private struct Entry: Sendable {
+        let id: Int
+        let call: Call
+        var gates: [CallGate]
+        var isLive: Bool { gates.contains { !$0.isSettled } }
+    }
+
     private let base: any CaptureLoginItemPort
-    private var busy = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var waitingRemoval: Task<CaptureLoginItemStatus, Never>?
     private let deadline: any CaptureLoginDeadline
+    private var busy = false
+    private var queue: [Entry] = []
+    private var lastID = 0
+    private var waitingRemoval: Int?
+    private var barOnWritesInFlight = 0
+    private var barOnWriteMark = 0
 
     public init(_ base: any CaptureLoginItemPort, deadline: any CaptureLoginDeadline = CaptureLoginSleepDeadline()) {
         self.base = base
         self.deadline = deadline
     }
 
-    /// Test seam: calls waiting behind the one in progress.
-    func pendingWaiters() -> Int { waiters.count }
-
-    private func acquire() async {
-        if busy {
-            await withCheckedContinuation { waiters.append($0) }
-        } else {
-            busy = true
-        }
-    }
-
-    private func release() {
-        if waiters.isEmpty { busy = false }
-        else { waiters.removeFirst().resume() }
-    }
+    /// Test seam: calls waiting behind the one in progress (a removal and the refreshes that joined it count once;
+    /// calls whose callers are gone do not count).
+    func pendingWaiters() -> Int { queue.filter(\.isLive).count }
 
     public func status() async -> CaptureLoginItemStatus {
-        await acquire()
-        defer { release() }
+        if case .done(.success(.status(let status))) = await submit(.status) { return status }
         return await base.status()
     }
 
-    public func register() async throws {
-        await acquire()
-        defer { release() }
-        try await base.register()
-    }
+    public func register() async throws { try await mutate(.register) }
 
-    public func unregister() async throws {
-        await acquire()
-        defer { release() }
-        try await base.unregister()
-    }
+    public func unregister() async throws { try await mutate(.unregister) }
 
     public func openLoginItemsSettings() async { await base.openLoginItemsSettings() }
 
     public func reconcile(barEnabled: Bool, preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
         guard !barEnabled else { return await status() }
-        if let waiting = waitingRemoval { return await waiting.value }
-        let removal = Task { await self.removeLeftItem(preferences) }
-        waitingRemoval = removal
-        return await removal.value
+        if case .done(.success(.status(let status))) = await submit(.removal(preferences)) { return status }
+        // Refused or cancelled: the status as the system reports it now, which shows a removal not done.
+        return await base.status()
     }
 
+    /// Not queued, so a removal that does not return cannot hold up the switch.
+    public func setCaptureBarEnabled(_ enabled: Bool, preferences: any CaptureBarPreferencePort) async {
+        guard enabled else { return await preferences.setCaptureBarEnabled(false) }
+        barOnWritesInFlight += 1
+        barOnWriteMark &+= 1
+        await preferences.setCaptureBarEnabled(true)
+        barOnWritesInFlight -= 1
+        barOnWriteMark &+= 1
+    }
+
+    private func mutate(_ call: Call) async throws {
+        switch await submit(call) {
+        case .done(let result): _ = try result.get()
+        case .timedOut: throw CaptureLoginItemError.timedOut
+        case .cancelled: throw CancellationError()
+        }
+    }
+
+    /// Queues `call` (or joins the removal already waiting) and waits for its outcome, its bound or its cancellation,
+    /// whichever comes first.
+    private func submit(_ call: Call) async -> CallGate.Outcome {
+        if Task.isCancelled { return .cancelled }
+        let gate = CallGate()
+        if case .removal = call, let id = waitingRemoval,
+           let index = queue.firstIndex(where: { $0.id == id }), queue[index].isLive {
+            queue[index].gates.append(gate)
+        } else {
+            lastID += 1
+            queue.append(Entry(id: lastID, call: call, gates: [gate]))
+            if case .removal = call { waitingRemoval = lastID }
+            startNext()
+        }
+        let timer = Task { [deadline] in
+            do { try await deadline.elapse() } catch { return }
+            gate.settle(.timedOut)
+        }
+        defer { timer.cancel() }
+        return await withTaskCancellationHandler {
+            await gate.wait()
+        } onCancel: {
+            gate.settle(.cancelled)
+        }
+    }
+
+    /// Starts the first call whose caller is still waiting. It runs in its own task so a caller past its bound can
+    /// return while the system call goes on; that task exists only while the call runs.
+    private func startNext() {
+        guard !busy else { return }
+        while !queue.isEmpty {
+            let entry = queue.removeFirst()
+            // Its turn has come: a later request waits for a fresh check rather than joining this one.
+            if entry.id == waitingRemoval { waitingRemoval = nil }
+            guard entry.isLive else { continue }
+            busy = true
+            Task { await self.run(entry) }
+            return
+        }
+    }
+
+    private func run(_ entry: Entry) async {
+        defer {
+            busy = false
+            startNext()
+        }
+        guard entry.isLive else { return }
+        let result: Result<CallGate.Payload, any Error>
+        switch entry.call {
+        case .status:
+            result = .success(.status(await base.status()))
+        case .register:
+            do { try await base.register(); result = .success(.finished) } catch { result = .failure(error) }
+        case .unregister:
+            do { try await base.unregister(); result = .success(.finished) } catch { result = .failure(error) }
+        case .removal(let preferences):
+            result = .success(.status(await removeLeftItem(preferences)))
+        }
+        for gate in entry.gates { gate.settle(.done(result)) }
+    }
+
+    /// `CaptureLoginReconciliation.reconcile(loginItem:preferences:)` on the base, plus #1026 item 3: a bar-on write
+    /// that overlapped the switch check or the removal, and still holds afterwards, gets its login item back.
     private func removeLeftItem(_ preferences: any CaptureBarPreferencePort) async -> CaptureLoginItemStatus {
-        await acquire()
-        // Its turn has come: a later request waits for a fresh check rather than joining this one.
-        waitingRemoval = nil
-        defer { release() }
-        return await CaptureLoginReconciliation.reconcile(loginItem: base, preferences: preferences)
+        let status = await base.status()
+        guard status == .enabled || status == .requiresApproval else { return status }
+        let mark = barOnWriteMark
+        let writingAtCheck = barOnWritesInFlight > 0
+        guard await preferences.isCaptureBarEnabled() == false else { return status }
+        // A refusal is not thrown: the status read again shows Settings' removal-failed row and its Retry.
+        do { try await base.unregister() } catch { return await base.status() }
+        let barOnOverlapped = writingAtCheck || barOnWriteMark != mark || barOnWritesInFlight > 0
+        if barOnOverlapped, await preferences.isCaptureBarEnabled() {
+            try? await base.register()
+        }
+        return await base.status()
+    }
+}
+
+/// One caller's outcome: the first of the call's result, its bound and its cancellation settles it.
+private final class CallGate: @unchecked Sendable {
+    enum Payload: Sendable {
+        case finished
+        case status(CaptureLoginItemStatus)
+    }
+
+    enum Outcome: Sendable {
+        case done(Result<Payload, any Error>)
+        case timedOut
+        case cancelled
+    }
+
+    private let lock = NSLock()
+    private var outcome: Outcome?
+    private var waiter: CheckedContinuation<Outcome, Never>?
+
+    var isSettled: Bool { lock.withLock { outcome != nil } }
+
+    func settle(_ value: Outcome) {
+        let waiter: CheckedContinuation<Outcome, Never>? = lock.withLock {
+            guard outcome == nil else { return nil }
+            outcome = value
+            defer { self.waiter = nil }
+            return self.waiter
+        }
+        waiter?.resume(returning: value)
+    }
+
+    func wait() async -> Outcome {
+        await withCheckedContinuation { continuation in
+            let ready: Outcome? = lock.withLock {
+                if let outcome { return outcome }
+                waiter = continuation
+                return nil
+            }
+            if let ready { continuation.resume(returning: ready) }
+        }
     }
 }
