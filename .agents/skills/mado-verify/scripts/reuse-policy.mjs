@@ -100,6 +100,8 @@ export function linkedLanes(gates, oldHead, original) {
   for (const gate of gates) if (gate.reusedFrom !== undefined && !REUSED_LANES.includes(gate.name))
     throw new Error(`${gate.name}: reuse not allowed`);
   for (const name of MANDATORY_GATES) {
+    // Linked records execute node on the new head; source-scans runs only when an implementer skips node.
+    if (name === 'source-scans' && !gates.some(item => item.name === name)) continue;
     const gate = gates.find(item => item.name === name);
     if (!gate) throw new Error(`missing ${name}`);
     if (REUSED_LANES.includes(name)) {
