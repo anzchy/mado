@@ -170,6 +170,10 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    gpt-auditor through `start-fresh-codex.sh` and `/clear`s opus-auditor, and it reports done (exit 0, `dispatched …
    gpt-auditor acknowledged, opus-auditor acknowledged`) only when both agents reached `working`, recorded bound to the
    head. Exit 1 `NOT DONE <round>: <auditor> …`: the round is not out; fix it and rerun with `--only gpt|opus`.
+   When `start-fresh-codex.sh` refuses and reports that no prompt was sent, the helper runs its read-only `check-fresh`
+   (an idle agent, empty composer, fresh session, no dialog); only then does it send the prompt with
+   `prompt-and-confirm`, and the gpt-auditor record entry names that in `fallback` (#1046). Read `fallback` as "acked
+   after a refused /new", not as a failure.
    When it fails closed and the owner approves a hand-sent audit (one AskUserQuestion per round), record it with `$SK/scripts/dispatch-audit.sh adopt <round-id> --worktree <wt> --branch <b> --head <sha> --gpt-request <file> --gpt-report <file> …` (usage in the script header, #1020) instead of editing the record by hand.
    Each report path must be writable by the Codex sandbox: the helper resolves it to its real path under `~/.picsee`,
    refuses one outside the writable roots or under `/tmp` (#941), and prints `report: <auditor> <real path>`; attach

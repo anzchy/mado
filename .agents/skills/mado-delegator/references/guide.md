@@ -478,6 +478,11 @@ records each auditor's acknowledgment (its agent reached `working`) bound to the
 `~/.mado/herdr/delegator/dispatch/<round-id>-dispatch.json`. Only `dispatched <round-id> @ <head>: gpt-auditor
 acknowledged, opus-auditor acknowledged` (exit 0) means the round is out; exit 1 prints one `NOT DONE` line per missing
 auditor: fix the cause and rerun with `--only gpt|opus`. A new head starts a new record; acknowledgments never carry over.
+Fallback (#1046): when `start-fresh-codex.sh` refuses with the structured `prompts-sent=0` marker (a handled refusal
+before any prompt; a signal, traceback or a refusal after a prompt never qualifies), the helper runs
+`start-fresh-codex.sh check-fresh` (read-only: idle agent, empty composer, Context 0% fresh session, no dialog, no key
+sent) and only when it passes runs `prompt-and-confirm`; the gpt-auditor entry then carries `fallback` with the
+original refusal. A failed check keeps today's `NOT DONE` reason.
 Report paths (#930, from #941): the helper resolves each report to its real path (`~/.mado` → `~/.picsee`, the Codex
 sandbox's only writable root here) and refuses a report outside the writable roots of `~/.codex/config.toml`, under
 `/tmp`, in a missing folder or already present. Give the listener the `report: <auditor> <path>` line it prints, not

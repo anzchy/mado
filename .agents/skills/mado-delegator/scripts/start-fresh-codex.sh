@@ -194,7 +194,8 @@ def screen_verdict(screen):
         return "submitted", f"row {row(other)} under the footer is neither its wrapped path nor a hint"
     check_cwd(cwd, "screen")
     check_cwd(footer_cwd, "screen")
-    return "empty", None
+    # i1046-fix1 (audit M2): a why even here, for a caller that refuses an empty screen (start: unchanged since /new).
+    return "empty", "empty Codex prompt"
 
 
 def screen_state(screen):
@@ -358,6 +359,7 @@ def start(pane, name):
     deadline = time.monotonic() + START
     enters = 0
     entered_at = None
+    screen = before  # i1046-fix1 (audit L3): a deadline that passes before the first poll still names the screen
     try:
         while time.monotonic() < deadline:
             screen = pane_screen(pane)
@@ -374,7 +376,12 @@ def start(pane, name):
                     entered_at = time.monotonic()
             time.sleep(POLL)
         else:
-            raise Refused(f"fresh directory dialog or empty Codex prompt never appeared ({screen_verdict(screen)[1]}); "
+            # i1046-fix1 (audit M2): an empty fresh prompt is refused here only because it equals the pre-/new screen
+            # (the session ignored /new, the dispatch fallback's main case); say so instead of naming no row.
+            state, why = screen_verdict(screen)
+            if state == "empty":
+                why = "empty Codex prompt, screen unchanged since before /new"
+            raise Refused(f"fresh directory dialog or empty Codex prompt never appeared ({why}); "
                           f"check {pane} by hand, then rerun prompt-and-confirm")
     except Refused as exc:
         # A failed dispatch must not leave /new in the editable composer; a failed clear joins the reason.
@@ -611,5 +618,10 @@ try:
 except Refused as exc:
     sent = f"; {len(PROMPTS_SENT)} prompt{'s' if len(PROMPTS_SENT) != 1 else ''} already sent" if PROMPTS_SENT else ""
     print(f"FAIL start-fresh-codex: {str(exc).replace(chr(10), ' ')}{sent}", file=sys.stderr)
+    # i1046-fix1 (audit M1): structured evidence for dispatch-audit.sh (which sets MADO_FRESH_PROMPTS_MARKER=1; other
+    # callers keep the one-line refusal), printed only by a handled refusal: the fallback runs only on prompts-sent=0.
+    # A signal or an uncaught exception prints none, so it never counts as "no prompt sent".
+    if os.environ.get("MADO_FRESH_PROMPTS_MARKER") == "1":
+        print(f"start-fresh-codex: prompts-sent={len(PROMPTS_SENT)}")
     sys.exit(1)
 PY

@@ -304,10 +304,11 @@ def dispatch_opus(pane, prompt):
 def fresh_codex(*args, what="start-fresh-codex.sh"):
     try:
         result = subprocess.run(["bash", os.path.join(HERE, "start-fresh-codex.sh"), *args], text=True,
-                                capture_output=True, timeout=START + 2 * CONFIRM + 120)
+                                capture_output=True, timeout=START + 2 * CONFIRM + 120,
+                                env={**os.environ, "MADO_FRESH_PROMPTS_MARKER": "1"})
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise NotAcked(f"{what} did not finish: {type(exc).__name__}") from exc
-    return result.returncode, (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1]
+    return result.returncode, (result.stderr.strip().splitlines() or [f"exit {result.returncode}"])[-1], result.stdout
 
 
 def dispatch_gpt(opts, prompt):
@@ -317,18 +318,20 @@ def dispatch_gpt(opts, prompt):
     pane = [opts["--gpt-pane"], "gpt-auditor", "--cwd", opts["--gpt-cwd"]]
     if "--gpt-screen-cwd" in opts:
         pane += ["--screen-cwd", opts["--gpt-screen-cwd"]]
-    code, detail = fresh_codex(*pane, "--prompt", prompt)
+    code, detail, out = fresh_codex(*pane, "--prompt", prompt)
     if code == 0:
         return None
-    if re.search(r"; \d+ prompts? already sent$", detail):
+    # i1046-fix1 (audit M1): fall back only on affirmative evidence that no prompt was attempted: a handled refusal
+    # (exit 1) whose last stdout line is prompts-sent=0. A signal, a traceback or any other exit stays NOT DONE.
+    if code != 1 or out.strip().splitlines()[-1:] != ["start-fresh-codex: prompts-sent=0"]:
         raise NotAcked(f"start-fresh-codex.sh: {detail}")
     try:
-        checked, _ = fresh_codex("check-fresh", *pane, what="start-fresh-codex.sh check-fresh")
+        checked, _, _ = fresh_codex("check-fresh", *pane, what="start-fresh-codex.sh check-fresh")
     except NotAcked:
         checked = 1
     if checked != 0:
         raise NotAcked(f"start-fresh-codex.sh: {detail}")
-    code, retry = fresh_codex("prompt-and-confirm", *pane, prompt, what="fallback prompt-and-confirm")
+    code, retry, _ = fresh_codex("prompt-and-confirm", *pane, prompt, what="fallback prompt-and-confirm")
     if code != 0:
         raise NotAcked(f"start-fresh-codex.sh: {detail}; fallback prompt-and-confirm: {retry}")
     return f"prompt-and-confirm after check-fresh verified an empty fresh composer; start-fresh-codex.sh had refused: {detail}"
