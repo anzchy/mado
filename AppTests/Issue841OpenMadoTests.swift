@@ -23,6 +23,9 @@ private func issue841Fixture(_ name: String) -> URL {
         return found?.window?.isVisible == true
     }
     let controller = try #require(found)
+    try await waitUntil("fixture image presented") {
+        controller.session.imageLoader.presented?.fileURL == file
+    }
     return (controller, try #require(controller.window))
 }
 
@@ -69,7 +72,8 @@ private func issue841Fixture(_ name: String) -> URL {
     let existing = Set(NSApplication.shared.windows.map(\.windowNumber))
     let (controller, window) = try await issue841OpenViewer(delegate, in: base, existing: existing)
     defer { window.close() }
-    let presented = controller.session.imageLoader.presented?.fileURL
+    let presented = try #require(controller.session.imageLoader.presented?.fileURL)
+    #expect(presented == base.appendingPathComponent("landscape-3x2.png"))
 
     let answer = issue841Reopen(delegate, hasVisibleWindows: true)
 
@@ -77,4 +81,44 @@ private func issue841Fixture(_ name: String) -> URL {
     #expect(window.isVisible)
     #expect(issue841ViewerWindows(excluding: existing).count == 1, "no second viewer window")
     #expect(controller.session.imageLoader.presented?.fileURL == presented, "the visible window keeps its image")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue841ReopenMiniaturizedViewerRestoresWindow() async throws {
+    _ = NSApplication.shared
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("issue841-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let delegate = AppDelegate()
+    let existing = Set(NSApp.windows.map(\.windowNumber))
+    let (_, window) = try await issue841OpenViewer(delegate, in: base, existing: existing)
+    defer { window.close() }
+    window.miniaturize(nil)
+    try await waitUntil("viewer miniaturized") { window.isMiniaturized }
+
+    _ = issue841Reopen(delegate, hasVisibleWindows: false)
+
+    #expect(!window.isMiniaturized, "reopen restores the viewer from the Dock")
+    #expect(window.isVisible)
+    #expect(issue841ViewerWindows(excluding: existing).count == 1)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue841ReopenDeferredViewerWithSettingsVisibleStartsUpdatesOnce() {
+    _ = NSApplication.shared
+    let delegate = AppDelegate()
+    let port = FakeUpdatePort()
+    delegate.updates = port
+    delegate.issue841PrepareDeferredViewerForTest()
+    let existing = Set(NSApp.windows.map(\.windowNumber))
+    let settings = delegate.makeSettingsWindow()
+    settings.show()
+    defer { NSApp.windows.filter { !existing.contains($0.windowNumber) }.forEach { $0.close() } }
+    #expect(NSApp.windows.contains { !existing.contains($0.windowNumber) && $0.isVisible })
+    #expect(issue841ViewerWindows(excluding: existing).isEmpty)
+
+    _ = issue841Reopen(delegate, hasVisibleWindows: true)
+
+    #expect(issue841ViewerWindows(excluding: existing).filter(\.isVisible).count == 1)
+    #expect(port.startCount == 1)
+    _ = issue841Reopen(delegate, hasVisibleWindows: true)
+    #expect(port.startCount == 1)
 }
