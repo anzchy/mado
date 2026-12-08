@@ -59,3 +59,40 @@ test('historical PR replay fixtures classify without network', () => {
     assert.equal(result.ok,true,`PR #${number}: ${result.reason}`);
   }
 });
+
+test('fix1 ledger status parser handles escaped and code-span pipes before status', () => {
+  for (const capability of ['fit \\| fill', '`fit | fill`', 'fit \\| `fill | crop`']) {
+    const before=`-| VIEW-01 | ${capability} | Partial | 单元 | P1-01 | x | verify |`;
+    const after=`+| VIEW-01 | ${capability} | Shipped | 真机 | P1-01 | x | verify |`;
+    fail({...code,ledgerDiff:`${before}\n${after}`},/VIEW-01/);
+  }
+});
+test('fix1 moving a Shipped row in either diff order is not a promotion', () => {
+  const minus=row('-','Shipped'), plus=row('+','Shipped');
+  for (const diff of [`${minus}\n${plus}`,`${plus}\n${minus}`])
+    assert.equal(checkPRKind({...code,ledgerDiff:diff}).ok,true,diff);
+});
+test('fix1 trailer parsing rejects split values and prose examples', () => {
+  fail({...valid,commits:[{sha,message:'docs: record\n\nValidated-by: tester\nrun=1'}]},/run=|Validated-by/);
+  fail({...valid,commits:[{sha,message:'docs: record\n\nValidated-by: tester run=example\n\nThis was an example, not a trailer.'}]},/Validated-by/);
+  fail({...code,commits:[{sha,message:'chore: explain\n\n  Validated-by: tester run=1'}]},/Validated-by/);
+});
+test('fix1 renamed and replaced records use final HEAD records', () => {
+  const old='docs/validation/old.md', next='docs/validation/new.md';
+  assert.equal(checkPRKind({...valid,paths:[old,next],records:{[next]:valid.records[record]}}).ok,true);
+  fail({...valid,paths:[old],records:{}},/docs\/validation|record/i);
+  assert.equal(checkPRKind({...valid,paths:[old,next],records:{[next]:valid.records[record]}}).kind,'validation');
+});
+test('fix1 Shipped fields live in record and both SHAs are merged commits', () => {
+  const paths=[record,'docs/feature-ledger.md'];
+  const base='c'.repeat(40);
+  const supported={...valid,paths,ledgerDiff:shipped,base,containsCommit:(a,b)=>[`${fix}:${sha}`,`${fix}:${base}`,`${sha}:${base}`].includes(`${a}:${b}`)};
+  assert.equal(checkPRKind(supported).ok,true);
+  fail({...supported,records:{[record]:`Tested-source-SHA: ${sha}`},body:`Fix-SHA: ${fix}`},/Fix-SHA|record/);
+  fail({...supported,containsCommit:(a,b)=>a===fix&&b===sha},/Tested-source-SHA|base/);
+  fail({...supported,containsCommit:(a,b)=>a===sha&&b===base},/Fix-SHA|base/);
+});
+test('fix1 non-Markdown validation data can accompany a valid Markdown record', () => {
+  const data='docs/validation/measurements.tsv';
+  assert.equal(checkPRKind({...valid,paths:[record,data],records:{...valid.records,[data]:'numbers only'}}).ok,true);
+});
