@@ -34,8 +34,8 @@ import MadoApplication
     add("Search current folder", "f", "focusGridSearch:", to: view)
     add("Hide sidebar", "s", "toggleSidebar:", to: view, modifiers: [.control, .command])
     add("Annotate", "e", "enterAnnotate:", to: view)
-    add("Rotate Left", "r", "rotateLeft:", to: view, modifiers: [.option, .command])
-    add("Rotate Right", "r", "rotateRight:", to: view)
+    add("Rotate Left", "r", "rotateLeft:", to: view)
+    add("Rotate Right", "r", "rotateRight:", to: view, modifiers: [.option, .command])
     add("Enter Full Screen", "f", "toggleFullScreen:", to: view, modifiers: [.control, .command])
     let window = submenu("Window")
     add("Minimize", "m", "performMiniaturize:", to: window)
@@ -64,9 +64,9 @@ let issue219ExpectedRows: [(String, [String], [String], [String], [String])] = [
     ("viewer", ["key:viewer-tab"], ["Tab"], ["Recall Tools"], ["唤回工具"]),
     ("viewer", ["menu:Annotate"], ["⌘", "E"], ["Annotate"], ["标注"]),
     ("viewer", ["menu:Save Annotated Copy"], ["⌘", "S"], ["Save Annotated Copy"], ["存储标注副本"]),
-    // #1048: View › Rotate Left/Right.
-    ("viewer", ["menu:Rotate Left"], ["⌥", "⌘", "R"], ["Rotate Left"], ["向左旋转"]),
-    ("viewer", ["menu:Rotate Right"], ["⌘", "R"], ["Rotate Right"], ["向右旋转"]),
+    // #1048: View › Rotate Left ⌘R / Rotate Right ⌥⌘R, as in Photos (owner 2026-12-08).
+    ("viewer", ["menu:Rotate Left"], ["⌘", "R"], ["Rotate Left"], ["向左旋转"]),
+    ("viewer", ["menu:Rotate Right"], ["⌥", "⌘", "R"], ["Rotate Right"], ["向右旋转"]),
     ("viewer", ["command:inspector"], ["⌘", "I"], ["Image Information"], ["图片信息"]),
     ("viewer", ["menu:Enter Full Screen"], ["⌃", "⌘", "F"], ["Toggle Full Screen"], ["进入 / 退出全屏"]),
 ]
