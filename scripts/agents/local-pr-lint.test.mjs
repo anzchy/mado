@@ -33,7 +33,20 @@ test('i1038 local mirror applies the trusted PR-kind classifier to final diff an
   status(f.run('--expect', f.git('rev-parse', 'HEAD')), 1, /mixed PR.*scripts\/tool.mjs|mixed PR.*docs\/validation/);
 });
 
-function fixture(t, validator = 'export function checkGates() {}\nconsole.log("BASE validator");\n') {
+test('fix1 pre-rule trusted base emits migration notice and keeps Gates checks', t => {
+  const f=fixture(t,realValidator,null);
+  status(f.run('--expect',f.head),0,/pr-kind-lint: trusted base predates the classifier; kind check skipped for this migration PR/);
+  writeFileSync(f.body,gates(f.base));
+  status(f.run('--expect',f.head),1,/stale head/);
+});
+test('fix1 trusted module with missing export fails naming the file and export', t => {
+  const f=fixture(t,realValidator,'export const wrong = true;\n');
+  const result=f.run('--expect',f.head);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/pr-kind-lint\.mjs.*checkPRKind/);
+});
+
+function fixture(t, validator = 'export function checkGates() {}\nconsole.log("BASE validator");\n', classifier = realClassifier) {
   const root = mkdtempSync(join(tmpdir(), 'picsee-local-lint-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = join(root, 'repo'), extract = join(root, 'extract');
@@ -46,7 +59,7 @@ function fixture(t, validator = 'export function checkGates() {}\nconsole.log("B
     mkdirSync(join(repo, path, '..'), { recursive: true }); writeFileSync(join(repo, path), content);
   };
   write('scripts/agents/ui-parity-pr-body-lint.mjs', validator);
-  write('scripts/agents/pr-kind-lint.mjs', realClassifier);
+  if (classifier !== null) write('scripts/agents/pr-kind-lint.mjs', classifier);
   write('scripts/agents/helper.mjs', 'export const result = 1;\n');
   git('add', '.'); git('commit', '-qm', 'base');
   const base = git('rev-parse', 'HEAD');
