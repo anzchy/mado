@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// `SMAppService.Status` for the helper's login item, without importing ServiceManagement here.
 public enum CaptureLoginItemStatus: Equatable, Sendable {
@@ -135,15 +136,27 @@ public actor CaptureLoginItemSerializer: CaptureLoginItemPort {
     private var waitingRemoval: Int?
     private var barOnWritesInFlight = 0
     private var barOnWriteMark = 0
+    private let log: @Sendable (String) -> Void
 
-    public init(_ base: any CaptureLoginItemPort, deadline: any CaptureLoginDeadline = CaptureLoginSleepDeadline()) {
+    /// `log` (test seam): where a refused call that finished later is reported.
+    public init(_ base: any CaptureLoginItemPort, deadline: any CaptureLoginDeadline = CaptureLoginSleepDeadline(),
+                log: @escaping @Sendable (String) -> Void = CaptureLoginItemSerializer.systemLog) {
         self.base = base
         self.deadline = deadline
+        self.log = log
+    }
+
+    /// The capture log the login-item adapter also writes to.
+    public static let systemLog: @Sendable (String) -> Void = { line in
+        Logger(subsystem: "io.github.anzchy.mado", category: "capture").notice("\(line, privacy: .public)")
     }
 
     /// Test seam: calls waiting behind the one in progress (a removal and the refreshes that joined it count once;
     /// calls whose callers are gone do not count).
     func pendingWaiters() -> Int { queue.filter(\.isLive).count }
+
+    /// Test seam: callers still waiting on queued calls (each joiner of a removal counts).
+    func pendingCallers() -> Int { queue.reduce(0) { $0 + $1.gates.filter { !$0.isSettled }.count } }
 
     public func status() async -> CaptureLoginItemStatus {
         if case .done(.success(.status(let status))) = await submit(.status) { return status }
