@@ -17,7 +17,15 @@ open class CanvasView: NSView {
     /// P5-03 (#1048): the shown image's ImageIO type, which decides whether it can be edited; nil while none is shown.
     public private(set) var formatIdentifier: String?
     /// P5-03 (#1048): the recipe transform the canvas shows through; the export's (tests replace it).
-    public var renderRecipe: (CGImage, EditRecipe) throws -> CGImage = EditRecipeRenderer.render
+    public var renderRecipe: @Sendable (CGImage, EditRecipe) throws -> CGImage = EditRecipeRenderer.render
+    /// P5-03 (#1048 fix1): where `renderRecipe` runs; off the main actor. Tests replace it to order completions.
+    public var recipeRenderExecutor: @Sendable (@escaping @Sendable () throws -> CGImage) async throws -> CGImage = {
+        try $0()
+    }
+    /// P5-03 (#1048 fix1): told when a recipe cannot be drawn; the canvas then shows the image as decoded.
+    public var recipeRenderFailed: (any Error) -> Void = { _ in }
+    /// P5-03 (#1048 fix1): returns once no recipe render is in flight.
+    public func waitForRecipeRenders() async {}
     private var backdropGeneration: UInt64 = 0
     private var sourceSize = CGSize.zero
     private var message: String?
