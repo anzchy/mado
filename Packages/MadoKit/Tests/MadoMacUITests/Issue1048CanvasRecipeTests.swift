@@ -183,6 +183,9 @@ private enum Unrenderable: Error { case noBitmap }
     let gate = gated(canvas)
     setRecipe(session, quarterTurns: 1)
     canvas.refreshEditRecipe()
+    // The gate numbers renders by arrival, and both pass through the global executor first: the second may arrive
+    // first under load (owner-gates i1048-fix1-d811c98 hung). So the second starts once the first is held.
+    try await whenever { gate.count == 1 }
     setRecipe(session, quarterTurns: 2)
     canvas.refreshEditRecipe()
     try await whenever { gate.count == 2 }
