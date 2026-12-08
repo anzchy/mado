@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('./local-pr-lint.mjs', import.meta.url));
 const realValidator = readFileSync(new URL('./ui-parity-pr-body-lint.mjs', import.meta.url), 'utf8');
+const realClassifier = readFileSync(new URL('./pr-kind-lint.mjs', import.meta.url), 'utf8');
 const lanes = ['package-tests', 'package-coverage', 'app-tests', 'unsigned-build', 'node-tooling', 'ledger', 'diff-check', 'design-check', 'audit', 'device-smoke'];
 const gates = sha => '## Gates\n\n| Lane | Status | SHA | Source |\n| --- | --- | --- | --- |\n' +
   lanes.map(lane => `| ${lane} | PASS | ${sha} | local evidence |`).join('\n');
@@ -23,7 +24,52 @@ test('i1016 local mirror runs the trusted Journey-Sync rule on the topic App dif
   assert.match(result.stderr, /Journey-Sync: n\/a/);
 });
 
-function fixture(t, validator = 'export function checkGates() {}\nconsole.log("BASE validator");\n') {
+test('i1038 local mirror applies the trusted PR-kind classifier to final diff and all commits', t => {
+  const f = fixture(t, realValidator);
+  f.write('docs/validation/P-device.md', 'Tested-source-SHA: ' + f.base + '\n');
+  f.git('add', 'docs/validation/P-device.md');
+  f.git('commit', '-qm', 'validation without trailer');
+  writeFileSync(f.body, gates(f.git('rev-parse', 'HEAD')));
+  status(f.run('--expect', f.git('rev-parse', 'HEAD')), 1, /mixed PR.*scripts\/tool.mjs|mixed PR.*docs\/validation/);
+});
+
+test('fix1 pre-rule trusted base emits migration notice and keeps Gates checks', t => {
+  const f=fixture(t,realValidator,null);
+  status(f.run('--expect',f.head),0,/pr-kind-lint: trusted base predates the classifier; kind check skipped for this migration PR/);
+  writeFileSync(f.body,gates(f.base));
+  status(f.run('--expect',f.head),1,/stale head/);
+});
+test('fix1 trusted module with missing export fails naming the file and export', t => {
+  const f=fixture(t,realValidator,'export const wrong = true;\n');
+  const result=f.run('--expect',f.head);
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/pr-kind-lint\.mjs.*checkPRKind/);
+});
+test('fix1 old trusted validator also refuses a present malformed classifier module', t => {
+  const f=fixture(t,'export function checkGates() {}\nconsole.log("BASE validator");\n','export const wrong = true;\n');
+  status(f.run('--expect',f.head),2,/pr-kind-lint\.mjs.*checkPRKind/);
+});
+test('fix1 CI trusted-base preflight has the same migration and malformed-module decisions', t => {
+  const root=mkdtempSync(join(tmpdir(),'pr-kind-ci-step-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const trusted=join(root,'trusted','scripts','agents'), prHead=join(root,'pr-head');
+  mkdirSync(trusted,{recursive:true});mkdirSync(prHead);
+  writeFileSync(join(trusted,'ui-parity-pr-body-lint.mjs'),'export function checkGates() {}\n');
+  const workflow=readFileSync(new URL('../../.github/workflows/pr-body.yml',import.meta.url),'utf8');
+  const step=workflow.split('      - name: Check PR body gates\n')[1];
+  assert.ok(step,'missing CI step');
+  const preflight=step.split('        run: |\n')[1].split('          printf ')[0]
+    .split('\n').map(line=>line.replace(/^          /,'')).join('\n');
+  const run=()=>spawnSync('bash',['-c',preflight],{cwd:prHead,encoding:'utf8'});
+  let result=run();status(result,0,/pr-kind-lint: trusted base predates the classifier/);
+  writeFileSync(join(trusted,'pr-kind-lint.mjs'),'export const wrong=true;\n');
+  result=run();status(result,1,/pr-kind-lint\.mjs.*checkPRKind/);
+  writeFileSync(join(trusted,'pr-kind-lint.mjs'),'export function checkPRKind() {}\n');
+  result=run();status(result,0);
+  assert.doesNotMatch(result.stdout,/kind check skipped/);
+});
+
+function fixture(t, validator = 'export function checkGates() {}\nconsole.log("BASE validator");\n', classifier = realClassifier) {
   const root = mkdtempSync(join(tmpdir(), 'picsee-local-lint-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = join(root, 'repo'), extract = join(root, 'extract');
@@ -36,6 +82,7 @@ function fixture(t, validator = 'export function checkGates() {}\nconsole.log("B
     mkdirSync(join(repo, path, '..'), { recursive: true }); writeFileSync(join(repo, path), content);
   };
   write('scripts/agents/ui-parity-pr-body-lint.mjs', validator);
+  if (classifier !== null) write('scripts/agents/pr-kind-lint.mjs', classifier);
   write('scripts/agents/helper.mjs', 'export const result = 1;\n');
   git('add', '.'); git('commit', '-qm', 'base');
   const base = git('rev-parse', 'HEAD');

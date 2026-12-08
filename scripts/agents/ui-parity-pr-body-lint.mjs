@@ -1,8 +1,19 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { posix } from 'node:path';
+// Pre-rule trusted bases used by the local pre-push hook have no classifier. CI
+// requires this file explicitly; once merged, both entry points load this copy.
+let checkPRKind, predatesKindClassifier = false;
+const classifierURL = new URL('./pr-kind-lint.mjs', import.meta.url);
+try { ({ checkPRKind } = await import(classifierURL)); }
+catch (error) {
+  if (error.code !== 'ERR_MODULE_NOT_FOUND' || existsSync(fileURLToPath(classifierURL))) throw error;
+  predatesKindClassifier = true;
+}
+if (!predatesKindClassifier && typeof checkPRKind !== 'function')
+  throw Error('trusted scripts/agents/pr-kind-lint.mjs lacks export function checkPRKind');
 // Issue 734: the App-inputs hash module is loaded only where the Device-Smoke rule needs it. Callers that copy this file
 // without scripts/ci (test fixtures of local-pr-lint and merge-gate) keep working; where the rule applies, a missing
 // module fails closed (no hash comparison, no App-input decision).
@@ -443,7 +454,24 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       const head = git(['rev-parse', 'HEAD']).trim();
       const base = git(['merge-base', args[baseAt + 1], head]).trim();
       const files = git(['diff', '--no-renames', '--name-only', '-z', '--diff-filter=ACMRDT', `${base}..${head}`]).split('\0').filter(Boolean);
+      const kindFiles = files;
       const body = readFileSync(args[bodyAt + 1], 'utf8');
+      const commits = git(['log', '--format=%H%x00%B%x00', `${base}..${head}`]).split('\0').reduce((all, value, index, parts) => {
+        if (index % 2 === 0 && value.trim()) all.push({sha:value.trim(), message:parts[index + 1] ?? ''});
+        return all;
+      }, []);
+      const ledgerDiff = files.includes('docs/feature-ledger.md') ? git(['diff', '--no-ext-diff', '--no-renames', '-U0', `${base}..${head}`, '--', 'docs/feature-ledger.md']) : '';
+      const records = Object.fromEntries(kindFiles.filter(path => path.startsWith('docs/validation/')).flatMap(path => {
+        try { return [[path, git(['show', `${head}:${path}`])]]; }
+        catch (error) { if (error.status === 128) return []; throw error; }
+      }));
+      const containsCommit = (source, target) => {
+        try {
+          if (git(['cat-file', '-t', source]).trim() !== 'commit' || git(['cat-file', '-t', target]).trim() !== 'commit') return false;
+          git(['merge-base', '--is-ancestor', source, target]); return true;
+        }
+        catch { return false; }
+      };
       const appDiff = execFileSync('git', ['diff', '--no-ext-diff', '--no-renames', '-U0', `${base}..${head}`, '--', 'App/'],
         {cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024});
       const atRevision = (rev, path) => {
@@ -478,6 +506,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
           result = checkGates(body, head, gitAdapter());
           if (result.ok) result = checkCheckerChange(body, files, head);
           if (result.ok) result = checkMadoVerifyEvidence(body, files, head, commentAdapter);
+          if (predatesKindClassifier) console.log('pr-kind-lint: trusted base predates the classifier; kind check skipped for this migration PR');
+          if (result.ok && checkPRKind) result = checkPRKind({paths:kindFiles, commits, ledgerDiff, records, containsCommit, base});
         }
       }
       if (!result.ok) { console.error(result.reason); process.exitCode = 1; }

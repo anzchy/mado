@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Run CI's trusted PR-body validator locally, bound to the commit about to be pushed.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -53,9 +53,15 @@ try {
   const archive = execFileSync('git', ['archive', '--format=tar', base], { maxBuffer: 128 * 1024 * 1024 });
   execFileSync('tar', ['-xf', '-', '-C', temporary], { input: archive, stdio: ['pipe', 'pipe', 'pipe'] });
   const validator = join(temporary, 'scripts/agents/ui-parity-pr-body-lint.mjs');
-  if (!/^export function checkGates\b/m.test(readFileSync(validator, 'utf8'))) {
+  const validatorSource = readFileSync(validator, 'utf8');
+  if (!/^export function checkGates\b/m.test(validatorSource)) {
     throw Error('trusted PR-body lint lacks checkGates; update the base before local validation');
   }
+  const classifier = join(temporary, 'scripts/agents/pr-kind-lint.mjs');
+  if (existsSync(classifier) && !/^export function checkPRKind\b/m.test(readFileSync(classifier,'utf8')))
+    throw Error('trusted scripts/agents/pr-kind-lint.mjs lacks export function checkPRKind');
+  if (!existsSync(classifier) && !validatorSource.includes('predatesKindClassifier'))
+    console.log('pr-kind-lint: trusted base predates the classifier; kind check skipped for this migration PR');
   if (git('rev-parse', '--verify', 'HEAD^{commit}') !== expected) throw Error('HEAD changed while preparing expected pushed commit');
   // Keep cwd in the topic worktree so the trusted CLI checks its diff and HEAD.
   const result = await new Promise((resolve, reject) => {
