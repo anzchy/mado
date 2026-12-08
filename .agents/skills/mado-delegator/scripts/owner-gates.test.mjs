@@ -589,6 +589,25 @@ test('898 WI-3 owner-gates writes the tdd-separation line and its JSON path, and
   }
 });
 
+test('1045 owner-gates forwards a verified pre-rebase range and keeps the default lane call unchanged', t => {
+  for (const [args, expected] of [
+    [[], []],
+    [['--rebased-from', 'old-base..old-head'], ['--rebased-from', 'old-base..old-head']],
+    [['--role', 'implementer', '--rebased-from', 'old-base..old-head'], ['--rebased-from', 'old-base..old-head']],
+  ]) {
+    const marker = path.join(os.tmpdir(), `sep-rebase-${process.pid}-${args.length}`);
+    t.after(() => fs.rmSync(marker, { force: true }));
+    const f = fixture(t, 'pass', 2, true, { args, env: {
+      SEP_LINE: 'tdd-separation=pass mode=report-only receipts=1 held=1 refused=0 unknown=0 waived=0 exceptions=0 carried-from=old-head',
+      SEP_MARKER: marker,
+    } });
+    assert.equal(f.result.status, 0, f.result.stderr + f.summary);
+    const argv = fs.readFileSync(marker, 'utf8').split('\n');
+    assert.deepEqual(argv.slice(9), expected, args.join(' '));
+    assert.match(f.summary, /held=1 .*carried-from=old-head/);
+  }
+});
+
 // #898 fix1 WI-3b: the delegator accepts waiver claims for its own run with OWNER_GATES_ACCEPT_WAIVERS (space-separated
 // <id>@<sha256>); an implementer-role run never passes them on.
 test('898 fix1 WI-3b OWNER_GATES_ACCEPT_WAIVERS reaches the lane only in the delegator role', t => {
