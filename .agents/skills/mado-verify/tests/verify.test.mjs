@@ -198,6 +198,7 @@ test('1043 product-only evidence binds source-scans while tooling evidence may s
   recordFor(f, { role: 'implementer', gates: [...productGates, { name: 'source-scans', command: 'source scans', exitCode: 0 }] });
   assert.equal(check(f, f.head()).status, 0);
 
+  assert.equal(run('git', ['update-ref', 'refs/remotes/origin/main', f.head()], f.dir).status, 0);
   fs.mkdirSync(path.join(f.dir, '.agents'));
   fs.writeFileSync(path.join(f.dir, '.agents/tool.mjs'), 'export const tool = true;\n');
   assert.equal(run('git', ['add', '.agents/tool.mjs'], f.dir).status, 0);
