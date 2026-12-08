@@ -34,13 +34,20 @@ export function ledgerPromotions(diff) {
   return added.filter(([id,status])=>status==='Shipped' && old.get(id)!=='Shipped').map(([id])=>id);
 }
 
-// Git trailers form the final paragraph. A prose paragraph cannot lend a
-// Validated-by example to an earlier paragraph, and the value is one line.
-function validationTrailer(message) {
+// Git trailers form the final paragraph. Continuation lines fold into the
+// preceding value before any rule validates that value.
+function commitTrailers(message) {
   const paragraphs=(message ?? '').trim().split(/\r?\n[ \t]*\r?\n/);
   const lines=paragraphs.at(-1)?.split(/\r?\n/) ?? [];
-  if (!lines.every(line=>/^[A-Za-z][A-Za-z0-9-]*:[ \t]+[^\r\n]+$/.test(line) || /^[ \t]+\S/.test(line))) return [];
-  return lines.filter(line=>/^Validated-by:/.test(line)).map(line=>line.slice('Validated-by:'.length).trim());
+  const trailers=[];
+  for (const line of lines) {
+    const pair=/^([A-Za-z][A-Za-z0-9-]*):[ \t]+(.+)$/.exec(trailers.length ? line : line.trimStart());
+    if (pair) trailers.push({key:pair[1].toLowerCase(),value:pair[2].trim()});
+    else if (trailers.length && /^[ \t]+\S/.test(line))
+      trailers.at(-1).value+=` ${line.trim()}`;
+    else return [];
+  }
+  return trailers;
 }
 
 export function checkPRKind({paths,commits,ledgerDiff='',records={},containsCommit,base}) {
@@ -52,13 +59,14 @@ export function checkPRKind({paths,commits,ledgerDiff='',records={},containsComm
   const other=paths.filter(path=>!recordPath(path) && !ledgerPath(path));
   const kind=touched.length && other.length?'mixed':touched.length?'validation':'code';
   if (kind==='mixed') return fail(kind,`mixed PR: docs/validation/** and ${other[0]}`);
+  const trailersByCommit=commits.map(commit=>[commit,commitTrailers(commit.message)]);
   if (kind==='code') {
-    for (const commit of commits) if (/^[ \t]*Validated-by[ \t]*:/im.test(commit.message ?? ''))
+    for (const [commit,trailers] of trailersByCommit) if (trailers.some(trailer=>trailer.key==='validated-by'))
       return fail(kind,`code PR commit ${commit.sha ?? 'unknown'} carries Validated-by`);
   } else {
-    for (const commit of commits) {
-      const trailers=validationTrailer(commit.message);
-      if (trailers.length!==1 || !/^[^\s]+[ \t]+run=[^\s]+$/.test(trailers[0]))
+    for (const [commit,pairs] of trailersByCommit) {
+      const trailers=pairs.filter(trailer=>trailer.key==='validated-by');
+      if (trailers.length!==1 || !/^[^\s]+[ \t]+run=[^\s]+$/.test(trailers[0].value))
         return fail(kind,`validation commit ${commit.sha ?? 'unknown'} needs one final-paragraph Validated-by: <role> run=<id> trailer`);
     }
     const present=touched.filter(path=>Object.hasOwn(records,path));

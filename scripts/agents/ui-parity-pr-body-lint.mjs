@@ -454,7 +454,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       const head = git(['rev-parse', 'HEAD']).trim();
       const base = git(['merge-base', args[baseAt + 1], head]).trim();
       const files = git(['diff', '--no-renames', '--name-only', '-z', '--diff-filter=ACMRDT', `${base}..${head}`]).split('\0').filter(Boolean);
-      const kindFiles = git(['diff', '--name-only', '-z', '--diff-filter=ACMRDT', `${base}..${head}`]).split('\0').filter(Boolean);
+      const kindFiles = files;
       const body = readFileSync(args[bodyAt + 1], 'utf8');
       const commits = git(['log', '--format=%H%x00%B%x00', `${base}..${head}`]).split('\0').reduce((all, value, index, parts) => {
         if (index % 2 === 0 && value.trim()) all.push({sha:value.trim(), message:parts[index + 1] ?? ''});
