@@ -7,14 +7,15 @@ public enum FolderGrantWording: Equatable, Sendable {
 
 public enum FolderGrantPaging: Equatable, Sendable {
     case prompt(FolderGrantWording)
-    /// The Capture Folder was declined earlier in this Mado session: ←/→ stays on the one image.
+    /// Paging access for this folder was declined earlier in this Mado session: ←/→ stays on the one image.
     case stay
 }
 
 /// Mado's side of the first-time Capture Folder grant (#686). A folder is the Capture Folder when it is the folder the
 /// helper publishes in the App Group (`CaptureFolderRecord.display`, or ~/Downloads while it fell back); with no App
 /// Group value (`record` returns nil) no folder is the Capture Folder and the prompt keeps its generic wording.
-/// A declined Capture Folder is not offered again until Mado quits: the set lives in memory only, never in
+/// A declined Capture Folder, or default Downloads with no published Capture Folder, is not offered again until Mado
+/// quits: the set lives in memory only, never in
 /// preferences. Symlink resolution is synchronous file-system work on the main actor, so the gate resolves the
 /// Capture Folder once per App Group value and the image's folder once per item, not on every ←/→ (#686 fix r2).
 @MainActor public final class CaptureFolderGrantGate {
@@ -22,6 +23,8 @@ public enum FolderGrantPaging: Equatable, Sendable {
     private let home: URL
     private let resolve: @Sendable (URL) -> String
     private var declinedPaths: Set<String> = []
+    /// The generic offer is eligible for session suppression only when paging found the unpublished default Downloads.
+    private var pendingDefaultDownloadsPath: String?
     /// The last folder resolved on each side, keyed by its standardized path.
     private var lastFolder: (raw: String, resolved: String)?
     private var lastCaptureFolder: (raw: String, resolved: String)?
@@ -37,16 +40,26 @@ public enum FolderGrantPaging: Equatable, Sendable {
     public func paging(in folder: URL) async -> FolderGrantPaging {
         let path = Self.resolved(folder, cache: &lastFolder, resolve)
         if declinedPaths.contains(path) { return .stay }
-        guard let record = await record() else { return .prompt(.generic) }
+        guard let record = await record() else {
+            let downloads = CaptureFolderAccess.url(forDisplay: CaptureFolderRecord.downloads.display, home: home)
+            let downloadsPath = Self.resolved(downloads, cache: &lastCaptureFolder, resolve)
+            pendingDefaultDownloadsPath = downloadsPath == path ? path : nil
+            return .prompt(.generic)
+        }
+        pendingDefaultDownloadsPath = nil
         let display = record.fellBack ? CaptureFolderRecord.downloads.display : record.display
         let captureFolder = CaptureFolderAccess.url(forDisplay: display, home: home)
         let capturePath = Self.resolved(captureFolder, cache: &lastCaptureFolder, resolve)
         return capturePath == path ? .prompt(.capture) : .prompt(.generic)
     }
 
-    /// Only a declined Capture Folder prompt is remembered; an ordinary folder keeps asking as before.
+    /// Only a declined Capture Folder or a default Downloads paging offer is remembered; other generic prompts keep asking.
     public func declined(_ folder: URL, wording: FolderGrantWording) {
-        if wording == .capture { declinedPaths.insert(Self.resolved(folder, cache: &lastFolder, resolve)) }
+        let path = Self.resolved(folder, cache: &lastFolder, resolve)
+        if wording == .capture || (wording == .generic && pendingDefaultDownloadsPath == path) {
+            declinedPaths.insert(path)
+        }
+        if pendingDefaultDownloadsPath == path { pendingDefaultDownloadsPath = nil }
     }
 
     /// Symlinks resolved on both sides, so a folder reached through a link, or /tmp against /private/tmp, still matches.

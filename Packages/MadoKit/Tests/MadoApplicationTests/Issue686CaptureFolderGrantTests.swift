@@ -73,3 +73,44 @@ private final class Record686: @unchecked Sendable {
     box.record = CaptureFolderRecord(bookmark: Data([1]), display: "~/Pictures/Shots", fellBack: false)
     #expect(await CaptureFolderGrantGate(record: { box.record }, home: home686).paging(in: shots) == .prompt(.capture))
 }
+
+// #842: with no published Capture Folder, the default Downloads prompt stays generic, but a refusal of paging is
+// remembered for that directory only until this gate (the Mado run) ends.
+@MainActor @Test(.timeLimit(.minutes(2))) func issue842DefaultDownloadsDeclineStaysInThisSessionOnly() async {
+    let downloads = URL(fileURLWithPath: "/Users/someone/Downloads", isDirectory: true)
+    let other = URL(fileURLWithPath: "/Users/someone/Pictures", isDirectory: true)
+    let box = Record686(nil)
+    let current = gate(box)
+    #expect(await current.paging(in: downloads) == .prompt(.generic))
+    current.declined(downloads, wording: .generic)
+    #expect(await current.paging(in: downloads) == .stay)
+    #expect(await current.paging(in: downloads) == .stay)
+    #expect(await current.paging(in: other) == .prompt(.generic))
+    current.declined(other, wording: .generic)
+    #expect(await current.paging(in: other) == .prompt(.generic))
+    #expect(await gate(box).paging(in: downloads) == .prompt(.generic), "a fresh run may ask again")
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue842OnlyPagingDeclineOfDefaultDownloadsIsRemembered() async {
+    let downloads = URL(fileURLWithPath: "/Users/someone/Downloads", isDirectory: true)
+    let box = Record686(nil)
+    let current = gate(box)
+    current.declined(downloads, wording: .generic) // a non-paging folder prompt
+    #expect(await current.paging(in: downloads) == .prompt(.generic))
+    box.record = CaptureFolderRecord(bookmark: Data([1]), display: "~/Pictures/Shots", fellBack: false)
+    let configured = gate(box)
+    #expect(await configured.paging(in: downloads) == .prompt(.generic))
+    configured.declined(downloads, wording: .generic)
+    #expect(await configured.paging(in: downloads) == .prompt(.generic), "configured Capture Folder leaves Downloads ordinary")
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue842DefaultDownloadsAliasUsesTheSameDecline() async {
+    let real = URL(fileURLWithPath: "/Users/someone/Downloads", isDirectory: true)
+    let alias = URL(fileURLWithPath: "/Volumes/HomeAlias/Downloads", isDirectory: true)
+    let box = Record686(nil)
+    let gate = CaptureFolderGrantGate(record: { box.record }, home: home686,
+                                      resolve: { url in url.path == alias.path ? real.path : url.path })
+    #expect(await gate.paging(in: alias) == .prompt(.generic))
+    gate.declined(alias, wording: .generic)
+    #expect(await gate.paging(in: real) == .stay)
+}

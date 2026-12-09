@@ -31,11 +31,11 @@ private final class FolderRecord686: @unchecked Sendable {
     let record: FolderRecord686
 
     /// `captureFolder: true` publishes `captures` as the Capture Folder in the (fake) App Group record.
-    init(captureFolder: Bool = true) throws {
+    init(captureFolder: Bool = true, defaultDownloads: Bool = false) throws {
         _ = NSApplication.shared
         let fm = FileManager.default
         base = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("capture686-\(UUID())", isDirectory: true)
-        captures = base.appendingPathComponent("Captures", isDirectory: true)
+        captures = base.appendingPathComponent(defaultDownloads ? "Downloads" : "Captures", isDirectory: true)
         try fm.createDirectory(at: captures, withIntermediateDirectories: true)
         let asset = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("TestAssets/synthetic/landscape-3x2.png")
@@ -54,10 +54,10 @@ private final class FolderRecord686: @unchecked Sendable {
             accessServices: Task { services }, motionPolicy: MotionPolicy(source: Motion686()))
         window = try #require(controller.window)
         let display = captureFolder ? captures.path : "~/Downloads"
-        let record = FolderRecord686(CaptureFolderRecord(bookmark: Data([1]), display: display, fellBack: false))
+        let record = FolderRecord686(defaultDownloads ? nil : CaptureFolderRecord(bookmark: Data([1]), display: display, fellBack: false))
         self.record = record
         controller.captureFolderGate = CaptureFolderGrantGate(record: { record.record },
-                                                              home: URL(fileURLWithPath: "/Users/nobody686"))
+                                                              home: defaultDownloads ? base : URL(fileURLWithPath: "/Users/nobody686"))
         let requests = requests
         controller.folderGrantRequestOverride = { requests.all.append($0) }
     }
@@ -148,6 +148,55 @@ private final class FolderRecord686: @unchecked Sendable {
     rig.controller.navigate(.next)
     #expect(try await rig.within2s { rig.requests.all.count == 2 }, "an ordinary folder asks again, as before")
     #expect(rig.requests.all.last?.wording == .generic)
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue842DefaultDownloadsCancelKeepsImageAndBothArrowsQuiet() async throws {
+    let rig = try Capture686Rig(defaultDownloads: true)
+    defer { rig.remove() }
+    try await rig.open(rig.capture)
+    #expect(rig.requests.all.isEmpty)
+    rig.controller.navigate(.next)
+    #expect(try await rig.within2s { rig.requests.all.count == 1 })
+    let first = try #require(rig.requests.all.first)
+    #expect(first.wording == .generic)
+    #expect(first.folder.standardizedFileURL == rig.captures.standardizedFileURL)
+    first.declined() // shared callback for alert Cancel and folder chooser Cancel
+    rig.controller.navigate(.previous)
+    try await rig.settle()
+    rig.controller.navigate(.next)
+    try await rig.settle()
+    #expect(rig.requests.all.count == 1)
+    #expect(rig.window.title == rig.capture.lastPathComponent)
+    #expect(rig.window.attachedSheet == nil)
+    #expect(await rig.files.records().isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue842InputFolderDeclineDoesNotSilenceDownloadsPaging() async throws {
+    let rig = try Capture686Rig(defaultDownloads: true)
+    defer { rig.remove() }
+    try await rig.open(rig.capture)
+    rig.controller.promptForInputFolder(rig.captures)
+    #expect(rig.requests.all.count == 1)
+    try #require(rig.requests.all.first).declined()
+    rig.controller.navigate(.next)
+    #expect(try await rig.within2s { rig.requests.all.count == 2 })
+    #expect(rig.requests.all.last?.wording == .generic)
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue842AttachedSheetDefersDefaultDownloadsPrompt() async throws {
+    let rig = try Capture686Rig(defaultDownloads: true)
+    defer { rig.remove() }
+    try await rig.open(rig.capture)
+    let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                         backing: .buffered, defer: false)
+    rig.window.beginSheet(sheet, completionHandler: nil)
+    rig.controller.navigate(.next)
+    try await rig.settle()
+    #expect(rig.requests.all.isEmpty, "another sheet prevents the folder prompt")
+    rig.window.endSheet(sheet)
+    rig.controller.navigate(.next)
+    #expect(try await rig.within2s { rig.requests.all.count == 1 })
+    #expect(rig.requests.all.first?.wording == .generic)
 }
 
 @MainActor @Test(.timeLimit(.minutes(2))) func issue686PromptTextsUseCaptureWording() throws {
