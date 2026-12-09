@@ -7,22 +7,29 @@ import MadoCore
 // #1059 (P5-04 T2, EDIT-03): the safe export write. Real files in a temporary folder; failures are injected
 // between the writer's steps.
 
-private actor ExportLeases: AccessLeasing {
-    private(set) var acquired = 0, released = 0
-    private(set) var requests: [AccessRequest] = []
-    var held: Int { acquired - released }
+/// Lease counts readable synchronously, so the file-operation seam can ask whether a lease is held.
+private final class ExportLeases: AccessLeasing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts = (acquired: 0, released: 0)
+    private var recorded: [AccessRequest] = []
     private var failure: (any Error)?
-    func failAcquire(_ error: any Error) { failure = error }
-    func acquire(_ request: AccessRequest) throws -> AccessLease {
-        requests.append(request)
-        if let failure { throw failure }
-        acquired += 1
+    var acquired: Int { lock.withLock { counts.acquired } }
+    var released: Int { lock.withLock { counts.released } }
+    var held: Int { lock.withLock { counts.acquired - counts.released } }
+    var requests: [AccessRequest] { lock.withLock { recorded } }
+    func failAcquire(_ error: any Error) { lock.withLock { failure = error } }
+    func acquire(_ request: AccessRequest) async throws -> AccessLease {
+        try lock.withLock {
+            recorded.append(request)
+            if let failure { throw failure }
+            counts.acquired += 1
+        }
         switch request {
         case .root(let id, let file): return AccessLease(url: file.deletingLastPathComponent(), rootID: id)
         case .fileGrant(let file): return AccessLease(url: file, rootID: nil)
         }
     }
-    func release(_ lease: AccessLease) { released += 1 }
+    func release(_ lease: AccessLease) async { lock.withLock { counts.released += 1 } }
 }
 
 private final class ExportStepLog: @unchecked Sendable {
@@ -45,6 +52,11 @@ private func listing(_ folder: URL) -> [String: String] {
 }
 
 private func bytes(_ url: URL) -> Data { (try? Data(contentsOf: url)) ?? Data() }
+
+/// The caller's intent for `target`: a confirmed replace of the file there now, or a new name.
+private func intent(_ target: URL, replace: Bool) throws -> ExportWriteIntent {
+    replace ? try ExportWriteIntent.replacing(target) : .create
+}
 
 private let exported = Data("EXPORTED-BYTES-\(UUID().uuidString)".utf8)
 
@@ -171,15 +183,15 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     #expect(temp.deletingLastPathComponent().standardizedFileURL != fixture.folder.standardizedFileURL,
             "the temporary file is not written next to the destination: \(temp.path)")
     #expect(!FileManager.default.fileExists(atPath: temp.deletingLastPathComponent().path), "scratch folder removed")
-    #expect(await leases.requests == [fixture.access(target)])
-    let (held, taken) = (await leases.held, await leases.acquired)
+    #expect(leases.requests == [fixture.access(target)])
+    let (held, taken) = (leases.held, leases.acquired)
     #expect(held == 0 && taken == 1)
 }
 
 @Test(.timeLimit(.minutes(2))) func exportWriterReplacesOtherFile() async throws {
     let fixture = try ExportFixture(); defer { fixture.cleanup() }
     let other = try fixture.other()
-    let url = try await ExportWriter(leases: ExportLeases()).write(exported, to: other, source: fixture.source, intent: .create,
+    let url = try await ExportWriter(leases: ExportLeases()).write(exported, to: other, source: fixture.source, intent: .replacing(other),
                                                                    access: fixture.access(other))
     #expect(url.standardizedFileURL == other.standardizedFileURL)
     #expect(bytes(other) == exported)
@@ -193,7 +205,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     let target = fixture.named("panel-choice.png")
     _ = try await ExportWriter(leases: leases).write(exported, to: target, source: fixture.source, intent: .create, access: nil)
     #expect(bytes(target) == exported)
-    #expect(await leases.requests.isEmpty)
+    #expect(leases.requests.isEmpty)
 }
 
 /// Injected failures at every step, for a new file and for replacing another file: the old bytes stay, nothing is
@@ -217,7 +229,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
                     if step == failing { throw error }
                 }
                 await #expect(throws: expected, "\(label)") {
-                    try await writer.write(exported, to: target, source: fixture.source, intent: .create, access: fixture.access(target))
+                    try await writer.write(exported, to: target, source: fixture.source, intent: intent(target, replace: replace), access: fixture.access(target))
                 }
                 #expect(listing(fixture.folder) == before, "\(label)")
                 if let temp = log.url(at: .tempCreate) {
@@ -225,7 +237,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
                     #expect(!FileManager.default.fileExists(atPath: temp.deletingLastPathComponent().path),
                             "\(label): scratch folder left")
                 }
-                let (taken, given) = (await leases.acquired, await leases.released)
+                let (taken, given) = (leases.acquired, leases.released)
                 #expect(taken == given, "\(label)")
             }
         }
@@ -242,7 +254,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
             if step == .identityCheck { withUnsafeCurrentTask { $0?.cancel() } }
         }
         let task = Task {
-            try await writer.write(exported, to: target, source: fixture.source, intent: .create, access: nil)
+            try await writer.write(exported, to: target, source: fixture.source, intent: intent(target, replace: replace), access: nil)
         }
         await #expect(throws: ExportWriteError.cancelled, "replace=\(replace)") { try await task.value }
         #expect(listing(fixture.folder) == before, "replace=\(replace)")
@@ -268,6 +280,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     let fixture = try ExportFixture(); defer { fixture.cleanup() }
     let other = try fixture.other()
     let source = fixture.source
+    let confirmed = try ExportWriteIntent.replacing(other)
     let writer = ExportWriter(leases: ExportLeases()) { step, _ in
         if step == .identityCheck {
             try FileManager.default.removeItem(at: other)
@@ -275,7 +288,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
         }
     }
     await #expect(throws: ExportWriteError.sourceIsTarget) {
-        try await writer.write(exported, to: other, source: source, intent: .create, access: nil)
+        try await writer.write(exported, to: other, source: source, intent: confirmed, access: nil)
     }
     #expect(bytes(source) == fixture.sourceBytes)
     #expect(bytes(other) == fixture.sourceBytes)
@@ -305,7 +318,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: fixture.folder.path)
         let before = listing(fixture.folder)
         await #expect(throws: ExportWriteError.permissionDenied, "replace=\(replace)") {
-            try await ExportWriter(leases: ExportLeases()).write(exported, to: target, source: fixture.source, intent: .create,
+            try await ExportWriter(leases: ExportLeases()).write(exported, to: target, source: fixture.source, intent: intent(target, replace: replace),
                                                                  access: nil)
         }
         #expect(listing(fixture.folder) == before, "replace=\(replace)")
@@ -323,15 +336,15 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
 @Test(.timeLimit(.minutes(2))) func exportWriterAcquireFailureIsAccessLost() async throws {
     let fixture = try ExportFixture(); defer { fixture.cleanup() }
     let leases = ExportLeases()
-    await leases.failAcquire(FileAccessError.needsReconnection(fixture.rootID))
+    leases.failAcquire(FileAccessError.needsReconnection(fixture.rootID))
     let target = try fixture.other()
     let before = listing(fixture.folder)
     await #expect(throws: ExportWriteError.accessLost) {
-        try await ExportWriter(leases: leases).write(exported, to: target, source: fixture.source, intent: .create,
+        try await ExportWriter(leases: leases).write(exported, to: target, source: fixture.source, intent: .replacing(target),
                                                      access: fixture.access(target))
     }
     #expect(listing(fixture.folder) == before)
-    #expect(await leases.released == 0)
+    #expect(leases.released == 0)
 }
 
 @Test(.timeLimit(.minutes(2))) func exportWriterWritesOnlyInsideLease() async throws {
@@ -341,11 +354,11 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
         let leases = ExportLeases()
         let log = ExportStepLog()
         let writer = ExportWriter(leases: leases) { step, url in
-            if [.tempCreate, .write, .move].contains(step), await leases.held > 0 { log.append(step, url) }
+            if [.tempCreate, .write, .move].contains(step), leases.held > 0 { log.append(step, url) }
         }
-        _ = try await writer.write(exported, to: target, source: fixture.source, intent: .create, access: fixture.access(target))
+        _ = try await writer.write(exported, to: target, source: fixture.source, intent: intent(target, replace: replace), access: fixture.access(target))
         #expect(log.steps == [.tempCreate, .write, .move], "replace=\(replace)")
-        let (held, taken) = (await leases.held, await leases.acquired)
+        let (held, taken) = (leases.held, leases.acquired)
         #expect(held == 0 && taken == 1, "replace=\(replace)")
     }
 }
@@ -365,4 +378,376 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     #expect(ExportWriter.map(CocoaError(.fileWriteOutOfSpace)) == .diskFull)
     #expect(ExportWriter.map(CocoaError(.fileWriteUnknown)) == .writeFailed, "an unclassified error is a write failure")
     #expect(ExportWriter.map(ExportWriteError.sourceIsTarget) == .sourceIsTarget, "typed errors pass through")
+}
+
+// MARK: - Fix round 1 (i1059-fix1): write intent, the last check at the move, real file-operation failures.
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func next() -> Int { lock.withLock { value += 1; return value } }
+}
+
+/// Writes `data` at `path` as a new file (a new inode), as another writer racing the export would.
+private func race(_ data: Data, at path: String) {
+    unlink(path)
+    FileManager.default.createFile(atPath: path, contents: data)
+}
+
+private let racer = Data("RACING-WRITER-BYTES".utf8)
+
+/// Asserts the temporary file and its scratch folder are gone and every lease was released.
+private func expectClean(_ log: ExportStepLog, _ leases: ExportLeases, _ label: String) {
+    if let temp = log.url(at: .tempCreate) {
+        #expect(!FileManager.default.fileExists(atPath: temp.path), "\(label): temp left")
+        #expect(!FileManager.default.fileExists(atPath: temp.deletingLastPathComponent().path), "\(label): scratch left")
+    }
+    #expect(leases.acquired == leases.released, "\(label): leases")
+}
+
+// WI-1 (gpt F1, opus M1): create versus confirmed replace.
+
+@Test(.timeLimit(.minutes(2))) func exportWriterIntentReplacingCapturesTheExistingFile() async throws {
+    let fixture = try ExportFixture(); defer { fixture.cleanup() }
+    let other = try fixture.other()
+    let confirmed = try ExportWriteIntent.replacing(other)
+    #expect(confirmed != .create)
+    #expect(throws: ExportWriteError.targetChanged) { try ExportWriteIntent.replacing(fixture.named("missing.jpg")) }
+    let folder = fixture.named("sub")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    #expect(throws: ExportWriteError.targetIsFolder) { try ExportWriteIntent.replacing(folder) }
+    try FileManager.default.removeItem(at: other)
+    try Data("NEW-INODE".utf8).write(to: other)
+    #expect(try ExportWriteIntent.replacing(other) != confirmed, "a different file at the same name is another identity")
+}
+
+@Test(.timeLimit(.minutes(2))) func exportWriterCreateRefusesExistingFileAtEntry() async throws {
+    let fixture = try ExportFixture(); defer { fixture.cleanup() }
+    let other = try fixture.other()
+    let before = listing(fixture.folder)
+    let log = ExportStepLog()
+    let writer = ExportWriter(leases: ExportLeases()) { step, url in log.append(step, url) }
+    await #expect(throws: ExportWriteError.targetExists) {
+        try await writer.write(exported, to: other, source: fixture.source, intent: .create, access: nil)
+    }
+    #expect(!log.steps.contains(.tempCreate))
+    #expect(listing(fixture.folder) == before)
+}
+
+/// A creator races the final move: at the move hook, and inside the move itself after the last check.
+@Test(.timeLimit(.minutes(2))) func exportWriterCreateNeverReplacesArrivingFile() async throws {
+    for inside in [false, true] {
+        let label = inside ? "inside the move" : "at the move hook"
+        let fixture = try ExportFixture(); defer { fixture.cleanup() }
+        let target = fixture.named("photo-edited.jpg")
+        let leases = ExportLeases()
+        let log = ExportStepLog()
+        var ops = ExportFileOps.system
+        let system = ops.rename
+        ops.rename = { from, to, flags in
+            if inside { race(racer, at: to) }
+            try system(from, to, flags)
+        }
+        let writer = ExportWriter(leases: leases, stepHook: { step, url in
+            log.append(step, url)
+            if step == .move, !inside { race(racer, at: target.path) }
+        }, fileOps: ops)
+        await #expect(throws: ExportWriteError.targetExists, "\(label)") {
+            try await writer.write(exported, to: target, source: fixture.source, intent: .create,
+                                   access: fixture.access(target))
+        }
+        #expect(bytes(target) == racer, "\(label): the arriving file keeps its bytes")
+        #expect(bytes(fixture.source) == fixture.sourceBytes)
+        #expect(Set(listing(fixture.folder).keys) == ["photo.jpg", "photo-edited.jpg"], "\(label)")
+        expectClean(log, leases, label)
+    }
+}
+
+/// A confirmed replace applies only to the confirmed file: replaced by another file, or gone, it is not written.
+@Test(.timeLimit(.minutes(2))) func exportWriterReplaceOnlyTheConfirmedFile() async throws {
+    for (label, changeAt) in [("entry", ExportWriteStep?.none), ("move", .move), ("tempCreate", .tempCreate)] {
+        for gone in [false, true] {
+            let fixture = try ExportFixture(); defer { fixture.cleanup() }
+            let other = try fixture.other()
+            let confirmed = try ExportWriteIntent.replacing(other)
+            let change: @Sendable () -> Void = { if gone { unlink(other.path) } else { race(racer, at: other.path) } }
+            if changeAt == nil { change() }
+            let leases = ExportLeases()
+            let log = ExportStepLog()
+            let writer = ExportWriter(leases: leases) { step, url in
+                log.append(step, url)
+                if step == changeAt { change() }
+            }
+            await #expect(throws: ExportWriteError.targetChanged, "\(label) gone=\(gone)") {
+                try await writer.write(exported, to: other, source: fixture.source, intent: confirmed,
+                                       access: fixture.access(other))
+            }
+            #expect(gone ? !FileManager.default.fileExists(atPath: other.path) : bytes(other) == racer,
+                    "\(label) gone=\(gone): nothing written at the name")
+            expectClean(log, leases, "\(label) gone=\(gone)")
+        }
+    }
+}
+
+// WI-2 (gpt F2): cancellation and identity checked after the last suspension, at the move.
+
+@Test(.timeLimit(.minutes(2))) func exportWriterCancelAtMoveCommitsNothing() async throws {
+    for replace in [false, true] {
+        let fixture = try ExportFixture(); defer { fixture.cleanup() }
+        let target = try replace ? fixture.other() : fixture.named("photo-edited.jpg")
+        let confirmed = try intent(target, replace: replace)
+        let before = listing(fixture.folder)
+        let leases = ExportLeases()
+        let log = ExportStepLog()
+        let writer = ExportWriter(leases: leases) { step, url in
+            log.append(step, url)
+            if step == .move { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+        let task = Task {
+            try await writer.write(exported, to: target, source: fixture.source, intent: confirmed,
+                                   access: fixture.access(target))
+        }
+        await #expect(throws: ExportWriteError.cancelled, "replace=\(replace)") { try await task.value }
+        #expect(listing(fixture.folder) == before, "replace=\(replace)")
+        expectClean(log, leases, "replace=\(replace)")
+    }
+}
+
+/// The destination's folder is reached through a symlink that is retargeted at the source's folder during the move
+/// hook: the write is refused, the source and the first folder keep their bytes.
+@Test(.timeLimit(.minutes(2))) func exportWriterParentSymlinkSwapAtMoveIsRefused() async throws {
+    for replace in [false, true] {
+        let fixture = try ExportFixture(); defer { fixture.cleanup() }
+        let elsewhere = fixture.base.appendingPathComponent("elsewhere")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: false)
+        if replace { try Data("OLD-OTHER-BYTES".utf8).write(to: elsewhere.appendingPathComponent("photo.jpg")) }
+        let link = fixture.base.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+        let target = link.appendingPathComponent("photo.jpg")
+        let confirmed = try intent(target, replace: replace)
+        let (beforeSource, beforeElsewhere) = (listing(fixture.folder), listing(elsewhere))
+        let folder = fixture.folder
+        let writer = ExportWriter(leases: ExportLeases()) { step, _ in
+            if step == .move {
+                try FileManager.default.removeItem(at: link)
+                try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+            }
+        }
+        await #expect(throws: ExportWriteError.sourceIsTarget, "replace=\(replace)") {
+            try await writer.write(exported, to: target, source: fixture.source, intent: confirmed, access: nil)
+        }
+        #expect(bytes(fixture.source) == fixture.sourceBytes, "replace=\(replace)")
+        #expect(listing(fixture.folder) == beforeSource, "replace=\(replace)")
+        #expect(listing(elsewhere) == beforeElsewhere, "replace=\(replace)")
+    }
+}
+
+/// A hard link to the source inserted at the destination name during the move hook is refused.
+@Test(.timeLimit(.minutes(2))) func exportWriterHardLinkInsertedAtMoveIsRefused() async throws {
+    for replace in [false, true] {
+        let fixture = try ExportFixture(); defer { fixture.cleanup() }
+        let target = try replace ? fixture.other() : fixture.named("photo-edited.jpg")
+        let confirmed = try intent(target, replace: replace)
+        let source = fixture.source
+        let writer = ExportWriter(leases: ExportLeases()) { step, _ in
+            if step == .move { unlink(target.path); try FileManager.default.linkItem(at: source, to: target) }
+        }
+        await #expect(throws: ExportWriteError.sourceIsTarget, "replace=\(replace)") {
+            try await writer.write(exported, to: target, source: source, intent: confirmed, access: nil)
+        }
+        #expect(bytes(source) == fixture.sourceBytes, "replace=\(replace)")
+        #expect(bytes(target) == fixture.sourceBytes, "replace=\(replace): the link was not replaced")
+    }
+}
+
+/// The destination changes inside the move, after the last check (a racing writer, or a hard link to the source):
+/// the replaced entry is checked and put back, and the old entry stays at the name.
+@Test(.timeLimit(.minutes(2))) func exportWriterReplaceVerifiesTheEntryItMovedOut() async throws {
+    for hardLink in [false, true] {
+        let label = hardLink ? "hard link" : "racing writer"
+        let fixture = try ExportFixture(); defer { fixture.cleanup() }
+        let other = try fixture.other()
+        let confirmed = try ExportWriteIntent.replacing(other)
+        let source = fixture.source
+        let leases = ExportLeases()
+        let log = ExportStepLog()
+        var ops = ExportFileOps.system
+        let system = ops.rename
+        let calls = Counter()
+        ops.rename = { from, to, flags in
+            if calls.next() == 1 {
+                if hardLink { unlink(to); _ = link(source.path, to) } else { race(racer, at: to) }
+            }
+            try system(from, to, flags)
+        }
+        let writer = ExportWriter(leases: leases, stepHook: { step, url in log.append(step, url) }, fileOps: ops)
+        await #expect(throws: ExportWriteError.targetChanged, "\(label)") {
+            try await writer.write(exported, to: other, source: source, intent: confirmed, access: fixture.access(other))
+        }
+        #expect(bytes(other) == (hardLink ? fixture.sourceBytes : racer), "\(label): the entry was put back")
+        #expect(bytes(source) == fixture.sourceBytes, "\(label)")
+        #expect(Set(listing(fixture.folder).keys) == ["photo.jpg", "other.jpg"], "\(label)")
+        expectClean(log, leases, label)
+    }
+}
+
+/// Putting the moved-out entry back fails: the error is reported and that entry is kept in the scratch folder rather
+/// than deleted.
+@Test(.timeLimit(.minutes(2))) func exportWriterKeepsTheMovedOutEntryWhenPuttingItBackFails() async throws {
+    let fixture = try ExportFixture(); defer { fixture.cleanup() }
+    let other = try fixture.other()
+    let confirmed = try ExportWriteIntent.replacing(other)
+    let log = ExportStepLog()
+    var ops = ExportFileOps.system
+    let system = ops.rename
+    let calls = Counter()
+    ops.rename = { from, to, flags in
+        if calls.next() == 2 { throw POSIXError(.EIO) }
+        race(racer, at: to)
+        try system(from, to, flags)
+    }
+    let writer = ExportWriter(leases: ExportLeases(), stepHook: { step, url in log.append(step, url) }, fileOps: ops)
+    await #expect(throws: ExportWriteError.writeFailed) {
+        try await writer.write(exported, to: other, source: fixture.source, intent: confirmed, access: nil)
+    }
+    let temp = try #require(log.url(at: .tempCreate))
+    defer { try? FileManager.default.removeItem(at: temp.deletingLastPathComponent()) }
+    #expect(bytes(temp) == racer, "the racing writer's file is kept, not deleted")
+    #expect(bytes(fixture.source) == fixture.sourceBytes)
+}
+
+// WI-3 (gpt M1): real failures inside the file operations.
+
+/// Failures that happen part-way through a real operation, for a new name and a confirmed replace: the old bytes
+/// stay, the temporary file and scratch folder are removed, the lease is released, the reason is typed.
+@Test(.timeLimit(.minutes(2))) func exportWriterRealOperationFailuresKeepOldBytes() async throws {
+    let system = ExportFileOps.system
+    let half: @Sendable (Int32, Data) throws -> Void = { fd, data in try system.write(fd, data.prefix(data.count / 2)) }
+    let cases: [(String, ExportWriteError, @Sendable (inout ExportFileOps) -> Void)] = [
+        ("partial write EIO", .writeFailed, { ops in ops.write = { fd, d in try half(fd, d); throw POSIXError(.EIO) } }),
+        ("partial write ENOSPC", .diskFull, { ops in ops.write = { fd, d in try half(fd, d); throw POSIXError(.ENOSPC) } }),
+        ("sync EIO", .writeFailed, { ops in ops.sync = { fd in try system.sync(fd); throw POSIXError(.EIO) } }),
+        ("close EIO", .writeFailed, { ops in ops.close = { fd in try system.close(fd); throw POSIXError(.EIO) } }),
+        ("move EIO", .writeFailed, { ops in ops.rename = { _, _, _ in throw POSIXError(.EIO) } }),
+        ("move EDQUOT", .diskFull, { ops in ops.rename = { _, _, _ in throw POSIXError(.EDQUOT) } }),
+    ]
+    for replace in [false, true] {
+        for (name, expected, configure) in cases {
+            let label = "\(name) replace=\(replace)"
+            let fixture = try ExportFixture(); defer { fixture.cleanup() }
+            let target = try replace ? fixture.other() : fixture.named("photo-edited.jpg")
+            let confirmed = try intent(target, replace: replace)
+            let before = listing(fixture.folder)
+            var ops = ExportFileOps.system
+            configure(&ops)
+            let leases = ExportLeases()
+            let log = ExportStepLog()
+            let writer = ExportWriter(leases: leases, stepHook: { step, url in log.append(step, url) }, fileOps: ops)
+            await #expect(throws: expected, "\(label)") {
+                try await writer.write(exported, to: target, source: fixture.source, intent: confirmed,
+                                       access: fixture.access(target))
+            }
+            #expect(listing(fixture.folder) == before, "\(label)")
+            expectClean(log, leases, label)
+        }
+    }
+}
+
+/// A volume that cannot swap entries falls back to `replaceItemAt`; a real error inside it keeps the old bytes.
+@Test(.timeLimit(.minutes(2))) func exportWriterReplaceFallbackWhenSwapIsUnsupported() async throws {
+    for failing in [false, true] {
+        let fixture = try ExportFixture(); defer { fixture.cleanup() }
+        let other = try fixture.other()
+        let confirmed = try ExportWriteIntent.replacing(other)
+        let before = listing(fixture.folder)
+        var ops = ExportFileOps.system
+        ops.rename = { _, _, _ in throw POSIXError(.ENOTSUP) }
+        let system = ops.replace
+        let staged = ExportStepLog()
+        if failing {
+            // A real error: the item to move in is gone when replaceItemAt runs.
+            ops.replace = { destination, item in
+                staged.append(.move, item); unlink(item.path); try system(destination, item)
+            }
+        }
+        let leases = ExportLeases()
+        let log = ExportStepLog()
+        let writer = ExportWriter(leases: leases, stepHook: { step, url in log.append(step, url) }, fileOps: ops)
+        if failing {
+            await #expect(throws: ExportWriteError.self) {
+                try await writer.write(exported, to: other, source: fixture.source, intent: confirmed, access: nil)
+            }
+            #expect(staged.url(at: .move) != nil, "the fallback ran")
+            #expect(listing(fixture.folder) == before)
+        } else {
+            _ = try await writer.write(exported, to: other, source: fixture.source, intent: confirmed, access: nil)
+            #expect(bytes(other) == exported)
+            #expect(Set(listing(fixture.folder).keys) == ["photo.jpg", "other.jpg"])
+        }
+        expectClean(log, leases, "failing=\(failing)")
+    }
+}
+
+/// The task is cancelled while the bytes are really being written: nothing is committed.
+@Test(.timeLimit(.minutes(2))) func exportWriterCancelDuringRealWriteCommitsNothing() async throws {
+    for replace in [false, true] {
+        let fixture = try ExportFixture(); defer { fixture.cleanup() }
+        let target = try replace ? fixture.other() : fixture.named("photo-edited.jpg")
+        let confirmed = try intent(target, replace: replace)
+        let before = listing(fixture.folder)
+        var ops = ExportFileOps.system
+        let system = ops.write
+        ops.write = { fd, data in
+            try system(fd, data.prefix(data.count / 2))
+            withUnsafeCurrentTask { $0?.cancel() }
+            try system(fd, data.dropFirst(data.count / 2))
+        }
+        let leases = ExportLeases()
+        let log = ExportStepLog()
+        let writer = ExportWriter(leases: leases, stepHook: { step, url in log.append(step, url) }, fileOps: ops)
+        let task = Task {
+            try await writer.write(exported, to: target, source: fixture.source, intent: confirmed,
+                                   access: fixture.access(target))
+        }
+        await #expect(throws: ExportWriteError.cancelled, "replace=\(replace)") { try await task.value }
+        #expect(listing(fixture.folder) == before, "replace=\(replace)")
+        expectClean(log, leases, "replace=\(replace)")
+    }
+}
+
+/// opus L3: the lease is held inside the real write, sync, close and move, not only at the hooks.
+@Test(.timeLimit(.minutes(2))) func exportWriterRealOperationsRunInsideLease() async throws {
+    for replace in [false, true] {
+        let fixture = try ExportFixture(); defer { fixture.cleanup() }
+        let target = try replace ? fixture.other() : fixture.named("photo-edited.jpg")
+        let confirmed = try intent(target, replace: replace)
+        let leases = ExportLeases()
+        let outside = Counter(), inside = Counter()
+        let note: @Sendable () -> Void = { _ = leases.held > 0 ? inside.next() : outside.next() }
+        let system = ExportFileOps.system
+        let ops = ExportFileOps(write: { note(); try system.write($0, $1) }, sync: { note(); try system.sync($0) },
+                                close: { note(); try system.close($0) },
+                                rename: { note(); try system.rename($0, $1, $2) }, replace: system.replace)
+        _ = try await ExportWriter(leases: leases, stepHook: nil, fileOps: ops)
+            .write(exported, to: target, source: fixture.source, intent: confirmed, access: fixture.access(target))
+        #expect(bytes(target) == exported, "replace=\(replace)")
+        #expect(outside.next() == 1, "replace=\(replace): no operation outside the lease")
+        #expect(inside.next() == 5, "replace=\(replace): write, sync, close and move ran inside the lease")
+    }
+}
+
+// WI-4 (opus L1): a Finder alias to a folder is a folder target.
+
+@Test(.timeLimit(.minutes(2))) func exportWriterRefusesAliasToFolder() async throws {
+    let fixture = try ExportFixture(); defer { fixture.cleanup() }
+    let folder = fixture.named("sub")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    let alias = try fixture.alias("sub-alias.jpg", to: folder)
+    let aliasBytes = bytes(alias)
+    #expect(throws: ExportWriteError.targetIsFolder) { try ExportWriter.checkTarget(alias, source: fixture.source) }
+    await #expect(throws: ExportWriteError.targetIsFolder) {
+        try await ExportWriter(leases: ExportLeases()).write(exported, to: alias, source: fixture.source,
+                                                             intent: .replacing(alias), access: nil)
+    }
+    #expect(bytes(alias) == aliasBytes)
 }
