@@ -23,7 +23,7 @@ public enum FolderGrantPaging: Equatable, Sendable {
     private let home: URL
     private let resolve: @Sendable (URL) -> String
     private var declinedPaths: Set<String> = []
-    /// The generic offer is eligible for session suppression only when paging found the unpublished default Downloads.
+    /// Scratch result for the current paging decision; the presenter consumes it before checking presentation guards.
     private var pendingDefaultDownloadsPath: String?
     /// The last folder resolved on each side, keyed by its standardized path.
     private var lastFolder: (raw: String, resolved: String)?
@@ -53,13 +53,20 @@ public enum FolderGrantPaging: Equatable, Sendable {
         return capturePath == path ? .prompt(.capture) : .prompt(.generic)
     }
 
+    /// Bind a generic Downloads refusal to the paging decision being presented, not a later shared gate state.
+    public func consumeDefaultDownloadsPagingOffer(for folder: URL) -> Bool {
+        let pending = pendingDefaultDownloadsPath
+        pendingDefaultDownloadsPath = nil
+        guard let pending else { return false }
+        return pending == Self.resolved(folder, cache: &lastFolder, resolve)
+    }
+
     /// Only a declined Capture Folder or a default Downloads paging offer is remembered; other generic prompts keep asking.
-    public func declined(_ folder: URL, wording: FolderGrantWording) {
+    public func declined(_ folder: URL, wording: FolderGrantWording, defaultDownloadsPaging: Bool = false) {
         let path = Self.resolved(folder, cache: &lastFolder, resolve)
-        if wording == .capture || (wording == .generic && pendingDefaultDownloadsPath == path) {
+        if wording == .capture || (wording == .generic && defaultDownloadsPaging) {
             declinedPaths.insert(path)
         }
-        if pendingDefaultDownloadsPath == path { pendingDefaultDownloadsPath = nil }
     }
 
     /// Symlinks resolved on both sides, so a folder reached through a link, or /tmp against /private/tmp, still matches.

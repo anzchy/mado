@@ -82,7 +82,8 @@ private final class Record686: @unchecked Sendable {
     let box = Record686(nil)
     let current = gate(box)
     #expect(await current.paging(in: downloads) == .prompt(.generic))
-    current.declined(downloads, wording: .generic)
+    let defaultDownloadsPaging = current.consumeDefaultDownloadsPagingOffer(for: downloads)
+    current.declined(downloads, wording: .generic, defaultDownloadsPaging: defaultDownloadsPaging)
     #expect(await current.paging(in: downloads) == .stay)
     #expect(await current.paging(in: downloads) == .stay)
     #expect(await current.paging(in: other) == .prompt(.generic))
@@ -111,6 +112,7 @@ private final class Record686: @unchecked Sendable {
     let gate = CaptureFolderGrantGate(record: { box.record }, home: home686,
                                       resolve: { url in url.path == alias.path ? real.path : url.path })
     #expect(await gate.paging(in: alias) == .prompt(.generic))
-    gate.declined(alias, wording: .generic)
+    let defaultDownloadsPaging = gate.consumeDefaultDownloadsPagingOffer(for: alias)
+    gate.declined(alias, wording: .generic, defaultDownloadsPaging: defaultDownloadsPaging)
     #expect(await gate.paging(in: real) == .stay)
 }
