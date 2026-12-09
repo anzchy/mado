@@ -110,9 +110,9 @@ public struct ExportWriter: Sendable {
             if info.st_mode & S_IFMT == S_IFDIR { throw .targetIsFolder }
         }
         if let resolved = try? URL(resolvingAliasFileAt: destination, options: [.withoutUI, .withoutMounting]),
-           resolved.standardizedFileURL != destination.standardizedFileURL,
-           stat(resolved.path, &info) == 0, FileIdentity(info) == original {
-            throw .sourceIsTarget
+           resolved.standardizedFileURL != destination.standardizedFileURL, stat(resolved.path, &info) == 0 {
+            if FileIdentity(info) == original { throw .sourceIsTarget }
+            if info.st_mode & S_IFMT == S_IFDIR { throw .targetIsFolder }
         }
     }
 
