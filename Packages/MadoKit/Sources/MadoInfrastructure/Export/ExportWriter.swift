@@ -23,6 +23,7 @@ public enum ExportWriteError: Error, Equatable, Sendable {
 /// The identity (device and inode, the entry itself, links not followed) of a destination the user confirmed to replace.
 public struct ExportTargetIdentity: Equatable, Sendable {
     let device: dev_t, inode: ino_t
+    init(_ info: stat) { device = info.st_dev; inode = info.st_ino }
 }
 
 /// What the caller asked for: a new file under a name that did not exist, or replacing a confirmed existing file.
@@ -34,7 +35,12 @@ public enum ExportWriteIntent: Equatable, Sendable {
 
     /// The replace intent for the file now at `destination`, captured when the user confirms the overwrite.
     public static func replacing(_ destination: URL) throws(ExportWriteError) -> ExportWriteIntent {
-        throw .writeFailed
+        var info = stat()
+        guard lstat(destination.path, &info) == 0 else {
+            throw errno == ENOENT ? .targetChanged : ExportWriter.map(errno: errno)
+        }
+        if info.st_mode & S_IFMT == S_IFDIR { throw .targetIsFolder }
+        return .replace(ExportTargetIdentity(info))
     }
 }
 
@@ -49,17 +55,37 @@ struct ExportFileOps: Sendable {
     /// `FileManager.replaceItemAt(_:withItemAt:)`, for a volume that cannot swap.
     var replace: @Sendable (URL, URL) throws -> Void
 
-    static let system = ExportFileOps(write: { _, _ in }, sync: { _ in }, close: { _ in },
-                                      rename: { _, _, _ in }, replace: { _, _ in })
+    static let system = ExportFileOps(
+        write: { descriptor, data in
+            try data.withUnsafeBytes { raw in
+                var offset = 0
+                while offset < raw.count {
+                    let written = Darwin.write(descriptor, raw.baseAddress! + offset, raw.count - offset)
+                    guard written >= 0 || errno == EINTR else { throw posix(errno) }
+                    offset += max(written, 0)
+                }
+            }
+        },
+        sync: { descriptor in if fsync(descriptor) != 0 { throw posix(errno) } },
+        close: { descriptor in if Darwin.close(descriptor) != 0 { throw posix(errno) } },
+        rename: { from, to, flags in if renamex_np(from, to, flags) != 0 { throw posix(errno) } },
+        replace: { destination, item in _ = try FileManager.default.replaceItemAt(destination, withItemAt: item) })
+
+    static func posix(_ code: Int32) -> POSIXError { POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
 }
 
 /// Writes already-encoded export bytes to a user-chosen destination (ADR-007, ADR-020, #1059).
 ///
 /// The steps follow the Annotated Copy writer: an optional lease, a temporary file created exclusively in the
 /// item-replacement directory for the destination (never next to it: a save-panel grant covers only the chosen path),
-/// the bytes written and synced, the source identity checked again, then an exclusive rename for a new name or
-/// `replaceItemAt` for an existing other file. Any failure or cancellation before the move leaves the destination
-/// folder as it was, removes the temporary file and its scratch folder, releases the lease and reports a typed reason.
+/// the bytes written and synced, then the move. After the last suspension point (the `.move` hook) and immediately
+/// before the move, the writer resolves the destination folder to its real path, checks again that the destination is
+/// not the source or a folder and still matches the intent, and checks cancellation; nothing in between awaits.
+/// `.create` moves with an exclusive rename, so a file that appears under the name is never replaced (`targetExists`).
+/// `.replace` swaps the temporary file with the destination entry (`RENAME_SWAP`) and checks that the entry it moved
+/// out is the confirmed one; if not, it swaps back and reports `targetChanged`. A volume that cannot swap falls back to
+/// `replaceItemAt` after the same checks. Any failure or cancellation before the move leaves the destination folder as
+/// it was, removes the temporary file and its scratch folder, releases the lease and reports a typed reason.
 public struct ExportWriter: Sendable {
     public typealias StepHook = @Sendable (ExportWriteStep, URL) async throws -> Void
     let leases: any AccessLeasing
@@ -92,24 +118,28 @@ public struct ExportWriter: Sendable {
 
     /// `access` is the lease covering the destination (an Access Root), or nil for a save-panel choice, which the
     /// sandbox grants to the process for that path.
+    /// `intent` is `.create` for a name that did not exist, or `ExportWriteIntent.replacing(destination)` captured when
+    /// the user confirmed replacing the file there.
     public func write(_ bytes: Data, to destination: URL, source: URL, intent: ExportWriteIntent,
                       access: AccessRequest?) async throws(ExportWriteError) -> URL {
         do {
             try Task.checkCancellation()
             try Self.checkTarget(destination, source: source)
-            return try await leased(bytes, to: destination, source: source, access: access)
+            try Self.checkIntent(intent, at: destination)
+            return try await leased(bytes, to: destination, source: source, intent: intent, access: access)
         } catch {
             throw Self.map(error)
         }
     }
 
-    private func leased(_ bytes: Data, to destination: URL, source: URL, access: AccessRequest?) async throws -> URL {
+    private func leased(_ bytes: Data, to destination: URL, source: URL, intent: ExportWriteIntent,
+                        access: AccessRequest?) async throws -> URL {
         try await stepHook?(.leaseAcquire, destination)
-        guard let access else { return try await held(bytes, to: destination, source: source) }
+        guard let access else { return try await held(bytes, to: destination, source: source, intent: intent) }
         let lease: AccessLease
         do { lease = try await leases.acquire(access) } catch { throw ExportWriteError.accessLost }
         do {
-            let url = try await held(bytes, to: destination, source: source)
+            let url = try await held(bytes, to: destination, source: source, intent: intent)
             await leases.release(lease)
             return url
         } catch {
@@ -118,40 +148,79 @@ public struct ExportWriter: Sendable {
         }
     }
 
-    private func held(_ bytes: Data, to destination: URL, source: URL) async throws -> URL {
+    private func held(_ bytes: Data, to destination: URL, source: URL, intent: ExportWriteIntent) async throws -> URL {
         var folder = stat()
         guard stat(destination.deletingLastPathComponent().path, &folder) == 0 else { throw Self.map(errno: errno) }
         guard folder.st_mode & S_IFMT == S_IFDIR else { throw ExportWriteError.folderMissing }
         let scratch = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                   appropriateFor: destination, create: true)
         let temp = scratch.appendingPathComponent(".\(destination.lastPathComponent).mado-tmp-\(UUID().uuidString)")
+        var keepScratch = false
         defer {
-            unlink(temp.path)
-            try? FileManager.default.removeItem(at: scratch)
+            if !keepScratch { unlink(temp.path); try? FileManager.default.removeItem(at: scratch) }
         }
         try Task.checkCancellation()
         try await stepHook?(.tempCreate, temp)
         let descriptor = open(temp.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
         guard descriptor >= 0 else { throw Self.map(errno: errno) }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var isOpen = true
+        defer { if isOpen { Darwin.close(descriptor) } }
         try await stepHook?(.write, temp)
-        try handle.write(contentsOf: bytes)
-        try handle.synchronize()
-        try handle.close()
+        try fileOps.write(descriptor, bytes)
+        try fileOps.sync(descriptor)
+        isOpen = false
+        try fileOps.close(descriptor)
         try Task.checkCancellation()
         try await stepHook?(.identityCheck, source)
-        try Self.checkTarget(destination, source: source)
-        try Task.checkCancellation()
         try await stepHook?(.move, temp)
-        return try Self.move(temp, to: destination)
+        // The last suspension point is behind us: nothing below awaits, so these checks hold up to the move.
+        let target = try Self.resolved(destination)
+        try Self.checkTarget(target, source: source)
+        try Self.checkIntent(intent, at: target)
+        try Task.checkCancellation()
+        try commit(temp, to: target, intent: intent, keepScratch: &keepScratch)
+        return destination
     }
 
-    /// An exclusive rename for a new name; an existing other file is swapped in place by `replaceItemAt`.
-    private static func move(_ temp: URL, to destination: URL) throws -> URL {
-        if renamex_np(temp.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return destination }
-        guard errno == EEXIST else { throw map(errno: errno) }
-        _ = try FileManager.default.replaceItemAt(destination, withItemAt: temp)
-        return destination
+    /// The destination with its folder resolved to a real path, so a folder symlink retargeted later cannot redirect it.
+    static func resolved(_ destination: URL) throws -> URL {
+        guard let real = realpath(destination.deletingLastPathComponent().path, nil) else { throw map(errno: errno) }
+        defer { free(real) }
+        return URL(fileURLWithPath: String(cString: real), isDirectory: true)
+            .appendingPathComponent(destination.lastPathComponent)
+    }
+
+    /// `.create` needs the name free; `.replace` needs the confirmed entry still there.
+    static func checkIntent(_ intent: ExportWriteIntent, at destination: URL) throws(ExportWriteError) {
+        var info = stat()
+        let present = lstat(destination.path, &info) == 0
+        guard present || errno == ENOENT else { throw map(errno: errno) }
+        switch intent {
+        case .create: if present { throw .targetExists }
+        case .replace(let expected): if !present || ExportTargetIdentity(info) != expected { throw .targetChanged }
+        }
+    }
+
+    /// The irreversible step. Synchronous: called right after the last checks.
+    private func commit(_ temp: URL, to destination: URL, intent: ExportWriteIntent, keepScratch: inout Bool) throws {
+        guard case .replace(let expected) = intent else {
+            do { try fileOps.rename(temp.path, destination.path, UInt32(RENAME_EXCL)) } catch let error as POSIXError
+                where error.code == .EEXIST { throw ExportWriteError.targetExists }
+            return
+        }
+        do { try fileOps.rename(temp.path, destination.path, UInt32(RENAME_SWAP)) } catch let error as POSIXError
+            where [.ENOTSUP, .EINVAL].contains(error.code) {
+            try fileOps.replace(destination, temp)
+            return
+        }
+        // `temp` now names the entry that was at the destination; it must be the file the user confirmed.
+        var info = stat()
+        if lstat(temp.path, &info) == 0, ExportTargetIdentity(info) == expected { return }
+        do { try fileOps.rename(temp.path, destination.path, UInt32(RENAME_SWAP)) } catch {
+            keepScratch = true  // `temp` holds someone else's file: never delete it.
+            throw ExportWriteError.writeFailed
+        }
+        throw ExportWriteError.targetChanged
     }
 
     private struct FileIdentity: Equatable {
