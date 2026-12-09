@@ -107,7 +107,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
         let log = ExportStepLog()
         let writer = ExportWriter(leases: ExportLeases()) { step, url in log.append(step, url) }
         await #expect(throws: ExportWriteError.sourceIsTarget, "write \(kind)") {
-            try await writer.write(exported, to: target, source: fixture.source, access: fixture.access(target))
+            try await writer.write(exported, to: target, source: fixture.source, intent: .create, access: fixture.access(target))
         }
         #expect(!log.steps.contains(.tempCreate), "\(kind): \(log.steps)")
     }
@@ -121,7 +121,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     try FileManager.default.createSymbolicLink(at: sourceLink, withDestinationURL: fixture.source)
     #expect(throws: ExportWriteError.sourceIsTarget) { try ExportWriter.checkTarget(fixture.source, source: sourceLink) }
     await #expect(throws: ExportWriteError.sourceIsTarget) {
-        try await ExportWriter(leases: ExportLeases()).write(exported, to: fixture.source, source: sourceLink,
+        try await ExportWriter(leases: ExportLeases()).write(exported, to: fixture.source, source: sourceLink, intent: .create,
                                                              access: nil)
     }
     #expect(bytes(fixture.source) == fixture.sourceBytes)
@@ -148,7 +148,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
             try ExportWriter.checkTarget(target, source: fixture.source)
         }
         await #expect(throws: ExportWriteError.targetIsFolder, "\(target.lastPathComponent)") {
-            try await ExportWriter(leases: ExportLeases()).write(exported, to: target, source: fixture.source,
+            try await ExportWriter(leases: ExportLeases()).write(exported, to: target, source: fixture.source, intent: .create,
                                                                  access: nil)
         }
     }
@@ -161,7 +161,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     let leases = ExportLeases()
     let log = ExportStepLog()
     let url = try await ExportWriter(leases: leases) { step, url in log.append(step, url) }
-        .write(exported, to: target, source: fixture.source, access: fixture.access(target))
+        .write(exported, to: target, source: fixture.source, intent: .create, access: fixture.access(target))
     #expect(url.standardizedFileURL == target.standardizedFileURL)
     #expect(bytes(target) == exported)
     #expect(bytes(fixture.source) == fixture.sourceBytes)
@@ -179,7 +179,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
 @Test(.timeLimit(.minutes(2))) func exportWriterReplacesOtherFile() async throws {
     let fixture = try ExportFixture(); defer { fixture.cleanup() }
     let other = try fixture.other()
-    let url = try await ExportWriter(leases: ExportLeases()).write(exported, to: other, source: fixture.source,
+    let url = try await ExportWriter(leases: ExportLeases()).write(exported, to: other, source: fixture.source, intent: .create,
                                                                    access: fixture.access(other))
     #expect(url.standardizedFileURL == other.standardizedFileURL)
     #expect(bytes(other) == exported)
@@ -191,7 +191,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     let fixture = try ExportFixture(); defer { fixture.cleanup() }
     let leases = ExportLeases()
     let target = fixture.named("panel-choice.png")
-    _ = try await ExportWriter(leases: leases).write(exported, to: target, source: fixture.source, access: nil)
+    _ = try await ExportWriter(leases: leases).write(exported, to: target, source: fixture.source, intent: .create, access: nil)
     #expect(bytes(target) == exported)
     #expect(await leases.requests.isEmpty)
 }
@@ -217,7 +217,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
                     if step == failing { throw error }
                 }
                 await #expect(throws: expected, "\(label)") {
-                    try await writer.write(exported, to: target, source: fixture.source, access: fixture.access(target))
+                    try await writer.write(exported, to: target, source: fixture.source, intent: .create, access: fixture.access(target))
                 }
                 #expect(listing(fixture.folder) == before, "\(label)")
                 if let temp = log.url(at: .tempCreate) {
@@ -242,7 +242,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
             if step == .identityCheck { withUnsafeCurrentTask { $0?.cancel() } }
         }
         let task = Task {
-            try await writer.write(exported, to: target, source: fixture.source, access: nil)
+            try await writer.write(exported, to: target, source: fixture.source, intent: .create, access: nil)
         }
         await #expect(throws: ExportWriteError.cancelled, "replace=\(replace)") { try await task.value }
         #expect(listing(fixture.folder) == before, "replace=\(replace)")
@@ -256,7 +256,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     let writer = ExportWriter(leases: ExportLeases()) { step, url in log.append(step, url) }
     let task = Task {
         withUnsafeCurrentTask { $0?.cancel() }
-        return try await writer.write(exported, to: target, source: fixture.source, access: nil)
+        return try await writer.write(exported, to: target, source: fixture.source, intent: .create, access: nil)
     }
     await #expect(throws: ExportWriteError.cancelled) { try await task.value }
     #expect(!log.steps.contains(.tempCreate))
@@ -275,7 +275,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
         }
     }
     await #expect(throws: ExportWriteError.sourceIsTarget) {
-        try await writer.write(exported, to: other, source: source, access: nil)
+        try await writer.write(exported, to: other, source: source, intent: .create, access: nil)
     }
     #expect(bytes(source) == fixture.sourceBytes)
     #expect(bytes(other) == fixture.sourceBytes)
@@ -286,14 +286,14 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     let gone = fixture.named("gone.jpg")
     let target = fixture.named("photo-edited.jpg")
     await #expect(throws: ExportWriteError.sourceMissing) {
-        try await ExportWriter(leases: ExportLeases()).write(exported, to: target, source: gone, access: nil)
+        try await ExportWriter(leases: ExportLeases()).write(exported, to: target, source: gone, intent: .create, access: nil)
     }
     let source = fixture.source
     let writer = ExportWriter(leases: ExportLeases()) { step, _ in
         if step == .identityCheck { try FileManager.default.removeItem(at: source) }
     }
     await #expect(throws: ExportWriteError.sourceMissing) {
-        try await writer.write(exported, to: target, source: source, access: nil)
+        try await writer.write(exported, to: target, source: source, intent: .create, access: nil)
     }
     #expect(listing(fixture.folder).isEmpty)
 }
@@ -305,7 +305,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: fixture.folder.path)
         let before = listing(fixture.folder)
         await #expect(throws: ExportWriteError.permissionDenied, "replace=\(replace)") {
-            try await ExportWriter(leases: ExportLeases()).write(exported, to: target, source: fixture.source,
+            try await ExportWriter(leases: ExportLeases()).write(exported, to: target, source: fixture.source, intent: .create,
                                                                  access: nil)
         }
         #expect(listing(fixture.folder) == before, "replace=\(replace)")
@@ -316,7 +316,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     let fixture = try ExportFixture(); defer { fixture.cleanup() }
     let target = fixture.base.appendingPathComponent("gone/photo-edited.jpg")
     await #expect(throws: ExportWriteError.folderMissing) {
-        try await ExportWriter(leases: ExportLeases()).write(exported, to: target, source: fixture.source, access: nil)
+        try await ExportWriter(leases: ExportLeases()).write(exported, to: target, source: fixture.source, intent: .create, access: nil)
     }
 }
 
@@ -327,7 +327,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
     let target = try fixture.other()
     let before = listing(fixture.folder)
     await #expect(throws: ExportWriteError.accessLost) {
-        try await ExportWriter(leases: leases).write(exported, to: target, source: fixture.source,
+        try await ExportWriter(leases: leases).write(exported, to: target, source: fixture.source, intent: .create,
                                                      access: fixture.access(target))
     }
     #expect(listing(fixture.folder) == before)
@@ -343,7 +343,7 @@ private func sourceTargets(_ fixture: ExportFixture) throws -> [(String, URL)] {
         let writer = ExportWriter(leases: leases) { step, url in
             if [.tempCreate, .write, .move].contains(step), await leases.held > 0 { log.append(step, url) }
         }
-        _ = try await writer.write(exported, to: target, source: fixture.source, access: fixture.access(target))
+        _ = try await writer.write(exported, to: target, source: fixture.source, intent: .create, access: fixture.access(target))
         #expect(log.steps == [.tempCreate, .write, .move], "replace=\(replace)")
         let (held, taken) = (await leases.held, await leases.acquired)
         #expect(held == 0 && taken == 1, "replace=\(replace)")

@@ -14,6 +14,43 @@ public enum ExportWriteError: Error, Equatable, Sendable {
     /// The destination is a folder (or a link or alias to one).
     case targetIsFolder
     case sourceMissing, permissionDenied, diskFull, folderMissing, accessLost, cancelled, writeFailed
+    /// A new-name export found a file at the destination that appeared after the choice; that file is left alone.
+    case targetExists
+    /// A confirmed replace found the destination gone or no longer the file that was confirmed; nothing is replaced.
+    case targetChanged
+}
+
+/// The identity (device and inode, the entry itself, links not followed) of a destination the user confirmed to replace.
+public struct ExportTargetIdentity: Equatable, Sendable {
+    let device: dev_t, inode: ino_t
+}
+
+/// What the caller asked for: a new file under a name that did not exist, or replacing a confirmed existing file.
+public enum ExportWriteIntent: Equatable, Sendable {
+    /// Create a new file; a file that appears under the name before the move is never replaced (`targetExists`).
+    case create
+    /// Replace the existing file that was confirmed, and only that file (`targetChanged` otherwise).
+    case replace(ExportTargetIdentity)
+
+    /// The replace intent for the file now at `destination`, captured when the user confirms the overwrite.
+    public static func replacing(_ destination: URL) throws(ExportWriteError) -> ExportWriteIntent {
+        throw .writeFailed
+    }
+}
+
+/// The file-system operations the writer performs on the temporary file and the destination. Tests substitute them to
+/// fail a real write part-way, a sync, a close or the move itself.
+struct ExportFileOps: Sendable {
+    var write: @Sendable (Int32, Data) throws -> Void
+    var sync: @Sendable (Int32) throws -> Void
+    var close: @Sendable (Int32) throws -> Void
+    /// `renamex_np` with the given flags; throws `POSIXError` on failure.
+    var rename: @Sendable (String, String, UInt32) throws -> Void
+    /// `FileManager.replaceItemAt(_:withItemAt:)`, for a volume that cannot swap.
+    var replace: @Sendable (URL, URL) throws -> Void
+
+    static let system = ExportFileOps(write: { _, _ in }, sync: { _ in }, close: { _ in },
+                                      rename: { _, _, _ in }, replace: { _, _ in })
 }
 
 /// Writes already-encoded export bytes to a user-chosen destination (ADR-007, ADR-020, #1059).
@@ -27,9 +64,14 @@ public struct ExportWriter: Sendable {
     public typealias StepHook = @Sendable (ExportWriteStep, URL) async throws -> Void
     let leases: any AccessLeasing
     let stepHook: StepHook?
+    let fileOps: ExportFileOps
 
     public init(leases: any AccessLeasing, stepHook: StepHook? = nil) {
-        self.leases = leases; self.stepHook = stepHook
+        self.init(leases: leases, stepHook: stepHook, fileOps: .system)
+    }
+
+    init(leases: any AccessLeasing, stepHook: StepHook?, fileOps: ExportFileOps) {
+        self.leases = leases; self.stepHook = stepHook; self.fileOps = fileOps
     }
 
     /// Refuses a destination that is the source by identity (device and inode, links followed, a Finder alias
@@ -50,7 +92,7 @@ public struct ExportWriter: Sendable {
 
     /// `access` is the lease covering the destination (an Access Root), or nil for a save-panel choice, which the
     /// sandbox grants to the process for that path.
-    public func write(_ bytes: Data, to destination: URL, source: URL,
+    public func write(_ bytes: Data, to destination: URL, source: URL, intent: ExportWriteIntent,
                       access: AccessRequest?) async throws(ExportWriteError) -> URL {
         do {
             try Task.checkCancellation()
