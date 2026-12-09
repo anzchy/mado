@@ -16,7 +16,7 @@ export function notVerifiedGates(gates) {
   return Array.isArray(gates) ? gates.filter(g => g && notVerifiedEscape(g)) : [];
 }
 
-export function gateVerdict(gates, { today } = {}) {
+export function gateVerdict(gates, { today, requireSourceScans = false } = {}) {
   const problems = [];
   if (!Array.isArray(gates)) return { complete: false, problems: ['missing gate list'] };
   const byName = new Map();
@@ -27,14 +27,16 @@ export function gateVerdict(gates, { today } = {}) {
     if (byName.has(gate.name)) problems.push(`duplicate ${gate.name}`);
     byName.set(gate.name, gate);
   }
-  // An implementer may skip node only for a product-only diff (validated by evidence.mjs check).
-  // owner-gates runs source-scans in exactly that case; tooling diffs run node instead.
   const node = byName.get('node');
   for (const name of MANDATORY_GATES) {
-    if (name === 'source-scans' && !node?.scopeSkip) continue;
+    if (name === 'source-scans' && !requireSourceScans) continue;
     const gate = byName.get(name);
     const kind = name === 'source-scans' ? ' for product-only diff' : '';
     if (!gate) problems.push(`missing ${name}${kind}`);
+    else if (name === 'source-scans' && (gate.scopeSkip !== undefined || gate.notVerified !== undefined ||
+      sourceScansTextSaysLaneSkipped(`${gate.keyLine ?? ''} ${gate.command ?? ''}`)))
+      problems.push(`source-scans must be executed${kind}`);
+    else if (name === 'source-scans' && gate.exitCode !== 0) problems.push(`failed ${name}: ${gate.exitCode}${kind}`);
     else if (gate.exitCode !== 0 && !notVerifiedEscape(gate) && !gate.disposition) problems.push(`failed ${name}: ${gate.exitCode}${kind}`);
   }
   // #892 fix1 review M1: a skipped node lane is recorded only as a scopeSkip, which evidence.mjs check judges (role and diff);
@@ -44,6 +46,22 @@ export function gateVerdict(gates, { today } = {}) {
   // #892: a flake disposition is checked wherever it appears; only a valid one on a failed node gate counts.
   for (const gate of byName.values()) if (gate.disposition !== undefined) problems.push(...flakeDispositionProblems(gate, today));
   return { complete: problems.length === 0, problems };
+}
+
+const sourceScansTextSaysLaneSkipped = text => /\bsource[- ]scans(?:\s+lane)?\s*[=:]?\s*skip(?:ped)?\b|\bskip(?:ped)?\s+(?:the\s+)?source[- ]scans(?:\s+lane)?\b/i.test(text);
+
+// #916 added the separate scan on 2026-11-27 14:25:20 UTC. Its earlier records have no scan entry.
+// Keep that narrow historical shape valid when rechecking or linking; current records cannot claim it.
+export function sourceScansRequired(files, record) {
+  const legacy = record?.role === 'implementer' && record.gates?.some(g => g.name === 'node' && g.scopeSkip) &&
+    !record.gates?.some(g => g.name === 'source-scans') &&
+    typeof record.recordedAt === 'string' && !Number.isNaN(Date.parse(record.recordedAt)) &&
+    Date.parse(record.recordedAt) < Date.parse('2026-11-27T14:25:20Z');
+  return (files === null || productOnlyDiff(files)) && !legacy;
+}
+
+export function productOnlyDiff(files) {
+  return Array.isArray(files) && files.length > 0 && !nodeLaneRequired(files);
 }
 
 

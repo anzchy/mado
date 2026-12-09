@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const skill = fileURLToPath(new URL('../', import.meta.url));
 const script = name => path.join(skill, 'scripts', name);
-const mandatoryNames = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design'];
+const mandatoryNames = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design', 'source-scans'];
 const gates = (overrides = {}) => mandatoryNames.map(name => ({ name, command: name, exitCode: overrides[name] ?? 0 }));
 function run(cmd, args, cwd, input) {
   return spawnSync(cmd, args, { cwd, encoding: 'utf8', input });
@@ -186,7 +186,7 @@ test('1043 product-only evidence binds source-scans while tooling evidence may s
   fs.writeFileSync(path.join(f.dir, 'App/Mado.swift'), 'struct Mado {}\n');
   assert.equal(run('git', ['add', 'App/Mado.swift'], f.dir).status, 0);
   assert.equal(run('git', ['commit', '-qm', 'product change'], f.dir).status, 0);
-  const productGates = gates().map(g => g.name === 'node' ? { ...g, scopeSkip: 'implementer product-only diff' } : g);
+  const productGates = gates().filter(g => g.name !== 'source-scans').map(g => g.name === 'node' ? { ...g, scopeSkip: 'implementer product-only diff' } : g);
   recordFor(f, { role: 'implementer', gates: productGates });
   const missing = check(f, f.head());
   assert.equal(missing.status, 1, missing.stderr);
@@ -205,6 +205,60 @@ test('1043 product-only evidence binds source-scans while tooling evidence may s
   assert.equal(run('git', ['commit', '-qm', 'tooling change'], f.dir).status, 0);
   recordFor(f, { gates: gates() });
   assert.equal(check(f, f.head()).status, 0);
+});
+
+test('1043 fix1 checks source-scans from the diff, execution evidence, and role', t => {
+  const f = fixture(t);
+  fs.mkdirSync(path.join(f.dir, 'App'));
+  fs.writeFileSync(path.join(f.dir, 'App/Mado.swift'), 'struct Mado {}\n');
+  assert.equal(run('git', ['add', 'App/Mado.swift'], f.dir).status, 0);
+  assert.equal(run('git', ['commit', '-qm', 'product change'], f.dir).status, 0);
+  const scan = { name: 'source-scans', command: 'node --test source-scans', exitCode: 0, keyLine: 'pass 12' };
+  const recorded = (list, role = 'implementer') => { recordFor(f, { role, gates: list }); return check(f, f.head()); };
+  const withoutScan = gates().filter(g => g.name !== 'source-scans');
+  for (const list of [withoutScan, [...withoutScan, { ...scan, exitCode: 1 }],
+    [...withoutScan, { ...scan, scopeSkip: 'not run' }],
+    [...withoutScan, { ...scan, command: 'source-scans=skipped' }],
+    [...withoutScan, { ...scan, keyLine: 'source-scans lane skipped' }],
+    [...withoutScan, { ...scan, notVerified: 'not run' }]]) {
+    const result = recorded(list);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /source-scans.*product-only diff/);
+  }
+  assert.equal(recorded([...withoutScan, scan]).status, 0);
+  const nonImplementer = recorded(gates().map(g => g.name === 'node' ? { ...g, scopeSkip: 'not run' } : g), 'delegator');
+  assert.equal(nonImplementer.status, 1);
+  assert.match(nonImplementer.stderr, /node scope skip refused/);
+  assert.equal(run('git', ['update-ref', 'refs/remotes/origin/main', f.head()], f.dir).status, 0);
+  fs.mkdirSync(path.join(f.dir, '.agents'));
+  fs.writeFileSync(path.join(f.dir, '.agents/tool.mjs'), 'export const tool = true;\n');
+  assert.equal(run('git', ['add', '.agents/tool.mjs'], f.dir).status, 0);
+  assert.equal(run('git', ['commit', '-qm', 'tooling change'], f.dir).status, 0);
+  assert.equal(recorded([...withoutScan, { ...scan, exitCode: 1 }]).status, 0);
+  assert.equal(run('git', ['update-ref', 'refs/remotes/origin/main', f.head()], f.dir).status, 0);
+  fs.appendFileSync(path.join(f.dir, 'App/Mado.swift'), 'struct More {}\n');
+  fs.writeFileSync(path.join(f.dir, '.agents/another.mjs'), 'export const another = true;\n');
+  assert.equal(run('git', ['add', 'App/Mado.swift', '.agents/another.mjs'], f.dir).status, 0);
+  assert.equal(run('git', ['commit', '-qm', 'mixed change'], f.dir).status, 0);
+  assert.equal(recorded(withoutScan).status, 0);
+});
+
+test('1043 fix1 rechecks pre-916 implementer evidence without a scan entry', t => {
+  const f = fixture(t);
+  fs.mkdirSync(path.join(f.dir, 'App'));
+  fs.writeFileSync(path.join(f.dir, 'App/Mado.swift'), 'struct Mado {}\n');
+  assert.equal(run('git', ['add', 'App/Mado.swift'], f.dir).status, 0);
+  assert.equal(run('git', ['commit', '-qm', 'product change'], f.dir).status, 0);
+  recordFor(f, { role: 'implementer', gates: gates().filter(g => g.name !== 'source-scans').map(g =>
+    g.name === 'node' ? { ...g, scopeSkip: 'product-only diff' } : g) });
+  const file = path.join(f.dir, '.build/mado-verify', `${f.head()}.json`);
+  const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+  old.recordedAt = '2026-11-27T14:25:19.000Z';
+  fs.writeFileSync(file, JSON.stringify(old));
+  assert.equal(check(f, f.head()).status, 0);
+  old.recordedAt = '2026-11-27T14:25:20.000Z';
+  fs.writeFileSync(file, JSON.stringify(old));
+  assert.match(check(f, f.head()).stderr, /missing source-scans for product-only diff/);
 });
 
 test('manual check fails on a missing or foreign commentUrl', t => {

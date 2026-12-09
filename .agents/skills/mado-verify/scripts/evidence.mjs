@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
-import { failingTestInDiff, flakyGates, gateVerdict, listDiffPaths, nodeLaneRequired, notVerifiedGates, reviewRefKind,
+import { failingTestInDiff, flakyGates, gateVerdict, listDiffPaths, nodeLaneRequired, notVerifiedGates, reviewRefKind, sourceScansRequired,
   TDD_SEPARATION_MODE, tddSeparationFindings, tddSeparationRequired } from './gate-policy.mjs';
 import { evaluateSeparation, summaryLine } from './tdd-separation.mjs';
 import { directFingerprints, evaluateReuse, linkedLanes, verifyLinkedRecord } from './reuse-policy.mjs';
@@ -89,9 +89,10 @@ function check(args) {
     throw new Error('reused lanes require a verified linked record');
   // #892: a node scope skip (implementer run) and a flake disposition are judged against the record's base..head diff.
   const node = Array.isArray(record.gates) ? record.gates.find(g => g?.name === 'node') : undefined;
+  const diffFiles = typeof record.base === 'string' && /^[0-9a-f]{7,40}$/i.test(record.base) ? listDiffPaths(worktree, record.base, named) : null;
   if (node?.scopeSkip || node?.disposition) {
     // #892 fix1: NUL-delimited raw paths (gate-policy.mjs listDiffPaths), not Git's quoted display form.
-    const files = typeof record.base === 'string' && /^[0-9a-f]{7,40}$/i.test(record.base) ? listDiffPaths(worktree, record.base, named) : null;
+    const files = diffFiles;
     const what = node.scopeSkip ? 'node scope skip' : 'node flake disposition';
     if (files === null) throw new Error(`${what}: cannot list the diff ${record.base}..${named}`);
     // #892 fix1 WI-4: only an implementer run (owner-gates.sh --role implementer, written to the record) may skip node.
@@ -117,7 +118,7 @@ function check(args) {
     }
   }
   // #898: recompute the tdd-separation lane on the record's range (via the old range for a linked record) and compare.
-  const sepFiles = typeof record.base === 'string' && /^[0-9a-f]{7,40}$/i.test(record.base) ? listDiffPaths(worktree, record.base, named) : null;
+  const sepFiles = diffFiles;
   const sepRequired = sepFiles === null ? true : tddSeparationRequired(sepFiles);
   let recomputed;
   if (sepRequired || record.tddSeparation !== undefined) {
@@ -128,7 +129,7 @@ function check(args) {
   }
   const separation = tddSeparationFindings({ stored: record.tddSeparation, recomputed, required: sepRequired, mode: TDD_SEPARATION_MODE });
   if (separation.problems.length) throw new Error(`tdd-separation refused: ${separation.problems.join('; ')}`);
-  const verdict = gateVerdict(record.gates);
+  const verdict = gateVerdict(record.gates, { requireSourceScans: sourceScansRequired(diffFiles, record) });
   if (!verdict.complete) throw new Error(`record gates incomplete: ${verdict.problems.join(', ')}`);
   console.log(`OK head=${named} issue=${record.issue} comment=${record.commentUrl}`);
   for (const warning of worktreeWarnings) console.log(warning);
