@@ -442,11 +442,48 @@ test('898 WI-2 after a rebase the old range is evaluated and carried over only w
   assert.equal(carried.verdict, 'pass', JSON.stringify(carried));
   assert.equal(carried.carriedFrom, oldHead);
   assert.equal(carried.head, f.head());
+  assert.equal(carried.receipts[0].status, 'held');
+  assert.match(sep.summaryLine(carried), new RegExp(`carried-from=${oldHead.slice(0, 7)}`));
   // A changed implementation commit does not map: no carry-over.
   f.write('App/Foo.swift', 'struct Foo { func bar() -> Int { 2 } }\n'); f.git('add', '-A'); f.git('commit', '-q', '--amend', '--no-edit');
+  const changedHead = f.head();
   const changed = f.evaluate({ base: newBase, rebasedFrom: { base: oldBase, head: oldHead } });
   assert.equal(changed.verdict, 'unknown');
-  assert.match(changed.reason ?? '', /map/);
+  assert.equal(changed.carriedFrom, undefined);
+  assert.equal(changed.reason, `rebase: commit 2 of ${oldBase.slice(0, 7)}..${oldHead.slice(0, 7)} does not map to ${newBase.slice(0, 7)}..${changedHead.slice(0, 7)} (its replayed tree or its message differs)`);
+  assert.match(sep.summaryLine(changed), /commit 2/);
+  assert.doesNotMatch(sep.summaryLine(changed), /carried-from=/);
+
+  // The same old receipt range cannot carry onto a different two-commit history.
+  f.git('switch', '-q', '-c', 'other', newBase);
+  f.write('docs/other.md', 'different first commit\n'); f.commit('unrelated first');
+  f.write('App/Foo.swift', 'struct Foo { func different() {} }\n'); f.commit('unrelated second');
+  const otherHead = f.head();
+  const other = f.evaluate({ base: newBase, rebasedFrom: { base: oldBase, head: oldHead } });
+  assert.equal(other.verdict, 'unknown');
+  assert.equal(other.carriedFrom, undefined);
+  assert.equal(other.reason, `rebase: commit 1 of ${oldBase.slice(0, 7)}..${oldHead.slice(0, 7)} does not map to ${newBase.slice(0, 7)}..${otherHead.slice(0, 7)} (its replayed tree or its message differs)`);
+});
+
+test('1045 real gate rejects malformed and unresolved rebase endpoints with useful report-only errors', t => {
+  const f = repo(t); compliant(f);
+  const common = ['gate', '--worktree', f.dir, '--base', f.base, '--head', f.head(), '--archive', f.archive, '--waivers', f.waivers];
+  for (const [range, diagnostic] of [
+    ['base.head', '--rebased-from needs <old-base>..<old-head>'],
+    [`${f.base}..missing-endpoint`, `--rebased-from ${f.base}..missing-endpoint is not two commits in ${f.dir}`],
+  ]) {
+    const out = path.join(f.dir, `range-${range.replace(/[^a-z0-9]/gi, '-')}.json`);
+    const r = run('node', [lane, ...common, '--rebased-from', range, '--out', out], f.dir);
+    assert.equal(r.status, 0, 'report-only error must not fail the gate');
+    if (fs.existsSync(out)) {
+      const result = JSON.parse(fs.readFileSync(out, 'utf8'));
+      assert.equal(result.verdict, 'error');
+      assert.equal(result.mode, 'report-only');
+      assert.equal(result.reason, diagnostic);
+    } else assert.equal(range, 'base.head', 'only parse failures precede --out');
+    assert.equal(r.stdout.trim(), `tdd-separation=error (${diagnostic}) mode=report-only`);
+    assert.doesNotMatch(r.stdout, /carried-from=/);
+  }
 });
 
 // fix1 WI-5 (gpt F5, opus M5): carry only a byte-identical replay of every commit; a merge of main counts only its own changes.

@@ -118,6 +118,11 @@ node() { export PATH="$FIXTURE_BIN:$PATH"; "$FIXTURE_BIN/node" "$@"; }
 xcodegen() { "$FIXTURE_BIN/xcodegen" "$@"; }
 source "$OWNER" \${=OWNER_ARGS} "$FIXTURE_DIR" fixture-sha run fixture-base
 `);
+  if (options.rawLeadingArgs || options.rawTrailingArgs) {
+    const invocation = fs.readFileSync(shell, 'utf8').replace('source "$OWNER" ${=OWNER_ARGS} "$FIXTURE_DIR" fixture-sha run fixture-base',
+      `source "$OWNER" ${options.rawLeadingArgs ?? '${=OWNER_ARGS}'} "$FIXTURE_DIR" fixture-sha run fixture-base ${options.rawTrailingArgs ?? ''}`);
+    fs.writeFileSync(shell, invocation);
+  }
   // #891: start from fixtureEnv so the caller's heavy-lock handoff and timing overrides never reach the
   // fixture's own top-level lock, then apply this fixture's private values.
   const env = fixtureEnv({ PATH: `${bin}:${process.env.PATH}`, FIXTURE_BIN: bin, FIXTURE_DIR: dir, OWNER: path.join(dir, '.agents/skills/mado-delegator/scripts/owner-gates.sh'),
@@ -597,22 +602,44 @@ test('898 WI-3 owner-gates writes the tdd-separation line and its JSON path, and
   }
 });
 
-test('1045 owner-gates forwards a verified pre-rebase range and keeps the default lane call unchanged', t => {
-  for (const [args, expected] of [
-    [[], []],
-    [['--rebased-from', 'old-base..old-head'], ['--rebased-from', 'old-base..old-head']],
-    [['--role', 'implementer', '--rebased-from', 'old-base..old-head'], ['--rebased-from', 'old-base..old-head']],
+test('1045 leading rebase option forwards one exact argv value; default, empty and late options do not enable carry', t => {
+  const line = 'tdd-separation=pass mode=report-only receipts=0 held=0 refused=0 unknown=0 waived=0 exceptions=0';
+  for (const [args, expected, role] of [
+    [[], [], 'delegator'],
+    [['--rebased-from', 'old-base..old-head'], ['--rebased-from', 'old-base..old-head'], 'delegator'],
+    [['--role', 'implementer', '--rebased-from', 'old-base..old-head'], ['--rebased-from', 'old-base..old-head'], 'implementer'],
   ]) {
-    const marker = path.join(os.tmpdir(), `sep-rebase-${process.pid}-${args.length}`);
+    const marker = path.join(os.tmpdir(), `sep-rebase-${process.pid}-${args.length}-${role}-${expected.length}`);
     t.after(() => fs.rmSync(marker, { force: true }));
-    const f = fixture(t, 'pass', 2, true, { args, env: {
-      SEP_LINE: 'tdd-separation=pass mode=report-only receipts=1 held=1 refused=0 unknown=0 waived=0 exceptions=0 carried-from=old-head',
-      SEP_MARKER: marker,
+    const f = fixture(t, 'pass', 2, true, { args, env: { SEP_LINE: line, SEP_MARKER: marker } });
+    assert.equal(f.result.status, 0, f.result.stderr + f.summary);
+    assert.deepEqual(fs.readFileSync(marker, 'utf8').split('\n').slice(9).filter(Boolean), expected, args.join(' '));
+    assert.match(f.summary, new RegExp(`^role=${role}$`, 'm'));
+    assert.ok(f.summary.split('\n').includes(line), f.summary);
+    assert.doesNotMatch(f.summary, /carried-from=/);
+  }
+  const emptyMarker = path.join(os.tmpdir(), `sep-empty-${process.pid}`);
+  t.after(() => fs.rmSync(emptyMarker, { force: true }));
+  const empty = fixture(t, 'pass', 2, true, { rawLeadingArgs: "--rebased-from ''", env: { SEP_LINE: line, SEP_MARKER: emptyMarker } });
+  assert.equal(empty.result.status, 0, empty.result.stderr + empty.summary);
+  assert.deepEqual(fs.readFileSync(emptyMarker, 'utf8').split('\n').slice(9).filter(Boolean), []);
+  assert.ok(empty.summary.split('\n').includes(line));
+  // The parser consumes options only before worktree. A late option is positional/extra input, never a carry request.
+  const late = fixture(t, 'pass', 2, true, { rawTrailingArgs: '--rebased-from old-base..old-head', env: { SEP_LINE: line, SEP_MARKER: path.join(os.tmpdir(), `sep-late-${process.pid}`) } });
+  t.after(() => fs.rmSync(late.env.SEP_MARKER, { force: true }));
+  assert.equal(late.result.status, 0, late.result.stderr + late.summary);
+  assert.deepEqual(fs.readFileSync(late.env.SEP_MARKER, 'utf8').split('\n').slice(9).filter(Boolean), []);
+});
+
+test('1045 malformed nonempty rebase values reach the separation lane unchanged', t => {
+  for (const value of ['old-base.old-head', 'missing..head']) {
+    const marker = path.join(os.tmpdir(), `sep-invalid-${process.pid}-${value}`);
+    t.after(() => fs.rmSync(marker, { force: true }));
+    const f = fixture(t, 'pass', 2, true, { args: ['--rebased-from', value], env: {
+      SEP_LINE: 'tdd-separation=error (invalid range) mode=report-only', SEP_MARKER: marker,
     } });
     assert.equal(f.result.status, 0, f.result.stderr + f.summary);
-    const argv = fs.readFileSync(marker, 'utf8').split('\n');
-    assert.deepEqual(argv.slice(9), expected, args.join(' '));
-    assert.match(f.summary, /held=1 .*carried-from=old-head/);
+    assert.deepEqual(fs.readFileSync(marker, 'utf8').split('\n').slice(9).filter(Boolean), ['--rebased-from', value]);
   }
 });
 
