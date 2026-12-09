@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { gateVerdict, MANDATORY_GATES } from './gate-policy.mjs';
+import { gateVerdict, listDiffPaths, MANDATORY_GATES, sourceScansRequired } from './gate-policy.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const allowlistPath = '.agents/skills/mado-verify/scripts/reuse-allowlist.json';
@@ -77,7 +77,8 @@ export function evaluateReuse(cwd, oldBase, newBase, oldHead, newHead) {
     const recordPath = path.join(cwd, '.build/mado-verify', `${oldHead}.json`);
     let original;
     try { original = JSON.parse(fs.readFileSync(recordPath, 'utf8')); } catch { return rerun('old record missing'); }
-    if (original.head !== oldHead || original.base !== oldBase || original.link || original.complete !== true || !gateVerdict(original.gates).complete)
+    if (original.head !== oldHead || original.base !== oldBase || original.link || original.complete !== true ||
+      !gateVerdict(original.gates, { requireSourceScans: sourceScansRequired(listDiffPaths(cwd, oldBase, oldHead), original) }).complete)
       return rerun('old record/base invalid');
     for (const name of REUSED_LANES) {
       const gate = original.gates.find(item => item.name === name);
@@ -100,6 +101,8 @@ export function linkedLanes(gates, oldHead, original) {
   for (const gate of gates) if (gate.reusedFrom !== undefined && !REUSED_LANES.includes(gate.name))
     throw new Error(`${gate.name}: reuse not allowed`);
   for (const name of MANDATORY_GATES) {
+    // Linked records execute node on the new head; source-scans runs only when an implementer skips node.
+    if (name === 'source-scans' && !gates.some(item => item.name === name)) continue;
     const gate = gates.find(item => item.name === name);
     if (!gate) throw new Error(`missing ${name}`);
     if (REUSED_LANES.includes(name)) {
@@ -129,6 +132,8 @@ export function verifyLinkedRecord(cwd, record) {
   const expected = linkedLanes(record.gates, oldHead, result.original);
   if (JSON.stringify(record.lanes) !== JSON.stringify(expected)) throw new Error('linked lane provenance mismatch');
   const old = JSON.parse(fs.readFileSync(path.join(cwd, '.build/mado-verify', `${oldHead}.json`), 'utf8'));
-  if (old.issue !== record.issue || !old.complete || !gateVerdict(old.gates).complete) throw new Error('linked original record is not green for this issue');
+  if (old.issue !== record.issue || !old.complete ||
+    !gateVerdict(old.gates, { requireSourceScans: sourceScansRequired(listDiffPaths(cwd, oldBase, oldHead), old) }).complete)
+    throw new Error('linked original record is not green for this issue');
   return true;
 }

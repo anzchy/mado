@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 
 // The completion ladder is shared by the evidence writer and the manual `evidence.mjs check`.
-export const MANDATORY_GATES = Object.freeze(['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design']);
+export const MANDATORY_GATES = Object.freeze(['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design', 'source-scans']);
 
 // Codex sandboxed panes cannot get a key window, so hosted App focus tests cannot run there. Such a run is recorded as
 // NOT VERIFIED with a reason; the delegator's owner-gates run in the desktop session is the binding App test result.
@@ -16,7 +16,7 @@ export function notVerifiedGates(gates) {
   return Array.isArray(gates) ? gates.filter(g => g && notVerifiedEscape(g)) : [];
 }
 
-export function gateVerdict(gates, { today } = {}) {
+export function gateVerdict(gates, { today, requireSourceScans = false } = {}) {
   const problems = [];
   if (!Array.isArray(gates)) return { complete: false, problems: ['missing gate list'] };
   const byName = new Map();
@@ -27,19 +27,42 @@ export function gateVerdict(gates, { today } = {}) {
     if (byName.has(gate.name)) problems.push(`duplicate ${gate.name}`);
     byName.set(gate.name, gate);
   }
+  const node = byName.get('node');
   for (const name of MANDATORY_GATES) {
+    if (name === 'source-scans' && !requireSourceScans) continue;
     const gate = byName.get(name);
-    if (!gate) problems.push(`missing ${name}`);
-    else if (gate.exitCode !== 0 && !notVerifiedEscape(gate) && !gate.disposition) problems.push(`failed ${name}: ${gate.exitCode}`);
+    const kind = name === 'source-scans' ? ' for product-only diff' : '';
+    if (!gate) problems.push(`missing ${name}${kind}`);
+    else if (name === 'source-scans' && (gate.scopeSkip !== undefined || gate.notVerified !== undefined ||
+      sourceScansTextSaysLaneSkipped(gate.keyLine ?? '') || sourceScansTextSaysLaneSkipped(gate.command ?? '')))
+      problems.push(`source-scans must be executed${kind}`);
+    else if (name === 'source-scans' && gate.exitCode !== 0) problems.push(`failed ${name}: ${gate.exitCode}${kind}`);
+    else if (gate.exitCode !== 0 && !notVerifiedEscape(gate) && !gate.disposition) problems.push(`failed ${name}: ${gate.exitCode}${kind}`);
   }
   // #892 fix1 review M1: a skipped node lane is recorded only as a scopeSkip, which evidence.mjs check judges (role and diff);
   // a skip copied into keyLine or command would bypass that check.
-  const node = byName.get('node');
   if (node && !node.scopeSkip && nodeTextSaysLaneSkipped(`${node.keyLine ?? ''} ${node.command ?? ''}`))
     problems.push('node: a skipped node lane must be recorded as scopeSkip (evidence.mjs check judges it)');
   // #892: a flake disposition is checked wherever it appears; only a valid one on a failed node gate counts.
   for (const gate of byName.values()) if (gate.disposition !== undefined) problems.push(...flakeDispositionProblems(gate, today));
   return { complete: problems.length === 0, problems };
+}
+
+// The gate name already identifies the lane. An unqualified skip in either field is a lane skip unless it is a test count.
+const sourceScansTextSaysLaneSkipped = text => uncountedSkip(text);
+
+// #916 added the separate scan on 2026-11-27 14:25:20 UTC. Its earlier records have no scan entry.
+// Keep that narrow historical shape valid when rechecking or linking; current records cannot claim it.
+export function sourceScansRequired(files, record) {
+  const legacy = record?.role === 'implementer' && record.gates?.some(g => g.name === 'node' && g.scopeSkip) &&
+    !record.gates?.some(g => g.name === 'source-scans') &&
+    typeof record.recordedAt === 'string' && !Number.isNaN(Date.parse(record.recordedAt)) &&
+    Date.parse(record.recordedAt) < Date.parse('2026-11-27T14:25:20Z');
+  return (files === null || productOnlyDiff(files)) && !legacy;
+}
+
+export function productOnlyDiff(files) {
+  return Array.isArray(files) && files.length > 0 && !nodeLaneRequired(files);
 }
 
 
@@ -49,8 +72,9 @@ export function gateVerdict(gates, { today } = {}) {
 // any "skip"/"skipped" left (for example "skipped (" or "node lane skipped") counts.
 const LANE_SKIP = /\bnode\s*[=:]\s*skip(?:ped)?\b/i;
 const SKIP_COUNT = /\bskip(?:ped)?\s*[:=]?\s*\d+\b|\b\d+\s+skip(?:ped)?\b(?!\s*\()/gi;
+const uncountedSkip = text => /\bskip(?:ped)?\b/i.test(text.replace(SKIP_COUNT, ' '));
 export function nodeTextSaysLaneSkipped(text) {
-  return LANE_SKIP.test(text) || /\bskip(?:ped)?\b/i.test(text.replace(SKIP_COUNT, ' '));
+  return LANE_SKIP.test(text) || uncountedSkip(text);
 }
 
 // #892 (owner 2026-11-25): an implementer runs the node lane only when the diff touches one of these prefixes; the

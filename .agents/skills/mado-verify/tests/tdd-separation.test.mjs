@@ -727,7 +727,7 @@ test('898 WI-3 findings: mandatory refuses, report-only warns, tooling without a
   }
 });
 
-const mandatoryNames = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design'];
+const mandatoryNames = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design', 'source-scans'];
 function recordFor(f, data) {
   const source = path.join(f.home, 'input.json');
   fs.writeFileSync(source, JSON.stringify({ issue: 1, task: 'i1', branch: 'topic', head: f.head(), integrity: 'none', byType: [], notVerified: ['none'],

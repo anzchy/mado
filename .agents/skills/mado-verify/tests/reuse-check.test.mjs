@@ -12,7 +12,7 @@ const script = path.join(skill, 'scripts/reuse-check.mjs');
 const evidence = path.join(skill, 'scripts/evidence.mjs');
 const policy = path.join(skill, 'scripts/gate-policy.mjs');
 const verifierScripts = fileURLToPath(new URL('../../mado-delegator/scripts/', import.meta.url));
-const gateNames = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design'];
+const gateNames = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design', 'source-scans'];
 const run = (cwd, command, args) => spawnSync(command, args, { cwd, encoding: 'utf8' });
 function git(cwd, ...args) {
   const r = run(cwd, 'git', args);
@@ -192,6 +192,23 @@ test('linked record accepts byte-for-byte copied old Swift/lcov results', t => {
   }
   assert.equal(recordLinked(f, input).status, 0);
   assert.equal(run(f.dir, 'node', [f.evidence, 'check', '--head', f.newHead, '--issue', '772']).status, 0);
+});
+
+test('1043 fix1 linked record accepts a pre-916 old implementer scope skip', t => {
+  const f = fixture(t);
+  const file = path.join(f.dir, '.build/mado-verify', `${f.oldHead}.json`);
+  const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+  old.role = 'implementer';
+  old.recordedAt = '2026-11-27T14:25:19.000Z';
+  old.gates = old.gates.filter(g => g.name !== 'source-scans');
+  delete old.lanes['source-scans'];
+  old.gates.find(g => g.name === 'node').scopeSkip = 'product-only diff';
+  old.lanes.node.status = 'scope-skip';
+  fs.writeFileSync(file, JSON.stringify(old));
+  assert.match(verdict(f).stdout, /^REUSE\b/);
+  assert.equal(recordLinked(f).status, 0);
+  const checked = run(f.dir, 'node', [f.evidence, 'check', '--head', f.newHead, '--issue', '772']);
+  assert.equal(checked.status, 0, checked.stderr);
 });
 
 function linkedInput(f) {
