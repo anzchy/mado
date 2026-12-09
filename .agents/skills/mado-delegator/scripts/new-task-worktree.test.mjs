@@ -39,8 +39,21 @@ function fixture(t) {
   const helperRun = (...args) => run('bash', [helper, ...args, '--pane-home', home, '--task', 'i651', '--handoff', handoff, '--root', root], root);
   const marker = () => JSON.parse(fs.readFileSync(path.join(home, '.build/mado-verify/target-worktree'), 'utf8'));
   const hasMarker = () => fs.existsSync(path.join(home, '.build/mado-verify/target-worktree'));
-  return { root, home, handoff, helperRun, marker, hasMarker };
+  return { root, home, handoff, helperRun, marker, hasMarker, claims };
 }
+
+test('#953 malformed recorded paths are refused before branch, worktree or marker creation', t => {
+  const f = fixture(t);
+  for (const bad of ['./tracked.txt', 'a//tracked.txt', 'a/../tracked.txt', '/tracked.txt']) {
+    fs.writeFileSync(path.join(f.claims, '651.json'), JSON.stringify({ issue: 651, paths: [bad] }));
+    const r = f.helperRun('651', 'demo');
+    assert.notEqual(r.status, 0, `${bad}: ${r.stdout}`);
+    assert.match(r.stderr, /no recorded overlap claim/);
+    assert.equal(fs.existsSync(path.join(f.root, '651-demo')), false, bad);
+    assert.equal(git(f.home, 'branch', '--list', 'task/651-demo'), '');
+    assert.equal(f.hasMarker(), false, bad);
+  }
+});
 
 test('#901 the helper creates the worktree and branch from origin/main, writes the marker and prints the dispatch lines', t => {
   const f = fixture(t);

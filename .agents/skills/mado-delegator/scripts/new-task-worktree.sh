@@ -53,13 +53,21 @@ if [[ -z $claims ]]; then
   [[ -d $HOME/.mado ]] && claims=$(cd "$HOME/.mado" && pwd -P)/herdr/claims
 fi
 claim_file=$claims/$issue.json
-claim_out=$(python3 - "$claim_file" "$issue" <<'PY' 2>/dev/null
-import json, sys
+claim_out=$(python3 - "$claim_file" "$issue" "$here/overlap-check.py" <<'PY' 2>/dev/null
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("overlap_check", sys.argv[3])
+overlap_check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(overlap_check)
 record = json.load(open(sys.argv[1], encoding="utf-8"))
 paths, upstream = record.get("paths"), record.get("upstream", "origin/main")
 if record.get("issue") != int(sys.argv[2]) or not isinstance(paths, list) or not paths \
-        or not all(isinstance(p, str) and p and "\n" not in p for p in paths) \
+        or not all(isinstance(p, str) for p in paths) \
         or not isinstance(upstream, str) or not upstream or "\n" in upstream:
+    sys.exit(1)
+try:
+    for path in paths:
+        overlap_check.validate_claim_path(path)
+except overlap_check.UsageError:
     sys.exit(1)
 print("\n".join([upstream, *paths]))
 PY

@@ -126,6 +126,16 @@ def spec_overlap(a, b):
     return None
 
 
+def validate_claim_path(path):
+    """Keep spelling exact; a final slash alone denotes a directory claim."""
+    if not isinstance(path, str) or not path or path.startswith("/") or any(c in path for c in "\n\r\0"):
+        raise UsageError(f"invalid repository-relative claim path: {path!r}")
+    segments = path[:-1].split("/") if path.endswith("/") else path.split("/")
+    if any(segment in ("", ".", "..") for segment in segments):
+        raise UsageError(f"invalid repository-relative claim path: {path!r}")
+    return path
+
+
 def landed(upstream, branch):
     """#930 fix2: upstream already holds everything the branch changes (a squash merge): a trial merge of the two
     leaves upstream's own tree."""
@@ -162,6 +172,8 @@ def claimed_elsewhere(upstream, paths, own):
             issue, theirs = record["issue"], record["paths"]
             if not isinstance(issue, int) or not isinstance(theirs, list) or not all(isinstance(p, str) for p in theirs):
                 raise ValueError("bad fields")
+            for path in theirs:
+                validate_claim_path(path)
         except (OSError, ValueError, KeyError, TypeError) as e:
             raise UsageError(f"unreadable claim record {file} ({e}); record that issue's claim again or remove the file") from e
         if issue == own or not live(record, upstream):
@@ -255,6 +267,9 @@ def main(argv):
         if args.mode == "claim" and args.record is not None and not re.fullmatch(r"[1-9][0-9]*", args.record):
             raise UsageError(f"--record needs a positive issue number, got {args.record!r}")
         droppable = args.mode == "claim" and args.record is not None
+        if args.mode == "claim":
+            for path in args.paths:
+                validate_claim_path(path)
         resolve(args.upstream)
         if args.mode == "trial":
             trees = worktree_branches()
