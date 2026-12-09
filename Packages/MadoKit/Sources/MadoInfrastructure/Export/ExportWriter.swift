@@ -61,8 +61,8 @@ struct ExportFileOps: Sendable {
                 var offset = 0
                 while offset < raw.count {
                     let written = Darwin.write(descriptor, raw.baseAddress! + offset, raw.count - offset)
-                    guard written >= 0 || errno == EINTR else { throw posix(errno) }
-                    offset += max(written, 0)
+                    guard written >= 0 else { if errno == EINTR { continue }; throw posix(errno) }
+                    offset += written
                 }
             }
         },
@@ -71,7 +71,8 @@ struct ExportFileOps: Sendable {
         rename: { from, to, flags in if renamex_np(from, to, flags) != 0 { throw posix(errno) } },
         replace: { destination, item in _ = try FileManager.default.replaceItemAt(destination, withItemAt: item) })
 
-    static func posix(_ code: Int32) -> POSIXError { POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+    /// A POSIX-domain error for `code`; `ExportWriter.map` classifies it like any other POSIX error.
+    static func posix(_ code: Int32) -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
 }
 
 /// Writes already-encoded export bytes to a user-chosen destination (ADR-007, ADR-020, #1059).
@@ -204,12 +205,12 @@ public struct ExportWriter: Sendable {
     /// The irreversible step. Synchronous: called right after the last checks.
     private func commit(_ temp: URL, to destination: URL, intent: ExportWriteIntent, keepScratch: inout Bool) throws {
         guard case .replace(let expected) = intent else {
-            do { try fileOps.rename(temp.path, destination.path, UInt32(RENAME_EXCL)) } catch let error as POSIXError
-                where error.code == .EEXIST { throw ExportWriteError.targetExists }
+            do { try fileOps.rename(temp.path, destination.path, UInt32(RENAME_EXCL)) } catch
+                where Self.posixCode(error) == EEXIST { throw ExportWriteError.targetExists }
             return
         }
-        do { try fileOps.rename(temp.path, destination.path, UInt32(RENAME_SWAP)) } catch let error as POSIXError
-            where [.ENOTSUP, .EINVAL].contains(error.code) {
+        do { try fileOps.rename(temp.path, destination.path, UInt32(RENAME_SWAP)) } catch
+            where Self.cannotSwap.contains(Self.posixCode(error)) {
             try fileOps.replace(destination, temp)
             return
         }
@@ -221,6 +222,15 @@ public struct ExportWriter: Sendable {
             throw ExportWriteError.writeFailed
         }
         throw ExportWriteError.targetChanged
+    }
+
+    /// What a volume without `RENAME_SWAP` reports.
+    private static let cannotSwap: [Int32?] = [ENOTSUP, EINVAL]
+
+    /// The POSIX code of `error`, or nil for another domain.
+    static func posixCode(_ error: any Error) -> Int32? {
+        let ns = error as NSError
+        return ns.domain == NSPOSIXErrorDomain ? Int32(ns.code) : nil
     }
 
     private struct FileIdentity: Equatable {
