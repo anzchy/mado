@@ -181,6 +181,29 @@ class OverlapCheckTests(unittest.TestCase):
         self.assertIn("HOTSPOT", result.stdout)
         self.assertIn("sequence", result.stdout.lower())
 
+    def test_record_rejects_ambiguous_paths_before_writing_even_against_a_hotspot(self):
+        self.branch("p/canvas", **{"App/CanvasWindowController.swift": "new canvas\n"})
+        claim_file = Path(ENV["MADO_CLAIMS_DIR"]) / "953.json"
+        for bad in ("./App/CanvasWindowController.swift", "App//CanvasWindowController.swift",
+                    "App/../App/CanvasWindowController.swift", "App/./CanvasWindowController.swift",
+                    "/App/CanvasWindowController.swift"):
+            rc, _, result = self.run_check("claim", "--branches", "p/canvas", "--record", "953", "--", bad)
+            self.assertEqual(rc, 3, (bad, result.stdout, result.stderr))
+            self.assertIn("invalid repository-relative claim path", result.stderr)
+            self.assertFalse(claim_file.exists(), bad)
+
+    def test_record_preserves_canonical_paths_and_directory_overlap(self):
+        self.branch("p/canvas", **{"App/CanvasWindowController.swift": "new canvas\n"})
+        rc, _, result = self.run_check("claim", "--branches", "p/canvas", "--record", "953", "--", "App/")
+        self.assertEqual(rc, 1, result.stderr)
+        self.assertIn("App/CanvasWindowController.swift", result.stdout)
+        rc, _, result = self.run_check("claim", "--branches", "p/canvas", "--record", "953", "--", "App/With Space.swift")
+        self.assertEqual(rc, 0, result.stderr)
+        record = json.loads((Path(ENV["MADO_CLAIMS_DIR"]) / "953.json").read_text())
+        self.assertEqual(record["paths"], ["App/With Space.swift"])
+        rc, _, result = self.run_check("claim", "--branches", "p/canvas", "--record", "954", "--", "app/With Space.swift")
+        self.assertEqual(rc, 0, result.stderr)
+
     def test_claim_ledger_hotspot_warns_without_refusal(self):
         self.branch("p/ledger", **{"docs/feature-ledger.md": "other row\n"})
         result = subprocess.run(["python3", str(SCRIPT), "claim", "--branches", "p/ledger", "--",
