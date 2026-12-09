@@ -23,13 +23,19 @@
 # #898: a tdd-separation= line (report-only today) and <prefix>-tdd-separation.json follow the node lane.
 set -u
 here=${0:A:h}
-role=delegator role_source='default (not passed)' expected_branch='' have_branch=0
+role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from=''
 # #930: --branch <name> (before <worktree>, with or after --role) refuses a worktree that is not on that branch.
-while [[ ${1:-} == --role || ${1:-} == --branch ]]; do
-  if [[ $1 == --role ]]; then role=${2:-} role_source=--role; else expected_branch=${2:-} have_branch=1; fi
+while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from ]]; do
+  if [[ $1 == --role ]]; then
+    role=${2:-} role_source=--role
+  elif [[ $1 == --branch ]]; then
+    expected_branch=${2:-} have_branch=1
+  else
+    rebased_from=${2:-}
+  fi
   (( $# >= 2 )) && shift 2 || shift 1
 done
-(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --branch <name> (before <worktree>) refuses another branch"; exit 2; }
+(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
 s=$o/$p-summary.txt
 summary_error() { echo "owner-gates: cannot write summary $s" >&2; exit 1; }
@@ -268,8 +274,10 @@ if [[ -n ${OWNER_GATES_ACCEPT_WAIVERS:-} ]]; then
     print -r -- "owner-gates: warning: OWNER_GATES_ACCEPT_WAIVERS ignored in the implementer role" >&2
   fi
 fi
+sep_rebase=()
+[[ -n $rebased_from ]] && sep_rebase=(--rebased-from "$rebased_from")
 sep_line=$(node "$here/../../mado-verify/scripts/tdd-separation.mjs" gate --worktree "$wt" --base "$mb" --head "$(git rev-parse HEAD)" \
-  --out "$o/$p-tdd-separation.json" "${sep_accept[@]}" 2> "$o/$p-tdd-separation.log")
+  --out "$o/$p-tdd-separation.json" "${sep_rebase[@]}" "${sep_accept[@]}" 2> "$o/$p-tdd-separation.log")
 sep_code=$?
 sep_line=${sep_line%%$'\n'*}
 [[ $sep_line == tdd-separation=* ]] || sep_line="tdd-separation=error (no result line; exit $sep_code; see $p-tdd-separation.log)"
