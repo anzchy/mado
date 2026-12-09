@@ -93,20 +93,35 @@ import MadoInfrastructure
     typealias HeldImage = (nonce: UUID, png: Data, visibleFrame: NSRect)
     /// The image last sent for a table, with its request's nonce, for Recognise Text Only (#879 fix1 WI-1).
     var heldImage: HeldImage? { held.last }
-    /// At most two images, each tied to the request it went with: the one Mado's capture run is on, and the newest.
+    /// Every accepted Mado run's image plus the newest sent image, each tied to its request nonce (#962).
     private var held: [HeldImage] = []
-    /// The request Mado's capture run is on (Mado names it when the run starts); nil when there is none.
+    /// The request Mado's capture run is on (legacy test seam); nil when there is none.
     var currentRun: () -> UUID? = { nil }
+    /// All accepted Mado runs may coexist when two copies share this helper (#962).
+    var isCurrentRun: ((UUID) -> Bool)?
+    /// Register the nonce-specific Darwin signal before writing the request; unregister when its image leaves.
+    var didHold: (UUID) -> Void = { _ in }
+    var didRelease: (UUID) -> Void = { _ in }
 
     /// Sends an image request and holds the image, tied to that request, for Recognise Text Only on its result. The
-    /// image of the request Mado's latest capture run started on stays when a later one is sent (a busy Mado drops
-    /// the later one); any other earlier image goes. An image whose send fails goes at once (#879 fix1 WI-3).
+    /// images of accepted Mado runs stay when a later one is sent (a busy Mado can drop the later one); any other
+    /// earlier image goes. An image whose send fails goes at once (#879 fix1 WI-3, #962).
     func sendImage(_ png: Data, visibleFrame: NSRect) async -> Failure? {
         let nonce = UUID()
         let run = currentRun()
-        held = held.filter { $0.nonce == run } + [(nonce, png, visibleFrame)]
+        let retained = held.filter { isCurrentRun?($0.nonce) ?? ($0.nonce == run) }
+        let retainedNonces = Set(retained.map { $0.nonce })
+        for image in held {
+            guard !retainedNonces.contains(image.nonce) else { continue }
+            didRelease(image.nonce)
+        }
+        held = retained + [(nonce, png, visibleFrame)]
+        didHold(nonce)
         let failure = await send(.image, image: png, nonce: nonce)
-        if failure != nil { held.removeAll { $0.nonce == nonce } }
+        if failure != nil {
+            held.removeAll { $0.nonce == nonce }
+            didRelease(nonce)
+        }
         return failure
     }
 
@@ -115,7 +130,24 @@ import MadoInfrastructure
     func takeForTextOnly(claim: UUID?) -> (png: Data, visibleFrame: NSRect)? {
         guard let claim, let index = held.firstIndex(where: { $0.nonce == claim }) else { return nil }
         let image = held.remove(at: index)
+        didRelease(image.nonce)
         return (image.png, image.visibleFrame)
+    }
+
+    /// Darwin's notification name identifies one held request; its defaults record must also show that the owning
+    /// Mado explicitly chose Text Only. A global, missing or stale claim cannot select the newest held image.
+    func takeForTextOnly(notification: String, claims: UserDefaultsCaptureTableTextOnlyClaim?)
+        -> (png: Data, visibleFrame: NSRect)? {
+        guard let nonce = UserDefaultsCaptureTableTextOnlyClaim.nonce(from: notification),
+              held.contains(where: { $0.nonce == nonce }), claims?.takeRequested(nonce) == true else { return nil }
+        return takeForTextOnly(claim: nonce)
+    }
+
+    /// The helper's OCR invocation boundary. Wrong, missing and duplicate notifications never invoke `recognise`.
+    func performTextOnly(notification: String, claims: UserDefaultsCaptureTableTextOnlyClaim?,
+                         recognise: ((png: Data, visibleFrame: NSRect)) -> Void) {
+        guard let region = takeForTextOnly(notification: notification, claims: claims) else { return }
+        recognise(region)
     }
 
     /// Sends one request; nil when Mado was told and woken.

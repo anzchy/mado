@@ -70,6 +70,7 @@ func png878() throws -> Data {
 
 @MainActor final class Rig878Run {
     let store = Store878()
+    private(set) var lastSentRequestNonce: UUID?
     let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 1), styleMask: [.borderless],
                         backing: .buffered, defer: true)
     let receiver: CaptureTableReceiver
@@ -154,8 +155,9 @@ func png878() throws -> Data {
     /// `frontApp` is the app the request names (#973 fix2 r1).
     func send(_ kind: CaptureTableRequest.Kind, image: Data? = nil, age: TimeInterval = 1,
               frontApp: CaptureTableRequest.FrontApp? = nil) async throws {
-        store.write(CaptureTableRequest(kind: kind, createdAt: Date().addingTimeInterval(-age), frontApp: frontApp),
-                    image: image)
+        let request = CaptureTableRequest(kind: kind, createdAt: Date().addingTimeInterval(-age), frontApp: frontApp)
+        lastSentRequestNonce = request.nonce
+        store.write(request, image: image)
         receiver.receive()
         try await settle()
     }
@@ -250,7 +252,8 @@ func issue878CapturedRegionGoesThroughConsentAndTheFlowAsItsOwnBytes() async thr
     // Recognise Text Only in the result panel goes back to the helper's on-device recognition.
     #expect(panel.canRecogniseTextOnly())
     panel.onRecogniseTextOnly()
-    #expect(rig.posted == [CaptureBarIdentity.tableTextOnlyNotification])
+    #expect(rig.posted == [UserDefaultsCaptureTableTextOnlyClaim.notification(
+        for: try #require(rig.lastSentRequestNonce))])
     #expect(rig.adapter.panel == nil)
 }
 
@@ -270,7 +273,9 @@ func issue878FailureSelectAgainAndTextOnlyGoBackToTheHelper() async throws {
     try await rig.send(.image, image: try png878())
     let second = try #require(rig.failures.last)
     second.1(.alertThirdButtonReturn)
-    #expect(rig.posted.last == CaptureBarIdentity.tableTextOnlyNotification)
+    #expect(rig.posted == [CaptureBarIdentity.tableSelectNotification,
+                           UserDefaultsCaptureTableTextOnlyClaim.notification(
+                            for: try #require(rig.lastSentRequestNonce))])
     #expect(rig.board.string(forType: .string) == "before")
 }
 
