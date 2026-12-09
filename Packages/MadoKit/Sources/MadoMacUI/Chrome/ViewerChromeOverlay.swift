@@ -684,7 +684,15 @@ final class ChromeBackdropRasterView: NSView {
         bounds = extent
     }
 
-    required init?(coder: NSCoder) { nil }
+    required init?(coder: NSCoder) {
+        // A failed NSView initializer still releases its allocated AppKit object.
+        // Initialize the base view first so its teardown never sees partial state.
+        source = CanvasBackdropFrame(image: nil, sourceSize: .zero,
+            transform: CanvasTransform(backingScale: 1), canvasSize: .zero,
+            background: .clear, generation: 0)
+        super.init(frame: .zero)
+        return nil
+    }
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
