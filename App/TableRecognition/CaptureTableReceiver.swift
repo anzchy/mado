@@ -40,9 +40,10 @@ final class CaptureTableHostWindow: NSPanel {
     private static let logger = Logger(subsystem: "io.github.anzchy.mado", category: "capture")
     /// Tells the helper (a Darwin notification name).
     var post: @MainActor (String) -> Void = { SettingsPanelWindow.postCaptureSignal($0) }
-    /// Names the request a capture run starts on (#879 fix1 WI-1): the helper keeps that image for the run's
-    /// Recognise Text Only and recognises it, never a later request's image the busy run dropped.
-    var claimTextOnly: @MainActor (UUID) -> Void = { UserDefaultsCaptureTableTextOnlyClaim.shared()?.write($0) }
+    /// Held for this receiver's process lifetime: a second Mado copy gets a different owner token (#962).
+    var textOnlyClaim = UserDefaultsCaptureTableTextOnlyClaim.shared()
+    /// Test observation of accepted nonces; the production write goes through `textOnlyClaim` above.
+    var claimTextOnly: @MainActor (UUID) -> Void = { _ in }
     /// The task checking setup now; tests await it.
     private(set) var setupTask: Task<Void, Never>?
     private var setupSheet: NSAlert?
@@ -52,7 +53,11 @@ final class CaptureTableHostWindow: NSPanel {
         self.store = store
         adapter = ViewerRecogniseTableAdapter(captureHost: host)
         adapter.selectAgain = { [weak self] in self?.post(CaptureBarIdentity.tableSelectNotification) }
-        adapter.recogniseCapturedTextOnly = { [weak self] in self?.post(CaptureBarIdentity.tableTextOnlyNotification) }
+        adapter.recogniseCapturedTextOnly = { [weak self] nonce in
+            guard let self, self.textOnlyClaim?.requestTextOnly(nonce) == true else { return }
+            self.post(UserDefaultsCaptureTableTextOnlyClaim.notification(for: nonce))
+        }
+        adapter.captureRunEnded = { [weak self] nonce in self?.textOnlyClaim?.clearAccepted(nonce) }
     }
 
     /// Installed once, at launch: the helper's notification, then a request left before Mado was running.
@@ -86,10 +91,11 @@ final class CaptureTableHostWindow: NSPanel {
                 log("capture table image outcome=dropped reason=busy")
                 return
             }
+            textOnlyClaim?.write(nonce)
             claimTextOnly(nonce)
             // The app the capture started over gets the front back if the run ends with no result (#973 fix2 r1).
             adapter.handedOffFront = taken.frontApp
-            adapter.startCaptured(png: png)
+            adapter.startCaptured(png: png, nonce: nonce)
         }
     }
 

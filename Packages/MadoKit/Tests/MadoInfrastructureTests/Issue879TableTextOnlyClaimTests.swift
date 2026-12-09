@@ -14,15 +14,19 @@ import MadoApplication
     #expect(claim.current() == nil)
     let first = UUID(), second = UUID()
     claim.write(first)
-    #expect(defaults.string(forKey: UserDefaultsCaptureTableTextOnlyClaim.key) == first.uuidString)
+    #expect(defaults.string(forKey: UserDefaultsCaptureTableTextOnlyClaim.key) == nil,
+            "the old unowned key is never written")
+    #expect(claim.hasClaim(first))
     #expect(claim.current() == first)
     claim.write(second)
     #expect(claim.current() == second, "the next run's request replaces it")
+    #expect(!claim.hasClaim(first))
     #expect(claim.take() == second)
     #expect(claim.current() == nil)
     #expect(claim.take() == nil)
     defaults.set("not-a-nonce", forKey: UserDefaultsCaptureTableTextOnlyClaim.key)
     #expect(claim.take() == nil)
-    #expect(defaults.object(forKey: UserDefaultsCaptureTableTextOnlyClaim.key) == nil, "removed, not kept")
+    #expect(defaults.string(forKey: UserDefaultsCaptureTableTextOnlyClaim.key) == "not-a-nonce",
+            "the legacy record is ignored, not consumed")
     #expect(UserDefaultsCaptureTableTextOnlyClaim.shared() != nil)
 }
