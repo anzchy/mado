@@ -1,36 +1,108 @@
 import Foundation
 import MadoApplication
 
-/// #879 fix1 WI-1: the request Mado's capture run is on. Mado writes its nonce in the App Group defaults when the
-/// run starts on a request's image; the helper reads it to keep that image for the run's Recognise Text Only, and
-/// recognises only that request's image. A request the busy run drops never becomes the claim.
+/// A table result's optional on-device Text Only action. Each accepted request has its own record, owned by a
+/// random token created for one Mado receiver lifetime. The helper reads by request nonce; a Mado can request the
+/// action only for a record it owns. The old single shared key is deliberately never read (#962).
 public final class UserDefaultsCaptureTableTextOnlyClaim: @unchecked Sendable {
+    /// Legacy #879 key, retained only so old records are explicitly ignored.
     public static let key = "captureTableTextOnlyClaim"
+    private static let prefix = "captureTableTextOnlyClaim.v2."
     private let defaults: UserDefaults
+    public let ownerID: UUID
+    private var latestNonce: UUID?
 
-    public init(defaults: UserDefaults) { self.defaults = defaults }
+    public init(defaults: UserDefaults, ownerID: UUID = UUID()) {
+        self.defaults = defaults
+        self.ownerID = ownerID
+    }
 
-    /// The shared suite; nil only when the App Group is unavailable.
+    /// A receiver holds this object for its lifetime. A helper may use another instance to read any request.
     public static func shared() -> UserDefaultsCaptureTableTextOnlyClaim? {
-        UserDefaults(suiteName: CaptureBarIdentity.appGroupID).map(UserDefaultsCaptureTableTextOnlyClaim.init(defaults:))
+        UserDefaults(suiteName: CaptureBarIdentity.appGroupID).map { UserDefaultsCaptureTableTextOnlyClaim(defaults: $0) }
     }
 
+    public static func key(for nonce: UUID) -> String { prefix + nonce.uuidString }
+
+    /// Darwin notifications carry no userInfo. The helper subscribes to this exact name before sending the
+    /// request, and the per-request defaults record supplies the owner and one-time action state.
+    public static func notification(for nonce: UUID) -> String {
+        CaptureBarIdentity.tableTextOnlyNotification + "." + nonce.uuidString
+    }
+
+    public static func nonce(from notification: String) -> UUID? {
+        let prefix = CaptureBarIdentity.tableTextOnlyNotification + "."
+        guard notification.hasPrefix(prefix) else { return nil }
+        return UUID(uuidString: String(notification.dropFirst(prefix.count)))
+    }
+
+    private enum State: String { case accepted, requested }
+
+    private func record(for nonce: UUID) -> (owner: UUID, state: State)? {
+        defaults.synchronize()
+        guard let raw = defaults.string(forKey: Self.key(for: nonce)) else { return nil }
+        let parts = raw.split(separator: "|", omittingEmptySubsequences: false)
+        guard parts.count == 2, let owner = UUID(uuidString: String(parts[0])),
+              let state = State(rawValue: String(parts[1])) else { return nil }
+        return (owner, state)
+    }
+
+    /// Accept one request for this receiver. Replacing this receiver's earlier run invalidates its late callback;
+    /// another Mado's record uses a different nonce and remains untouched.
     public func write(_ nonce: UUID) {
-        defaults.set(nonce.uuidString, forKey: Self.key)
+        if let previous = latestNonce, record(for: previous)?.owner == ownerID {
+            defaults.removeObject(forKey: Self.key(for: previous))
+        }
+        latestNonce = nonce
+        defaults.set("\(ownerID.uuidString)|\(State.accepted.rawValue)", forKey: Self.key(for: nonce))
         defaults.synchronize()
     }
 
-    /// Reads the claim and leaves it.
+    /// The request this receiver still owns; reading it leaves the claim in place.
     public func current() -> UUID? {
-        defaults.synchronize()
-        return defaults.string(forKey: Self.key).flatMap(UUID.init(uuidString:))
+        guard let latestNonce, record(for: latestNonce)?.owner == ownerID else { return nil }
+        return latestNonce
     }
 
-    /// Reads and removes the claim; anything that is not a nonce is removed and ignored.
-    public func take() -> UUID? {
-        let nonce = current()
-        defaults.removeObject(forKey: Self.key)
+    /// The helper uses this when deciding which previously sent images need to remain held. Invalid and legacy
+    /// records are never an accepted run.
+    public func hasClaim(_ nonce: UUID) -> Bool { record(for: nonce) != nil }
+
+    /// A result closed or failed without choosing Text Only. Only its owner may remove an accepted record; an
+    /// already requested action remains available to the helper even if the panel closes immediately afterward.
+    public func clearAccepted(_ nonce: UUID) {
+        guard let existing = record(for: nonce), existing.owner == ownerID,
+              existing.state == .accepted else { return }
+        defaults.removeObject(forKey: Self.key(for: nonce))
         defaults.synchronize()
+        if latestNonce == nonce { latestNonce = nil }
+    }
+
+    /// Result/failure action, called only by the Mado that accepted the nonce. A second action cannot post again.
+    @discardableResult public func requestTextOnly(_ nonce: UUID) -> Bool {
+        guard let existing = record(for: nonce), existing.owner == ownerID,
+              existing.state == .accepted else { return false }
+        defaults.set("\(ownerID.uuidString)|\(State.requested.rawValue)", forKey: Self.key(for: nonce))
+        defaults.synchronize()
+        guard let updated = record(for: nonce) else { return false }
+        return updated.owner == ownerID && updated.state == .requested
+    }
+
+    /// The single helper consumes a posted action once. A mere accepted claim, missing owner or malformed state
+    /// cannot select a held image.
+    @discardableResult public func takeRequested(_ nonce: UUID) -> Bool {
+        guard record(for: nonce)?.state == .requested else { return false }
+        defaults.removeObject(forKey: Self.key(for: nonce))
+        defaults.synchronize()
+        return true
+    }
+
+    /// Compatibility for the old same-handle tests; production uses `takeRequested` for a Text Only action.
+    public func take() -> UUID? {
+        guard let nonce = current() else { return nil }
+        defaults.removeObject(forKey: Self.key(for: nonce))
+        defaults.synchronize()
+        latestNonce = nil
         return nonce
     }
 }

@@ -49,7 +49,7 @@ func issue879TextOnlyOnTheFirstResultUsesItsOwnImageAfterASecondImageRequest() a
     #expect(await rig.transport.sentImage() == first, "Mado's run is A's")
     let panel = try #require(rig.adapter.panel)
     panel.onRecogniseTextOnly()
-    #expect(rig.posted == [CaptureBarIdentity.tableTextOnlyNotification])
+    #expect(rig.posted == [UserDefaultsCaptureTableTextOnlyClaim.notification(for: try #require(claims.first))])
     #expect(claims.count == 1, "Mado names its run's request; the dropped B is not a run")
     // The helper recognises A's image, never B's.
     let region = sender.takeForTextOnly(claim: claims.first)
@@ -94,7 +94,7 @@ func issue879FailureTextOnlyNamesTheRunsRequest() async throws {
     #expect(alert.buttons[2].title == "Recognise Text Only (On-device)")
     answer(.alertThirdButtonReturn)
     #expect(claims == [request.nonce])
-    #expect(rig.posted == [CaptureBarIdentity.tableTextOnlyNotification])
+    #expect(rig.posted == [UserDefaultsCaptureTableTextOnlyClaim.notification(for: request.nonce)])
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
@@ -130,6 +130,8 @@ func issue879HelperKeepsOnlyTheRunsImageAndTheNewestOne() async throws {
     claim.write(nonce)
     #expect(claim.current() == nonce)
     #expect(claim.current() == nonce, "reading the run's request leaves it")
-    #expect(UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults).take() == nonce)
+    #expect(UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults).take() == nil,
+            "a separate instance cannot take the owner's claim")
+    #expect(claim.take() == nonce)
     #expect(claim.take() == nil, "used up")
 }

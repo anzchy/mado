@@ -61,11 +61,13 @@ import MadoMacUI
     private lazy var tableSender: CaptureTableSender = {
         let sender = CaptureTableSender(store: FileCaptureTableHandoff.shared(),
                                         wake: { [mado] in try await mado.deliverTableRequest($0) })
-        sender.currentRun = { [tableTextOnlyClaim] in tableTextOnlyClaim?.current() }
+        sender.isCurrentRun = { [tableTextOnlyClaim] nonce in tableTextOnlyClaim?.hasClaim(nonce) == true }
+        sender.didHold = { [weak self] nonce in self?.observeTextOnly(nonce) }
+        sender.didRelease = { [weak self] nonce in self?.stopObservingTextOnly(nonce) }
         sender.frontApp = { [weak self] in self?.frontNote.atCapture }
         return sender
     }()
-    /// Which request Mado's Recognise Text Only is for (#879 fix1 WI-1); the image is held by `tableSender`.
+    /// Reads per-request owner/action records; the image remains held by `tableSender`.
     private let tableTextOnlyClaim = UserDefaultsCaptureTableTextOnlyClaim.shared()
 
     override init() {
@@ -164,8 +166,7 @@ import MadoMacUI
         textPresenter.recogniseTable = { [weak self] png, frame in self?.sendTableImage(png, visibleFrame: frame) }
         for name in [CaptureBarIdentity.switchChangedNotification, CaptureBarIdentity.shortcutsChangedNotification,
                      CaptureBarIdentity.chooseFolderNotification, CaptureBarIdentity.recordingBeganNotification,
-                     CaptureBarIdentity.recordingEndedNotification, CaptureBarIdentity.tableSelectNotification,
-                     CaptureBarIdentity.tableTextOnlyNotification] {
+                     CaptureBarIdentity.recordingEndedNotification, CaptureBarIdentity.tableSelectNotification] {
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                 Unmanaged.passUnretained(self).toOpaque(), { _, observer, name, _, _ in
                     guard let observer, let name else { return }
@@ -189,9 +190,30 @@ import MadoMacUI
         case CaptureBarIdentity.recordingBeganNotification: suspendShortcuts()
         case CaptureBarIdentity.recordingEndedNotification: resumeShortcuts()
         case CaptureBarIdentity.tableSelectNotification: startSelection(.region, purpose: .recogniseTable)
-        case CaptureBarIdentity.tableTextOnlyNotification: recogniseTableRegionText()
-        default: stopIfSwitchOff()
+        default:
+            if UserDefaultsCaptureTableTextOnlyClaim.nonce(from: name) != nil {
+                recogniseTableRegionText(notification: name)
+            } else { stopIfSwitchOff() }
         }
+    }
+
+    /// Darwin does not accept a nil observation name. Register the exact nonce before the helper sends its image,
+    /// then remove that observer when the held image leaves. No global Text Only signal can pick a different image.
+    private func observeTextOnly(_ nonce: UUID) {
+        let name = UserDefaultsCaptureTableTextOnlyClaim.notification(for: nonce)
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(self).toOpaque(), { _, observer, name, _, _ in
+                guard let observer, let name else { return }
+                let helper = Unmanaged<CaptureHelperDelegate>.fromOpaque(observer).takeUnretainedValue()
+                let received = name.rawValue as String
+                Task { @MainActor in helper.received(received) }
+            }, name as CFString, nil, .deliverImmediately)
+    }
+
+    private func stopObservingTextOnly(_ nonce: UUID) {
+        let name = UserDefaultsCaptureTableTextOnlyClaim.notification(for: nonce)
+        CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(self).toOpaque(), CFNotificationName(name as CFString), nil)
     }
 
     /// The saved origin for this display arrangement, clamped on screen; the bar starts shown (#1011).
@@ -470,13 +492,15 @@ import MadoMacUI
 
     /// Recognise Text Only from Mado's table result or failure: the image of the request Mado names, on this Mac
     /// (#878, #879 fix1 WI-1); a claim for an earlier request than the held image's gets nothing.
-    private func recogniseTableRegionText() {
-        guard let region = tableSender.takeForTextOnly(claim: tableTextOnlyClaim?.current()) else { return }
-        let ticket = textPresenter.ticket()
-        Task { [weak self] in
+    private func recogniseTableRegionText(notification: String) {
+        tableSender.performTextOnly(notification: notification, claims: tableTextOnlyClaim) { [weak self] region in
             guard let self else { return }
-            _ = try? await textPresenter.recognise(ticket: ticket, read: { region },
-                                                   willPresent: { [statusPanel] in statusPanel?.orderOut(nil) })
+            let ticket = textPresenter.ticket()
+            Task { [weak self] in
+                guard let self else { return }
+                _ = try? await textPresenter.recognise(ticket: ticket, read: { region },
+                                                       willPresent: { [statusPanel] in statusPanel?.orderOut(nil) })
+            }
         }
     }
 

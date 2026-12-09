@@ -93,7 +93,12 @@ import MadoInfrastructure
     var selectAgain: (@MainActor () -> Void)?
     var recogniseTextOnly: @MainActor (CanvasWindowController) -> Void = { $0.recogniseTextAdapter.startOnDevice() }
     /// The capture path's Recognise Text Only: the helper recognises the same region on this Mac (#878).
-    var recogniseCapturedTextOnly: (@MainActor () -> Void)?
+    var recogniseCapturedTextOnly: (@MainActor (UUID) -> Void)?
+    /// Clears an accepted, unrequested claim when its capture flow closes or is cancelled.
+    var captureRunEnded: (@MainActor (UUID) -> Void)?
+    /// The accepted request that produced this capture flow. A later run replaces it, but old callbacks retain
+    /// their flow/panel guards and cannot act on the replacement (#962).
+    private var capturedNonce: UUID?
     /// The capture path's window for the sheets (#878); nil for a viewer's adapter.
     let captureHost: NSWindow?
     /// Puts the capture host in front and key, so its sheet takes the keyboard (#878). Mado's activation is asked for
@@ -200,9 +205,11 @@ import MadoInfrastructure
 
     /// Recognises a captured region (#878): the PNG the helper read, as it is; Retry sends the same bytes. Ignored
     /// while a run is busy.
-    func startCaptured(png: Data) {
+    func startCaptured(png: Data, nonce: UUID) {
         guard captureHost != nil, flow?.isBusy != true else { return }
+        endCapturedRun()
         closePanel(returnFocus: false)
+        capturedNonce = nonce
         sourceImage = CGImageSourceCreateWithData(png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
         let source: @Sendable () async throws -> Data = { png }
         retryImage = source
@@ -369,7 +376,7 @@ import MadoInfrastructure
         showCaptureHost(for: flow.state, busy: flow.isBusy)
         switch flow.state {
         case .idle, .cancelled:
-            break
+            if !flow.isBusy { endCapturedRun() }
         case .consent(let host):
             guard consentSheet == nil else { return }
             let alert = Self.consentAlert(host: host)
@@ -444,6 +451,7 @@ import MadoInfrastructure
     }
 
     private func showPanel(_ result: RecognisedTableResult) {
+        guard let flow else { return }
         if let panel { panel.update(result); return }
         let panel = RecognisedTablePanel(result: result, sourceImage: sourceImage)
         panel.onCopy = { [weak self] in self?.flow?.copyTable() }
@@ -460,7 +468,10 @@ import MadoInfrastructure
             guard let controller = self.controller else { return false }
             return self.isCurrent && controller.recogniseTextAdapter.canStart
         }
-        panel.onRecogniseTextOnly = { [weak self] in self?.recogniseTextOnlyFromPanel() }
+        panel.onRecogniseTextOnly = { [weak self, weak panel, weak flow] in
+            guard let self, let panel, let flow, self.panel === panel, self.flow === flow else { return }
+            self.recogniseTextOnlyFromPanel()
+        }
         self.panel = panel
         if captureHost == nil, let frame = controller?.window?.frame {
             let size = panel.frame.size
@@ -476,9 +487,9 @@ import MadoInfrastructure
     /// More › Recognise Text Only (On-device), only on its own click: the table panel gives way to the viewer's
     /// on-device text recognition of the same image. Nothing is sent.
     private func recogniseTextOnlyFromPanel() {
-        if captureHost != nil, let recogniseCapturedTextOnly {
-            closePanel(returnFocus: false)
-            recogniseCapturedTextOnly()
+        if captureHost != nil, let recogniseCapturedTextOnly, let nonce = capturedNonce {
+            closePanel(returnFocus: false, preservingTextOnlyClaim: true)
+            recogniseCapturedTextOnly(nonce)
             return
         }
         guard let controller, isCurrent, controller.recogniseTextAdapter.canStart else { return }
@@ -487,7 +498,8 @@ import MadoInfrastructure
     }
 
     /// Closing the panel ends the run; focus goes back to the image (story 52).
-    private func closePanel(returnFocus: Bool) {
+    private func closePanel(returnFocus: Bool, preservingTextOnlyClaim: Bool = false) {
+        if preservingTextOnlyClaim { capturedNonce = nil } else { endCapturedRun() }
         guard let panel else { return }
         self.panel = nil
         sourceImage = nil
@@ -515,6 +527,13 @@ import MadoInfrastructure
         flow = nil
         sourceImage = nil
         retryImage = nil
+        endCapturedRun()
+    }
+
+    private func endCapturedRun() {
+        guard let nonce = capturedNonce else { return }
+        capturedNonce = nil
+        captureRunEnded?(nonce)
     }
 
     /// The viewer still shows the image the run started on.
@@ -708,7 +727,8 @@ import MadoInfrastructure
         } else if action == String(localized: "Select Again") {
             selectAgain?()
         } else if action == String(localized: "Recognise Text Only (On-device)") {
-            if captureHost != nil { recogniseCapturedTextOnly?() } else if let controller { recogniseTextOnly(controller) }
+            if captureHost != nil, let nonce = capturedNonce { recogniseCapturedTextOnly?(nonce) }
+            else if let controller { recogniseTextOnly(controller) }
         }
     }
 }
