@@ -156,8 +156,20 @@ if tr '\0' '\n' < "$diff_file" | grep -Eq "$app_facing"; then
     echo 'apptests-retained: missing positive passing count' >> "$o/$p-apptests-retained.log"
     retained_code=1
   fi
+  permission_skips=''
+  if grep -q '^skipped-permission=' "$o/$p-apptests-retained.log"; then
+    if (( retained_code == 0 )) &&
+       [[ $(grep -c '^skipped-permission=' "$o/$p-apptests-retained.log") == 1 ]] &&
+       grep -q '^skipped-permission=2$' "$o/$p-apptests-retained.log" &&
+       grep -Eq '^Tests run: [1-9][0-9]*, Failures: 0, Errors: 0, Skipped: 2$' "$o/$p-apptests-retained.log"; then
+      permission_skips=' skipped-permission=2'
+    else
+      echo 'apptests-retained: invalid permission skip evidence' >> "$o/$p-apptests-retained.log"
+      retained_code=1
+    fi
+  fi
   retained_counts=$(sed -nE 's/^Tests run: ([0-9]+), Failures: ([0-9]+).*/\1\/\2/p' "$o/$p-apptests-retained.log" | tail -1)
-  lane_result apptests-retained $retained_code "${retained_counts:-0/0}"
+  lane_result apptests-retained $retained_code "${retained_counts:-0/0}${permission_skips}"
   if [[ ${OWNER_GATES_HOSTED:-0} == 1 ]]; then
     if (( build_code == 0 )); then
       env -u MADO_APP_FILTER $hl node scripts/tdd/app-lane.mjs '^MadoHostedFocusTests\.' > "$o/$p-apptests-hosted.log" 2>&1
@@ -172,10 +184,10 @@ if tr '\0' '\n' < "$diff_file" | grep -Eq "$app_facing"; then
     fi
     lane_result apptests-hosted $hosted_code
     grep -E '^Tests run: [0-9]+' "$o/$p-apptests-hosted.log" | tail -1 | sed 's/^/apptests-hosted: /' >> "$s" || true
-    if (( retained_code != 0 )); then lane_result apptests $retained_code; else lane_result apptests $hosted_code; fi
+    if (( retained_code != 0 )); then lane_result apptests $retained_code; else lane_result apptests $hosted_code "$([[ $hosted_code == 0 ]] && echo "${permission_skips# }")"; fi
   else
     echo 'apptests-hosted=skipped (OWNER_GATES_HOSTED=0; hosted CI binding)' >> "$s"
-    lane_result apptests $retained_code
+    lane_result apptests $retained_code "${permission_skips# }"
   fi
 else
   $hl xcodebuild build -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath .build/dd-ci \

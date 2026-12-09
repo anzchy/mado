@@ -331,6 +331,22 @@ test('manual check requires the apptests gate; a recorded skip is exit 0 with th
   recordFor(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, keyLine: 'apptests=skip (no App-facing change)' } : g) });
   assert.equal(check(f, f.head()).status, 0);
 });
+test('1044 evidence records and renders retained permission skips with hosted CI binding', t => {
+  const f = fixture(t);
+  const app = {name:'apptests', command:'retained App lane', exitCode:0, skippedPermission:2,
+    keyLine:'Tests run: 1023, Failures: 0, Errors: 0, Skipped: 2; skipped-permission=2; hosted CI binding'};
+  recordFor(f, {gates:gates().map(g => g.name === 'apptests' ? app : g)});
+  const record = JSON.parse(fs.readFileSync(path.join(f.dir,'.build/mado-verify',`${f.head()}.json`)));
+  assert.equal(record.lanes.apptests.status,'skipped-permission');
+  assert.equal(check(f,f.head()).status,0);
+  const input = path.join(f.dir,'.build/input.json');
+  const rendered = run('node',[script('evidence.mjs'),'render',input],f.dir);
+  assert.match(rendered.stdout,/skipped-permission=2; hosted CI binding/);
+  for(const broken of [{...app,exitCode:70},{...app,skippedPermission:3},{...app,keyLine:'Tests run: 1023, Failures: 0, Errors: 0, Skipped: 0'}]) {
+    recordFor(f,{gates:gates().map(g => g.name === 'apptests' ? broken : g)});
+    assert.notEqual(check(f,f.head()).status,0);
+  }
+});
 
 test('direct scope skips are recorded as scope skips, not executed lanes', t => {
   const f = fixture(t);
