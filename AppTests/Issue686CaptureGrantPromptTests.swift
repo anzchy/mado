@@ -199,6 +199,74 @@ private final class FolderRecord686: @unchecked Sendable {
     #expect(rig.requests.all.first?.wording == .generic)
 }
 
+@MainActor @Test(.timeLimit(.minutes(2))) func issue842AbandonedPagingDoesNotTurnInputDeclineIntoPagingDecline() async throws {
+    let rig = try Capture686Rig(defaultDownloads: true)
+    defer { rig.remove() }
+    try await rig.open(rig.capture)
+    let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                         backing: .buffered, defer: false)
+    rig.window.beginSheet(sheet, completionHandler: nil)
+    rig.controller.navigate(.next)
+    try await rig.settle()
+    #expect(rig.requests.all.isEmpty)
+    rig.window.endSheet(sheet)
+    rig.controller.promptForInputFolder(rig.captures)
+    #expect(rig.requests.all.count == 1)
+    rig.requests.all[0].declined()
+    rig.controller.navigate(.previous)
+    #expect(try await rig.within2s { rig.requests.all.count == 2 }, "abandoned paging cannot poison input decline")
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue842StalePagingDeclineCannotSuppressCurrentPaging() async throws {
+    let rig = try Capture686Rig(defaultDownloads: true)
+    defer { rig.remove() }
+    try await rig.open(rig.capture)
+    rig.controller.navigate(.next)
+    #expect(try await rig.within2s { rig.requests.all.count == 1 })
+    let stale = rig.requests.all[0]
+    rig.controller.navigate(.previous)
+    #expect(try await rig.within2s { rig.requests.all.count == 2 })
+    stale.declined()
+    rig.controller.navigate(.next)
+    #expect(try await rig.within2s { rig.requests.all.count == 3 }, "superseded callback cannot silence paging")
+    #expect(rig.window.title == rig.capture.lastPathComponent)
+    #expect(await rig.files.records().isEmpty)
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue842PresentedPagingKeepsItsDeclineProvenance() async throws {
+    let rig = try Capture686Rig(defaultDownloads: true)
+    defer { rig.remove() }
+    try await rig.open(rig.capture)
+    rig.controller.navigate(.next)
+    #expect(try await rig.within2s { rig.requests.all.count == 1 })
+    // A separate gate decision must not change the already presented request's meaning.
+    let other = rig.base.appendingPathComponent("Pictures", isDirectory: true)
+    #expect(await rig.controller.captureFolderGate.paging(in: other) == .prompt(.generic))
+    rig.requests.all[0].declined()
+    rig.controller.navigate(.previous)
+    try await rig.settle()
+    #expect(rig.requests.all.count == 1, "the visible Downloads refusal remains in this run")
+    #expect(rig.window.title == rig.capture.lastPathComponent)
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue842MismatchRepromptKeepsPagingDeclineProvenance() async throws {
+    let rig = try Capture686Rig(defaultDownloads: true)
+    defer { rig.remove() }
+    try await rig.open(rig.capture)
+    rig.controller.navigate(.next)
+    #expect(try await rig.within2s { rig.requests.all.count == 1 })
+    let other = rig.base.appendingPathComponent("Other", isDirectory: true)
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    rig.requests.all[0].selected(other)
+    #expect(try await rig.within2s { rig.requests.all.count == 2 })
+    #expect(rig.requests.all[1].mismatch)
+    rig.requests.all[1].declined()
+    rig.controller.navigate(.previous)
+    try await rig.settle()
+    #expect(rig.requests.all.count == 2, "mismatch re-prompt retains the Downloads paging refusal")
+    #expect(rig.window.title == rig.capture.lastPathComponent)
+}
+
 @MainActor @Test(.timeLimit(.minutes(2))) func issue686PromptTextsUseCaptureWording() throws {
     let zh = try captureCatalog("zh-Hans")
     let en = try captureCatalog("en")

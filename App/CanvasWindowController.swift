@@ -1811,6 +1811,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     func navigate(_ direction: NavigationDirection) {
         guard let file = fileURL else { return }
         if session.folderScan?.queueNavigation(direction, folder: file.deletingLastPathComponent(), input: file) == true { return }
+        pagingGrantOfferID = UUID()
+        let offerID = pagingGrantOfferID
         let operation = accessIntent.navigation()
         navigationTask?.cancel()
         let current = generation
@@ -1833,12 +1835,12 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
                     try await folderScanner(services).begin(folder: file.deletingLastPathComponent(), rootID: root,
                         input: file, pending: direction, canPresent: { authority.isCurrent && context.permit.isCurrent }).value
                 } else {
-                    await offerPagingGrant(file, direction: direction) { operation.isCurrent && self.generation == current }
+                    await offerPagingGrant(file, direction: direction, offerID: offerID) { operation.isCurrent && self.generation == current }
                 }
             } catch {
                 if operation.isCurrent, generation == current {
                     if error is FileAccessError {
-                        await offerPagingGrant(file, direction: direction) { operation.isCurrent && self.generation == current }
+                        await offerPagingGrant(file, direction: direction, offerID: offerID) { operation.isCurrent && self.generation == current }
                     } else { showAccessError(error) }
                 }
             }
@@ -1847,32 +1849,40 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
 
     /// ←/→ on an image whose folder is not an Access Root (#686, decision 3.4): the Capture Folder gets the capture
     /// wording, and once declined it is not offered again in this session; ←/→ then stays on the one image.
-    private func offerPagingGrant(_ file: URL, direction: NavigationDirection, isCurrent: () -> Bool) async {
+    private var pagingGrantOfferID = UUID()
+
+    private func offerPagingGrant(_ file: URL, direction: NavigationDirection, offerID: UUID, isCurrent: () -> Bool) async {
         let folder = file.deletingLastPathComponent()
         let paging = await captureFolderGate.paging(in: folder)
-        guard isCurrent(), case let .prompt(wording) = paging else { return }
-        promptForFolder(folder, currentImage: file, direction: direction, wording: wording)
+        let defaultDownloadsPaging = captureFolderGate.consumeDefaultDownloadsPagingOffer(for: folder)
+        guard isCurrent(), pagingGrantOfferID == offerID, case let .prompt(wording) = paging else { return }
+        promptForFolder(folder, currentImage: file, direction: direction, wording: wording,
+                        defaultDownloadsPaging: defaultDownloadsPaging, offerID: offerID)
     }
 
     private func promptForFolder(_ folder: URL, currentImage: URL?, direction: NavigationDirection, mismatch: Bool = false,
-                                 wording: FolderGrantWording = .generic) {
+                                 wording: FolderGrantWording = .generic, defaultDownloadsPaging: Bool = false,
+                                 offerID: UUID? = nil) {
         guard let window, window.attachedSheet == nil else { return }
         let current = generation
         let operation = accessIntent.current
         let selected: (URL) -> Void = { [weak self] chosen in
-            guard let self, operation.isCurrent else { return }
+            guard let self, operation.isCurrent, self.generation == current,
+                  offerID.map({ self.pagingGrantOfferID == $0 }) ?? true else { return }
             self.navigationTask = Task { [self] in
                 do {
                     let services = try await operation.wait { try await accessServices.value }
                     let id = try await operation.wait { try await services.grant(chosen) }
                     refreshRecents()
-                    guard operation.isCurrent, generation == current else { return }
+                    guard operation.isCurrent, generation == current,
+                          offerID.map({ pagingGrantOfferID == $0 }) ?? true else { return }
                     if let currentImage {
                         let authority = FolderScanPresentationAuthority(access: operation, input: inputIntent.current, originatingTask: navigationTask)
                         let contains: Bool
                         do {
                             contains = try await operation.wait { try await services.files.withLease(.root(id, file: currentImage)) { _ in true } }
                         } catch FileAccessError.outsideRoot { contains = false }
+                        guard offerID.map({ pagingGrantOfferID == $0 }) ?? true else { return }
                         if contains {
                             bindAccessMonitor(services.monitor)
                             presentationRootID = id
@@ -1886,13 +1896,17 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
                                 input: currentImage, pending: direction, canPresent: { authority.isCurrent && context.permit.isCurrent }).value
                         } else {
                             promptForFolder(folder, currentImage: currentImage, direction: direction, mismatch: true,
-                                            wording: wording)
+                                            wording: wording, defaultDownloadsPaging: defaultDownloadsPaging, offerID: offerID)
                         }
                     } else { inputIntent.invalidate(); openFolder(chosen, rootID: id) }
                 } catch { if operation.isCurrent { showAccessError(error) } }
             }
         }
-        let declined: () -> Void = { [weak self] in self?.captureFolderGate.declined(folder, wording: wording) }
+        let declined: () -> Void = { [weak self] in
+            guard let self, operation.isCurrent, self.generation == current,
+                  offerID.map({ self.pagingGrantOfferID == $0 }) ?? true else { return }
+            self.captureFolderGate.declined(folder, wording: wording, defaultDownloadsPaging: defaultDownloadsPaging)
+        }
         if let folderGrantRequestOverride {
             folderGrantRequestOverride(FolderGrantPromptRequest(folder: folder, wording: wording, mismatch: mismatch,
                                                                 selected: selected, declined: declined))
