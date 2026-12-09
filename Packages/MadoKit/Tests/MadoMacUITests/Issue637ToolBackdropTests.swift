@@ -4,8 +4,33 @@ import MadoCore
 import MadoApplication
 @testable import MadoMacUI
 
-@Test(.timeLimit(.minutes(2))) @MainActor func issue637BackdropRasterRejectsArchivedConstruction() {
-    #expect(ChromeBackdropRasterView(coder: NSKeyedArchiver(requiringSecureCoding: false)) == nil)
+@Test(.timeLimit(.minutes(2))) @MainActor func issue637BackdropRasterRejectsArchivedConstruction() throws {
+    if ProcessInfo.processInfo.environment["MADO_954_ARCHIVE_CHILD"] == "1" {
+        #expect(ChromeBackdropRasterView(coder: NSKeyedArchiver(requiringSecureCoding: false)) == nil)
+        return
+    }
+
+    // A failed NSView initializer can abort the process during AppKit teardown. Run
+    // the original assertion in a child so a failure remains an assertion here.
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    child.arguments = Array(CommandLine.arguments.dropFirst())
+    var childArguments = try #require(child.arguments)
+    if let filter = childArguments.firstIndex(of: "--filter") {
+        childArguments[filter + 1] = "issue637BackdropRasterRejectsArchivedConstruction"
+    } else {
+        let library = try #require(childArguments.firstIndex(of: "--testing-library"))
+        childArguments.insert(contentsOf: ["--filter", "issue637BackdropRasterRejectsArchivedConstruction"],
+                              at: library - 1)
+    }
+    child.arguments = childArguments
+    child.environment = ProcessInfo.processInfo.environment.merging(["MADO_954_ARCHIVE_CHILD": "1"]) { _, new in new }
+    child.standardOutput = FileHandle.nullDevice
+    child.standardError = FileHandle.nullDevice
+    try child.run()
+    child.waitUntilExit()
+    #expect(child.terminationReason == .exit && child.terminationStatus == 0,
+            "archived construction must reject without aborting the test process")
 }
 
 @Test(.timeLimit(.minutes(2))) @MainActor func issue637ScaleAccessibilityLabelsMatchVisibleModes() {
