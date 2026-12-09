@@ -47,12 +47,10 @@ public final class UserDefaultsCaptureTableTextOnlyClaim: @unchecked Sendable {
         return (owner, state)
     }
 
-    /// Accept one request for this receiver. Replacing this receiver's earlier run invalidates its late callback;
-    /// another Mado's record uses a different nonce and remains untouched.
+    /// Accept one request for this receiver. An unrequested earlier run is superseded, but an action already
+    /// requested by its owner remains available for the helper's exact-nonce delivery.
     public func write(_ nonce: UUID) {
-        if let previous = latestNonce, record(for: previous)?.owner == ownerID {
-            defaults.removeObject(forKey: Self.key(for: previous))
-        }
+        if let previous = latestNonce { clearAccepted(previous) }
         latestNonce = nonce
         defaults.set("\(ownerID.uuidString)|\(State.accepted.rawValue)", forKey: Self.key(for: nonce))
         defaults.synchronize()
@@ -67,6 +65,14 @@ public final class UserDefaultsCaptureTableTextOnlyClaim: @unchecked Sendable {
     /// The helper uses this when deciding which previously sent images need to remain held. Invalid and legacy
     /// records are never an accepted run.
     public func hasClaim(_ nonce: UUID) -> Bool { record(for: nonce) != nil }
+
+    /// The helper calls this only when it releases the matching held image without OCR (send failure, replacement,
+    /// or bounded retention expiry). No other image can subsequently be consumed under this nonce.
+    public func discardHeld(_ nonce: UUID) {
+        defaults.removeObject(forKey: Self.key(for: nonce))
+        defaults.synchronize()
+        if latestNonce == nonce { latestNonce = nil }
+    }
 
     /// A result closed or failed without choosing Text Only. Only its owner may remove an accepted record; an
     /// already requested action remains available to the helper even if the panel closes immediately afterward.

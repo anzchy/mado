@@ -209,12 +209,14 @@ import MadoInfrastructure
         guard captureHost != nil, flow?.isBusy != true else { return }
         endCapturedRun()
         closePanel(returnFocus: false)
+        // Closing an older failed flow renders `.idle` synchronously. Finish that teardown before assigning the
+        // replacement's nonce, or its idle render would clear the new claim through captureRunEnded.
+        flow?.close()
+        consentSheet = nil
         capturedNonce = nonce
         sourceImage = CGImageSourceCreateWithData(png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
         let source: @Sendable () async throws -> Data = { png }
         retryImage = source
-        flow?.close()
-        consentSheet = nil
         let flow = makeFlow(NativeTablePasteboard(pasteboard)) { [weak self] in self?.render() }
         self.flow = flow
         runTask = flow.start(image: source)
