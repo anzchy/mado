@@ -42,6 +42,31 @@ function fixture(t) {
   return { root, home, handoff, helperRun, marker, hasMarker, claims };
 }
 
+test('#953 fix1 malformed peer claim names its file and recovery before any new record', t => {
+  const f = fixture(t);
+  const validPeer = path.join(f.claims, '652.json');
+  const malformedPeer = path.join(f.claims, '653.json');
+  fs.writeFileSync(malformedPeer, JSON.stringify({ issue: 653, paths: ['App/../App/Other.swift'] }));
+  const beforeValid = fs.readFileSync(validPeer, 'utf8');
+  const beforeMalformed = fs.readFileSync(malformedPeer, 'utf8');
+  const claim = () => spawnSync('python3', [fileURLToPath(new URL('./overlap-check.py', import.meta.url)),
+    'claim', '--record', '654', '--', 'App/Other.swift'],
+  { cwd: f.home, env: { ...process.env, MADO_CLAIMS_DIR: f.claims }, encoding: 'utf8', timeout: 20000 });
+
+  const rejected = claim();
+  assert.equal(rejected.status, 3, rejected.stdout + rejected.stderr);
+  assert.match(rejected.stderr, new RegExp(`unreadable claim record ${malformedPeer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(invalid repository-relative claim path:`));
+  assert.match(rejected.stderr, /record that issue's claim again or remove the file/);
+  assert.equal(fs.existsSync(path.join(f.claims, '654.json')), false);
+  assert.equal(fs.readFileSync(validPeer, 'utf8'), beforeValid);
+  assert.equal(fs.readFileSync(malformedPeer, 'utf8'), beforeMalformed);
+
+  fs.writeFileSync(malformedPeer, JSON.stringify({ issue: 653, paths: ['App/Another.swift'] }));
+  const clear = claim();
+  assert.equal(clear.status, 0, clear.stdout + clear.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.claims, '654.json'), 'utf8')).paths, ['App/Other.swift']);
+});
+
 test('#953 malformed recorded paths are refused before branch, worktree or marker creation', t => {
   const f = fixture(t);
   for (const bad of ['./tracked.txt', 'a//tracked.txt', 'a/../tracked.txt', '/tracked.txt']) {

@@ -174,7 +174,7 @@ def claimed_elsewhere(upstream, paths, own):
                 raise ValueError("bad fields")
             for path in theirs:
                 validate_claim_path(path)
-        except (OSError, ValueError, KeyError, TypeError) as e:
+        except (OSError, ValueError, KeyError, TypeError, UsageError) as e:
             raise UsageError(f"unreadable claim record {file} ({e}); record that issue's claim again or remove the file") from e
         if issue == own or not live(record, upstream):
             continue
