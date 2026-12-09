@@ -159,3 +159,128 @@ func issue962DismissingFailureClearsUnrequestedClaim() async throws {
     #expect(!claim.hasClaim(nonce), "dismissing the failure clears an unrequested claim")
     #expect(rig.posted.isEmpty)
 }
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue962Fix1RequestedImageSurvivesNextAcceptedImageUntilDelivery() async throws {
+    let suite = "mado.issue962.fix1.requested.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let claims = UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults)
+    let owner = UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults)
+    let rig = Rig878Run()
+    defer { rig.close() }
+    rig.receiver.textOnlyClaim = owner
+    let outgoing = Store878()
+    let sender = CaptureTableSender(store: outgoing, wake: { _ in
+        let sent = try #require(outgoing.take())
+        #expect(rig.store.write(sent.request, image: sent.image))
+        rig.receiver.receive()
+    })
+    sender.post = {}
+    sender.after = { _, _ in }
+    sender.isCurrentRun = { claims.hasClaim($0) }
+    let a = try png962(13), b = try png962(17)
+    let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+    #expect(await sender.sendImage(a, visibleFrame: frame) == nil)
+    try await rig.settle()
+    let nonceA = try #require(owner.current())
+    try #require(rig.adapter.panel).onRecogniseTextOnly()
+    let signalA = try #require(rig.posted.last)
+    #expect(signalA == UserDefaultsCaptureTableTextOnlyClaim.notification(for: nonceA))
+    #expect(await sender.sendImage(b, visibleFrame: frame) == nil)
+    try await rig.settle()
+    let nonceB = try #require(owner.current())
+    #expect(nonceA != nonceB)
+    #expect(claims.hasClaim(nonceA), "A remains requested until its exact helper delivery")
+    var localOCR: [Data] = []
+    sender.performTextOnly(notification: UserDefaultsCaptureTableTextOnlyClaim.notification(for: nonceB), claims: claims) {
+        localOCR.append($0.png)
+    }
+    #expect(localOCR.isEmpty, "B's unrequested claim cannot consume A")
+    sender.performTextOnly(notification: signalA, claims: claims) { localOCR.append($0.png) }
+    sender.performTextOnly(notification: signalA, claims: claims) { localOCR.append($0.png) }
+    #expect(localOCR == [a], "A is delivered once after B is accepted")
+    #expect(claims.hasClaim(nonceB), "consuming A does not consume B")
+    try #require(rig.adapter.panel).onRecogniseTextOnly()
+    let signalB = try #require(rig.posted.last)
+    sender.performTextOnly(notification: signalB, claims: claims) { localOCR.append($0.png) }
+    sender.performTextOnly(notification: signalB, claims: claims) { localOCR.append($0.png) }
+    #expect(localOCR == [a, b], "B still owns its own image and is delivered once")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue962Fix1ReplacingDisplayedFailureKeepsNewClaimAndImage() async throws {
+    let suite = "mado.issue962.fix1.failure.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let claims = UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults)
+    let owner = UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults)
+    let rig = Rig878Run(content: "no table")
+    defer { rig.close() }
+    rig.receiver.textOnlyClaim = owner
+    let outgoing = Store878()
+    let sender = CaptureTableSender(store: outgoing, wake: { _ in
+        let sent = try #require(outgoing.take())
+        #expect(rig.store.write(sent.request, image: sent.image))
+        rig.receiver.receive()
+    })
+    sender.post = {}
+    sender.after = { _, _ in }
+    sender.isCurrentRun = { claims.hasClaim($0) }
+    let a = try png962(19), b = try png962(23)
+    let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+    #expect(await sender.sendImage(a, visibleFrame: frame) == nil)
+    try await rig.settle()
+    let nonceA = try #require(owner.current())
+    #expect(rig.adapter.panel == nil)
+    #expect(rig.failures.count == 1)
+    #expect(await sender.sendImage(b, visibleFrame: frame) == nil)
+    try await rig.settle()
+    let nonceB = try #require(owner.current())
+    #expect(nonceB != nonceA)
+    #expect(!claims.hasClaim(nonceA), "old unrequested failure is dismissed")
+    #expect(claims.hasClaim(nonceB), "old flow teardown cannot clear B")
+    #expect(rig.failures.count == 2)
+    rig.failures[1].1(.alertThirdButtonReturn)
+    let signalB = try #require(rig.posted.last)
+    #expect(signalB == UserDefaultsCaptureTableTextOnlyClaim.notification(for: nonceB))
+    var localOCR: [Data] = []
+    sender.performTextOnly(notification: signalB, claims: claims) { localOCR.append($0.png) }
+    sender.performTextOnly(notification: signalB, claims: claims) { localOCR.append($0.png) }
+    #expect(localOCR == [b], "the replacement's fallback invokes OCR once on B")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue962Fix1StalledSignalsHaveBoundedHeldImages() async throws {
+    let suite = "mado.issue962.fix1.bound.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let claims = UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults)
+    let sender = CaptureTableSender(store: Store878(), wake: { _ in })
+    sender.post = {}
+    sender.after = { _, _ in }
+    sender.isCurrentRun = { claims.hasClaim($0) }
+    var nonces: [UUID] = []
+    var owners: [UserDefaultsCaptureTableTextOnlyClaim] = []
+    var released: [UUID] = []
+    sender.didHold = { nonce in
+        let owner = UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults)
+        owner.write(nonce)
+        owners.append(owner)
+        nonces.append(nonce)
+    }
+    sender.didRelease = { nonce in
+        released.append(nonce)
+        claims.discardHeld(nonce)
+    }
+    let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+    for width in 4...20 {
+        #expect(await sender.sendImage(try png962(width), visibleFrame: frame) == nil)
+    }
+    #expect(nonces.count == 17)
+    #expect(released == [nonces[0]], "only the oldest image expires at the finite limit")
+    #expect(!claims.hasClaim(nonces[0]), "expiry clears its stale claim")
+    #expect(sender.takeForTextOnly(claim: nonces[0]) == nil)
+    let secondImage = try png962(5)
+    #expect(sender.takeForTextOnly(claim: nonces[1])?.png == secondImage)
+}

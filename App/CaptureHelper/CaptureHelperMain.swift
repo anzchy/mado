@@ -63,7 +63,10 @@ import MadoMacUI
                                         wake: { [mado] in try await mado.deliverTableRequest($0) })
         sender.isCurrentRun = { [tableTextOnlyClaim] nonce in tableTextOnlyClaim?.hasClaim(nonce) == true }
         sender.didHold = { [weak self] nonce in self?.observeTextOnly(nonce) }
-        sender.didRelease = { [weak self] nonce in self?.stopObservingTextOnly(nonce) }
+        sender.didRelease = { [weak self, tableTextOnlyClaim] nonce in
+            self?.stopObservingTextOnly(nonce)
+            tableTextOnlyClaim?.discardHeld(nonce)
+        }
         sender.frontApp = { [weak self] in self?.frontNote.atCapture }
         return sender
     }()

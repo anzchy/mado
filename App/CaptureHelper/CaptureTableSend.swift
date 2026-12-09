@@ -95,6 +95,9 @@ import MadoInfrastructure
     var heldImage: HeldImage? { held.last }
     /// Every accepted Mado run's image plus the newest sent image, each tied to its request nonce (#962).
     private var held: [HeldImage] = []
+    /// A stuck Darwin delivery cannot make helper memory grow without limit. The oldest image expires when a
+    /// seventeenth image is held; didRelease also removes its claim and exact notification observer.
+    static let maximumHeldImages = 16
     /// The request Mado's capture run is on (legacy test seam); nil when there is none.
     var currentRun: () -> UUID? = { nil }
     /// All accepted Mado runs may coexist when two copies share this helper (#962).
@@ -117,6 +120,10 @@ import MadoInfrastructure
         }
         held = retained + [(nonce, png, visibleFrame)]
         didHold(nonce)
+        while held.count > Self.maximumHeldImages {
+            let expired = held.removeFirst()
+            didRelease(expired.nonce)
+        }
         let failure = await send(.image, image: png, nonce: nonce)
         if failure != nil {
             held.removeAll { $0.nonce == nonce }
