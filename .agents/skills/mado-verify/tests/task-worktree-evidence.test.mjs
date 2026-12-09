@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 // #901: evidence.mjs record writes the worktree path; check refuses a record checked in a pane home or copied
 // from another worktree. Tasks dispatched before #901 finish where they are with --legacy-worktree (a warning).
 const evidence = fileURLToPath(new URL('../scripts/evidence.mjs', import.meta.url));
-const names = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design'];
+const names = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design', 'source-scans'];
 const run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: 'utf8' });
 const git = (cwd, ...args) => { const r = run('git', args, cwd); assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 
