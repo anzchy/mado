@@ -87,3 +87,23 @@ import MadoApplication
     owner.clearAccepted(requested)
     #expect(helper.takeRequested(requested), "closing after the action cannot erase the pending one-time request")
 }
+
+@Test func issue962HelperDiscardClearsOnlyTheReleasedImageClaim() throws {
+    let suite = "mado.issue962.discard.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let firstOwner = UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults)
+    let secondOwner = UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults)
+    let helper = UserDefaultsCaptureTableTextOnlyClaim(defaults: defaults)
+    let first = UUID(), second = UUID()
+    firstOwner.write(first)
+    secondOwner.write(second)
+    #expect(firstOwner.requestTextOnly(first))
+    helper.discardHeld(first)
+    #expect(!helper.hasClaim(first))
+    #expect(!helper.takeRequested(first), "an expired signal cannot consume a different image")
+    #expect(helper.hasClaim(second))
+    #expect(secondOwner.current() == second)
+    secondOwner.discardHeld(second)
+    #expect(secondOwner.current() == nil)
+}
