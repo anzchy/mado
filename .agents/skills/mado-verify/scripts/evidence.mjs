@@ -10,6 +10,15 @@ import { directFingerprints, evaluateReuse, linkedLanes, verifyLinkedRecord } fr
 import { paneHomeReason } from './task-worktree.mjs';
 
 const [mode, input] = process.argv.slice(2);
+function permissionSkipProblem(gates) {
+  for (const gate of gates ?? []) {
+    if (gate?.skippedPermission === undefined && !gate?.keyLine?.includes('skipped-permission=')) continue;
+    if (gate.name !== 'apptests' || gate.exitCode !== 0 || gate.skippedPermission !== 2 || gate.notVerified ||
+        !/^Tests run: [1-9]\d*, Failures: 0, Errors: 0, Skipped: 2; skipped-permission=2; hosted CI binding$/.test(gate.keyLine ?? ''))
+      return 'invalid apptests skipped-permission evidence';
+  }
+  return null;
+}
 function privacyHits(body) {
   return [
     ['/Users/', /\/Users\//], ['/private/', /\/private\//], ['/var/folders/', /\/var\/folders\//],
@@ -130,6 +139,8 @@ function check(args) {
   const separation = tddSeparationFindings({ stored: record.tddSeparation, recomputed, required: sepRequired, mode: TDD_SEPARATION_MODE });
   if (separation.problems.length) throw new Error(`tdd-separation refused: ${separation.problems.join('; ')}`);
   const verdict = gateVerdict(record.gates, { requireSourceScans: sourceScansRequired(diffFiles, record) });
+  const skipProblem = permissionSkipProblem(record.gates);
+  if (skipProblem) throw new Error(skipProblem);
   if (!verdict.complete) throw new Error(`record gates incomplete: ${verdict.problems.join(', ')}`);
   console.log(`OK head=${named} issue=${record.issue} comment=${record.commentUrl}`);
   for (const warning of worktreeWarnings) console.log(warning);
@@ -149,6 +160,10 @@ try {
   // #892 fix1 WI-4: the owner-gates role from the summary's role= line.
   if (d.tddSeparation !== undefined && (d.tddSeparation === null || typeof d.tddSeparation !== 'object' || d.tddSeparation.lane !== 'tdd-separation')) throw new Error('tddSeparation must be the tdd-separation lane JSON (owner-gates <prefix>-tdd-separation.json)');
   if (d.role !== undefined && d.role !== 'implementer' && d.role !== 'delegator') throw new Error(`evidence role must be implementer or delegator (the summary's role= line), got ${JSON.stringify(d.role)}`);
+  if (mode !== 'record') {
+    const skipProblem = permissionSkipProblem(d.gates);
+    if (skipProblem) throw new Error(skipProblem);
+  }
   if (d.link) {
     if (d.head !== d.link.newHead || d.base !== d.link.newBase) throw new Error('linked record head/base mismatch');
     const decision = evaluateReuse(process.cwd(), d.link.oldBase, d.link.newBase, d.link.oldHead, d.link.newHead);
@@ -185,7 +200,7 @@ try {
       if (d.gates.some(g => g.reusedFrom !== undefined)) throw new Error('reused gate requires a verified link');
       base = spawnSync('git', ['merge-base', 'origin/main', d.head], { encoding: 'utf8' }).stdout.trim();
       fingerprints = directFingerprints(cwd, d.head);
-      lanes = Object.fromEntries(d.gates.map(g => [g.name, { status: g.notVerified ? 'not-verified' : g.disposition ? 'flaky-disposition' : g.scopeSkip ? 'scope-skip' : 'executed' }]));
+      lanes = Object.fromEntries(d.gates.map(g => [g.name, { status: g.notVerified ? 'not-verified' : g.disposition ? 'flaky-disposition' : g.scopeSkip ? 'scope-skip' : g.skippedPermission === 2 ? 'skipped-permission' : 'executed' }]));
     }
     // #901: the worktree the record was written in; check refuses it elsewhere and in a pane home.
     const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout.trim();

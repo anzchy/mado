@@ -38,6 +38,10 @@ const crashRecords = [
   /^(?:[^:\r\n]+: )?(?:Segmentation fault|Bus error|Abort trap)(?:: \d+)?\s*$/i,
 ];
 const testName = label => label.endsWith('()') ? label.slice(0, -2) : label;
+const retainedPermissionReasons = new Map([
+  ['issue683Round2RealSCWindowsReachTheRealFilterInitializer()', 'Screen Recording is not granted to the test host, so SCShareableContent has no real SCWindow objects'],
+  ['issue683Round2CapturePNGBuildsItsFilterThroughTheFactory()', 'Screen Recording is not granted to the test host, so capturePNG cannot reach ScreenCaptureKit'],
+]);
 
 /** Shared completeness and failure parser. Importing this module never launches native tests. */
 export function parseAppResult(run, selection = null) {
@@ -73,7 +77,8 @@ export function parseAppResult(run, selection = null) {
     (selection === null ? !rootDone : !selected.complete) || starts.length !== 1 || summaries.length !== 1 || (!count && !emptySwiftAllowed) ||
     passed + failed + skipped !== count || (summaries[0]?.[2] === "failed") !== (failed > 0) ||
     ![0, 1].includes(run.status) || (run.status === 0) !== (failed + xctFailed === 0));
-  return { reliable, status: reliable ? run.status : 70, output,
+  const skippedPermission = reliable && failed + xctFailed === 0 ? selected?.skippedPermission ?? 0 : 0;
+  return { reliable, status: reliable ? run.status : 70, output, skippedPermission,
     count: count + (selected?.count ?? 0), passed: passed + (selected?.passed ?? 0),
     failed: failed + xctFailed, skipped: skipped + (selected?.skipped ?? 0), xctFailed,
     failureNames: [...failureNames, ...(selected?.failureNames ?? [])], issues, unattributedIssues };
@@ -284,6 +289,7 @@ function selectionComplete(clean, selection) {
   const known = new Map(inventory.map(row => [`${row.kind}:${row.label}`, row.id]));
   const expected = new Set(retained.map(row => row.id));
   const started = new Set(), finished = new Set();
+  const permissionSkips = new Set();
   const totals = { count: 0, passed: 0, failed: 0, skipped: 0, failureNames: [] };
   const suites = [];
   let pendingSuite = null, roots = 0, invalid = false;
@@ -293,9 +299,14 @@ function selectionComplete(clean, selection) {
     if (!id || !expected.has(id) || started.has(id)) invalid = true;
     started.add(id);
   };
-  const finish = (kind, label, state) => {
+  const finish = (kind, label, state, reason = null) => {
     const skipped = state === 'skipped';
-    if (selection.requireExecuted && skipped) invalid = true;
+    if (selection.requireExecuted && skipped) {
+      const expectedReason = kind === 'swift' && selection.allowRetainedPermissionSkips
+        ? retainedPermissionReasons.get(label) : undefined;
+      if (expectedReason === undefined || reason !== expectedReason) invalid = true;
+      else permissionSkips.add(label);
+    }
     const id = resolve(kind, label);
     if (!id || !expected.has(id) || finished.has(id) || (!skipped && !started.has(id))) invalid = true;
     finished.add(id);
@@ -360,12 +371,15 @@ function selectionComplete(clean, selection) {
       if (!id || !expected.has(id) || !started.has(id) || finished.has(id)) invalid = true;
     }
     const swiftEnd = /^[✔✘] Test (?!run with )(.+) (?:passed|failed) after /.exec(line);
-    const swiftSkip = /^➜ Test (.+?) skipped(?::| after |\.)/.exec(line);
+    const swiftSkip = /^➜ Test (.+?) skipped(?:: "([^"]*)"| after |\.)/.exec(line);
     if (swiftStart) begin('swift', swiftStart[1]);
     if (swiftEnd) finish('swift', swiftEnd[1], 'passed');
-    if (swiftSkip) finish('swift', swiftSkip[1], 'skipped');
+    if (swiftSkip) finish('swift', swiftSkip[1], 'skipped', swiftSkip[2]);
   }
-  return { ...totals, complete: !invalid && roots === 1 && !suites.length && !pendingSuite &&
+  if (permissionSkips.size !== 0 &&
+      (permissionSkips.size !== retainedPermissionReasons.size ||
+       [...retainedPermissionReasons.keys()].some(name => !permissionSkips.has(name)))) invalid = true;
+  return { ...totals, skippedPermission: permissionSkips.size, complete: !invalid && roots === 1 && !suites.length && !pendingSuite &&
     finished.size === expected.size && [...started].every(id => finished.has(id)) };
 }
 
@@ -379,7 +393,7 @@ function nativeSpawn(env, spawnSync, inclusion = null, bundlePath = bundle) {
 }
 
 /** One attempt, plus at most one strictly authorized retry. Inject only the process boundary. */
-function runAppLaneBody({ spawn = spawnSync, env = process.env, argv = [], recordAttempt = () => {},
+function runAppLaneBody({ spawn = spawnSync, env = process.env, argv = [], recordAttempt = () => {}, onResult = () => {},
   evidencePath = '.build/app-lane-attempt1.log', quarantinePath = quarantineFile,
   derivedDataPath = env.MADO_APP_DERIVED_DATA_PATH ?? '.build/dd-ci',
   bundlePath = path.join(derivedDataPath, 'Build/Products/Debug/MadoAppTests.xctest'), stdout = s => process.stdout.write(s), stderr = s => process.stderr.write(s) } = {}) {
@@ -407,7 +421,8 @@ function runAppLaneBody({ spawn = spawnSync, env = process.env, argv = [], recor
         (!expression || expression.test(row.id)));
       if (expression && !retained.length) throw new Error('filter has no matching runnable tests');
       if (!expression && !retained.some(row => row.kind === 'swift')) throw new Error('unsupported quarantine: no remaining Swift Testing tests; retain at least one Swift Testing test');
-      selection = { inventory, retained, allowEmptySwift: Boolean(expression), requireExecuted: Boolean(expression) };
+      selection = { inventory, retained, allowEmptySwift: Boolean(expression), requireExecuted: Boolean(expression),
+        allowRetainedPermissionSkips: filter === '^MadoAppTests\\.' };
       for (const entry of quarantine) stdout(`app-lane quarantine skip=${entry.id} issue=#${entry.issue}\n`);
       if (!quarantine.length) stdout('app-lane quarantine none\n');
     } else stdout('app-lane quarantine none\n');
@@ -448,10 +463,12 @@ function runAppLaneBody({ spawn = spawnSync, env = process.env, argv = [], recor
     }
   }
   const final = attempt.parsed;
+  onResult(final);
   if (!final.reliable) stderr('app-lane: no reliable completed App test result; environment failure\n');
   else {
     const diagnostic = filter === undefined ? '' : `app-lane filter=${JSON.stringify(filter).slice(1, -1)}\n`;
     stdout(`\n${diagnostic}Tests run: ${final.count}, Failures: ${final.failed}, Errors: 0, Skipped: ${final.skipped}\n`);
+    if (final.skippedPermission === 2) stdout('skipped-permission=2\n');
   }
   return final.status;
 }
@@ -473,7 +490,8 @@ export function runAppLane(options = {}) {
   try { save(); }
   catch (error) { errorOut(`app-lane: cannot initialize structured result evidence: ${error.message}\n`); return 70; }
   let status;
-  try { status = runAppLaneBody({ ...options, recordAttempt: () => { record.attempts++; } }); }
+  try { status = runAppLaneBody({ ...options, recordAttempt: () => { record.attempts++; },
+    onResult: result => { if (result.skippedPermission === 2) record.skippedPermission = 2; } }); }
   catch (error) { errorOut(`app-lane: process execution failed: ${error.message}\n`); status = 70; }
   record.complete = true;
   record.status = status;
@@ -501,7 +519,7 @@ export function runCompleteAppLane(options = {}) {
     mkdirSync(path.dirname(env.MADO_APP_RESULT_PATH), {recursive:true});
     writeFileSync(env.MADO_APP_RESULT_PATH, JSON.stringify(record) + '\n');
   };
-  let status = 70, count = 0, failed = 0, skipped = 0;
+  let status = 70, count = 0, failed = 0, skipped = 0, skippedPermission = 0;
   try {
     save();
     if ((options.argv?.length ?? 0) > 1 || (filter !== undefined && !filter.trim()))
@@ -530,6 +548,7 @@ export function runCompleteAppLane(options = {}) {
       record.groups.unhosted = unhosted;
       const totals = /Tests run: (\d+), Failures: (\d+), Errors: 0, Skipped: (\d+)/.exec(output);
       if (totals) { count += Number(totals[1]); failed += Number(totals[2]); skipped += Number(totals[3]); }
+      if (/^skipped-permission=2$/m.test(output) && unhosted === 0) skippedPermission = 2;
       if (unhosted !== 0) status = unhosted;
     }
     if (selected.length && (status === 0 || status === 1)) {
@@ -548,6 +567,7 @@ export function runCompleteAppLane(options = {}) {
     stderr(`${error.appUsage ? 'usage: node scripts/tdd/app-lane.mjs [filter]' : 'app-lane combined'}: ${error.message}\n`); status = error.appUsage ? 64 : 70;
   }
   record.complete = true; record.status = status;
+  if (status === 0 && skippedPermission === 2) record.skippedPermission = 2;
   try { save(); } catch (error) {stderr(`app-lane: cannot save combined evidence: ${error.message}\n`); return 70;}
   return status;
 }

@@ -62,14 +62,18 @@ if (!valid) {
       const nodeSkipMalformed = nodeSkipped.some(line => !/^node-(?:agents|tdd)=skipped \([^|\r\n]+\)$/.test(line));
       const appRow = !ciFile && (appLines.length > 0 || retainedLines.length > 0);
       const appAmbiguous = appLines.length > 1 || retainedLines.length > 1 || hostedLines.length > 1 || nodeSkipAmbiguous;
-      const retainedResult = retainedValue?.match(/^(\d+) (\d+)\/(\d+)$/);
+      const retainedResult = retainedValue?.match(/^(\d+) (\d+)\/(\d+)( skipped-permission=2)?$/);
+      const permissionSkipped = Boolean(retainedResult?.[4]);
       const retainedSkipped = retainedValue === 'skipped (no App-facing change)';
       const retainedMalformed = retainedValue !== undefined && !retainedSkipped &&
         (!retainedResult || Number(retainedResult[3]) > Number(retainedResult[2]) ||
-          (retainedResult[1] === '0' && (Number(retainedResult[2]) === 0 || Number(retainedResult[3]) !== 0)));
+          (retainedResult[1] === '0' && (Number(retainedResult[2]) === 0 || Number(retainedResult[3]) !== 0)) ||
+          (permissionSkipped && (retainedResult[1] !== '0' || Number(retainedResult[2]) < 2 ||
+            (hostedValue === undefined || hostedValue === '0' || hostedValue.startsWith('skipped')) && appValue !== '0 skipped-permission=2')));
       const hostedMalformed = hostedValue !== undefined && !/^\d+$/.test(hostedValue) &&
         !/^skipped \([^|\r\n]+\)$/.test(hostedValue);
-      const appMalformed = (appValue !== undefined && !/^\d+$/.test(appValue) && appValue !== 'skip (no App-facing change)') ||
+      const appMalformed = (appValue !== undefined && !/^\d+(?: skipped-permission=2)?$/.test(appValue) && appValue !== 'skip (no App-facing change)') ||
+        (appValue?.includes('skipped-permission=2') && !permissionSkipped) ||
         retainedMalformed || hostedMalformed || nodeSkipMalformed;
       const summaryLanes = appRow ? [...lanes.slice(0, 3), ['app-tests', retainedValue === undefined ? 'apptests' : 'apptests-retained'], ...lanes.slice(3)] : lanes;
       if (ambiguous || appAmbiguous) {
@@ -95,7 +99,7 @@ if (!valid) {
             : `| ${lane} | NOT RUN | — | owner-gates summary missing ${key} |`;
           if ((key === 'swift' || key === 'lcov') && exit.startsWith('skipped'))
             return `| ${lane} | N/A | — | owner-gates ${key}=${exit} |`;
-          const status = exit === '0' ? 'PASS' : 'FAIL';
+          const status = exit === '0' || exit === '0 skipped-permission=2' ? 'PASS' : 'FAIL';
           const source = key === 'node' && nodeSkipped.length ? `owner-gates ${key}=${exit}; ${nodeSkipped.join('; ')}` : `owner-gates ${key}=${exit}`;
           return `| ${lane} | ${status} | ${head} | ${source} |`;
         }));

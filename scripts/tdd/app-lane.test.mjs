@@ -802,6 +802,32 @@ const oneSwift = swiftOutput(['swiftKeep']);
 const twoSwift = swiftOutput(['swiftKeep','swiftSkipSibling']);
 const filterOptions = (filter, output = oneSwift) => ({env:{MADO_APP_FILTER:filter,MADO_APP_LANE_NO_RETRY:'1'},run:()=>result(output)});
 
+const permissionCases = [
+ ['issue683Round2RealSCWindowsReachTheRealFilterInitializer', 'Screen Recording is not granted to the test host, so SCShareableContent has no real SCWindow objects'],
+ ['issue683Round2CapturePNGBuildsItsFilterThroughTheFactory', 'Screen Recording is not granted to the test host, so capturePNG cannot reach ScreenCaptureKit'],
+];
+function retainedPermissionRun(changes = {}) {
+ const rows = [...permissionCases, ...(changes.extra ? [['unexpectedSkip', 'Screen Recording is not granted to the test host']] : [])];
+ const ids = ['passing', ...rows.map(row => row[0])].map(name => `MadoAppTests.${name}()`);
+ const inventory = `APP_LANE_INVENTORY_BEGIN\n${ids.join('\n')}\nAPP_LANE_INVENTORY_END\n`;
+ const terminals = rows.map(([name, reason], index) => `➜ Test ${name}() skipped: "${changes.reason && index === 1 ? 'different reason' : reason}"\n`).join('');
+ const failure = changes.failure ? '✘ Test passing() recorded an issue at Probe.swift:1:1: Expectation failed\n✘ Test passing() failed after 0.001 seconds with 1 issue.\n' : '✔ Test passing() passed after 0.001 seconds.\n';
+ const output = filteredRoot + '◇ Test run started.\n◇ Test passing() started.\n' + failure + (changes.missing ? terminals.split('\n')[0] + '\n' : terminals) +
+  `${changes.failure ? '✘' : '✔'} Test run with ${1 + rows.length - (changes.missing ? 1 : 0)} tests in 0 suites ${changes.failure ? 'failed' : 'passed'} after 0.001 seconds${changes.failure ? ' with 1 issue.' : '.'}\n`;
+ return harness([], {env:{MADO_APP_LANE_NO_RETRY:'1'}, argv:[changes.filter ?? '^MadoAppTests\\.'], discovery:result(inventory),
+  run:()=>({...result(output),status:changes.failure ? 1 : 0})});
+}
+test('1044 retained group reports the exact two permission skips as a completed distinct result',()=>{
+ const h=retainedPermissionRun();
+ assert.equal(h.status,0,h.stderr); assert.match(h.stdout,/^skipped-permission=2$/m);
+ assert.match(h.stdout,/^Tests run: 3, Failures: 0, Errors: 0, Skipped: 2$/m);
+});
+for (const change of [{extra:true},{reason:true},{missing:true},{failure:true},{filter:'MadoAppTests'}])
+ test(`1044 retained permission exception fails closed for ${JSON.stringify(change)}`,()=>{
+  const h=retainedPermissionRun(change);
+  assert.notEqual(h.status,0); assert.doesNotMatch(h.stdout,/^skipped-permission=2$/m);
+ });
+
 test('filter inherited from env runs one exact Swift identity and prints filter before counts',()=>{
  const h=harness([],filterOptions('swiftKeep'));
  assert.equal(h.status,0,h.stderr);

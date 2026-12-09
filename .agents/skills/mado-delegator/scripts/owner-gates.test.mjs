@@ -90,7 +90,8 @@ else if(process.argv[2].endsWith('tdd-separation.mjs')){
 else if(process.argv[2]==='scripts/tdd/app-lane.mjs'){
  const hosted=process.argv[3]?.includes('Hosted') ?? false;
  if(process.env.MODE==='app-hosted-hung'&&hosted){console.log('test runner hung before establishing connection');process.exit(70);}
- if(process.env.MODE!=='app-empty')console.log('Tests run: 2, Failures: 0, Errors: 0, Skipped: 0');
+ if(process.env.MODE==='app-permission-skips'&&!hosted)console.log('skipped-permission=2');
+ if(process.env.MODE!=='app-empty')console.log(process.env.MODE==='app-permission-skips'&&!hosted?'Tests run: 3, Failures: 0, Errors: 0, Skipped: 2':'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0');
  require('fs').appendFileSync(process.env.EXPORT_MARKER,hosted?'hosted\\n':'retained\\n');
 }
 else process.exit(0);
@@ -238,6 +239,13 @@ test('App-facing diff reuses build-for-testing and optionally runs hosted', t =>
     assert.match(f.summary, hosted ? /^apptests-hosted=0$/m : /^apptests-hosted=skipped /m);
     assert.match(f.summary, /^apptests=0$/m);
   }
+});
+test('1044 retained permission skips propagate separately through owner-gates', t => {
+  const f = fixture(t, 'app-permission-skips', 2, true, {diff:'App/MadoApp.swift'});
+  assert.equal(f.result.status, 0, f.result.stderr);
+  assert.match(f.summary, /^apptests-retained=0 3\/0 skipped-permission=2$/m);
+  assert.match(f.summary, /^apptests=0 skipped-permission=2$/m);
+  assert.match(f.summary, /^apptests-hosted=skipped .*hosted CI binding/m);
 });
 
 test('App zero-count and hosted hang cannot turn into a passing compatibility line', t => {

@@ -905,6 +905,20 @@ test('new retained PASS says hosted CI binding, while supplied CI remains the on
   assert.deepEqual(ci.stdout.trim().split('\n').filter(line => line.startsWith('| app-tests |')),
     [`| app-tests | PASS | ${head} | ${validRun().url} |`]);
 });
+test('1044 retained permission skips are named in local Gates source and hosted CI stays binding', t => {
+  const summary = complete.replace('xcodebuild=0\n', 'xcodebuild=0\napptests-retained=0 1023/0 skipped-permission=2\napptests-hosted=skipped (OWNER_GATES_HOSTED=0; hosted CI binding)\napptests=0 skipped-permission=2\n');
+  const local = runRows(t, summary, ['--head', head]);
+  assert.equal(local.status, 0, local.stderr);
+  assert.match(local.stdout, /app-tests \| PASS .*skipped-permission=2; hosted CI binding/);
+  const ci = runCI(t, validRun(), { summary });
+  assert.doesNotMatch(ci.stdout, /skipped-permission=2/);
+});
+test('1044 malformed or conflicting retained permission counts fail closed', t => {
+  for (const value of ['0 1023/0 skipped-permission=3', '70 1023/0 skipped-permission=2', '0 0/0 skipped-permission=2']) {
+    const summary = complete.replace('xcodebuild=0\n', `xcodebuild=0\napptests-retained=${value}\napptests=0 skipped-permission=2\n`);
+    assert.match(runRows(t, summary, ['--head', head]).stdout, /summary malformed/);
+  }
+});
 
 test('opted-in hosted failure makes local App row FAIL', async t => {
   const { checkGates } = await import('./ui-parity-pr-body-lint.mjs');
