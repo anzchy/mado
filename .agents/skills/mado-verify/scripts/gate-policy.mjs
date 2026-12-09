@@ -34,7 +34,7 @@ export function gateVerdict(gates, { today, requireSourceScans = false } = {}) {
     const kind = name === 'source-scans' ? ' for product-only diff' : '';
     if (!gate) problems.push(`missing ${name}${kind}`);
     else if (name === 'source-scans' && (gate.scopeSkip !== undefined || gate.notVerified !== undefined ||
-      sourceScansTextSaysLaneSkipped(`${gate.keyLine ?? ''} ${gate.command ?? ''}`)))
+      sourceScansTextSaysLaneSkipped(gate.keyLine ?? '') || sourceScansTextSaysLaneSkipped(gate.command ?? '')))
       problems.push(`source-scans must be executed${kind}`);
     else if (name === 'source-scans' && gate.exitCode !== 0) problems.push(`failed ${name}: ${gate.exitCode}${kind}`);
     else if (gate.exitCode !== 0 && !notVerifiedEscape(gate) && !gate.disposition) problems.push(`failed ${name}: ${gate.exitCode}${kind}`);
@@ -48,7 +48,8 @@ export function gateVerdict(gates, { today, requireSourceScans = false } = {}) {
   return { complete: problems.length === 0, problems };
 }
 
-const sourceScansTextSaysLaneSkipped = text => /\bsource[- ]scans(?:\s+lane)?\s*[=:]?\s*skip(?:ped)?\b|\bskip(?:ped)?\s+(?:the\s+)?source[- ]scans(?:\s+lane)?\b/i.test(text);
+// The gate name already identifies the lane. An unqualified skip in either field is a lane skip unless it is a test count.
+const sourceScansTextSaysLaneSkipped = text => uncountedSkip(text);
 
 // #916 added the separate scan on 2026-11-27 14:25:20 UTC. Its earlier records have no scan entry.
 // Keep that narrow historical shape valid when rechecking or linking; current records cannot claim it.
@@ -71,8 +72,9 @@ export function productOnlyDiff(files) {
 // any "skip"/"skipped" left (for example "skipped (" or "node lane skipped") counts.
 const LANE_SKIP = /\bnode\s*[=:]\s*skip(?:ped)?\b/i;
 const SKIP_COUNT = /\bskip(?:ped)?\s*[:=]?\s*\d+\b|\b\d+\s+skip(?:ped)?\b(?!\s*\()/gi;
+const uncountedSkip = text => /\bskip(?:ped)?\b/i.test(text.replace(SKIP_COUNT, ' '));
 export function nodeTextSaysLaneSkipped(text) {
-  return LANE_SKIP.test(text) || /\bskip(?:ped)?\b/i.test(text.replace(SKIP_COUNT, ' '));
+  return LANE_SKIP.test(text) || uncountedSkip(text);
 }
 
 // #892 (owner 2026-11-25): an implementer runs the node lane only when the diff touches one of these prefixes; the
