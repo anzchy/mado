@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import './fixtures/dispatch-audit/deadline-reliability.test.mjs';
 
 // #930 item 3: an audit or confirm round goes to BOTH auditors through one helper, which records each auditor's
 // acknowledgment (its agent reached `working` on a prompt naming the head) bound to the head, and reports done only
@@ -398,6 +399,8 @@ test('#1019 T-a a HUD without Context after /clear, empty box, idle: one prompt,
 test('#1019 T-b Context 12% after /clear is refused with the existing reason, even with an empty box and an idle agent', t => {
   const run = opusOnly(t, { afterClearPercent: 12, statusAfterClear: 'idle' });
   assert.equal(assertOpusRefused(run), contextReason(0.8));
+  assert.ok(run.opus.events.filter(event => event === 'pane read --source visible --format ansi').length >= 2,
+    'the pre-clear and nonzero post-clear screen reads both completed');
   assert.equal(run.rec.auditors['gpt-auditor'].acked, true);
 });
 
@@ -459,14 +462,16 @@ test('#1019 T1 decision table: HUD x box x status follows the oracle (seed 1019)
 
 test('#1019 T2 the /clear wait is bounded by min(MADO_DISPATCH_CLEAR_SECS, MADO_DISPATCH_START_SECS) on both paths', t => {
   const capped = opusOnly(t, { hudNoContext: true, boxText: 'x' }, { MADO_DISPATCH_CLEAR_SECS: '300', MADO_DISPATCH_START_SECS: '0.8' });
-  assertOpusRefused(capped, 'CLEAR 300, START 0.8');
+  assert.match(assertOpusRefused(capped, 'CLEAR 300, START 0.8'), / within 0\.8s \(min of MADO_DISPATCH_CLEAR_SECS, default 10, and MADO_DISPATCH_START_SECS\); no prompt sent$/);
   assert.ok(capped.ms < 3500, `CLEAR 300, START 0.8 took ${capped.ms} ms`);
   const short = opusOnly(t, { hudNoContext: true, boxText: 'x' }, { MADO_DISPATCH_CLEAR_SECS: '0.05', MADO_DISPATCH_START_SECS: '4' });
-  assertOpusRefused(short, 'CLEAR 0.05, START 4');
+  assert.match(assertOpusRefused(short, 'CLEAR 0.05, START 4'), / within 0\.05s \(min of MADO_DISPATCH_CLEAR_SECS, default 10, and MADO_DISPATCH_START_SECS\); no prompt sent$/);
   assert.ok(short.ms < 3000, `CLEAR 0.05, START 4 took ${short.ms} ms`);
-  const context = opusOnly(t, { afterClearPercent: 12 }, { MADO_DISPATCH_CLEAR_SECS: '0.05', MADO_DISPATCH_START_SECS: '4' });
-  assert.equal(assertOpusRefused(context, 'Context 12%, CLEAR 0.05, START 4'), contextReason(0.05));
-  assert.ok(context.ms < 3000, `Context 12%, CLEAR 0.05, START 4 took ${context.ms} ms`);
+  // A deliberately blocked post-clear read cannot claim it observed Context 12% before this deadline.
+  const noRead = opusOnly(t, { afterClearPercent: 12, slowRead: 3 }, { MADO_DISPATCH_CLEAR_SECS: '0.05', MADO_DISPATCH_START_SECS: '4' });
+  assert.equal(assertOpusRefused(noRead, 'blocked read, CLEAR 0.05, START 4'),
+    `/clear was not confirmed on w1:p6 (no screen read finished) within 0.05s ${BOUND_NOTE}; no prompt sent`);
+  assert.ok(noRead.ms < 3000, `blocked read, CLEAR 0.05, START 4 took ${noRead.ms} ms`);
 });
 
 test('#1019 T3 an invalid MADO_DISPATCH_CLEAR_SECS exits 2 before any pane is touched', t => {
