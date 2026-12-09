@@ -216,16 +216,19 @@ test('1043 fix1 checks source-scans from the diff, execution evidence, and role'
   const scan = { name: 'source-scans', command: 'node --test source-scans', exitCode: 0, keyLine: 'pass 12' };
   const recorded = (list, role = 'implementer') => { recordFor(f, { role, gates: list }); return check(f, f.head()); };
   const withoutScan = gates().filter(g => g.name !== 'source-scans');
+  const skipMessages = ['source-scans=skipped', 'source-scans lane skipped', 'skipped (not run)', 'lane skipped', 'skip'];
+  const textualSkips = skipMessages.flatMap(message => ['command', 'keyLine'].map(field =>
+    [...withoutScan, { ...scan, [field]: message }]));
   for (const list of [withoutScan, [...withoutScan, { ...scan, exitCode: 1 }],
     [...withoutScan, { ...scan, scopeSkip: 'not run' }],
-    [...withoutScan, { ...scan, command: 'source-scans=skipped' }],
-    [...withoutScan, { ...scan, keyLine: 'source-scans lane skipped' }],
-    [...withoutScan, { ...scan, notVerified: 'not run' }]]) {
+    [...withoutScan, { ...scan, notVerified: 'not run' }], ...textualSkips]) {
     const result = recorded(list);
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /source-scans.*product-only diff/);
   }
   assert.equal(recorded([...withoutScan, scan]).status, 0);
+  assert.equal(recorded([...withoutScan, { ...scan, keyLine: 'tests 12, pass 10, fail 0, skipped 2' }]).status, 0);
+  assert.equal(recorded([...withoutScan, { ...scan, keyLine: 'ℹ skipped 2' }]).status, 0);
   const nonImplementer = recorded(gates().map(g => g.name === 'node' ? { ...g, scopeSkip: 'not run' } : g), 'delegator');
   assert.equal(nonImplementer.status, 1);
   assert.match(nonImplementer.stderr, /node scope skip refused/);
