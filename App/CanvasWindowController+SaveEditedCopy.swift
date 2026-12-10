@@ -25,6 +25,7 @@ enum SaveEditedCopyFailure: Error, Equatable {
 }
 
 extension CanvasWindowController {
+    var canSaveEditedCopyFromMenu: Bool { fatalError("P5-04-WI-3 admission stub") }
     /// A fixed-options copy of one captured Viewer image. No selection or edit checkpoint changes here.
     func saveEditedCopy() async throws -> SaveEditedCopyResult {
         guard editedCopyInFlight == nil else { return .cancelled }
