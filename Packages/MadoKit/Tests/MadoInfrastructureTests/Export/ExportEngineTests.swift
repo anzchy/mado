@@ -295,3 +295,21 @@ private func jpegStarts(_ data: Data) -> Int {
     let expected = try #require(CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData()) as Data
     #expect(actual == expected)
 }
+
+@Test(.timeLimit(.minutes(2))) func issue1058MalformedEmbeddedICCExportsAsSRGB() throws {
+    let fixture = try ExportFixture(width: 32, height: 20)
+    defer { fixture.cleanup() }
+    let payload = Data("ICC_PROFILE\0".utf8) + Data([1, 1]) + Data(repeating: 0xA5, count: 128)
+    let length = UInt16(payload.count + 2)
+    var source = try Data(contentsOf: fixture.source)
+    source.insert(contentsOf: Data([0xFF, 0xE2, UInt8(length >> 8), UInt8(length & 0xFF)]) + payload, at: 2)
+    try source.write(to: fixture.source)
+    #expect(source.range(of: Data("ICC_PROFILE".utf8)) != nil, "fixture carries a deliberately invalid ICC block")
+
+    let encoded = try ExportEncoder().encode(source: fixture.source, recipe: .identity,
+                                             options: ExportOptions(format: .png, metadata: .removeAll))
+    let output = try reopened(encoded).0
+    let profile = try #require(output.colorSpace?.copyICCData()) as Data
+    let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData()) as Data
+    #expect(profile == sRGB)
+}
