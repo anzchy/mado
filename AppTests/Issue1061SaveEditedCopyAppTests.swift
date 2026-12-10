@@ -1,9 +1,82 @@
 import AppKit
 import ImageIO
+import CryptoKit
 import Testing
 import UniformTypeIdentifiers
 import MadoApplication
 import MadoCore
+import MadoInfrastructure
+import MadoMacUI
+
+private func issue1061Fixture(transparent: Bool = false) throws -> CGImage {
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let context = try #require(CGContext(data: nil, width: 20, height: 30, bitsPerComponent: 8,
+                                        bytesPerRow: 0, space: space,
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1)); context.fill(CGRect(x: 0, y: 15, width: 10, height: 15))
+    context.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1)); context.fill(CGRect(x: 10, y: 15, width: 10, height: 15))
+    context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: 10, height: 15))
+    if !transparent {
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 10, y: 0, width: 10, height: 15))
+    }
+    return try #require(context.makeImage())
+}
+
+private func issue1061Write(_ image: CGImage, to url: URL, type: UTType, gps: Bool = false) throws {
+    let target = try #require(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
+    let properties: [CFString: Any] = gps ? [kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 37.0,
+                                                                              kCGImagePropertyGPSLatitudeRef: "N"]] : [:]
+    CGImageDestinationAddImage(target, image, properties as CFDictionary)
+    #expect(CGImageDestinationFinalize(target))
+}
+
+private func issue1061RGBA(_ image: CGImage, x: Int, y: Int) throws -> [UInt8] {
+    var bytes = [UInt8](repeating: 0, count: 4)
+    let context = try #require(CGContext(data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
+    return bytes
+}
+
+private final class Issue1061EngineSpy: ExportEngine, @unchecked Sendable {
+    private let lock = NSLock()
+    private var observed: ExportOptions?
+    var options: ExportOptions? { lock.withLock { observed } }
+    func inspect(source: URL, recipe: EditRecipe) throws -> ExportInspection {
+        try ExportEncoder().inspect(source: source, recipe: recipe)
+    }
+    func encode(source: URL, recipe: EditRecipe, options: ExportOptions) throws -> EncodedExport {
+        lock.withLock { observed = options }
+        return try ExportEncoder().encode(source: source, recipe: recipe, options: options)
+    }
+    func estimateBytes(source: URL, recipe: EditRecipe, options: ExportOptions) throws -> Int {
+        try ExportEncoder().estimateBytes(source: source, recipe: recipe, options: options)
+    }
+}
+
+@MainActor private func issue1061Open(_ context: Issue690Context, source: URL) async throws -> CanvasWindowController {
+    let controller = CanvasWindowController(pipeline: ImageIOPipeline(), preferencesStore: InMemoryDisplayPreferencesStore(),
+        accessServices: Task { context.services }, motionPolicy: MotionPolicy(source: Issue349Motion()))
+    context.controller = controller
+    controller.window?.orderOut(nil)
+    controller.openInput([source])
+    try await waitUntil("source shown", timeout: .seconds(60)) {
+        controller.session.imageStatus == .showing && controller.session.imageLoader.fileURL == source
+    }
+    return controller
+}
+
+private actor Issue1061Hold {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private(set) var entered = false
+    func wait() async {
+        entered = true
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func release() { continuation?.resume(); continuation = nil }
+}
 
 @MainActor @Suite(.serialized) struct Issue1061SaveEditedCopyAppTests {
     @Test(.timeLimit(.minutes(3))) func issue1061ViewerPNGCopyUsesCapturedRecipeAndPreservesSource() async throws {
@@ -27,5 +100,109 @@ import MadoCore
         let image = try #require(CGImageSourceCreateImageAtIndex(output, 0, nil))
         #expect(image.width == 600 && image.height == 400)
         #expect(try Data(contentsOf: context.first) == before)
+    }
+
+    @Test(.timeLimit(.minutes(4))) func issue1061FixedFormatsPixelsAndMetadata() async throws {
+        for (type, ext, transparent, expectedExt) in [
+            (UTType.jpeg, "jpg", false, "jpg"), (UTType.png, "png", false, "png"),
+            (UTType.png, "png", true, "png"), (UTType.tiff, "tiff", false, "png")
+        ] {
+            let context = try await Issue690Context()
+            defer { context.close() }
+            let source = context.folder.appendingPathComponent("corners.\(ext)")
+            try issue1061Write(issue1061Fixture(transparent: transparent), to: source, type: type, gps: type == .jpeg)
+            let sourceHash = SHA256.hash(data: try Data(contentsOf: source))
+            let controller = try await issue1061Open(context, source: source)
+            controller.rotate(.right, actionName: "Rotate Right")
+            let result = try await controller.saveEditedCopy()
+            let output = context.folder.appendingPathComponent("corners-edited.\(expectedExt)")
+            #expect(result == .saved(output))
+            let imageSource = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+            #expect(CGImageSourceGetType(imageSource) as String? == (expectedExt == "jpg" ? UTType.jpeg.identifier : UTType.png.identifier))
+            let image = try #require(CGImageSourceCreateImageAtIndex(imageSource, 0, nil))
+            #expect(image.width == 30 && image.height == 20)
+            let blue = try issue690Pixel(image, x: 5, y: 5)
+            #expect(blue[2] > 180 && blue[0] < 70 && blue[1] < 70)
+            let red = try issue690Pixel(image, x: 25, y: 5)
+            #expect(red[0] > 180 && red[1] < 70 && red[2] < 70)
+            let props = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
+            #expect(props?[kCGImagePropertyGPSDictionary] == nil)
+            if transparent { #expect(try issue1061RGBA(image, x: 5, y: 15)[3] == 0) }
+            #expect(SHA256.hash(data: try Data(contentsOf: source)) == sourceHash)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1061ExistingTargetAndPanelChoicesPreserveBytesAndEdits() async throws {
+        let context = try await Issue690Context(grant: false)
+        defer { context.close() }
+        let controller = try await context.open()
+        controller.rotate(.right, actionName: "Rotate Right")
+        let original = try Data(contentsOf: context.first)
+        let target = context.folder.appendingPathComponent("someone-else.png")
+        try Data("existing".utf8).write(to: target)
+        controller.editedCopyPanel = { _, _, _, _ in target }
+        #expect(try await controller.saveEditedCopy() == .failed(.write(.targetExists)))
+        #expect(try Data(contentsOf: target) == Data("existing".utf8))
+        controller.editedCopyPanel = { _, _, _, _ in context.first }
+        #expect(try await controller.saveEditedCopy() == .failed(.write(.sourceIsTarget)))
+        controller.editedCopyPanel = { _, _, _, _ in nil }
+        #expect(try await controller.saveEditedCopy() == .cancelled)
+        #expect(try Data(contentsOf: context.first) == original)
+        #expect(!controller.session.editRecipe.isIdentity)
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1061WriterFailureAndHeldSaveKeepCurrentViewer() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        controller.rotate(.right, actionName: "Rotate Right")
+        let original = try Data(contentsOf: context.first)
+        controller.editedCopyWriterHook = { step, _ in if step == .move { throw ExportWriteError.diskFull } }
+        #expect(try await controller.saveEditedCopy() == .failed(.write(.diskFull)))
+        #expect(try Data(contentsOf: context.first) == original)
+        #expect(!controller.session.editRecipe.isIdentity)
+        let target = context.folder.appendingPathComponent("a-edited.png")
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+
+        let hold = Issue1061Hold()
+        controller.editedCopyWriterHook = { step, _ in if step == .move { await hold.wait() } }
+        let pending = Task { try await controller.saveEditedCopy() }
+        try await waitUntil("writer held", timeout: .seconds(30)) { await hold.entered }
+        #expect(try await controller.saveEditedCopy() == .cancelled)
+        controller.openInput([context.second])
+        try await waitUntil("second image shown", timeout: .seconds(30)) {
+            controller.session.imageLoader.fileURL == context.second && controller.session.imageStatus == .showing
+        }
+        await hold.release()
+        #expect(try await pending.value == .saved(target))
+        #expect(controller.session.imageLoader.fileURL == context.second)
+        #expect(controller.session.editRecipe.isIdentity)
+        let reopened = try #require(CGImageSourceCreateWithURL(target as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(reopened, 0, nil))
+        #expect(image.width == 600 && image.height == 400)
+        #expect(try Data(contentsOf: context.first) == original)
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1061FixedOptionsAndOneFailureFeedback() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        let spy = Issue1061EngineSpy()
+        controller.editedCopyEngine = spy
+        controller.rotate(.right, actionName: "Rotate Right")
+        #expect(try await controller.saveEditedCopy() == .saved(context.folder.appendingPathComponent("a-edited.png")))
+        let options = try #require(spy.options)
+        #expect(options.format == .png && options.size == .original)
+        #expect(options.jpegQuality == 85 && options.metadata == .removeGPS)
+
+        try FileManager.default.removeItem(at: context.folder.appendingPathComponent("a-edited.png"))
+        controller.window?.orderFront(nil)
+        controller.editedCopyWriterHook = { step, _ in if step == .move { throw ExportWriteError.diskFull } }
+        var feedback: [SaveEditedCopyResult] = []
+        controller.editedCopyFeedback = { feedback.append($0) }
+        controller.requestSaveEditedCopy()
+        controller.requestSaveEditedCopy()
+        try await waitUntil("one failure delivered") { feedback.count == 1 }
+        #expect(feedback == [.failed(.write(.diskFull))])
     }
 }
