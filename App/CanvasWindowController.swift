@@ -7,6 +7,7 @@ import MadoInfrastructure
 import SwiftUI
 import Observation
 import Darwin
+import UniformTypeIdentifiers
 
 /// Keep the resolved lease location when its actual file open/read fails during a rename race.
 private struct FileGrantProbeFailure: Error {
@@ -219,6 +220,12 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     /// #693 fix r1: reads the original for the overlay's redaction patches; tests replace it to hold or fail the read.
     var annotateRedactionSourceRead: (@MainActor (URL) async -> AnnotationOverlayView.RedactionSource?)?
     var annotateSaveTask: Task<Void, Never>?
+    /// #1061: the Viewer copy uses an independent encoder and writer hook so native tests can hold the operation.
+    var editedCopyEngine: any ExportEngine = ExportEncoder()
+    var editedCopyWriterHook: ExportWriter.StepHook?
+    var editedCopyTask: Task<SaveEditedCopyResult, Never>?
+    var editedCopyPanel: (@MainActor (URL, String, UTType, NSWindow?) async -> URL?)?
+    var editedCopyFeedback: (@MainActor (SaveEditedCopyResult) -> Void)?
     var annotatePendingLeave: AnnotatePendingLeave?
     var annotatePasteboard: NSPasteboard = .general
     var annotateTerminateReply: (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
