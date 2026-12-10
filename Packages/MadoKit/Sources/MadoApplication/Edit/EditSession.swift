@@ -102,6 +102,7 @@ public struct EditSession {
     private struct PendingDeparture {
         var destination: EditSessionDeparture
         var phase: DeparturePhase
+        var approvedEditRevision: Int?
     }
     private struct ActiveSave {
         var token: EditSessionSaveToken
@@ -182,7 +183,8 @@ public struct EditSession {
             guard pendingDeparture == nil else { return .ignored }
             if case .replace(let target) = destination, target == image.id { return .none }
             let dirty = snapshot.isDirty
-            pendingDeparture = PendingDeparture(destination: destination, phase: dirty ? .asking : .ready)
+            pendingDeparture = PendingDeparture(destination: destination, phase: dirty ? .asking : .ready,
+                                                approvedEditRevision: dirty ? nil : editRevision)
             return dirty ? .ask : .proceed
         case .cancelDeparture:
             guard let pendingDeparture, pendingDeparture.phase != .saving else { return .ignored }
@@ -191,6 +193,7 @@ public struct EditSession {
         case .discardAndProceed:
             guard pendingDeparture?.phase == .asking else { return .ignored }
             pendingDeparture?.phase = .ready
+            pendingDeparture?.approvedEditRevision = editRevision
             return .proceed
         case .saveAndProceed:
             guard pendingDeparture?.phase == .asking else { return .ignored }
@@ -205,12 +208,18 @@ public struct EditSession {
             if success { checkpoint = activeSave.contents }
             if activeSave.isDepartureSave {
                 pendingDeparture?.phase = success ? .ready : .asking
+                if success { pendingDeparture?.approvedEditRevision = editRevision }
                 if !success { pendingDeparture = nil }
                 return success ? .proceed : .abort
             }
             return .none
         case .departureCompleted(let replacement):
             guard let pendingDeparture, pendingDeparture.phase == .ready else { return .ignored }
+            guard pendingDeparture.approvedEditRevision == editRevision else {
+                self.pendingDeparture?.phase = .asking
+                self.pendingDeparture?.approvedEditRevision = nil
+                return .ask
+            }
             switch pendingDeparture.destination {
             case .replace(let target):
                 guard let replacement, replacement.id == target else { return .ignored }

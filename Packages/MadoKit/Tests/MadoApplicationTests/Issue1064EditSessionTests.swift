@@ -108,6 +108,19 @@ private let mark = AnnotationMark(rect: CGRect(x: 4, y: 5, width: 9, height: 8))
     #expect(try send(.requestDeparture(.close), to: session) == .proceed)
 }
 
+@Test func issue1064EditAfterReadyDepartureCannotBeLost() throws {
+    for destination in [EditSessionDeparture.replace(image(2).id), .close, .quit] {
+        let session = EditSessionBox(image: image(1))
+        #expect(try send(.requestDeparture(destination), to: session) == .proceed)
+        #expect(try send(.recipe(turned), to: session) == .none)
+        #expect(session.snapshot.isDirty)
+        let replacement: EditSessionImage? = destination == .replace(image(2).id) ? image(2) : nil
+        #expect(try send(.departureCompleted(replacement: replacement), to: session) == .ask)
+        #expect(session.snapshot.image == image(1))
+        #expect(session.snapshot.recipe == turned && session.snapshot.isDirty)
+    }
+}
+
 @Test func issue1064SaveCheckpoint() throws {
     let session = EditSessionBox(image: image(1))
     #expect(try send(.recipe(turned), to: session) == .none)
