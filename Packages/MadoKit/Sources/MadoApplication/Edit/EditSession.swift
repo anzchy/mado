@@ -47,11 +47,13 @@ public struct EditSessionSaveToken: Equatable, Sendable {
     public let imageID: UUID
     public let pixelRevision: UUID
     public let editRevision: Int
+    public let saveSerial: Int
 
-    public init(imageID: UUID, pixelRevision: UUID, editRevision: Int) {
+    public init(imageID: UUID, pixelRevision: UUID, editRevision: Int, saveSerial: Int) {
         self.imageID = imageID
         self.pixelRevision = pixelRevision
         self.editRevision = editRevision
+        self.saveSerial = saveSerial
     }
 }
 
@@ -87,14 +89,153 @@ public struct EditSessionSnapshot: Equatable, Sendable {
     public let editRevision: Int
 }
 
-public enum EditSessionStubError: Error { case unimplemented }
-
 /// Pure state and decisions for a single window's current image.
 public struct EditSession {
-    private let initialImage: EditSessionImage
-    public init(image: EditSessionImage) { initialImage = image }
-    public var snapshot: EditSessionSnapshot { fatalError("Stub-For: P5-07-WI-1") }
+    private struct Contents: Equatable {
+        var recipe: EditRecipe
+        var marks: [AnnotationMark]
+        var annotationCrop: CGRect?
+        var cropDraft: CGRect?
+    }
+
+    private enum DeparturePhase { case asking, ready, saving }
+    private struct PendingDeparture {
+        var destination: EditSessionDeparture
+        var phase: DeparturePhase
+    }
+    private struct ActiveSave {
+        var token: EditSessionSaveToken
+        var contents: Contents
+        var isDepartureSave: Bool
+    }
+
+    private var image: EditSessionImage
+    private var recipe: EditRecipe = .identity
+    private var annotations = AnnotationDocument()
+    private var cropDraft: CGRect?
+    private var transients = EditSessionTransients()
+    private var sourceStatus: EditSessionSourceStatus = .current
+    private var checkpoint = Contents(recipe: .identity, marks: [], annotationCrop: nil, cropDraft: nil)
+    private var editRevision = 0
+    private var saveSerial = 0
+    private var activeSave: ActiveSave?
+    private var pendingDeparture: PendingDeparture?
+
+    public init(image: EditSessionImage) { self.image = image }
+
+    public var snapshot: EditSessionSnapshot {
+        EditSessionSnapshot(image: image, recipe: recipe, annotations: annotations, cropDraft: cropDraft,
+                            transients: transients, sourceStatus: sourceStatus, isDirty: contents != checkpoint,
+                            isEditable: !image.isAnimated, isFrozen: pendingDeparture?.phase == .saving,
+                            editRevision: editRevision)
+    }
+
+    private var contents: Contents {
+        Contents(recipe: recipe, marks: annotations.marks, annotationCrop: annotations.crop, cropDraft: cropDraft)
+    }
+
+    private static func validDraft(_ rect: CGRect?) -> CGRect? {
+        guard let rect else { return nil }
+        let normalized = rect.standardized
+        guard normalized.width.isFinite, normalized.height.isFinite,
+              normalized.width > 0, normalized.height > 0 else { return nil }
+        return normalized
+    }
+
+    private mutating func beginSave(isDepartureSave: Bool) -> EditSessionDecision {
+        guard activeSave == nil else { return .ignored }
+        saveSerial += 1
+        let token = EditSessionSaveToken(imageID: image.id, pixelRevision: image.pixelRevision,
+                                         editRevision: editRevision, saveSerial: saveSerial)
+        activeSave = ActiveSave(token: token, contents: contents, isDepartureSave: isDepartureSave)
+        if isDepartureSave { pendingDeparture?.phase = .saving }
+        return .save(token)
+    }
+
     @discardableResult public mutating func send(_ event: EditSessionEvent) throws -> EditSessionDecision {
-        throw EditSessionStubError.unimplemented
+        switch event {
+        case .recipe(let newRecipe):
+            guard !snapshot.isFrozen, snapshot.isEditable else { return .ignored }
+            guard recipe != newRecipe else { return .none }
+            recipe = newRecipe
+            editRevision += 1
+            return .none
+        case .annotations(let newAnnotations):
+            guard !snapshot.isFrozen, snapshot.isEditable else { return .ignored }
+            guard annotations != newAnnotations else { return .none }
+            let previous = contents
+            annotations = newAnnotations
+            if contents != previous { editRevision += 1 }
+            return .none
+        case .cropDraft(let rect):
+            guard !snapshot.isFrozen, snapshot.isEditable else { return .ignored }
+            let normalized = Self.validDraft(rect)
+            guard cropDraft != normalized else { return .none }
+            cropDraft = normalized
+            editRevision += 1
+            return .none
+        case .transients(let newTransients):
+            guard !snapshot.isFrozen else { return .ignored }
+            transients = newTransients
+            return .none
+        case .requestDeparture(let destination):
+            guard pendingDeparture == nil else { return .ignored }
+            if case .replace(let target) = destination, target == image.id { return .none }
+            let dirty = snapshot.isDirty
+            pendingDeparture = PendingDeparture(destination: destination, phase: dirty ? .asking : .ready)
+            return dirty ? .ask : .proceed
+        case .cancelDeparture:
+            guard let pendingDeparture, pendingDeparture.phase != .saving else { return .ignored }
+            self.pendingDeparture = nil
+            return .abort
+        case .discardAndProceed:
+            guard pendingDeparture?.phase == .asking else { return .ignored }
+            pendingDeparture?.phase = .ready
+            return .proceed
+        case .saveAndProceed:
+            guard pendingDeparture?.phase == .asking else { return .ignored }
+            return beginSave(isDepartureSave: true)
+        case .beginSaveCopy:
+            guard !snapshot.isFrozen, snapshot.isEditable else { return .ignored }
+            return beginSave(isDepartureSave: false)
+        case .saveFinished(let token, let success):
+            guard let activeSave, activeSave.token == token,
+                  token.imageID == image.id, token.pixelRevision == image.pixelRevision else { return .ignored }
+            self.activeSave = nil
+            if success { checkpoint = activeSave.contents }
+            if activeSave.isDepartureSave {
+                pendingDeparture?.phase = success ? .ready : .asking
+                if !success { pendingDeparture = nil }
+                return success ? .proceed : .abort
+            }
+            return .none
+        case .departureCompleted(let replacement):
+            guard let pendingDeparture, pendingDeparture.phase == .ready else { return .ignored }
+            switch pendingDeparture.destination {
+            case .replace(let target):
+                guard let replacement, replacement.id == target else { return .ignored }
+                self = EditSession(image: replacement)
+            case .close, .quit:
+                guard replacement == nil else { return .ignored }
+                self.pendingDeparture = nil
+            }
+            return .none
+        case .departureFailed:
+            guard pendingDeparture?.phase == .ready else { return .ignored }
+            pendingDeparture = nil
+            return .abort
+        case .sourceChanged(let change):
+            switch change {
+            case .pixelsChanged: sourceStatus = .pixelsChanged
+            case .moved(let location):
+                image.location = location
+                sourceStatus = .moved
+            case .deleted: sourceStatus = .deleted
+            case .unmounted: sourceStatus = .unmounted
+            }
+            return .none
+        case .exported:
+            return .none
+        }
     }
 }
