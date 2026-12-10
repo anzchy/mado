@@ -37,11 +37,12 @@ temporary name. After the last suspension point the writer resolves the destinat
 again that the destination is not the source or a folder and still matches the intent, checks cancellation, then
 moves: `renamex_np(RENAME_EXCL)` for `.create` (a file that appeared under the name is left alone, `targetExists`),
 `renamex_np(RENAME_SWAP)` for `.replace` with a check that the entry moved out is the confirmed one (otherwise it is
-swapped back, `targetChanged`), and `replaceItemAt` after the same checks on a volume that cannot swap. The scratch
-folder is removed on success and on failure. Package tests: `exportWriterCreatesNewFile`,
+swapped back, `targetChanged`). There is no pathname-only replacement: on a volume that cannot swap (`ENOTSUP`,
+`EINVAL`) a replace fails with `writeFailed` and the destination is left as it is. The scratch folder is removed on
+success and on failure. Package tests: `exportWriterCreatesNewFile`,
 `exportWriterFailureAtAnyStepKeepsOldBytes`, `exportWriterRealOperationFailuresKeepOldBytes`,
 `exportWriterCreateNeverReplacesArrivingFile`, `exportWriterReplaceVerifiesTheEntryItMovedOut`,
-`exportWriterParentSymlinkSwapAtMoveIsRefused`.
+`exportWriterParentSymlinkSwapAtMoveIsRefused`, `exportWriterSwapUnavailableRefusesReplaceAndKeepsDestination`.
 
 ## NOT VERIFIED (needs the signed, sandboxed app)
 
@@ -52,8 +53,9 @@ folder is removed on success and on failure. Package tests: `exportWriterCreates
 3. A root stored before ADR-020 (read-only bookmark): the write is refused, and the re-grant (open panel, same
    folder, retry) then succeeds.
 4. A destination on another volume (external disk, network share): `itemReplacementDirectory` then lives on that
-   volume, and whether the sandbox lets Mado create it there is unknown; a volume without `RENAME_SWAP` takes the
-   `replaceItemAt` fallback, which is tested only with an injected `ENOTSUP`.
+   volume, and whether the sandbox lets Mado create it there is unknown. Which volumes refuse `RENAME_SWAP` (a
+   replace there fails with `writeFailed`, destination unchanged) is not known; the refusal is tested only with an
+   injected `ENOTSUP`/`EINVAL`.
 5. The checks `ExportWriter` runs before taking a lease (`stat`/`lstat` of the destination and its folder, `realpath`,
    alias resolution, the source's `stat`) behave the same under the sandbox for a save-panel choice and for an
    Access Root destination outside a held lease.
