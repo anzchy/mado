@@ -15,6 +15,8 @@ import MadoApplication
     ExportOptionsSheet(model: model, localize: { $0 }, onCancel: cancelled, onSubmit: submitted)
 }
 
+@Suite(.timeLimit(.minutes(2))) @MainActor struct Issue1060ExportOptionsSheetTests {
+
 @Test @MainActor func issue1060SheetShowsActualOptionsAndConditionalJPEGControls() throws {
     let model = issue1060SheetModel()
     let sheet = issue1060Sheet(model)
@@ -202,4 +204,5 @@ import MadoApplication
     failedSheet.refresh()
     #expect(failedSheet.estimateLabel.stringValue == "Size estimate unavailable")
     unavailable.close()
+}
 }
