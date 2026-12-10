@@ -40,7 +40,13 @@ import MadoApplication
             notificationCenter.removeObserver(reduceMotionObserver)
         }
     }
-    required init?(coder: NSCoder) { nil }
+    required init?(coder: NSCoder) {
+        // A failed NSView initializer still releases its allocated AppKit object.
+        // Initialize the base view and teardown state before rejecting the archive.
+        notificationCenter = NSWorkspace.shared.notificationCenter
+        super.init(frame: .zero)
+        return nil
+    }
     var rotationLayer: CALayer? { spinLayer }
 
     override func layout() {
