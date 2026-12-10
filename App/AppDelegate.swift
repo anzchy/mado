@@ -135,8 +135,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A hand-off launch kept the viewer back (#878 fix1 WI-3); the user opening Mado shows it, as a normal launch
     /// would have, and starts updates.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if deferredViewer { showDeferredViewer() }
-        return true
+        logger.notice("reopen visible=\(flag, privacy: .public)")
+        if deferredViewer {
+            showDeferredViewer()
+            return false
+        }
+        if flag { return true }
+        let controller = viewer()
+        if controller.window?.isMiniaturized == true { controller.window?.deminiaturize(nil) }
+        controller.showWindow(nil)
+        sender.activate(ignoringOtherApps: true)
+        #if DEBUG
+        issue841ActivationRequestForTest?()
+        #endif
+        return false
     }
 
     private func showDeferredViewer() {
@@ -227,6 +239,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var updatesStarted = false
     /// Launched for a table hand-off and not yet opened by the user (#878 fix1 WI-3).
     private var deferredViewer = false
+
+    #if DEBUG
+    /// Test seam for a Launch Services table hand-off without starting app-wide receivers.
+    func issue841PrepareDeferredViewerForTest() { deferredViewer = true }
+    var issue841ActivationRequestForTest: (() -> Void)?
+    #endif
 
     func makeSettingsWindow(defaults: UserDefaults = .standard,
                             cloudRecognition: CloudRecognitionSettingsEnvironment? = nil,
