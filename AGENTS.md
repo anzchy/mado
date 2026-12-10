@@ -75,7 +75,7 @@ open -n .build/dd-signed/Build/Products/Debug/Mado.app
 
 ### Issue tracker
 
-Issues and specs live in GitHub Issues on anzchy/picsee (gh CLI). Issue titles carry the plan WP ID and ledger IDs. See `docs/agents/issue-tracker.md`.
+Issues and specs live in GitHub Issues on anzchy/mado (gh CLI). Issue titles carry the plan WP ID and ledger IDs. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
