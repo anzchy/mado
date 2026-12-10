@@ -283,3 +283,15 @@ private func jpegStarts(_ data: Data) -> Int {
     let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData()) as Data
     #expect(embedded == sRGB)
 }
+
+@Test(.timeLimit(.minutes(2))) func issue1058UnprofiledRenderedPixelsChooseSRGB() throws {
+    let context = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8,
+                                        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let image = try #require(context.makeImage())
+    #expect(image.colorSpace?.copyICCData() == nil, "the fixture has no valid embedded profile")
+    let chosen = ExportEncoder.outputSpace(for: image)
+    let actual = try #require(chosen.copyICCData()) as Data
+    let expected = try #require(CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData()) as Data
+    #expect(actual == expected)
+}

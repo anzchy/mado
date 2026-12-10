@@ -26,9 +26,8 @@ public struct ExportEncoder: ExportEngine {
         let pixels = try Self.draw(input.image, size: size, format: options.format, space: space)
         let bytes = NSMutableData()
         let type = options.format == .png ? UTType.png.identifier : UTType.jpeg.identifier
-        guard let destination = CGImageDestinationCreateWithData(bytes, type as CFString, 1, nil) else {
-            throw ExportEngineError.encodeFailed
-        }
+        // JPEG and PNG are platform encoders present on every supported macOS release.
+        let destination = CGImageDestinationCreateWithData(bytes, type as CFString, 1, nil)!
         let properties = Self.properties(input.properties, size: size, options: options)
         let metadata = Self.metadata(input.source, policy: options.metadata)
         if let metadata {
@@ -75,7 +74,7 @@ public struct ExportEncoder: ExportEngine {
         return Input(source: source, image: image, type: CGImageSourceGetType(source) as String?, properties: properties)
     }
 
-    private static func outputSpace(for image: CGImage) -> CGColorSpace {
+    static func outputSpace(for image: CGImage) -> CGColorSpace {
         if let source = image.colorSpace, source.model == .rgb,
            let icc = source.copyICCData(), CGColorSpace(iccData: icc) != nil { return source }
         return CGColorSpace(name: CGColorSpace.sRGB)!
@@ -182,7 +181,7 @@ public struct ExportEncoder: ExportEngine {
         var offset = 2
         while offset + 4 <= bytes.count, bytes[offset] == 0xFF {
             let marker = bytes[offset + 1]
-            if marker == 0xDA { result.append(contentsOf: bytes[offset...]); return result }
+            if marker == 0xDA { break }
             let length = Int(bytes[offset + 2]) << 8 | Int(bytes[offset + 3])
             guard length >= 2, offset + length + 2 <= bytes.count else { return jpeg }
             let start = offset + 4
@@ -191,6 +190,7 @@ public struct ExportEncoder: ExportEngine {
             if !isExif { result.append(contentsOf: bytes[offset..<(offset + length + 2)]) }
             offset += length + 2
         }
-        return jpeg
+        result.append(contentsOf: bytes[offset...])
+        return result
     }
 }
