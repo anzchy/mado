@@ -22,6 +22,8 @@ private actor Issue1060Leases: AccessLeasing {
     return (folder, source, target)
 }
 
+@Suite(.timeLimit(.minutes(2))) @MainActor struct Issue1060ExportSavePanelTests {
+
 @Test @MainActor func issue1060NormalizedNewNameCarriesExclusiveCreateIntoWriter() async throws {
     let f = try issue1060Fixture()
     defer { try? FileManager.default.removeItem(at: f.folder) }
@@ -180,4 +182,5 @@ private actor Issue1060Leases: AccessLeasing {
     #expect(selected.intent == (try ExportWriteIntent.replacing(f.target)))
     #expect(try Data(contentsOf: held) == Data("existing-1060".utf8))
     #expect(try Data(contentsOf: f.target) == Data("second-inode".utf8))
+}
 }
