@@ -15,7 +15,7 @@ private struct ExportFixture {
 
     init(width: Int = 7, height: Int = 5, type: UTType = .jpeg, alpha: Bool = false,
          properties: [CFString: Any] = [:], xmpGPS: Bool = false, embedThumbnail: Bool = false,
-         pattern: Bool = false, colorSpace: CGColorSpace? = nil) throws {
+         pattern: Bool = false, colorSpace: CGColorSpace? = nil, xmp: String? = nil) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let space = colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
@@ -42,12 +42,15 @@ private struct ExportFixture {
         let destination = try #require(CGImageDestinationCreateWithURL(path as CFURL, type.identifier as CFString, 1, nil))
         var tags = properties
         if embedThumbnail { tags[kCGImageDestinationEmbedThumbnail] = true }
-        CGImageDestinationAddImage(destination, image, tags as CFDictionary)
+        if type == .png, let xmp,
+           let metadata = CGImageMetadataCreateFromXMPData(Data(xmp.utf8) as CFData) {
+            CGImageDestinationAddImageAndMetadata(destination, image, metadata, tags as CFDictionary)
+        } else { CGImageDestinationAddImage(destination, image, tags as CFDictionary) }
         try #require(CGImageDestinationFinalize(destination))
         try FileManager.default.moveItem(at: path, to: source)
-        if xmpGPS {
+        if xmpGPS || (type == .jpeg && xmp != nil) {
             // A literal standard JPEG XMP APP1 packet keeps GPS separate from the EXIF GPS IFD.
-            let xml = """
+            let xml = xmp ?? """
                 <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="31,15.0N"/></rdf:RDF></x:xmpmeta>
                 """
             let packet = Data("http://ns.adobe.com/xap/1.0/\0".utf8) + Data(xml.utf8)
@@ -59,6 +62,166 @@ private struct ExportFixture {
     }
 
     func cleanup() { try? FileManager.default.removeItem(at: folder) }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1058OversizedXMPIsPreservedOrRefused() throws {
+    let description = String(repeating: "Z", count: 1_000_000)
+    let xml = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:exif="http://ns.adobe.com/exif/1.0/" dc:description="\(description)" exif:GPSLatitude="31,15.0N"/></rdf:RDF></x:xmpmeta>
+        """
+    let fixture = try ExportFixture(type: .png, xmp: xml)
+    defer { fixture.cleanup() }
+    let source = try #require(CGImageSourceCreateWithURL(fixture.source as CFURL, nil))
+    let original = try #require(CGImageSourceCopyMetadataAtIndex(source, 0, nil))
+    let sourceXMP = try #require(CGImageMetadataCreateXMPData(original, nil)) as Data
+    #expect(sourceXMP.count > 65_533)
+    #expect(sourceXMP.range(of: Data(description.utf8)) != nil)
+    for policy in [ExportMetadataPolicy.removeGPS, .keepAll] {
+        #expect(throws: ExportEngineError.encodeFailed) {
+            try ExportEncoder().encode(source: fixture.source, recipe: .identity,
+                options: ExportOptions(format: .jpeg, metadata: policy))
+        }
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1058OrientedXMPHasNoStaleTechnicalTags() throws {
+    let xml = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:aux="http://ns.adobe.com/exif/1.0/aux/" xmlns:dc="http://purl.org/dc/elements/1.1/" tiff:Orientation="6" tiff:ImageWidth="63" tiff:ImageLength="45" exif:PixelXDimension="63" exif:PixelYDimension="45" aux:ImageWidth="63" aux:ImageHeight="45" dc:description="Retain this caption"/></rdf:RDF></x:xmpmeta>
+        """
+    let fixture = try ExportFixture(width: 63, height: 45,
+        properties: [kCGImagePropertyOrientation: 6], pattern: true, xmp: xml)
+    defer { fixture.cleanup() }
+    let source = try #require(CGImageSourceCreateWithURL(fixture.source as CFURL, nil))
+    let sourceXMP = try #require(CGImageSourceCopyMetadataAtIndex(source, 0, nil))
+    let originalPacket = try #require(CGImageMetadataCreateXMPData(sourceXMP, nil)) as Data
+    #expect(originalPacket.range(of: Data("PixelXDimension".utf8)) != nil)
+    #expect(originalPacket.range(of: Data("aux:ImageWidth".utf8)) != nil)
+    #expect(try ExportEncoder().inspect(source: fixture.source, recipe: .identity).originalDimensions
+            == .init(width: 45, height: 63))
+    for size in [ExportSize.original, .percent75] {
+        for policy in [ExportMetadataPolicy.removeGPS, .keepAll] {
+            let encoded = try ExportEncoder().encode(source: fixture.source,
+                recipe: EditRecipe(orientation: .up),
+                options: ExportOptions(format: .jpeg, size: size, metadata: policy))
+            let signature = [UInt8]("http://ns.adobe.com/xap/1.0/\0".utf8)
+            let bytes = [UInt8](encoded.data)
+            let packetCount = (0..<(bytes.count - signature.count)).filter {
+                bytes[$0..<($0 + signature.count)].elementsEqual(signature)
+            }.count
+            #expect(packetCount == 1, "output must not duplicate standard XMP APP1")
+            let (pixels, properties, _) = try reopened(encoded)
+            #expect(properties[kCGImagePropertyOrientation] as? Int == 1)
+            #expect(pixels.width == encoded.dimensions.width && pixels.height == encoded.dimensions.height)
+            let outputSource = try #require(CGImageSourceCreateWithData(encoded.data as CFData, nil))
+            let metadata = try #require(CGImageSourceCopyMetadataAtIndex(outputSource, 0, nil))
+            let packet = try #require(CGImageMetadataCreateXMPData(metadata, nil)) as Data
+            let text = String(decoding: packet, as: UTF8.self)
+            #expect(text.contains("Retain this caption"))
+            for (tag, expected) in [("tiff:Orientation", 1), ("tiff:ImageWidth", pixels.width),
+                                    ("tiff:ImageLength", pixels.height),
+                                    ("exif:PixelXDimension", pixels.width),
+                                    ("exif:PixelYDimension", pixels.height),
+                                    ("aux:ImageWidth", pixels.width),
+                                    ("aux:ImageHeight", pixels.height)] {
+                let pattern = "<\(tag)>\\s*([0-9]+)\\s*</\(tag)>"
+                if let match = try NSRegularExpression(pattern: pattern)
+                    .firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) {
+                    let valueRange = try #require(Range(match.range(at: 1), in: text))
+                    #expect(Int(text[valueRange]) == expected)
+                }
+            }
+        }
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1058JPEGHasOneRetainedXMPPacket() throws {
+    let fixture = try ExportFixture(xmpGPS: true)
+    defer { fixture.cleanup() }
+    let encoded = try ExportEncoder().encode(source: fixture.source, recipe: .identity,
+        options: ExportOptions(format: .jpeg, metadata: .keepAll))
+    let signature = [UInt8]("http://ns.adobe.com/xap/1.0/\0".utf8)
+    let bytes = [UInt8](encoded.data)
+    let packets = (0..<(bytes.count - signature.count)).filter {
+        bytes[$0..<($0 + signature.count)].elementsEqual(signature)
+    }.count
+    #expect(packets == 1)
+    let source = try #require(CGImageSourceCreateWithData(encoded.data as CFData, nil))
+    let metadata = try #require(CGImageSourceCopyMetadataAtIndex(source, 0, nil))
+    let xmp = try #require(CGImageMetadataCreateXMPData(metadata, nil)) as Data
+    #expect(xmp.range(of: Data("GPSLatitude".utf8)) != nil)
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1058JPEGProfileMatchesDecodedPixels() throws {
+    let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+    let fixture = try ExportFixture(width: 40, height: 30, type: .png, pattern: true, colorSpace: p3)
+    defer { fixture.cleanup() }
+    let source = try #require(CGImageSourceCreateWithURL(fixture.source as CFURL, nil))
+    let original = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    let profile = try #require(original.colorSpace?.copyICCData()) as Data
+    for policy in [ExportMetadataPolicy.removeGPS, .keepAll, .removeAll] {
+        let encoded = try ExportEncoder().encode(source: fixture.source, recipe: .identity,
+            options: ExportOptions(format: .jpeg, jpegQuality: 100, metadata: policy))
+        let decoded = try reopened(encoded).0
+        #expect((try #require(decoded.colorSpace?.copyICCData()) as Data) == profile)
+        for (x, y) in [(10, 8), (30, 8), (10, 23), (30, 23)] {
+            let got = try pixel(decoded, x: x, y: y)
+            let want = try pixel(original, x: x, y: y)
+            #expect(zip(got.prefix(3), want.prefix(3)).allSatisfy { abs(Int($0.0) - Int($0.1)) < 30 })
+        }
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1058StaleXMPPreviewIsRemoved() throws {
+    let xml = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:aux="http://ns.adobe.com/exif/1.0/aux/" xmlns:dc="http://purl.org/dc/elements/1.1/" aux:Preview="old preview pixels" dc:description="Keep caption"/></rdf:RDF></x:xmpmeta>
+        """
+    let fixture = try ExportFixture(width: 17, height: 11, xmp: xml)
+    defer { fixture.cleanup() }
+    let source = try #require(CGImageSourceCreateWithURL(fixture.source as CFURL, nil))
+    let original = try #require(CGImageSourceCopyMetadataAtIndex(source, 0, nil))
+    let originalXMP = try #require(CGImageMetadataCreateXMPData(original, nil)) as Data
+    #expect(originalXMP.range(of: Data("old preview pixels".utf8)) != nil)
+    for policy in [ExportMetadataPolicy.removeGPS, .keepAll] {
+        let encoded = try ExportEncoder().encode(source: fixture.source, recipe: .identity,
+            options: ExportOptions(format: .jpeg, metadata: policy))
+        let decoded = try #require(CGImageSourceCreateWithData(encoded.data as CFData, nil))
+        let metadata = try #require(CGImageSourceCopyMetadataAtIndex(decoded, 0, nil))
+        let packet = try #require(CGImageMetadataCreateXMPData(metadata, nil)) as Data
+        #expect(packet.range(of: Data("Keep caption".utf8)) != nil)
+        #expect(packet.range(of: Data("old preview pixels".utf8)) == nil)
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1058HEICAndWebPDefaultFormatWhenReadable() throws {
+    let supported = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
+    for identifier in ["public.heic"] where supported.contains(identifier) {
+        let type = try #require(UTType(identifier))
+        let fixture = try ExportFixture(width: 13, height: 9, type: type)
+        defer { fixture.cleanup() }
+        let inspection = try ExportEncoder().inspect(source: fixture.source, recipe: .identity)
+        #expect(inspection.originalDimensions == .init(width: 13, height: 9))
+        #expect(inspection.defaultFormat == .jpeg)
+        let encoded = try ExportEncoder().encode(source: fixture.source, recipe: .identity,
+            options: ExportOptions(format: inspection.defaultFormat))
+        #expect(try reopened(encoded).2 == UTType.jpeg.identifier)
+    }
+    let readable = CGImageSourceCopyTypeIdentifiers() as? [String] ?? []
+    if readable.contains("org.webmproject.webp") {
+        // A real one-pixel RIFF/WebP file; ImageIO on this machine reads WebP but cannot write it.
+        let webp = try #require(Data(base64Encoded:
+            "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mado-export-webp-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source.webp")
+        try webp.write(to: source)
+        let inspection = try ExportEncoder().inspect(source: source, recipe: .identity)
+        #expect(inspection.originalDimensions == .init(width: 1, height: 1))
+        #expect(inspection.defaultFormat == .jpeg)
+        let encoded = try ExportEncoder().encode(source: source, recipe: .identity,
+            options: ExportOptions(format: inspection.defaultFormat))
+        #expect(try reopened(encoded).2 == UTType.jpeg.identifier)
+    }
 }
 
 private func reopened(_ payload: EncodedExport) throws -> (CGImage, [CFString: Any], String) {

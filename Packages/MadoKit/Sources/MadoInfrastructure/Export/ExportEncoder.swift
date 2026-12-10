@@ -30,7 +30,7 @@ public struct ExportEncoder: ExportEngine {
         let destination = CGImageDestinationCreateWithData(bytes, type as CFString, 1, nil)!
         let properties = Self.properties(input.properties, size: size, options: options)
         let metadata = Self.metadata(input.source, policy: options.metadata)
-        if let metadata {
+        if options.format != .jpeg, let metadata {
             CGImageDestinationAddImageAndMetadata(destination, pixels, metadata, properties as CFDictionary)
         } else { CGImageDestinationAddImage(destination, pixels, properties as CFDictionary) }
         guard CGImageDestinationFinalize(destination), bytes.length > 0 else { throw ExportEngineError.encodeFailed }
@@ -38,7 +38,7 @@ public struct ExportEncoder: ExportEngine {
         if options.format == .jpeg {
             if options.metadata == .removeAll { data = Self.removingExif(from: data) }
             else if let metadata, let xmp = CGImageMetadataCreateXMPData(metadata, nil) as Data? {
-                data = Self.insertingXMP(xmp, into: data)
+                data = try Self.insertingXMP(xmp, into: data)
             }
         }
         return EncodedExport(data: data, format: options.format, dimensions: size)
@@ -139,8 +139,10 @@ public struct ExportEncoder: ExportEngine {
         var result: [CFString: Any] = [:]
         for (key, value) in source {
             let name = (key as String).lowercased()
-            if name.contains("thumbnail") || ["orientation", "pixelwidth", "pixelheight",
-                                               "pixelxdimension", "pixelydimension"].contains(name) { continue }
+            if name.contains("thumbnail") || name.contains("preview") || [
+                "orientation", "pixelwidth", "pixelheight", "pixelxdimension", "pixelydimension",
+                "imagewidth", "imageheight", "imagelength",
+            ].contains(name) { continue }
             if removeGPS && name.contains("gps") { continue }
             if let nested = value as? [CFString: Any] {
                 let copy = filtered(nested, removeGPS: removeGPS)
@@ -153,21 +155,31 @@ public struct ExportEncoder: ExportEngine {
     private static func metadata(_ source: CGImageSource, policy: ExportMetadataPolicy) -> CGImageMetadata? {
         guard policy != .removeAll, let original = CGImageSourceCopyMetadataAtIndex(source, 0, nil),
               let copy = CGImageMetadataCreateMutableCopy(original) else { return nil }
-        if policy == .removeGPS {
-            var paths: [CFString] = []
-            CGImageMetadataEnumerateTagsUsingBlock(copy, nil,
-                [kCGImageMetadataEnumerateRecursively: true] as CFDictionary) { path, _ in
-                if (path as String).localizedCaseInsensitiveContains("gps") { paths.append(path) }
-                return true
+        var paths: [CFString] = []
+        CGImageMetadataEnumerateTagsUsingBlock(copy, nil,
+            [kCGImageMetadataEnumerateRecursively: true] as CFDictionary) { path, _ in
+            let name = (path as String).lowercased()
+            let isTechnical = name.split(separator: ":").last.map {
+                ["orientation", "imagewidth", "imageheight", "imagelength", "pixelwidth", "pixelheight",
+                 "pixelxdimension", "pixelydimension"].contains(String($0))
+            } == true
+            if (policy == .removeGPS && name.contains("gps"))
+                || name.contains("thumbnail") || name.contains("preview")
+                || isTechnical {
+                paths.append(path)
             }
-            for path in paths { _ = CGImageMetadataRemoveTagWithPath(copy, nil, path) }
+            return true
         }
+        for path in paths { _ = CGImageMetadataRemoveTagWithPath(copy, nil, path) }
         return copy
     }
 
-    private static func insertingXMP(_ xmp: Data, into jpeg: Data) -> Data {
-        let payload = Data("http://ns.adobe.com/xap/1.0/\0".utf8) + xmp
-        guard jpeg.count >= 2, jpeg[0] == 0xFF, jpeg[1] == 0xD8, payload.count <= 65533 else { return jpeg }
+    /// ImageIO receives JPEG properties only; the retained XMP is inserted exactly once here.
+    private static func insertingXMP(_ xmp: Data, into jpeg: Data) throws -> Data {
+        let prefix = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
+        let payload = prefix + xmp
+        guard jpeg.count >= 2, jpeg[0] == 0xFF, jpeg[1] == 0xD8,
+              payload.count <= 65533 else { throw ExportEngineError.encodeFailed }
         let length = UInt16(payload.count + 2)
         return Data([0xFF, 0xD8, 0xFF, 0xE1, UInt8(length >> 8), UInt8(length & 0xFF)])
             + payload + jpeg.dropFirst(2)
