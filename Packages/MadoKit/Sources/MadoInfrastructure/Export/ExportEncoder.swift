@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -30,15 +31,18 @@ public struct ExportEncoder: ExportEngine {
         let destination = CGImageDestinationCreateWithData(bytes, type as CFString, 1, nil)!
         let properties = Self.properties(input.properties, size: size, options: options)
         let metadata = Self.metadata(input.source, policy: options.metadata)
-        if options.format != .jpeg, let metadata {
+        let xmp = metadata.flatMap { CGImageMetadataCreateXMPData($0, nil) as Data? }
+        let needsExtendedXMP = options.format == .jpeg && xmp.map { Self.standardXMPPrefix.count + $0.count > 65533 } == true
+        if let metadata, options.format == .png {
             CGImageDestinationAddImageAndMetadata(destination, pixels, metadata, properties as CFDictionary)
         } else { CGImageDestinationAddImage(destination, pixels, properties as CFDictionary) }
         guard CGImageDestinationFinalize(destination), bytes.length > 0 else { throw ExportEngineError.encodeFailed }
         var data = bytes as Data
         if options.format == .jpeg {
             if options.metadata == .removeAll { data = Self.removingExif(from: data) }
-            else if let metadata, let xmp = CGImageMetadataCreateXMPData(metadata, nil) as Data? {
-                data = try Self.insertingXMP(xmp, into: data)
+            else if let xmp {
+                data = try needsExtendedXMP ? Self.insertingExtendedXMP(xmp, into: data)
+                    : Self.insertingXMP(xmp, into: data)
             }
         }
         return EncodedExport(data: data, format: options.format, dimensions: size)
@@ -174,15 +178,46 @@ public struct ExportEncoder: ExportEngine {
         return copy
     }
 
-    /// ImageIO receives JPEG properties only; the retained XMP is inserted exactly once here.
+    private static let standardXMPPrefix = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
+
+    /// JPEG metadata is inserted once after ImageIO writes pixels and EXIF properties.
+    /// ImageIO can drop large XMP when the source has baked orientation, so extended packets are explicit.
     private static func insertingXMP(_ xmp: Data, into jpeg: Data) throws -> Data {
-        let prefix = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
-        let payload = prefix + xmp
+        let payload = standardXMPPrefix + xmp
+        guard jpeg.count >= 2, jpeg[0] == 0xFF, jpeg[1] == 0xD8 else { throw ExportEngineError.encodeFailed }
+        return Data([0xFF, 0xD8]) + (try xmpSegment(payload)) + jpeg.dropFirst(2)
+    }
+
+    private static func insertingExtendedXMP(_ xmp: Data, into jpeg: Data) throws -> Data {
         guard jpeg.count >= 2, jpeg[0] == 0xFF, jpeg[1] == 0xD8,
-              payload.count <= 65533 else { throw ExportEngineError.encodeFailed }
+              xmp.count <= Int(UInt32.max) else { throw ExportEngineError.encodeFailed }
+        let digest = Insecure.MD5.hash(data: xmp).map { String(format: "%02X", $0) }.joined()
+        let main = Data("""
+            <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmpNote="http://ns.adobe.com/xmp/note/" xmpNote:HasExtendedXMP="\(digest)"/></rdf:RDF></x:xmpmeta>
+            """.utf8)
+        var result = Data([0xFF, 0xD8])
+        result.append(try xmpSegment(standardXMPPrefix + main))
+        let prefix = Data("http://ns.adobe.com/xmp/extension/\0".utf8) + Data(digest.utf8)
+        let chunkSize = 65533 - prefix.count - 8
+        for offset in stride(from: 0, to: xmp.count, by: chunkSize) {
+            var payload = prefix
+            for value in [UInt32(xmp.count), UInt32(offset)] {
+                payload.append(UInt8((value >> 24) & 0xFF))
+                payload.append(UInt8((value >> 16) & 0xFF))
+                payload.append(UInt8((value >> 8) & 0xFF))
+                payload.append(UInt8(value & 0xFF))
+            }
+            payload.append(xmp[offset..<min(offset + chunkSize, xmp.count)])
+            result.append(try xmpSegment(payload))
+        }
+        result.append(jpeg.dropFirst(2))
+        return result
+    }
+
+    private static func xmpSegment(_ payload: Data) throws -> Data {
+        guard payload.count <= 65533 else { throw ExportEngineError.encodeFailed }
         let length = UInt16(payload.count + 2)
-        return Data([0xFF, 0xD8, 0xFF, 0xE1, UInt8(length >> 8), UInt8(length & 0xFF)])
-            + payload + jpeg.dropFirst(2)
+        return Data([0xFF, 0xE1, UInt8(length >> 8), UInt8(length & 0xFF)]) + payload
     }
 
     /// ImageIO synthesizes a minimal EXIF APP1 even for pixels-only JPEGs. Remove that block for remove-all.

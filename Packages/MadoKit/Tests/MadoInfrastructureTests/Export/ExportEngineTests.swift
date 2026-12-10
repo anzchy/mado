@@ -64,7 +64,7 @@ private struct ExportFixture {
     func cleanup() { try? FileManager.default.removeItem(at: folder) }
 }
 
-@Test(.timeLimit(.minutes(2))) func issue1058OversizedXMPIsPreservedOrRefused() throws {
+@Test(.timeLimit(.minutes(2))) func issue1058OversizedXMPIsPreserved() throws {
     let description = String(repeating: "Z", count: 1_000_000)
     let xml = """
         <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:exif="http://ns.adobe.com/exif/1.0/" dc:description="\(description)" exif:GPSLatitude="31,15.0N"/></rdf:RDF></x:xmpmeta>
@@ -77,10 +77,43 @@ private struct ExportFixture {
     #expect(sourceXMP.count > 65_533)
     #expect(sourceXMP.range(of: Data(description.utf8)) != nil)
     for policy in [ExportMetadataPolicy.removeGPS, .keepAll] {
-        #expect(throws: ExportEngineError.encodeFailed) {
-            try ExportEncoder().encode(source: fixture.source, recipe: .identity,
-                options: ExportOptions(format: .jpeg, metadata: policy))
-        }
+        let encoded = try ExportEncoder().encode(source: fixture.source, recipe: .identity,
+            options: ExportOptions(format: .jpeg, metadata: policy))
+        let (pixels, properties, _) = try reopened(encoded)
+        #expect(pixels.width == 7 && pixels.height == 5)
+        #expect(properties[kCGImagePropertyOrientation] as? Int == 1)
+        let output = try #require(CGImageSourceCreateWithData(encoded.data as CFData, nil))
+        let metadata = try #require(CGImageSourceCopyMetadataAtIndex(output, 0, nil))
+        let packet = try #require(CGImageMetadataCreateXMPData(metadata, nil)) as Data
+        #expect(packet.range(of: Data(description.utf8)) != nil, "complete 1 MB description survives JPEG encoding")
+        #expect((packet.range(of: Data("GPSLatitude".utf8)) != nil) == (policy == .keepAll))
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1058LargeOrientedJPEGMetadataAfterResize() throws {
+    let description = String(repeating: "Q", count: 1_000_000)
+    let xml = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:aux="http://ns.adobe.com/exif/1.0/aux/" dc:description="\(description)" exif:GPSLatitude="31,15.0N" aux:ImageWidth="63" aux:ImageHeight="45"/></rdf:RDF></x:xmpmeta>
+        """
+    let fixture = try ExportFixture(width: 63, height: 45, type: .png,
+        properties: [kCGImagePropertyOrientation: 6], xmp: xml)
+    defer { fixture.cleanup() }
+    for policy in [ExportMetadataPolicy.removeGPS, .keepAll, .removeAll] {
+        let encoded = try ExportEncoder().encode(source: fixture.source, recipe: .identity,
+            options: ExportOptions(format: .jpeg, size: .percent75, metadata: policy))
+        let (pixels, properties, _) = try reopened(encoded)
+        #expect(pixels.width == 34 && pixels.height == 47)
+        #expect((properties[kCGImagePropertyOrientation] as? Int) == 1 ||
+                (policy == .removeAll && properties[kCGImagePropertyOrientation] == nil))
+        #expect(properties[kCGImagePropertyPixelWidth] as? Int == pixels.width)
+        #expect(properties[kCGImagePropertyPixelHeight] as? Int == pixels.height)
+        let output = try #require(CGImageSourceCreateWithData(encoded.data as CFData, nil))
+        let metadata = CGImageSourceCopyMetadataAtIndex(output, 0, nil)
+        let packet = metadata.flatMap { CGImageMetadataCreateXMPData($0, nil) as Data? } ?? Data()
+        #expect((packet.range(of: Data(description.utf8)) != nil) == (policy != .removeAll))
+        #expect((packet.range(of: Data("GPSLatitude".utf8)) != nil) == (policy == .keepAll))
+        #expect(packet.range(of: Data("aux:ImageWidth".utf8)) == nil)
+        #expect(packet.range(of: Data("aux:ImageHeight".utf8)) == nil)
     }
 }
 
@@ -131,6 +164,57 @@ private struct ExportFixture {
                 }
             }
         }
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1058PNGReopensWithCurrentMetadata() throws {
+    let xml = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xmlns:aux="http://ns.adobe.com/exif/1.0/aux/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" tiff:Orientation="6" aux:ImageWidth="63" aux:ImageHeight="45" exif:GPSLatitude="31,15.0N" dc:description="PNG retained caption"/></rdf:RDF></x:xmpmeta>
+        """
+    let fixture = try ExportFixture(width: 63, height: 45, type: .png,
+        properties: [kCGImagePropertyOrientation: 6], pattern: true, xmp: xml)
+    defer { fixture.cleanup() }
+    let source = try #require(CGImageSourceCreateWithURL(fixture.source as CFURL, nil))
+    let sourceMetadata = try #require(CGImageSourceCopyMetadataAtIndex(source, 0, nil))
+    let sourcePacket = try #require(CGImageMetadataCreateXMPData(sourceMetadata, nil)) as Data
+    #expect(sourcePacket.range(of: Data("PNG retained caption".utf8)) != nil)
+    #expect(sourcePacket.range(of: Data("GPSLatitude".utf8)) != nil)
+    let oriented = try ExportEncoder().inspect(source: fixture.source, recipe: .identity).originalDimensions
+    #expect(oriented == .init(width: 45, height: 63))
+    let upright = try #require(CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 63,
+    ] as CFDictionary))
+    for policy in [ExportMetadataPolicy.removeGPS, .keepAll, .removeAll] {
+        let encoded = try ExportEncoder().encode(source: fixture.source, recipe: .identity,
+            options: ExportOptions(format: .png, size: .percent75, metadata: policy))
+        let (pixels, properties, type) = try reopened(encoded)
+        #expect(type == UTType.png.identifier)
+        #expect(pixels.width == 34 && pixels.height == 47)
+        #expect(properties[kCGImagePropertyOrientation] as? Int == 1)
+        #expect(properties[kCGImagePropertyPixelWidth] as? Int == pixels.width)
+        #expect(properties[kCGImagePropertyPixelHeight] as? Int == pixels.height)
+        for (x, y) in [(8, 10), (25, 10), (8, 35), (25, 35)] {
+            let got = try pixel(pixels, x: x, y: y)
+            let want = try pixel(upright, x: x * upright.width / pixels.width,
+                y: y * upright.height / pixels.height)
+            #expect(zip(got.prefix(3), want.prefix(3)).allSatisfy { abs(Int($0.0) - Int($0.1)) < 35 })
+        }
+        let output = try #require(CGImageSourceCreateWithData(encoded.data as CFData, nil))
+        let outputMetadata = CGImageSourceCopyMetadataAtIndex(output, 0, nil)
+        let packet = outputMetadata.flatMap { CGImageMetadataCreateXMPData($0, nil) as Data? } ?? Data()
+        let text = String(decoding: packet, as: UTF8.self)
+        let marker = [UInt8]("XML:com.adobe.xmp".utf8)
+        let bytes = [UInt8](encoded.data)
+        let markerCount = (0..<(bytes.count - marker.count)).filter {
+            bytes[$0..<($0 + marker.count)].elementsEqual(marker)
+        }.count
+        #expect(markerCount == (policy == .removeAll ? 0 : 1), "PNG writes one XMP chunk")
+        #expect(text.contains("PNG retained caption") == (policy != .removeAll))
+        #expect(text.contains("GPSLatitude") == (policy == .keepAll))
+        #expect(!text.contains("aux:ImageWidth") && !text.contains("aux:ImageHeight"))
+        #expect(!text.contains("<tiff:Orientation>6</tiff:Orientation>"))
     }
 }
 
@@ -453,6 +537,18 @@ private func jpegStarts(_ data: Data) -> Int {
                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     let image = try #require(context.makeImage())
     #expect(image.colorSpace?.copyICCData() == nil, "the fixture has no valid embedded profile")
+    let chosen = ExportEncoder.outputSpace(for: image)
+    let actual = try #require(chosen.copyICCData()) as Data
+    let expected = try #require(CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData()) as Data
+    #expect(actual == expected)
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1058UnsupportedGrayPixelsChooseSRGB() throws {
+    let gray = try #require(CGColorSpace(name: CGColorSpace.genericGrayGamma2_2))
+    let context = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8,
+        bytesPerRow: 0, space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    let image = try #require(context.makeImage())
+    #expect(image.colorSpace?.model == .monochrome)
     let chosen = ExportEncoder.outputSpace(for: image)
     let actual = try #require(chosen.copyICCData()) as Data
     let expected = try #require(CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData()) as Data
