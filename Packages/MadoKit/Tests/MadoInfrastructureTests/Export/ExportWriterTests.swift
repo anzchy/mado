@@ -653,38 +653,40 @@ private func expectClean(_ log: ExportStepLog, _ leases: ExportLeases, _ label: 
     }
 }
 
-/// A volume that cannot swap entries falls back to `replaceItemAt`; a real error inside it keeps the old bytes.
-@Test(.timeLimit(.minutes(2))) func exportWriterReplaceFallbackWhenSwapIsUnsupported() async throws {
-    for failing in [false, true] {
-        let fixture = try ExportFixture(); defer { fixture.cleanup() }
-        let other = try fixture.other()
-        let confirmed = try ExportWriteIntent.replacing(other)
-        let before = listing(fixture.folder)
-        var ops = ExportFileOps.system
-        ops.rename = { _, _, _ in throw POSIXError(.ENOTSUP) }
-        let system = ops.replace
-        let staged = ExportStepLog()
-        if failing {
-            // A real error: the item to move in is gone when replaceItemAt runs.
-            ops.replace = { destination, item in
-                staged.append(.move, item); unlink(item.path); try system(destination, item)
+/// i1059-fix2 (gpt F2 residual, M1): a volume that cannot swap entries atomically (`RENAME_SWAP` reports ENOTSUP or
+/// EINVAL) gets no pathname-only replacement, which could overwrite a file other than the confirmed one. The replace
+/// fails with `writeFailed` and the destination is left as it is: a stable destination keeps its old bytes, and an
+/// entry changed at the commit boundary (a racing writer, inside the move, after the last check) keeps the racer's bytes.
+@Test(.timeLimit(.minutes(2))) func exportWriterSwapUnavailableRefusesReplaceAndKeepsDestination() async throws {
+    for code in [POSIXErrorCode.ENOTSUP, .EINVAL] {
+        for raced in [false, true] {
+            let label = "\(code) raced=\(raced)"
+            let fixture = try ExportFixture(); defer { fixture.cleanup() }
+            let other = try fixture.other()
+            let confirmed = try ExportWriteIntent.replacing(other)
+            let before = listing(fixture.folder)
+            var ops = ExportFileOps.system
+            let swaps = Counter()
+            ops.rename = { _, to, flags in
+                #expect(flags == UInt32(RENAME_SWAP), "a confirmed replace only ever swaps")
+                _ = swaps.next()
+                if raced { race(racer, at: to) }
+                throw POSIXError(code)
             }
-        }
-        let leases = ExportLeases()
-        let log = ExportStepLog()
-        let writer = ExportWriter(leases: leases, stepHook: { step, url in log.append(step, url) }, fileOps: ops)
-        if failing {
-            await #expect(throws: ExportWriteError.self) {
-                try await writer.write(exported, to: other, source: fixture.source, intent: confirmed, access: nil)
+            let leases = ExportLeases()
+            let log = ExportStepLog()
+            let writer = ExportWriter(leases: leases, stepHook: { step, url in log.append(step, url) }, fileOps: ops)
+            await #expect(throws: ExportWriteError.writeFailed, "\(label)") {
+                try await writer.write(exported, to: other, source: fixture.source, intent: confirmed,
+                                       access: fixture.access(other))
             }
-            #expect(staged.url(at: .move) != nil, "the fallback ran")
-            #expect(listing(fixture.folder) == before)
-        } else {
-            _ = try await writer.write(exported, to: other, source: fixture.source, intent: confirmed, access: nil)
-            #expect(bytes(other) == exported)
-            #expect(Set(listing(fixture.folder).keys) == ["photo.jpg", "other.jpg"])
+            #expect(swaps.next() == 2, "\(label): the swap was attempted once")
+            #expect(bytes(other) == (raced ? racer : Data("OLD-OTHER-BYTES".utf8)), "\(label): destination untouched")
+            #expect(bytes(fixture.source) == fixture.sourceBytes, "\(label)")
+            if !raced { #expect(listing(fixture.folder) == before, "\(label)") }
+            #expect(Set(listing(fixture.folder).keys) == ["photo.jpg", "other.jpg"], "\(label): nothing left beside it")
+            expectClean(log, leases, label)
         }
-        expectClean(log, leases, "failing=\(failing)")
     }
 }
 
@@ -725,9 +727,11 @@ private func expectClean(_ log: ExportStepLog, _ leases: ExportLeases, _ label: 
         let outside = Counter(), inside = Counter()
         let note: @Sendable () -> Void = { _ = leases.held > 0 ? inside.next() : outside.next() }
         let system = ExportFileOps.system
-        let ops = ExportFileOps(write: { note(); try system.write($0, $1) }, sync: { note(); try system.sync($0) },
-                                close: { note(); try system.close($0) },
-                                rename: { note(); try system.rename($0, $1, $2) }, replace: system.replace)
+        var ops = system
+        ops.write = { note(); try system.write($0, $1) }
+        ops.sync = { note(); try system.sync($0) }
+        ops.close = { note(); try system.close($0) }
+        ops.rename = { note(); try system.rename($0, $1, $2) }
         _ = try await ExportWriter(leases: leases, stepHook: nil, fileOps: ops)
             .write(exported, to: target, source: fixture.source, intent: confirmed, access: fixture.access(target))
         #expect(bytes(target) == exported, "replace=\(replace)")
