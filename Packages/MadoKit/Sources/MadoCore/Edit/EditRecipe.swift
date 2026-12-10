@@ -1,0 +1,52 @@
+import Foundation
+import UniformTypeIdentifiers
+
+/// P5-03 (#1048, GLOSSARY): the rotation in 90° steps combined with an optional mirror flip of the current image;
+/// eight values. The source is mirrored left-to-right first (when `isMirrored`), then turned clockwise
+/// `quarterTurns` times.
+public struct Orientation: Hashable, Sendable, CaseIterable {
+    /// Clockwise quarter turns, 0…3.
+    public let quarterTurns: Int
+    /// A left-to-right mirror of the source, applied before the turns.
+    public let isMirrored: Bool
+
+    public init(quarterTurns: Int, isMirrored: Bool = false) {
+        self.quarterTurns = ((quarterTurns % 4) + 4) % 4
+        self.isMirrored = isMirrored
+    }
+
+    public static let up = Orientation(quarterTurns: 0)
+    public static var allCases: [Orientation] {
+        [false, true].flatMap { mirrored in (0..<4).map { Orientation(quarterTurns: $0, isMirrored: mirrored) } }
+    }
+
+    /// The image turned 90° clockwise.
+    public func rotatedRight() -> Orientation { Orientation(quarterTurns: quarterTurns + 1, isMirrored: isMirrored) }
+    /// The image turned 90° counter-clockwise.
+    public func rotatedLeft() -> Orientation { Orientation(quarterTurns: quarterTurns - 1, isMirrored: isMirrored) }
+
+    /// The EXIF orientation value (1…8) that draws the source this way.
+    public var exifValue: Int { (isMirrored ? [2, 7, 4, 5] : [1, 6, 3, 8])[quarterTurns] }
+
+    /// The size of the image after this orientation.
+    public func orientedSize(width: Int, height: Int) -> (width: Int, height: Int) {
+        quarterTurns.isMultiple(of: 2) ? (width, height) : (height, width)
+    }
+}
+
+/// P5-03 (#1048, GLOSSARY): the non-destructive changes the viewer applies to the current image. This ticket holds
+/// the Orientation; the rectangular Crop follows in a later ticket. Not kept across closing the window (ADR-0007).
+public struct EditRecipe: Hashable, Sendable {
+    public var orientation: Orientation
+
+    public init(orientation: Orientation = .up) { self.orientation = orientation }
+
+    public static let identity = EditRecipe()
+    public var isIdentity: Bool { self == .identity }
+
+    /// Static images only (ADR-0007): GIF, PDF and RAW are not edited, nor is an image of unknown format.
+    public static func isEditable(formatIdentifier: String?) -> Bool {
+        guard let formatIdentifier, let type = UTType(formatIdentifier), type.conforms(to: .image) else { return false }
+        return ![UTType.gif, .pdf, .rawImage].contains { type.conforms(to: $0) }
+    }
+}

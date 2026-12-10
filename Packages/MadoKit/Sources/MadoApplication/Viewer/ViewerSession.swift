@@ -52,6 +52,10 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     public internal(set) var annotateOnShow: AnnotateOnShowIntent?
     /// i694-fix1: told why an annotate-on-show intent ended without entering Annotate Mode (the host logs it).
     @ObservationIgnored public var onAnnotateOnShowDrop: ((AnnotateOnShowDropReason) -> Void)?
+    /// P5-03 (#1048): the EditRecipe of the shown image and the image generation it belongs to.
+    var editRecipeState: EditRecipeState?
+    /// P5-03 (#1048): told after the EditRecipe changes, including by Undo and Redo (the host redraws).
+    @ObservationIgnored public var onEditRecipeChange: (() -> Void)?
     private var orderedItemIDs: [ItemID] = []
     var folderEntryRestore: FolderEntryRestorePoint?
     private var sourceVersion = PreviewSourceVersion(0)
