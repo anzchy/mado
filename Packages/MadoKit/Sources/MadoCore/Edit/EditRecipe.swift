@@ -25,10 +25,16 @@ public struct Orientation: Hashable, Sendable, CaseIterable {
     /// The image turned 90° counter-clockwise.
     public func rotatedLeft() -> Orientation { Orientation(quarterTurns: quarterTurns - 1, isMirrored: isMirrored) }
 
-    /// Stub for #1049's displayed-axis horizontal flip.
-    public func flippedHorizontally() -> Orientation { self }
-    /// Stub for #1049's displayed-axis vertical flip.
-    public func flippedVertically() -> Orientation { self }
+    /// Mirror the image left-to-right as it is currently displayed. The stored mirror is applied before rotation,
+    /// so a horizontal screen-axis flip after a quarter turn also changes the stored turn by 180°.
+    public func flippedHorizontally() -> Orientation {
+        Orientation(quarterTurns: quarterTurns + (quarterTurns.isMultiple(of: 2) ? 0 : 2), isMirrored: !isMirrored)
+    }
+
+    /// Mirror the image top-to-bottom as it is currently displayed.
+    public func flippedVertically() -> Orientation {
+        Orientation(quarterTurns: quarterTurns + (quarterTurns.isMultiple(of: 2) ? 2 : 0), isMirrored: !isMirrored)
+    }
 
     /// The EXIF orientation value (1…8) that draws the source this way.
     public var exifValue: Int { (isMirrored ? [2, 7, 4, 5] : [1, 6, 3, 8])[quarterTurns] }

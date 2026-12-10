@@ -12,8 +12,8 @@ struct EditRecipeState {
     var recipe: EditRecipe
 }
 
-/// P5-03 (#1048): the viewer's EditRecipe. It belongs to the shown image: opening another image starts from the
-/// identity recipe, and it is dropped with the Session (ADR-0007). Each rotation is one undo step.
+/// P5-03 (#1048, #1049): the viewer's EditRecipe. It belongs to the shown image: opening another image starts from
+/// the identity recipe, and it is dropped with the Session (ADR-0007). Each rotation or flip is one undo step.
 extension ViewerSession {
     /// The recipe of the shown image; the identity recipe when it has none.
     public var editRecipe: EditRecipe {
@@ -39,8 +39,14 @@ extension ViewerSession {
         setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
     }
 
-    /// Stub for #1049's viewer flip command.
+    /// Flips the displayed image along `axis`; one undo step on the same window UndoManager used by rotation.
     public func flip(_ axis: FlipAxis, undoManager: UndoManager?, actionName: String? = nil) {
+        guard !isAnnotating, imageLoader.presented != nil else { return }
+        var recipe = editRecipe
+        recipe.orientation = axis == .horizontal
+            ? recipe.orientation.flippedHorizontally()
+            : recipe.orientation.flippedVertically()
+        setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
     }
 
     /// Forgets the recipe and its undo steps (the image changed or the window closes).
