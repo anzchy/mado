@@ -255,7 +255,7 @@ const JOURNEYS = [
           { id: 'J2-error', p: 'image-error', t: '翻到无法读取的图片', outs: [
               { k: '重试成功或 [→] 下一张 → 13', to: 'viewer-quiet' },
               { k: '[Esc] → 11，错误后不回流旧图', to: 'grid-light' }] },
-          { id: 'J2-tools', loop: true, p: 'viewer-controls', t: '移到边缘 / [Tab]', outs: [{ k: '约 2.5 秒无操作后隐藏，回到 13', to: 'viewer-quiet' }] },
+          { id: 'J2-tools', loop: true, p: 'viewer-controls', t: '移到边缘 / [Tab]', note: '更多浏览操作中可水平翻转或垂直翻转静态图片；显示菜单与快捷键也可操作', outs: [{ k: '约 2.5 秒无操作后隐藏，回到 13', to: 'viewer-quiet' }] },
           { id: 'J2-actual', loop: true, p: 'original-size', t: '[1] 原始尺寸', outs: [{ k: '[0] 适应窗口，回到 13', to: 'viewer-quiet' }] },
           { id: 'J2-film', loop: true, p: 'viewer-filmstrip', t: '展开胶片条（J2 加厚）', outs: [{ k: '收起胶片条，回到 13', to: 'viewer-quiet' }] },
         ] },

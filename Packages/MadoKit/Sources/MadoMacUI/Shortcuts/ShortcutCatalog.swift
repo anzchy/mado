@@ -35,6 +35,8 @@ private let shortcutMenuSourceIDs = [
     "saveAnnotatedCopy:": "Save Annotated Copy",
     "rotateLeft:": "Rotate Left",
     "rotateRight:": "Rotate Right",
+    "flipHorizontal:": "Flip Horizontal",
+    "flipVertical:": "Flip Vertical",
 ]
 
 public struct ShortcutCatalog: Sendable {
@@ -120,6 +122,8 @@ public struct ShortcutCatalog: Sendable {
             menuRow("saveAnnotatedCopy:", "Save Annotated Copy", "存储标注副本"),
             menuRow("rotateLeft:", "Rotate Left", "向左旋转"),
             menuRow("rotateRight:", "Rotate Right", "向右旋转"),
+            menuRow("flipHorizontal:", "Flip Horizontal", "水平翻转"),
+            menuRow("flipVertical:", "Flip Vertical", "垂直翻转"),
             commandRow([.inspector], "Image Information", "图片信息"),
             menuRow("toggleFullScreen:", "Toggle Full Screen", "进入 / 退出全屏"),
         ].compactMap { $0 }
