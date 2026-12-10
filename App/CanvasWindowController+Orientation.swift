@@ -15,11 +15,15 @@ extension CanvasWindowController {
         return session.canEditRecipe(formatIdentifier: canvas.formatIdentifier)
     }
 
+    var canFlipFromMenu: Bool { canRotateFromMenu }
+
     /// A shown GIF, PDF or RAW image: the menu says why rotating is off instead of doing nothing.
     var showsRotateUnavailableReason: Bool {
         !gridShellVisible && !canvas.isHidden && canvas.hasImage && !session.isAnnotating
             && !EditRecipe.isEditable(formatIdentifier: canvas.formatIdentifier)
     }
+
+    var showsFlipUnavailableReason: Bool { showsRotateUnavailableReason }
 
     func rotate(_ direction: RotationDirection, actionName: String) {
         guard canRotateFromMenu else { return }
@@ -27,6 +31,12 @@ extension CanvasWindowController {
         // The name is set inside the rotation's own undo group (#1048 fix1); naming it afterwards on the window's
         // event-grouped undo manager opened an empty group that the next Undo took.
         session.rotate(direction, undoManager: window?.undoManager, actionName: actionName)
+    }
+
+    func flip(_ axis: FlipAxis, actionName: String) {
+        guard canFlipFromMenu else { return }
+        observeEditRecipe()
+        session.flip(axis, undoManager: window?.undoManager, actionName: actionName)
     }
 
     /// Wired on the first rotation; before it the recipe is the identity and nothing needs redrawing.
