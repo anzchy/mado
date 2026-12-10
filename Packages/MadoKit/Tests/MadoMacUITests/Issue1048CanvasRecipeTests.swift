@@ -128,18 +128,29 @@ private enum Unrenderable: Error { case noBitmap }
 /// Holds each recipe render until the test releases it, so completions can arrive in any order.
 @MainActor private final class RenderGate {
     private var waiting: [CheckedContinuation<Void, Never>?] = []
+    private var releasesFuture = false
     var count: Int { waiting.count }
-    func wait() async { await withCheckedContinuation { waiting.append($0) } }
+    func wait() async {
+        await withCheckedContinuation {
+            waiting.append(releasesFuture ? nil : $0)
+            if releasesFuture { $0.resume() }
+        }
+    }
     func release(_ index: Int) {
         waiting[index]?.resume()
         waiting[index] = nil
     }
+    func releaseAll() {
+        releasesFuture = true
+        for index in waiting.indices { release(index) }
+    }
 }
 
-@MainActor private func gated(_ canvas: CanvasView) -> RenderGate {
+@MainActor private func gated(_ canvas: CanvasView, cancellation: OSAllocatedUnfairLock<[Bool]>? = nil) -> RenderGate {
     let gate = RenderGate()
     canvas.recipeRenderExecutor = { work in
         await gate.wait()
+        cancellation?.withLock { $0.append(Task.isCancelled) }
         return try work()
     }
     return gate
@@ -183,24 +194,201 @@ private enum Unrenderable: Error { case noBitmap }
     let gate = gated(canvas)
     setRecipe(session, quarterTurns: 1)
     canvas.refreshEditRecipe()
-    // The gate numbers renders by arrival, and both pass through the global executor first: the second may arrive
-    // first under load (owner-gates i1048-fix1-d811c98 hung). So the second starts once the first is held.
+    // The first render occupies the only slot. The newer recipe waits until it drains.
     try await whenever { gate.count == 1 }
     setRecipe(session, quarterTurns: 2)
     canvas.refreshEditRecipe()
-    try await whenever { gate.count == 2 }
-    try await eventually("both renders reached the executor") { gate.count == 2 }
+    #expect(gate.count == 1)
     #expect(rows(canvas.backdropFrame.image) == source, "the shown image stays until a render returns")
 
+    gate.release(0)
+    try await whenever { gate.count == 2 }
     gate.release(1)
     try await whenever { rows(canvas.backdropFrame.image) == ["FED", "CBA"] }
     try await eventually("the newer recipe is shown") { rows(canvas.backdropFrame.image) == ["FED", "CBA"] }
-    gate.release(0)
     await canvas.waitForRecipeRenders()
     #expect(rows(canvas.backdropFrame.image) == ["FED",
                                                  "CBA"], "the newer recipe wins")
     #expect(canvas.backdropFrame.sourceSize == CGSize(width: 3, height: 2))
     #expect(!published.contains(["DA", "EB", "FC"]), "the stale quarter turn was never shown")
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1070BurstAdmitsOnlyLatestPendingImageAndRecipe() async throws {
+    let (canvas, session) = showingCanvas()
+    let gate = gated(canvas)
+    defer { gate.releaseAll() }
+    let rendered = OSAllocatedUnfairLock<[Int]>(initialState: [])
+    canvas.renderRecipe = { image, recipe in
+        rendered.withLock { $0.append(recipe.orientation.quarterTurns) }
+        return try EditRecipeRenderer.render(image, recipe: recipe)
+    }
+    var published: [[String]] = []
+    canvas.onBackdropChange = { published.append(rows($0.image)) }
+    setRecipe(session, quarterTurns: 1)
+    canvas.refreshEditRecipe()
+    try await whenever { gate.count == 1 }
+
+    setRecipe(session, quarterTurns: 2)
+    canvas.refreshEditRecipe()
+    setRecipe(session, quarterTurns: 3)
+    canvas.refreshEditRecipe()
+    canvas.install(DecodedImage(image: fixture(["FED", "CBA"]), sourcePixelSize: CGSize(width: 3, height: 2),
+                                formatIdentifier: "public.png"))
+    setRecipe(session, quarterTurns: 2)
+    canvas.refreshEditRecipe()
+    #expect(gate.count == 1, "the occupied canvas admits no second render")
+    let waiterState = OSAllocatedUnfairLock<(started: Bool, finished: Bool)>(initialState: (false, false))
+    let waiter = Task {
+        waiterState.withLock { $0.started = true }
+        await canvas.waitForRecipeRenders()
+        waiterState.withLock { $0.finished = true }
+    }
+    try await whenever { waiterState.withLock { $0.started } }
+    #expect(!waiterState.withLock { $0.finished })
+
+    gate.release(0)
+    try await whenever { gate.count >= 2 }
+    try #require(gate.count == 2, "only the newest pending input reaches the executor")
+    #expect(!waiterState.withLock { $0.finished }, "quiescence includes the pending render")
+    gate.release(1)
+    gate.releaseAll()
+    await waiter.value
+    #expect(waiterState.withLock { $0.finished })
+    #expect(gate.count == 2)
+    #expect(rendered.withLock { $0 } == [2], "superseded work stops before the expensive renderer")
+    #expect(rows(canvas.backdropFrame.image) == source)
+    #expect(canvas.backdropFrame.sourceSize == CGSize(width: 3, height: 2))
+    #expect(!published.contains(["DA", "EB", "FC"]), "the stale turn never appeared")
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1070CapacityIsPerCanvas() async throws {
+    let (first, firstSession) = showingCanvas()
+    let (second, secondSession) = showingCanvas()
+    let firstGate = gated(first), secondGate = gated(second)
+    defer { firstGate.releaseAll(); secondGate.releaseAll() }
+    setRecipe(firstSession, quarterTurns: 1)
+    setRecipe(secondSession, quarterTurns: 2)
+    first.refreshEditRecipe()
+    second.refreshEditRecipe()
+    try await whenever { firstGate.count == 1 && secondGate.count == 1 }
+    #expect(firstGate.count == 1 && secondGate.count == 1, "each Canvas has its own active slot")
+    firstGate.release(0)
+    secondGate.release(0)
+    await first.waitForRecipeRenders()
+    await second.waitForRecipeRenders()
+    #expect(rows(first.backdropFrame.image) == ["DA", "EB", "FC"])
+    #expect(rows(second.backdropFrame.image) == ["FED", "CBA"])
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1070HeldRenderInvalidatesForFailureIdentityAndAnnotate() async throws {
+    let (canvas, session) = showingCanvas()
+    let cancelled = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+    let gate = gated(canvas, cancellation: cancelled)
+    defer { gate.releaseAll() }
+    var failures: [any Error] = []
+    canvas.recipeRenderFailed = { failures.append($0) }
+
+    setRecipe(session, quarterTurns: 1)
+    canvas.refreshEditRecipe()
+    try await whenever { gate.count == 1 }
+    setRecipe(session, quarterTurns: 2)
+    canvas.refreshEditRecipe()
+    canvas.showFailure()
+    gate.release(0)
+    await canvas.waitForRecipeRenders()
+    #expect(gate.count == 1)
+    #expect(canvas.backdropFrame.image == nil)
+
+    canvas.install(DecodedImage(image: fixture(source), sourcePixelSize: CGSize(width: 3, height: 2),
+                                formatIdentifier: "public.png"))
+    setRecipe(session, quarterTurns: 1)
+    canvas.refreshEditRecipe()
+    try await whenever { gate.count == 2 }
+    setRecipe(session, quarterTurns: 2)
+    canvas.refreshEditRecipe()
+    session.editRecipeState = nil
+    canvas.refreshEditRecipe()
+    #expect(rows(canvas.backdropFrame.image) == source)
+    gate.release(1)
+    await canvas.waitForRecipeRenders()
+    #expect(gate.count == 2)
+
+    setRecipe(session, quarterTurns: 1)
+    canvas.refreshEditRecipe()
+    try await whenever { gate.count == 3 }
+    setRecipe(session, quarterTurns: 2)
+    canvas.refreshEditRecipe()
+    session.annotateMode = AnnotateModeState(itemID: nil, fileURL: nil)
+    canvas.refreshEditRecipe()
+    #expect(rows(canvas.backdropFrame.image) == source)
+    gate.release(2)
+    await canvas.waitForRecipeRenders()
+    #expect(gate.count == 3)
+    #expect(cancelled.withLock { $0 } == [true, true, true], "each active handle was cancelled")
+    #expect(failures.isEmpty, "cancelled work never logs a stale failure")
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1070FailureFreesSlotWithoutReportingStaleFailure() async throws {
+    let (canvas, session) = showingCanvas()
+    let gate = gated(canvas)
+    defer { gate.releaseAll() }
+    var failures: [any Error] = []
+    canvas.recipeRenderFailed = { failures.append($0) }
+    canvas.renderRecipe = { _, _ in throw Unrenderable.noBitmap }
+    setRecipe(session, quarterTurns: 1)
+    canvas.refreshEditRecipe()
+    try await whenever { gate.count == 1 }
+    setRecipe(session, quarterTurns: 2)
+    canvas.refreshEditRecipe()
+    #expect(gate.count == 1)
+    gate.release(0)
+    try await whenever { gate.count == 2 }
+    #expect(failures.isEmpty)
+    gate.release(1)
+    await canvas.waitForRecipeRenders()
+    #expect(failures.count == 1)
+    #expect(rows(canvas.backdropFrame.image) == source)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1070InvalidationDiscardsPendingAndReleasesCanvas() async throws {
+    var canvas: CanvasView? = showingCanvas().0
+    weak var released = canvas
+    let session = try #require(canvas?.session)
+    let gate = gated(try #require(canvas))
+    defer { gate.releaseAll() }
+    setRecipe(session, quarterTurns: 1)
+    canvas?.refreshEditRecipe()
+    try await whenever { gate.count == 1 }
+    setRecipe(session, quarterTurns: 2)
+    canvas?.refreshEditRecipe()
+    canvas?.beginOpening()
+    #expect(canvas?.backdropFrame.image == nil)
+    canvas = nil
+    #expect(released == nil, "held work does not retain a closed canvas")
+    gate.release(0)
+    await Task.yield()
+    #expect(gate.count == 1, "invalidated pending work never enters the executor")
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1070CloseCancelsHeldHandleAndCannotPublish() async throws {
+    var canvas: CanvasView? = showingCanvas().0
+    weak var released = canvas
+    let session = try #require(canvas?.session)
+    let cancelled = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+    let gate = gated(try #require(canvas), cancellation: cancelled)
+    defer { gate.releaseAll() }
+    var published = 0
+    canvas?.onBackdropChange = { _ in published += 1 }
+    setRecipe(session, quarterTurns: 1)
+    canvas?.refreshEditRecipe()
+    try await whenever { gate.count == 1 }
+    canvas = nil
+    #expect(released == nil, "the held executor does not own the Canvas")
+    gate.release(0)
+    try await whenever { cancelled.withLock { $0.count == 1 } }
+    #expect(cancelled.withLock { $0 } == [true], "deinit cancelled the active handle")
+    #expect(gate.count == 1, "close cannot schedule follow-up work")
+    #expect(published == 0, "close cannot deliver pixels or callbacks")
 }
 
 @Test(.timeLimit(.minutes(2))) @MainActor func issue1048Fix1RenderNewImageWinsOverAPendingRender() async throws {
