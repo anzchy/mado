@@ -90,7 +90,7 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
 }
 
 @MainActor @Suite(.serialized) struct Issue1061SaveEditedCopyAppTests {
-    @Test func issue1061RegrantPresentationKeepsCopyPurposeInBothLocales() throws {
+    @Test(.timeLimit(.minutes(3))) func issue1061RegrantPresentationKeepsCopyPurposeInBothLocales() throws {
         let folder = URL(fileURLWithPath: "/tmp/MadoRegrantFixture")
         let english = try captureCatalog("en")
         let chinese = try captureCatalog("zh-Hans")
@@ -344,6 +344,62 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
             if transparent { #expect(try issue1061RGBA(image, x: 5, y: 15)[3] == 0) }
             #expect(SHA256.hash(data: try Data(contentsOf: source)) == sourceHash)
         }
+    }
+
+    @Test(.timeLimit(.minutes(4))) func issue1061OpaqueHEICAndWebPUseFixedPNGFallback() async throws {
+        let writable = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
+        let readable = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
+        #expect(writable.contains(UTType.heic.identifier), "ImageIO HEIC write support is required for this witness")
+        #expect(readable.contains("org.webmproject.webp"), "ImageIO WebP read support is required for this witness")
+
+        let heicContext = try await Issue690Context()
+        defer { heicContext.close() }
+        let heicSource = heicContext.folder.appendingPathComponent("corners.heic")
+        try issue1061Write(issue1061Fixture(), to: heicSource, type: .heic)
+        let heicOriginal = SHA256.hash(data: try Data(contentsOf: heicSource))
+        let heicOpened = try #require(CGImageSourceCreateWithURL(heicSource as CFURL, nil))
+        #expect(CGImageSourceGetType(heicOpened) as String? == UTType.heic.identifier)
+        let heicPixels = try #require(CGImageSourceCreateImageAtIndex(heicOpened, 0, nil))
+        #expect(heicPixels.width == 20 && heicPixels.height == 30)
+        #expect(try issue1061RGBA(heicPixels, x: 5, y: 5)[3] == 255)
+        let heicController = try await issue1061Open(heicContext, source: heicSource)
+        heicController.rotate(.right, actionName: "Rotate Right")
+        let heicOutput = heicContext.folder.appendingPathComponent("corners-edited.png")
+        #expect(try await heicController.saveEditedCopy() == .saved(heicOutput))
+        let heicReopened = try #require(CGImageSourceCreateWithURL(heicOutput as CFURL, nil))
+        #expect(CGImageSourceGetType(heicReopened) as String? == UTType.png.identifier)
+        let heicResult = try #require(CGImageSourceCreateImageAtIndex(heicReopened, 0, nil))
+        #expect(heicResult.width == 30 && heicResult.height == 20)
+        let heicBlue = try issue1061RGBA(heicResult, x: 5, y: 5)
+        let heicRed = try issue1061RGBA(heicResult, x: 25, y: 5)
+        #expect(heicBlue[2] > heicBlue[0] && heicBlue[2] > heicBlue[1])
+        #expect(heicRed[0] > heicRed[1] && heicRed[0] > heicRed[2])
+        #expect(SHA256.hash(data: try Data(contentsOf: heicSource)) == heicOriginal)
+
+        let webpContext = try await Issue690Context()
+        defer { webpContext.close() }
+        let webpSource = webpContext.folder.appendingPathComponent("pixel.webp")
+        let webpBytes = try #require(Data(base64Encoded: "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"))
+        try webpBytes.write(to: webpSource)
+        let webpOriginal = SHA256.hash(data: try Data(contentsOf: webpSource))
+        let webpOpened = try #require(CGImageSourceCreateWithURL(webpSource as CFURL, nil))
+        #expect(CGImageSourceGetType(webpOpened) as String? == "org.webmproject.webp")
+        let webpPixels = try #require(CGImageSourceCreateImageAtIndex(webpOpened, 0, nil))
+        #expect(webpPixels.width == 1 && webpPixels.height == 1)
+        let webpColor = try issue1061RGBA(webpPixels, x: 0, y: 0)
+        #expect(webpColor[3] == 255)
+        let webpController = try await issue1061Open(webpContext, source: webpSource)
+        webpController.rotate(.right, actionName: "Rotate Right")
+        let webpOutput = webpContext.folder.appendingPathComponent("pixel-edited.png")
+        #expect(try await webpController.saveEditedCopy() == .saved(webpOutput))
+        let webpReopened = try #require(CGImageSourceCreateWithURL(webpOutput as CFURL, nil))
+        #expect(CGImageSourceGetType(webpReopened) as String? == UTType.png.identifier)
+        let webpResult = try #require(CGImageSourceCreateImageAtIndex(webpReopened, 0, nil))
+        #expect(webpResult.width == 1 && webpResult.height == 1)
+        let savedWebpColor = try issue1061RGBA(webpResult, x: 0, y: 0)
+        #expect(savedWebpColor[3] == 255)
+        #expect(zip(webpColor.prefix(3), savedWebpColor.prefix(3)).allSatisfy { abs(Int($0) - Int($1)) <= 5 })
+        #expect(SHA256.hash(data: try Data(contentsOf: webpSource)) == webpOriginal)
     }
 
     @Test(.timeLimit(.minutes(3))) func issue1061ExistingTargetAndPanelChoicesPreserveBytesAndEdits() async throws {
