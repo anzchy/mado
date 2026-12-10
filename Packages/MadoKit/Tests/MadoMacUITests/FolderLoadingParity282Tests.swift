@@ -155,8 +155,49 @@ func issue282ReadingRingSpinsAroundTheHeadingCentreAfterLateFrames(reduceMotion:
     try expectCentred("sidebar shown and resized")
 }
 
-@Test(.timeLimit(.minutes(2))) @MainActor func issue282ReadingProgressViewIsNotDecodable() {
-    #expect(ReadingProgressView(coder: NSCoder()) == nil)
+@Test(.timeLimit(.minutes(2))) @MainActor func issue282ReadingProgressViewIsNotDecodable() async throws {
+    let childKey = "MADO_1093_ARCHIVE_CHILD"
+    let assertionMarker = "MADO_1093_ARCHIVE_ASSERTION_EXECUTED"
+    if ProcessInfo.processInfo.environment[childKey] == "1" {
+        #expect(ReadingProgressView(coder: NSKeyedArchiver(requiringSecureCoding: false)) == nil)
+        print(assertionMarker)
+        return
+    }
+
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    var arguments = Array(CommandLine.arguments.dropFirst())
+    if let filter = arguments.firstIndex(of: "--filter"), arguments.indices.contains(filter + 1) {
+        arguments[filter + 1] = "issue282ReadingProgressViewIsNotDecodable"
+    } else {
+        let library = try #require(arguments.firstIndex(of: "--testing-library"))
+        arguments.insert(contentsOf: ["--filter", "issue282ReadingProgressViewIsNotDecodable"], at: library - 1)
+    }
+    child.arguments = arguments
+    child.environment = ProcessInfo.processInfo.environment.merging([childKey: "1"]) { _, new in new }
+    let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    FileManager.default.createFile(atPath: outputURL.path, contents: nil)
+    defer { try? FileManager.default.removeItem(at: outputURL) }
+    let outputHandle = try FileHandle(forWritingTo: outputURL)
+    child.standardOutput = outputHandle
+    child.standardError = outputHandle
+    defer {
+        if child.isRunning { child.terminate() }
+        try? outputHandle.close()
+    }
+    try child.run()
+    let deadline = ContinuousClock.now + .seconds(15)
+    while child.isRunning && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    let timedOut = child.isRunning
+    if timedOut { child.terminate() }
+    child.waitUntilExit()
+    try outputHandle.close()
+    let diagnostics = try String(contentsOf: outputURL, encoding: .utf8)
+    #expect(!timedOut && child.terminationReason == .exit && child.terminationStatus == 0 &&
+            diagnostics.contains(assertionMarker),
+            "archive rejection child must execute its assertion and exit normally; output: \(diagnostics)")
 }
 
 @Test(.timeLimit(.minutes(2))) @MainActor func issue282ReadingRingUsesAccentSegmentAndStopsForReduceMotion() throws {
