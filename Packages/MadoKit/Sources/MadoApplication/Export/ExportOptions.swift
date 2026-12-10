@@ -12,7 +12,11 @@ public struct ExportOptions: Sendable {
 
     public init(format: ExportFormat, size: ExportSize = .original, jpegQuality: Int = 85,
                 metadata: ExportMetadataPolicy = .removeGPS) throws {
-        throw ExportEngineError.encodeFailed
+        guard (0...100).contains(jpegQuality) else { throw ExportEngineError.invalidQuality }
+        self.format = format
+        self.size = size
+        self.jpegQuality = jpegQuality
+        self.metadata = metadata
     }
 }
 
@@ -29,5 +33,15 @@ public struct ExportInspection: Sendable {
         self.defaultFormat = defaultFormat
         self.originalDimensions = originalDimensions
     }
-    public func dimensions(for size: ExportSize) -> ExportDimensions { fatalError("P5-04-WI-1 stub") }
+    public func dimensions(for size: ExportSize) -> ExportDimensions {
+        let scale: Double
+        switch size {
+        case .original: return originalDimensions
+        case .percent75: scale = 0.75
+        case .percent50: scale = 0.5
+        case .percent25: scale = 0.25
+        }
+        return ExportDimensions(width: max(1, Int((Double(originalDimensions.width) * scale).rounded())),
+                                height: max(1, Int((Double(originalDimensions.height) * scale).rounded())))
+    }
 }
