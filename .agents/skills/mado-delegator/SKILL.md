@@ -215,6 +215,7 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    deletions, modes, binary content, tests, docs, design and dependencies remain in scope.
    `CODE same` means that clean replay exactly matches the candidate tree, including when nearby upstream
    context changed; it keeps audits (the device smoke follows the App-inputs hash, step 8). Patch hashes are diagnostics, not the equality decision.
+   After `rebase-verify.sh` reports `CODE same` for that exact old/new pair, pass `--rebased-from <old-base>..<old-head>` before the worktree argument to `owner-gates.sh`.
    Every differing path prints as `DIFF <path>`. `CODE same, DOCS differ` (#733, owner 2026-11-16:
    「3+5 文档冲突不再作废审计」) also keeps audits: every differing path is a table row listed in
    `$SK/scripts/rebase-docs-allowlist.txt` as on main (now the states README status table), its mode/type replays
