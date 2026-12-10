@@ -205,4 +205,35 @@ private actor Issue1061Hold {
         try await waitUntil("one failure delivered") { feedback.count == 1 }
         #expect(feedback == [.failed(.write(.diskFull))])
     }
+
+    @Test(.timeLimit(.minutes(3))) func issue1061DeniedRootUsesPanelAndCancellationKeepsEdit() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        controller.rotate(.right, actionName: "Rotate Right")
+        let original = try Data(contentsOf: context.first)
+        let fallback = context.folder.appendingPathComponent("chosen.png")
+        controller.editedCopyWriterHook = { step, url in
+            if step == .leaseAcquire && url.lastPathComponent == "a-edited.png" {
+                throw ExportWriteError.permissionDenied
+            }
+        }
+        var panelCalls = 0
+        controller.editedCopyPanel = { folder, name, type, _ in
+            panelCalls += 1
+            #expect(folder.standardizedFileURL == context.folder.standardizedFileURL,
+                    "folder=\(folder) expected=\(context.folder)")
+            #expect(name == "a-edited.png", "name=\(name)")
+            #expect(type == .png)
+            return nil
+        }
+        #expect(try await controller.saveEditedCopy() == .cancelled)
+        #expect(panelCalls == 1)
+        #expect(try Data(contentsOf: context.first) == original)
+        #expect(!controller.session.editRecipe.isIdentity)
+        controller.editedCopyPanel = { _, _, _, _ in fallback }
+        #expect(try await controller.saveEditedCopy() == .saved(fallback))
+        #expect(FileManager.default.fileExists(atPath: fallback.path))
+        #expect(try Data(contentsOf: context.first) == original)
+    }
 }
