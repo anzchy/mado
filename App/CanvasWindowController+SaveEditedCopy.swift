@@ -81,7 +81,7 @@ extension CanvasWindowController {
             catch ExportWriteError.permissionDenied {
                 // A pre-read-write bookmark gets the same one-time re-grant path as Annotated Copy.
                 if let rootFolder = await services.files.rootURL(root),
-                   let chosen = await annotateUI.regrantFolder(rootFolder, window: window),
+                   let chosen = await annotateUI.regrantFolder(rootFolder, purpose: .editedCopy, window: window),
                    let rebound = try? await services.reselect(root, folder: chosen, reference: nil), rebound.restored,
                    let currentRoot = await services.files.rootCovering(source) {
                     do { return .saved(try await writer.write(encoded.data, to: destination, source: source,

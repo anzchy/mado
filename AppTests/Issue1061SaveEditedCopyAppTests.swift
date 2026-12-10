@@ -78,7 +78,84 @@ private actor Issue1061Hold {
     func release() { continuation?.resume(); continuation = nil }
 }
 
+private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var calls: Int { lock.withLock { count } }
+    func check(_ step: ExportWriteStep, _ url: URL) throws {
+        guard step == .leaseAcquire && url.lastPathComponent == "a-edited.png" else { return }
+        let first = lock.withLock { count += 1; return count == 1 }
+        if first { throw ExportWriteError.permissionDenied }
+    }
+}
+
 @MainActor @Suite(.serialized) struct Issue1061SaveEditedCopyAppTests {
+    @Test func issue1061RegrantPresentationKeepsCopyPurposeInBothLocales() throws {
+        let folder = URL(fileURLWithPath: "/tmp/MadoRegrantFixture")
+        let english = try captureCatalog("en")
+        let chinese = try captureCatalog("zh-Hans")
+        let viewerEN = try? FolderRegrantPurpose.editedCopy.presentation(folder: folder, localize: { english[$0] ?? $0 })
+        let viewerZH = try? FolderRegrantPurpose.editedCopy.presentation(folder: folder, localize: { chinese[$0] ?? $0 })
+        let annotatedEN = try? FolderRegrantPurpose.annotatedCopy.presentation(folder: folder, localize: { english[$0] ?? $0 })
+        let annotatedZH = try? FolderRegrantPurpose.annotatedCopy.presentation(folder: folder, localize: { chinese[$0] ?? $0 })
+        #expect(viewerEN?.title == "Grant Folder Access")
+        #expect(viewerEN?.prompt == "Grant Folder")
+        #expect(viewerEN?.message == "Mado isn't allowed to write in this folder.")
+        #expect(viewerZH?.title == "授权文件夹访问")
+        #expect(viewerZH?.prompt == "授权文件夹")
+        #expect(viewerZH?.message == "Mado 没有写入此文件夹的权限。")
+        #expect(annotatedEN?.message == "To save the annotated copy in “MadoRegrantFixture”, grant access to this folder again.")
+        #expect(annotatedZH?.message == "To save the annotated copy in “MadoRegrantFixture”, grant access to this folder again.")
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1061ViewerRegrantRetriesTheSameRootOnce() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        controller.rotate(.right, actionName: "Rotate Right")
+        let sourceBytes = try Data(contentsOf: context.first)
+        let refusal = Issue1061FirstWriteRefusal()
+        controller.editedCopyWriterHook = { try refusal.check($0, $1) }
+        context.ui.regrant = { $0 }
+        let output = context.folder.appendingPathComponent("a-edited.png")
+        #expect(try await controller.saveEditedCopy() == .saved(output))
+        #expect(refusal.calls == 2)
+        #expect(context.ui.regrantPurposes == [.editedCopy])
+        #expect(context.ui.regrantRequests.map { $0.resolvingSymlinksInPath().path }
+                == [context.folder.resolvingSymlinksInPath().path])
+        #expect(context.ui.panelRequests.isEmpty)
+        let saved = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+        let pixels = try #require(CGImageSourceCreateImageAtIndex(saved, 0, nil))
+        #expect(pixels.width == 600 && pixels.height == 400)
+        #expect(try Data(contentsOf: context.first) == sourceBytes)
+    }
+
+    @Test(.timeLimit(.minutes(3)), arguments: ["retryRefused", "otherFolder"])
+    func issue1061ViewerRegrantFallbackKeepsSource(_ answer: String) async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        controller.rotate(.right, actionName: "Rotate Right")
+        let sourceBytes = try Data(contentsOf: context.first)
+        let other = context.base.appendingPathComponent("Other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        context.ui.regrant = { answer == "otherFolder" ? other : $0 }
+        controller.editedCopyWriterHook = { step, url in
+            if step == .leaseAcquire && url.lastPathComponent == "a-edited.png" {
+                throw ExportWriteError.permissionDenied
+            }
+        }
+        var panelCalls = 0
+        controller.editedCopyPanel = { _, _, _, _ in panelCalls += 1; return nil }
+        #expect(try await controller.saveEditedCopy() == .cancelled)
+        #expect(context.ui.regrantPurposes == [.editedCopy])
+        #expect(context.ui.regrantRequests.map { $0.resolvingSymlinksInPath().path }
+                == [context.folder.resolvingSymlinksInPath().path])
+        #expect(panelCalls == 1)
+        #expect(!FileManager.default.fileExists(atPath: context.folder.appendingPathComponent("a-edited.png").path))
+        #expect(try Data(contentsOf: context.first) == sourceBytes)
+    }
+
     @Test(.timeLimit(.minutes(3))) func issue1061QueuedCommandAbandonsChangedSourceAndRecipe() async throws {
         let context = try await Issue690Context()
         defer { context.close() }
@@ -366,6 +443,7 @@ private actor Issue1061Hold {
         }
         #expect(try await controller.saveEditedCopy() == .cancelled)
         #expect(panelCalls == 1)
+        #expect(context.ui.regrantPurposes == [.editedCopy])
         #expect(try Data(contentsOf: context.first) == original)
         #expect(!controller.session.editRecipe.isIdentity)
         controller.editedCopyPanel = { _, _, _, _ in fallback }
