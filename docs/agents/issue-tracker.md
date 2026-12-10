@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repo live as GitHub issues on `anzchy/picsee` (public). Use the `gh` CLI for all operations.
+Issues and specs for this repo live as GitHub issues on `anzchy/mado` (public; renamed from `anzchy/picsee`, which GitHub redirects). Use the `gh` CLI for all operations.
 
 **Mado conventions.** Put the plan work package ID first in the title, e.g. `P1-03: anchor zoom at cursor`.
 List the feature-ledger row IDs the issue changes (e.g. `VIEW-01, VIEW-02`) in the body, and take acceptance
