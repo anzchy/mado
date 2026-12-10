@@ -96,6 +96,10 @@ private let keysHint = [
     "zh-Hans": "访问密钥保存在 macOS 钥匙串中。",
     "en": "Keys are kept in the macOS Keychain."
 ]
+private let fallbackHint = [
+    "zh-Hans": "没有访问密钥、离线或额度用完时，「识别文字」会改用本机识别并标明；「识别表格」只能用云识别。",
+    "en": "No key, offline or out of quota? Text shows ‘On-device Recognition’. Tables need the cloud."
+]
 private let learnMore = ["zh-Hans": "了解更多 ↗", "en": "Learn More ↗"]
 
 /// #966 fix1: state 35 starts hints in the value column; the owner permits two lines.
@@ -114,6 +118,7 @@ func issue966CaptureHintsStayInValueColumnAt760Points(_ locale: String, dark: Bo
         ("settings.capture.filename-hint", formX),
         ("settings.capture.cloud-hint", cloudX),
         ("settings.capture.ocr-keys-hint", ocrX),
+        ("settings.capture.ocr-fallback-hint", ocrX),
         ("settings.capture.table-key-hint", groupX),
         ("settings.capture.table-host-hint", groupX),
         ("settings.capture.table-test-hint", groupX),
@@ -129,10 +134,16 @@ func issue966CaptureHintsStayInValueColumnAt760Points(_ locale: String, dark: Bo
                 "\(locale) dark=\(dark) \(id): \(lineCount(hint)) lines in \(hint.frame.width) pt")
         expectLayoutFits(layoutLabelMeasure(hint.stringValue, font: hint.font!, frame: hint.frame.size),
                          view: hint, shown: hint.stringValue, locale: locale, test: "i966-fix1-\(id)")
+        if id == "settings.capture.ocr-fallback-hint" {
+            let fit = layoutLabelMeasure(hint.stringValue, font: hint.font!, frame: hint.frame.size)
+            print("i971-fallback locale=\(locale) dark=\(dark) lines=\(lineCount(hint)) " +
+                  "frame=\(hint.frame) font=\(hint.font!.fontName) required=\(fit.required) fits=\(fit.fits)")
+        }
     }
     let fallback = try f.view("settings.capture.ocr-fallback-hint", as: NSTextField.self)
-    #expect(abs(fallback.frame.minX - ocrX) < 0.5)
-    if locale == "zh-Hans" { #expect(lineCount(fallback) <= 2) } // English copy is tracked separately.
+    #expect(fallback.stringValue == fallbackHint[locale], "\(locale) dark=\(dark) uses the approved fallback wording")
+    #expect(fallback.accessibilityValue() as? String == fallback.stringValue,
+            "\(locale) dark=\(dark) VoiceOver reads the full fallback hint")
 
     func apart(_ upper: String, _ lower: String) throws {
         let a = try f.view(upper), b = try f.view(lower)
