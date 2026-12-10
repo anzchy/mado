@@ -197,7 +197,7 @@ func issue689SettingsCloudGroupMatchesDesignWithoutKeys(_ locale: String) async 
             == (zh ? "访问密钥保存在 macOS 钥匙串中。" : "Keys are kept in the macOS Keychain."))
     #expect(try f.view("settings.capture.ocr-fallback-hint", as: NSTextField.self).stringValue
             == (zh ? "没有访问密钥、离线或额度用完时，「识别文字」会改用本机识别并标明；「识别表格」只能用云识别。"
-                   : "Without an access key, offline, or when the quota is used up, Recognise Text falls back to on-device recognition and says so; Recognise Table needs Cloud Recognition."))
+                   : "No key, offline or out of quota? Text shows ‘On-device Recognition’. Tables need the cloud."))
     #expect(try f.view("settings.capture.ocr-remove", as: NSButton.self).isHidden)
     #expect(try f.view("settings.capture.ocr-saved-keys", as: NSTextField.self).isHidden)
     // The Capture Bar is off, and the group stays editable (owner 2026-11-13: 「文字识别不变灰」).
