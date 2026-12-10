@@ -3,6 +3,13 @@ import MadoCore
 import MadoApplication
 import os
 
+/// Shared with detached renderer work so a request replaced while waiting for the executor never allocates a bitmap.
+private final class RecipeRenderValidity: Sendable {
+    private let current = OSAllocatedUnfairLock(initialState: true)
+    func invalidate() { current.withLock { $0 = false } }
+    var isCurrent: Bool { current.withLock { $0 } }
+}
+
 /// Reusable renderer and input adapter. Geometry is pure; zoom intent belongs to the Session.
 @MainActor
 open class CanvasView: NSView {
@@ -28,13 +35,21 @@ open class CanvasView: NSView {
         Logger(subsystem: "io.github.anzchy.mado", category: "render")
             .error("EditRecipe render failed: \(String(describing: error), privacy: .public)")
     }
-    /// P5-03 (#1048 fix1): returns once no recipe render is in flight.
+    /// Returns after the active render and any newest pending render have drained.
     public func waitForRecipeRenders() async {
-        while let render = recipeRenders.values.first { await render.value }
+        while let render = recipeRender { await render.value }
     }
     /// Bumped by every present, opening and failure: only the render started by the newest one is installed.
     private var recipeRenderToken: UInt64 = 0
-    private var recipeRenders: [UInt64: Task<Void, Never>] = [:]
+    private struct PendingRecipe {
+        let token: UInt64
+        let result: DecodedImage
+        let recipe: EditRecipe
+    }
+    /// Capacity is per Canvas: one executor call, plus the newest input waiting for that call to return.
+    private var recipeRender: Task<Void, Never>?
+    private var recipeRenderValidity: RecipeRenderValidity?
+    private var pendingRecipe: PendingRecipe?
     private var backdropGeneration: UInt64 = 0
     private var sourceSize = CGSize.zero
     private var message: String?
@@ -86,6 +101,11 @@ open class CanvasView: NSView {
 
     required public init?(coder: NSCoder) { nil }
 
+    deinit {
+        recipeRenderValidity?.invalidate()
+        recipeRender?.cancel()
+    }
+
     public override var isFlipped: Bool { true }
     public override var acceptsFirstResponder: Bool { true }
     public override var mouseDownCanMoveWindow: Bool { false }
@@ -120,6 +140,7 @@ open class CanvasView: NSView {
         delivered = nil
         formatIdentifier = nil
         recipeRenderToken &+= 1
+        invalidateRecipeRender()
         dragPoint = nil
         let generation = openingGeneration?() ?? UUID()
         if generation != previousOpeningGeneration {
@@ -139,6 +160,7 @@ open class CanvasView: NSView {
         delivered = nil
         formatIdentifier = nil
         recipeRenderToken &+= 1
+        invalidateRecipeRender()
         sourceSize = .zero
         message = nil
         needsDisplay = true
@@ -164,24 +186,55 @@ open class CanvasView: NSView {
     private func present(_ result: DecodedImage) {
         recipeRenderToken &+= 1
         let token = recipeRenderToken
+        invalidateRecipeRender()
         let recipe = session.isAnnotating ? EditRecipe.identity : session.editRecipe
         guard !recipe.isIdentity else { show(result.image, size: result.sourcePixelSize); return }
-        let render = renderRecipe, execute = recipeRenderExecutor, source = result.image
-        recipeRenders[token] = Task { [weak self] in
+        let input = PendingRecipe(token: token, result: result, recipe: recipe)
+        if recipeRender == nil { startRecipeRender(input) } else { pendingRecipe = input }
+    }
+
+    private func invalidateRecipeRender() {
+        pendingRecipe = nil
+        recipeRenderValidity?.invalidate()
+        recipeRender?.cancel()
+    }
+
+    private func startRecipeRender(_ input: PendingRecipe) {
+        guard input.token == recipeRenderToken else { return }
+        let render = renderRecipe, execute = recipeRenderExecutor
+        let source = input.result.image, recipe = input.recipe, validity = RecipeRenderValidity()
+        recipeRenderValidity = validity
+        recipeRender = Task { [weak self] in
             let outcome: Result<CGImage, any Error>
-            do { outcome = .success(try await execute { try render(source, recipe) }) } catch { outcome = .failure(error) }
+            do {
+                outcome = .success(try await execute {
+                    guard validity.isCurrent else { throw CancellationError() }
+                    return try render(source, recipe)
+                })
+            } catch { outcome = .failure(error) }
             guard let self else { return }
-            defer { self.recipeRenders[token] = nil }
-            guard token == self.recipeRenderToken else { return }
+            self.finishRecipeRender(input, outcome: outcome)
+        }
+    }
+
+    private func finishRecipeRender(_ input: PendingRecipe, outcome: Result<CGImage, any Error>) {
+        recipeRender = nil
+        recipeRenderValidity = nil
+        if input.token == recipeRenderToken {
             switch outcome {
             case .success(let shown):
-                let size = result.sourcePixelSize, turned = !recipe.orientation.quarterTurns.isMultiple(of: 2)
-                self.show(shown, size: turned ? CGSize(width: size.height, height: size.width) : size)
+                let size = input.result.sourcePixelSize
+                let turned = !input.recipe.orientation.quarterTurns.isMultiple(of: 2)
+                show(shown, size: turned ? CGSize(width: size.height, height: size.width) : size)
             case .failure(let error):
-                // A recipe that cannot be drawn (no bitmap context) shows the image as decoded, at its own size.
-                self.recipeRenderFailed(error)
-                self.show(result.image, size: result.sourcePixelSize)
+                // A current recipe that cannot be drawn shows the decoded image at its own size.
+                recipeRenderFailed(error)
+                show(input.result.image, size: input.result.sourcePixelSize)
             }
+        }
+        if recipeRender == nil, let pending = pendingRecipe {
+            pendingRecipe = nil
+            startRecipeRender(pending)
         }
     }
 
