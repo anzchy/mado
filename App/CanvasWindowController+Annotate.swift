@@ -7,6 +7,19 @@ import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
 
+enum FolderRegrantPurpose {
+    case annotatedCopy, editedCopy
+
+    struct Presentation {
+        let title: String
+        let prompt: String
+        let message: String
+    }
+
+    private enum StubFailure: Error { case unimplemented }
+    func presentation(folder: URL, localize: (String) -> String) throws -> Presentation { throw StubFailure.unimplemented }
+}
+
 /// The native surfaces Annotate Mode asks through; tests replace them.
 @MainActor protocol AnnotateNativeUI: AnyObject {
     /// 存储/不存储/取消 for unsaved marks.
