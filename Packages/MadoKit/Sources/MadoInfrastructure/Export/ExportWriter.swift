@@ -50,10 +50,8 @@ struct ExportFileOps: Sendable {
     var write: @Sendable (Int32, Data) throws -> Void
     var sync: @Sendable (Int32) throws -> Void
     var close: @Sendable (Int32) throws -> Void
-    /// `renamex_np` with the given flags; throws `POSIXError` on failure.
+    /// `renamex_np` with the given flags; throws a POSIX-domain error on failure.
     var rename: @Sendable (String, String, UInt32) throws -> Void
-    /// `FileManager.replaceItemAt(_:withItemAt:)`, for a volume that cannot swap.
-    var replace: @Sendable (URL, URL) throws -> Void
 
     static let system = ExportFileOps(
         write: { descriptor, data in
@@ -68,8 +66,7 @@ struct ExportFileOps: Sendable {
         },
         sync: { descriptor in if fsync(descriptor) != 0 { throw posix(errno) } },
         close: { descriptor in if Darwin.close(descriptor) != 0 { throw posix(errno) } },
-        rename: { from, to, flags in if renamex_np(from, to, flags) != 0 { throw posix(errno) } },
-        replace: { destination, item in _ = try FileManager.default.replaceItemAt(destination, withItemAt: item) })
+        rename: { from, to, flags in if renamex_np(from, to, flags) != 0 { throw posix(errno) } })
 
     /// A POSIX-domain error for `code`; `ExportWriter.map` classifies it like any other POSIX error.
     static func posix(_ code: Int32) -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
@@ -84,9 +81,11 @@ struct ExportFileOps: Sendable {
 /// not the source or a folder and still matches the intent, and checks cancellation; nothing in between awaits.
 /// `.create` moves with an exclusive rename, so a file that appears under the name is never replaced (`targetExists`).
 /// `.replace` swaps the temporary file with the destination entry (`RENAME_SWAP`) and checks that the entry it moved
-/// out is the confirmed one; if not, it swaps back and reports `targetChanged`. A volume that cannot swap falls back to
-/// `replaceItemAt` after the same checks. Any failure or cancellation before the move leaves the destination folder as
-/// it was, removes the temporary file and its scratch folder, releases the lease and reports a typed reason.
+/// out is the confirmed one; if not, it swaps back and reports `targetChanged`. There is no pathname-only replacement:
+/// on a volume that cannot swap (`ENOTSUP`, `EINVAL`) a replace fails with `writeFailed` and the destination is left as
+/// it is, because nothing else keeps the confirmed identity up to the irreversible step. Any failure or cancellation
+/// before the move leaves the destination folder as it was, removes the temporary file and its scratch folder,
+/// releases the lease and reports a typed reason.
 public struct ExportWriter: Sendable {
     public typealias StepHook = @Sendable (ExportWriteStep, URL) async throws -> Void
     let leases: any AccessLeasing
@@ -209,11 +208,8 @@ public struct ExportWriter: Sendable {
                 where Self.posixCode(error) == EEXIST { throw ExportWriteError.targetExists }
             return
         }
-        do { try fileOps.rename(temp.path, destination.path, UInt32(RENAME_SWAP)) } catch
-            where Self.cannotSwap.contains(Self.posixCode(error)) {
-            try fileOps.replace(destination, temp)
-            return
-        }
+        // A volume without RENAME_SWAP throws here (ENOTSUP/EINVAL -> writeFailed) and the destination is untouched.
+        try fileOps.rename(temp.path, destination.path, UInt32(RENAME_SWAP))
         // `temp` now names the entry that was at the destination; it must be the file the user confirmed.
         var info = stat()
         if lstat(temp.path, &info) == 0, ExportTargetIdentity(info) == expected { return }
@@ -223,9 +219,6 @@ public struct ExportWriter: Sendable {
         }
         throw ExportWriteError.targetChanged
     }
-
-    /// What a volume without `RENAME_SWAP` reports.
-    private static let cannotSwap: [Int32?] = [ENOTSUP, EINVAL]
 
     /// The POSIX code of `error`, or nil for another domain.
     static func posixCode(_ error: any Error) -> Int32? {
