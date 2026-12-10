@@ -44,6 +44,8 @@ private actor Issue1060EstimateGate {
     while !predicate() { await Task.yield() }
 }
 
+@Suite(.timeLimit(.minutes(2))) @MainActor struct Issue1060ExportOptionsModelTests {
+
 @Test @MainActor func issue1060OptionsDefaultsFollowEachInspection() throws {
     for format in [ExportFormat.jpeg, .png, .png] { // opaque JPEG, opaque PNG, transparent PNG inspections
         let model = issue1060OptionsModel(format: format)
@@ -235,4 +237,5 @@ private actor Issue1060EstimateGate {
     model.close()
     model.chooseFormat(.png)
     #expect(await gate.count() == 1)
+}
 }
