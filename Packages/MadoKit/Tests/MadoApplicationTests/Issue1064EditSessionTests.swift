@@ -77,9 +77,9 @@ private let mark = AnnotationMark(rect: CGRect(x: 4, y: 5, width: 9, height: 8))
 
 @Test func issue1064DepartureGuard() throws {
     let clean = EditSessionBox(image: image(1))
-    #expect(try send(.requestDeparture(.replace(image(2).id)), to: clean) == .proceed)
+    let cleanAttempt = try #require(try send(.requestDeparture(.replace(image(2).id)), to: clean).departureAttempt)
     #expect(try send(.requestDeparture(.close), to: clean) == .ignored)
-    #expect(try send(.departureFailed, to: clean) == .abort)
+    #expect(try send(.departureFailed(attempt: cleanAttempt), to: clean) == .abort)
     #expect(clean.snapshot.image == image(1))
 
     let dirty = EditSessionBox(image: image(1))
@@ -89,33 +89,33 @@ private let mark = AnnotationMark(rect: CGRect(x: 4, y: 5, width: 9, height: 8))
     #expect(try send(.cancelDeparture, to: dirty) == .abort)
     #expect(dirty.snapshot.recipe == turned && dirty.snapshot.isDirty)
     #expect(try send(.requestDeparture(.replace(image(2).id)), to: dirty) == .ask)
-    #expect(try send(.discardAndProceed, to: dirty) == .proceed)
+    let first = try #require(try send(.discardAndProceed, to: dirty).departureAttempt)
     #expect(dirty.snapshot.image == image(1) && dirty.snapshot.isDirty)
-    #expect(try send(.departureFailed, to: dirty) == .abort)
+    #expect(try send(.departureFailed(attempt: first), to: dirty) == .abort)
     #expect(dirty.snapshot.image == image(1) && dirty.snapshot.isDirty)
     #expect(try send(.requestDeparture(.replace(image(2).id)), to: dirty) == .ask)
-    #expect(try send(.discardAndProceed, to: dirty) == .proceed)
-    #expect(try send(.departureCompleted(replacement: image(2)), to: dirty) == .none)
+    let second = try #require(try send(.discardAndProceed, to: dirty).departureAttempt)
+    #expect(try send(.departureCompleted(attempt: second, replacement: image(2)), to: dirty) == .none)
     #expect(dirty.snapshot.image == image(2) && !dirty.snapshot.isDirty)
 }
 
 @Test func issue1064CompletedCloseAndQuitReleasePendingTransition() throws {
     let session = EditSessionBox(image: image(1))
-    #expect(try send(.requestDeparture(.close), to: session) == .proceed)
-    #expect(try send(.departureCompleted(replacement: nil), to: session) == .none)
-    #expect(try send(.requestDeparture(.quit), to: session) == .proceed)
-    #expect(try send(.departureCompleted(replacement: nil), to: session) == .none)
-    #expect(try send(.requestDeparture(.close), to: session) == .proceed)
+    let close = try #require(try send(.requestDeparture(.close), to: session).departureAttempt)
+    #expect(try send(.departureCompleted(attempt: close, replacement: nil), to: session) == .none)
+    let quit = try #require(try send(.requestDeparture(.quit), to: session).departureAttempt)
+    #expect(try send(.departureCompleted(attempt: quit, replacement: nil), to: session) == .none)
+    #expect(try send(.requestDeparture(.close), to: session).departureAttempt != nil)
 }
 
 @Test func issue1064EditAfterReadyDepartureCannotBeLost() throws {
     for destination in [EditSessionDeparture.replace(image(2).id), .close, .quit] {
         let session = EditSessionBox(image: image(1))
-        #expect(try send(.requestDeparture(destination), to: session) == .proceed)
+        let attempt = try #require(try send(.requestDeparture(destination), to: session).departureAttempt)
         #expect(try send(.recipe(turned), to: session) == .none)
         #expect(session.snapshot.isDirty)
         let replacement: EditSessionImage? = destination == .replace(image(2).id) ? image(2) : nil
-        #expect(try send(.departureCompleted(replacement: replacement), to: session) == .ask)
+        #expect(try send(.departureCompleted(attempt: attempt, replacement: replacement), to: session) == .ask)
         #expect(session.snapshot.image == image(1))
         #expect(session.snapshot.recipe == turned && session.snapshot.isDirty)
     }
@@ -150,26 +150,26 @@ private let mark = AnnotationMark(rect: CGRect(x: 4, y: 5, width: 9, height: 8))
     #expect(!session.snapshot.isFrozen && session.snapshot.isDirty)
     #expect(try send(.requestDeparture(.close), to: session) == .ask)
     let retry = try #require(try send(.saveAndProceed, to: session).saveToken)
-    #expect(try send(.saveFinished(retry, success: true), to: session) == .proceed)
+    #expect(try send(.saveFinished(retry, success: true), to: session).departureAttempt != nil)
     #expect(!session.snapshot.isDirty)
 }
 
 @Test func issue1064SourceChanges() throws {
     let session = EditSessionBox(image: image(1))
     #expect(try send(.recipe(turned), to: session) == .none)
-    #expect(try send(.sourceChanged(.pixelsChanged), to: session) == .none)
+    #expect(try send(.sourceChanged(imageID: image(1).id, pixelRevision: image(1).pixelRevision, change: .pixelsChanged), to: session) == .none)
     #expect(session.snapshot.sourceStatus == .pixelsChanged)
     #expect(session.snapshot.image.pixelRevision == image(1).pixelRevision)
     let moved = URL(fileURLWithPath: "/other/renamed.png")
-    #expect(try send(.sourceChanged(.moved(moved)), to: session) == .none)
+    #expect(try send(.sourceChanged(imageID: image(1).id, pixelRevision: image(1).pixelRevision, change: .moved(moved)), to: session) == .none)
     #expect(session.snapshot.sourceStatus == .moved && session.snapshot.image.location == moved)
-    #expect(try send(.sourceChanged(.deleted), to: session) == .none)
+    #expect(try send(.sourceChanged(imageID: image(1).id, pixelRevision: image(1).pixelRevision, change: .deleted), to: session) == .none)
     #expect(session.snapshot.sourceStatus == .deleted && session.snapshot.isDirty)
-    #expect(try send(.sourceChanged(.unmounted), to: session) == .none)
+    #expect(try send(.sourceChanged(imageID: image(1).id, pixelRevision: image(1).pixelRevision, change: .unmounted), to: session) == .none)
     #expect(session.snapshot.sourceStatus == .unmounted && session.snapshot.recipe == turned)
     #expect(try send(.requestDeparture(.replace(image(2).id)), to: session) == .ask)
-    #expect(try send(.discardAndProceed, to: session) == .proceed)
-    #expect(try send(.departureCompleted(replacement: image(3)), to: session) == .ignored)
+    let attempt = try #require(try send(.discardAndProceed, to: session).departureAttempt)
+    #expect(try send(.departureCompleted(attempt: attempt, replacement: image(3)), to: session) == .ignored)
     #expect(session.snapshot.image.id == image(1).id)
 }
 
@@ -196,13 +196,109 @@ private let mark = AnnotationMark(rect: CGRect(x: 4, y: 5, width: 9, height: 8))
     #expect(session.snapshot.isDirty)
     #expect(try send(.recipe(turned), to: session) == .none)
     #expect(!session.snapshot.isDirty)
-    #expect(try send(.requestDeparture(.replace(image(2).id)), to: session) == .proceed)
-    #expect(try send(.departureCompleted(replacement: image(2)), to: session) == .none)
+    let attempt = try #require(try send(.requestDeparture(.replace(image(2).id)), to: session).departureAttempt)
+    #expect(try send(.departureCompleted(attempt: attempt, replacement: image(2)), to: session) == .none)
     #expect(try send(.saveFinished(token, success: true), to: session) == .ignored)
     #expect(session.snapshot.image == image(2) && !session.snapshot.isDirty)
 }
 
+@Test func issue1064SameTargetRetryRejectsOldDepartureCallbacks() throws {
+    let session = EditSessionBox(image: image(1))
+    let first = try #require(try send(.requestDeparture(.replace(image(2).id)), to: session).departureAttempt)
+    #expect(try send(.departureFailed(attempt: first), to: session) == .abort)
+    let second = try #require(try send(.requestDeparture(.replace(image(2).id)), to: session).departureAttempt)
+    #expect(first != second)
+    #expect(try send(.departureCompleted(attempt: first, replacement: image(2)), to: session) == .ignored)
+    #expect(session.snapshot.image == image(1))
+    #expect(try send(.departureFailed(attempt: first), to: session) == .ignored)
+    #expect(try send(.departureCompleted(attempt: second, replacement: image(2)), to: session) == .none)
+    #expect(session.snapshot.image == image(2))
+}
+
+@Test func issue1064OldSourceEventsCannotChangeCurrentGeneration() throws {
+    let session = EditSessionBox(image: image(1))
+    let attempt = try #require(try send(.requestDeparture(.replace(image(2).id)), to: session).departureAttempt)
+    #expect(try send(.departureCompleted(attempt: attempt, replacement: image(2)), to: session) == .none)
+    #expect(try send(.recipe(turned), to: session) == .none)
+    let before = session.snapshot
+    for change in [EditSessionSourceChange.pixelsChanged, .moved(URL(fileURLWithPath: "/old/path.png")), .deleted, .unmounted] {
+        #expect(try send(.sourceChanged(imageID: image(1).id, pixelRevision: image(1).pixelRevision, change: change), to: session) == .ignored)
+        #expect(session.snapshot == before)
+    }
+    #expect(try send(.sourceChanged(imageID: image(2).id, pixelRevision: image(2).pixelRevision, change: .pixelsChanged), to: session) == .none)
+    #expect(session.snapshot.sourceStatus == .pixelsChanged && session.snapshot.isDirty)
+}
+
+@Test func issue1064ApprovalRechecksAfterDiscardAndSave() throws {
+    let discarded = EditSessionBox(image: image(1))
+    #expect(try send(.recipe(turned), to: discarded) == .none)
+    #expect(try send(.requestDeparture(.close), to: discarded) == .ask)
+    let discardAttempt = try #require(try send(.discardAndProceed, to: discarded).departureAttempt)
+    let twice = EditRecipe(orientation: Orientation(quarterTurns: 2))
+    #expect(try send(.recipe(twice), to: discarded) == .none)
+    #expect(try send(.departureCompleted(attempt: discardAttempt, replacement: nil), to: discarded) == .ask)
+    #expect(discarded.snapshot.image == image(1) && discarded.snapshot.recipe == twice && discarded.snapshot.isDirty)
+    #expect(try send(.cancelDeparture, to: discarded) == .abort)
+
+    let saved = EditSessionBox(image: image(1))
+    #expect(try send(.recipe(turned), to: saved) == .none)
+    #expect(try send(.requestDeparture(.replace(image(2).id)), to: saved) == .ask)
+    let save = try #require(try send(.saveAndProceed, to: saved).saveToken)
+    #expect(saved.snapshot.isFrozen)
+    #expect(try send(.recipe(twice), to: saved) == .ignored)
+    let savedAttempt = try #require(try send(.saveFinished(save, success: true), to: saved).departureAttempt)
+    #expect(!saved.snapshot.isDirty)
+    #expect(try send(.recipe(twice), to: saved) == .none)
+    #expect(try send(.departureCompleted(attempt: savedAttempt, replacement: image(2)), to: saved) == .ask)
+    #expect(saved.snapshot.image == image(1) && saved.snapshot.recipe == twice && saved.snapshot.isDirty)
+    let secondAttempt = try #require(try send(.discardAndProceed, to: saved).departureAttempt)
+    #expect(secondAttempt != savedAttempt)
+    #expect(try send(.departureCompleted(attempt: savedAttempt, replacement: image(2)), to: saved) == .ignored)
+    #expect(try send(.departureCompleted(attempt: secondAttempt, replacement: image(2)), to: saved) == .none)
+}
+
+@Test func issue1064CancelledAndDuplicateDepartureCallbacks() throws {
+    let session = EditSessionBox(image: image(1))
+    let cancelled = try #require(try send(.requestDeparture(.replace(image(2).id)), to: session).departureAttempt)
+    #expect(try send(.cancelDeparture, to: session) == .abort)
+    let current = try #require(try send(.requestDeparture(.replace(image(2).id)), to: session).departureAttempt)
+    #expect(cancelled != current)
+    #expect(try send(.departureCompleted(attempt: cancelled, replacement: image(2)), to: session) == .ignored)
+    #expect(try send(.departureFailed(attempt: cancelled), to: session) == .ignored)
+    #expect(try send(.departureCompleted(attempt: current, replacement: image(2)), to: session) == .none)
+    #expect(try send(.departureCompleted(attempt: current, replacement: image(2)), to: session) == .ignored)
+    #expect(try send(.departureFailed(attempt: current), to: session) == .ignored)
+
+    let closing = EditSessionBox(image: image(1))
+    let close = try #require(try send(.requestDeparture(.close), to: closing).departureAttempt)
+    #expect(try send(.departureCompleted(attempt: close, replacement: image(2)), to: closing) == .ignored)
+    #expect(try send(.departureCompleted(attempt: close, replacement: nil), to: closing) == .none)
+    #expect(try send(.departureCompleted(attempt: close, replacement: nil), to: closing) == .ignored)
+}
+
+@Test func issue1064SourceEventRequiresLoadedPixelGeneration() throws {
+    let newer = EditSessionImage(id: image(1).id, pixelRevision: image(2).pixelRevision,
+                                 location: image(1).location)
+    let session = EditSessionBox(image: newer)
+    #expect(try send(.recipe(turned), to: session) == .none)
+    let before = session.snapshot
+    let oldRevision = image(1).pixelRevision
+    for change in [EditSessionSourceChange.pixelsChanged, .moved(URL(fileURLWithPath: "/old/path.png")), .deleted, .unmounted] {
+        #expect(try send(.sourceChanged(imageID: newer.id, pixelRevision: oldRevision, change: change), to: session) == .ignored)
+        #expect(session.snapshot == before)
+    }
+    let moved = URL(fileURLWithPath: "/new/path.png")
+    #expect(try send(.sourceChanged(imageID: newer.id, pixelRevision: newer.pixelRevision, change: .moved(moved)), to: session) == .none)
+    #expect(session.snapshot.image.location == moved && session.snapshot.sourceStatus == .moved)
+    #expect(session.snapshot.recipe == turned && session.snapshot.isDirty)
+}
+
 private extension EditSessionDecision {
+    var departureAttempt: EditSessionDepartureAttempt? {
+        if case let .proceed(attempt) = self { return attempt }
+        return nil
+    }
+
     var saveToken: EditSessionSaveToken? {
         if case let .save(token) = self { return token }
         return nil

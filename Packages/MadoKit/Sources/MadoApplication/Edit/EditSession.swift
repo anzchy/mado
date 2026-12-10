@@ -57,6 +57,19 @@ public struct EditSessionSaveToken: Equatable, Sendable {
     }
 }
 
+/// Identifies one approved departure, including a retry to the same destination.
+public struct EditSessionDepartureAttempt: Equatable, Sendable {
+    public let id: UUID
+    public let imageID: UUID
+    public let pixelRevision: UUID
+
+    fileprivate init(image: EditSessionImage) {
+        id = UUID()
+        imageID = image.id
+        pixelRevision = image.pixelRevision
+    }
+}
+
 public enum EditSessionEvent: Sendable {
     case recipe(EditRecipe)
     case annotations(AnnotationDocument)
@@ -66,14 +79,14 @@ public enum EditSessionEvent: Sendable {
     case cancelDeparture, discardAndProceed, saveAndProceed
     case beginSaveCopy
     case saveFinished(EditSessionSaveToken, success: Bool)
-    case departureCompleted(replacement: EditSessionImage?)
-    case departureFailed
-    case sourceChanged(EditSessionSourceChange)
+    case departureCompleted(attempt: EditSessionDepartureAttempt, replacement: EditSessionImage?)
+    case departureFailed(attempt: EditSessionDepartureAttempt)
+    case sourceChanged(imageID: UUID, pixelRevision: UUID, change: EditSessionSourceChange)
     case exported
 }
 
 public enum EditSessionDecision: Equatable, Sendable {
-    case none, ask, proceed, abort, ignored, save(EditSessionSaveToken)
+    case none, ask, proceed(EditSessionDepartureAttempt), abort, ignored, save(EditSessionSaveToken)
 }
 
 public struct EditSessionSnapshot: Equatable, Sendable {
@@ -103,6 +116,7 @@ public struct EditSession {
         var destination: EditSessionDeparture
         var phase: DeparturePhase
         var approvedEditRevision: Int?
+        var attempt: EditSessionDepartureAttempt?
     }
     private struct ActiveSave {
         var token: EditSessionSaveToken
@@ -153,6 +167,16 @@ public struct EditSession {
         return .save(token)
     }
 
+    private mutating func proceedWithPendingDeparture() -> EditSessionDecision {
+        var pending = pendingDeparture!
+        let attempt = EditSessionDepartureAttempt(image: image)
+        pending.phase = .ready
+        pending.approvedEditRevision = editRevision
+        pending.attempt = attempt
+        pendingDeparture = pending
+        return .proceed(attempt)
+    }
+
     @discardableResult public mutating func send(_ event: EditSessionEvent) throws -> EditSessionDecision {
         switch event {
         case .recipe(let newRecipe):
@@ -183,18 +207,16 @@ public struct EditSession {
             guard pendingDeparture == nil else { return .ignored }
             if case .replace(let target) = destination, target == image.id { return .none }
             let dirty = snapshot.isDirty
-            pendingDeparture = PendingDeparture(destination: destination, phase: dirty ? .asking : .ready,
-                                                approvedEditRevision: dirty ? nil : editRevision)
-            return dirty ? .ask : .proceed
+            pendingDeparture = PendingDeparture(destination: destination, phase: .asking,
+                                                approvedEditRevision: nil, attempt: nil)
+            return dirty ? .ask : proceedWithPendingDeparture()
         case .cancelDeparture:
             guard let pendingDeparture, pendingDeparture.phase != .saving else { return .ignored }
             self.pendingDeparture = nil
             return .abort
         case .discardAndProceed:
             guard pendingDeparture?.phase == .asking else { return .ignored }
-            pendingDeparture?.phase = .ready
-            pendingDeparture?.approvedEditRevision = editRevision
-            return .proceed
+            return proceedWithPendingDeparture()
         case .saveAndProceed:
             guard pendingDeparture?.phase == .asking else { return .ignored }
             return beginSave(isDepartureSave: true)
@@ -207,17 +229,20 @@ public struct EditSession {
             self.activeSave = nil
             if success { checkpoint = activeSave.contents }
             if activeSave.isDepartureSave {
-                pendingDeparture?.phase = success ? .ready : .asking
-                if success { pendingDeparture?.approvedEditRevision = editRevision }
-                if !success { pendingDeparture = nil }
-                return success ? .proceed : .abort
+                guard success else {
+                    pendingDeparture = nil
+                    return .abort
+                }
+                return proceedWithPendingDeparture()
             }
             return .none
-        case .departureCompleted(let replacement):
-            guard let pendingDeparture, pendingDeparture.phase == .ready else { return .ignored }
+        case .departureCompleted(let attempt, let replacement):
+            guard let pendingDeparture, pendingDeparture.phase == .ready,
+                  pendingDeparture.attempt == attempt else { return .ignored }
             guard pendingDeparture.approvedEditRevision == editRevision else {
                 self.pendingDeparture?.phase = .asking
                 self.pendingDeparture?.approvedEditRevision = nil
+                self.pendingDeparture?.attempt = nil
                 return .ask
             }
             switch pendingDeparture.destination {
@@ -229,11 +254,12 @@ public struct EditSession {
                 self.pendingDeparture = nil
             }
             return .none
-        case .departureFailed:
-            guard pendingDeparture?.phase == .ready else { return .ignored }
+        case .departureFailed(let attempt):
+            guard pendingDeparture?.phase == .ready, pendingDeparture?.attempt == attempt else { return .ignored }
             pendingDeparture = nil
             return .abort
-        case .sourceChanged(let change):
+        case .sourceChanged(let imageID, let pixelRevision, let change):
+            guard image.id == imageID, image.pixelRevision == pixelRevision else { return .ignored }
             switch change {
             case .pixelsChanged: sourceStatus = .pixelsChanged
             case .moved(let location):
