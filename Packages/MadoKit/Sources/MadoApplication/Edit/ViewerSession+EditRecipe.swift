@@ -4,6 +4,9 @@ import MadoCore
 /// P5-03 (#1048): which way a rotate command turns the image.
 public enum RotationDirection: Sendable { case left, right }
 
+/// The displayed axis mirrored by a viewer flip command.
+public enum FlipAxis: Sendable { case horizontal, vertical }
+
 struct EditRecipeState {
     let generation: UUID
     var recipe: EditRecipe
@@ -34,6 +37,10 @@ extension ViewerSession {
         var recipe = editRecipe
         recipe.orientation = direction == .right ? orientation.rotatedRight() : orientation.rotatedLeft()
         setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
+    }
+
+    /// Stub for #1049's viewer flip command.
+    public func flip(_ axis: FlipAxis, undoManager: UndoManager?, actionName: String? = nil) {
     }
 
     /// Forgets the recipe and its undo steps (the image changed or the window closes).
