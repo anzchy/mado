@@ -25,7 +25,18 @@ enum SaveEditedCopyFailure: Error, Equatable {
 }
 
 extension CanvasWindowController {
-    var canSaveEditedCopyFromMenu: Bool { fatalError("P5-04-WI-3 admission stub") }
+    /// Eligibility for the Viewer command. Departure saves use the lower-level operation directly.
+    var canSaveEditedCopyFromMenu: Bool {
+        editedCopyTask == nil && editedCopyInFlight == nil && editedCopyCommandContextAvailable
+    }
+
+    private var editedCopyCommandContextAvailable: Bool {
+        session.mode == .viewing && !gridShellVisible && !session.isAnnotating
+            && session.imageStatus == .showing && session.imageLoader.presented != nil
+            && session.imageLoader.fileURL != nil && canvas.hasImage
+            && EditRecipe.isEditable(formatIdentifier: canvas.formatIdentifier)
+            && window?.attachedSheet == nil
+    }
     /// A fixed-options copy of one captured Viewer image. No selection or edit checkpoint changes here.
     func saveEditedCopy() async throws -> SaveEditedCopyResult {
         guard editedCopyInFlight == nil else { return .cancelled }
@@ -111,10 +122,18 @@ extension CanvasWindowController {
 
     /// The later native action calls this once; stale completions never present feedback.
     func requestSaveEditedCopy() {
-        guard editedCopyTask == nil else { return }
+        guard canSaveEditedCopyFromMenu else { return }
         let source = session.imageLoader.fileURL, generation = session.imageLoader.generation, recipe = session.editRecipe
         editedCopyTask = Task { [weak self] in
             guard let self else { return .cancelled }
+            // The command may have waited on the main actor while a newer image or edit took over.
+            guard self.session.imageLoader.fileURL == source,
+                  self.session.imageLoader.generation == generation,
+                  self.session.editRecipe == recipe,
+                  self.editedCopyCommandContextAvailable else {
+                self.editedCopyTask = nil
+                return .cancelled
+            }
             let result = (try? await self.saveEditedCopy()) ?? .failed(.encode)
             self.editedCopyTask = nil
             guard self.session.imageLoader.fileURL == source,

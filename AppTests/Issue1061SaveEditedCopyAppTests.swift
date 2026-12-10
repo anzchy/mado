@@ -79,6 +79,143 @@ private actor Issue1061Hold {
 }
 
 @MainActor @Suite(.serialized) struct Issue1061SaveEditedCopyAppTests {
+    @Test(.timeLimit(.minutes(3))) func issue1061QueuedCommandAbandonsChangedSourceAndRecipe() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        controller.window?.orderFront(nil)
+        controller.rotate(.right, actionName: "Rotate Right")
+        let aBytes = try Data(contentsOf: context.first)
+        let bBytes = try Data(contentsOf: context.second)
+        let spy = Issue1061EngineSpy()
+        controller.editedCopyEngine = spy
+        var feedback: [SaveEditedCopyResult] = []
+        controller.editedCopyFeedback = { feedback.append($0) }
+
+        controller.requestSaveEditedCopy()
+        controller.open(context.second)
+        let first = try #require(controller.editedCopyTask)
+        #expect(await first.value == .cancelled)
+        #expect(spy.options == nil)
+        #expect(feedback.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: context.folder.appendingPathComponent("a-edited.png").path))
+        #expect(!FileManager.default.fileExists(atPath: context.folder.appendingPathComponent("b-edited.png").path))
+        #expect(try Data(contentsOf: context.first) == aBytes)
+        #expect(try Data(contentsOf: context.second) == bBytes)
+
+        try await waitUntil("second shown", timeout: .seconds(30)) {
+            controller.session.imageLoader.fileURL == context.second && controller.session.imageStatus == .showing
+        }
+        controller.rotate(.right, actionName: "Rotate Right")
+        controller.requestSaveEditedCopy()
+        controller.rotate(.left, actionName: "Rotate Left")
+        let second = try #require(controller.editedCopyTask)
+        #expect(await second.value == .cancelled)
+        #expect(spy.options == nil)
+        #expect(feedback.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: context.folder.appendingPathComponent("b-edited.png").path))
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1061CommandAdmissionAndRotatedPixels() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        controller.window?.orderFront(nil)
+        let spy = Issue1061EngineSpy()
+        controller.editedCopyEngine = spy
+        var feedback: [SaveEditedCopyResult] = []
+        controller.editedCopyFeedback = { feedback.append($0) }
+        let original = try Data(contentsOf: context.first)
+        controller.rotate(.right, actionName: "Rotate Right")
+        #expect(controller.canSaveEditedCopyFromMenu)
+        controller.requestSaveEditedCopy()
+        let task = try #require(controller.editedCopyTask)
+        let target = context.folder.appendingPathComponent("a-edited.png")
+        #expect(await task.value == .saved(target))
+        #expect(feedback == [.saved(target)])
+        let saved = try #require(CGImageSourceCreateWithURL(target as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(saved, 0, nil))
+        #expect(image.width == 600 && image.height == 400)
+        #expect(try Data(contentsOf: context.first) == original)
+
+        try FileManager.default.removeItem(at: target)
+        controller.showGrid()
+        #expect(!controller.canSaveEditedCopyFromMenu)
+        controller.requestSaveEditedCopy()
+        #expect(controller.editedCopyTask == nil)
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+
+        controller.session.imageLoader.close()
+        #expect(!controller.canSaveEditedCopyFromMenu)
+        controller.requestSaveEditedCopy()
+        #expect(controller.editedCopyTask == nil)
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1061CommandRejectsSheetAnnotateAndUnsupportedStill() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        let window = try #require(controller.window)
+        window.orderFront(nil)
+        let spy = Issue1061EngineSpy()
+        controller.editedCopyEngine = spy
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 80),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        window.beginSheet(sheet, completionHandler: nil)
+        #expect(window.attachedSheet === sheet)
+        #expect(!controller.canSaveEditedCopyFromMenu)
+        controller.requestSaveEditedCopy()
+        #expect(controller.editedCopyTask == nil)
+        window.endSheet(sheet)
+        try await waitUntil("save sheet ended") { window.attachedSheet == nil }
+
+        #expect(window.makeFirstResponder(controller.canvas))
+        controller.enterAnnotateMode()
+        #expect(controller.session.isAnnotating)
+        #expect(!controller.canSaveEditedCopyFromMenu)
+        controller.requestSaveEditedCopy()
+        #expect(controller.editedCopyTask == nil)
+
+        let gif = context.folder.appendingPathComponent("still.gif")
+        try issue1061Write(issue1061Fixture(), to: gif, type: .gif)
+        controller.open(gif)
+        try await waitUntil("GIF shown", timeout: .seconds(30)) {
+            controller.session.imageLoader.fileURL == gif && controller.session.imageStatus == .showing
+        }
+        #expect(!controller.canSaveEditedCopyFromMenu)
+        controller.requestSaveEditedCopy()
+        #expect(controller.editedCopyTask == nil)
+        #expect(spy.options == nil)
+        #expect(!FileManager.default.fileExists(atPath: context.folder.appendingPathComponent("still-edited.png").path))
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1061CommandWritesCapturedLiteralPixelsOnce() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let source = context.folder.appendingPathComponent("corners.png")
+        try issue1061Write(issue1061Fixture(), to: source, type: .png)
+        let original = try Data(contentsOf: source)
+        let controller = try await issue1061Open(context, source: source)
+        controller.window?.orderFront(nil)
+        controller.rotate(.right, actionName: "Rotate Right")
+        let hold = Issue1061Hold()
+        controller.editedCopyWriterHook = { step, _ in if step == .move { await hold.wait() } }
+        controller.requestSaveEditedCopy()
+        let task = try #require(controller.editedCopyTask)
+        try await waitUntil("command writer held", timeout: .seconds(30)) { await hold.entered }
+        #expect(!controller.canSaveEditedCopyFromMenu)
+        controller.requestSaveEditedCopy()
+        await hold.release()
+        let target = context.folder.appendingPathComponent("corners-edited.png")
+        #expect(await task.value == .saved(target))
+        let output = try #require(CGImageSourceCreateWithURL(target as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(output, 0, nil))
+        #expect(image.width == 30 && image.height == 20)
+        #expect(try issue1061RGBA(image, x: 5, y: 5)[2] > 180)
+        #expect(try issue1061RGBA(image, x: 25, y: 5)[0] > 180)
+        #expect(try Data(contentsOf: source) == original)
+        #expect(!FileManager.default.fileExists(atPath: context.folder.appendingPathComponent("a-edited.png").path))
+    }
     @Test(.timeLimit(.minutes(3))) func issue1061ViewerPNGCopyUsesCapturedRecipeAndPreservesSource() async throws {
         let context = try await Issue690Context()
         defer { context.close() }
