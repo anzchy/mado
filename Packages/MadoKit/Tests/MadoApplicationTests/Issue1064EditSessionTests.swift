@@ -99,6 +99,15 @@ private let mark = AnnotationMark(rect: CGRect(x: 4, y: 5, width: 9, height: 8))
     #expect(dirty.snapshot.image == image(2) && !dirty.snapshot.isDirty)
 }
 
+@Test func issue1064CompletedCloseAndQuitReleasePendingTransition() throws {
+    let session = EditSessionBox(image: image(1))
+    #expect(try send(.requestDeparture(.close), to: session) == .proceed)
+    #expect(try send(.departureCompleted(replacement: nil), to: session) == .none)
+    #expect(try send(.requestDeparture(.quit), to: session) == .proceed)
+    #expect(try send(.departureCompleted(replacement: nil), to: session) == .none)
+    #expect(try send(.requestDeparture(.close), to: session) == .proceed)
+}
+
 @Test func issue1064SaveCheckpoint() throws {
     let session = EditSessionBox(image: image(1))
     #expect(try send(.recipe(turned), to: session) == .none)
