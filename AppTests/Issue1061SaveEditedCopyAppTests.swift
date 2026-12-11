@@ -90,6 +90,28 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
 }
 
 @MainActor @Suite(.serialized) struct Issue1061SaveEditedCopyAppTests {
+    @Test(.timeLimit(.minutes(3))) func issue1061CachedShortcutWindowRefreshesSaveContext() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        controller.window?.makeKeyAndOrderFront(nil)
+        let shortcuts = ShortcutWindow(menu: try #require(NSApp.mainMenu),
+            appearanceAdapter: WindowAppearanceAdapter(preferencesStore: InMemoryDisplayPreferencesStore()))
+        defer { shortcuts.window.close() }
+        func labels(_ view: NSView) -> [String] {
+            ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(labels)
+        }
+        shortcuts.show()
+        #expect(labels(try #require(shortcuts.window.contentView)).contains("Save Copy"))
+        controller.window?.makeKeyAndOrderFront(nil)
+        controller.enterAnnotateMode()
+        context.mark()
+        shortcuts.show()
+        let current = labels(try #require(shortcuts.window.contentView))
+        #expect(current.contains("Save Annotated Copy"))
+        #expect(!current.contains("Save Copy"))
+    }
+
     @Test(.timeLimit(.minutes(3))) func issue1061ShortcutCatalogNamesCurrentSaveContext() async throws {
         let context = try await Issue690Context()
         defer { context.close() }

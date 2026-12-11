@@ -55,10 +55,6 @@ public struct ShortcutCatalog: Sendable {
             for item in menu.items {
                 if let submenu = item.submenu { collect(submenu) }
                 if !item.keyEquivalent.isEmpty, let action = item.action {
-                    if NSStringFromSelector(action) == "saveAnnotatedCopy:",
-                       let validator = item.target as? NSMenuItemValidation {
-                        _ = validator.validateMenuItem(item)
-                    }
                     menuKeys[NSStringFromSelector(action), default: []].append(
                         MenuKey(key: item.keyEquivalent, modifiers: item.keyEquivalentModifierMask, title: item.title))
                 }

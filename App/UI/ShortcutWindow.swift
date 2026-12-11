@@ -5,9 +5,12 @@ import MadoMacUI
 final class ShortcutWindow: NSObject {
     static let contentSize = NSSize(width: 820, height: 502)
     let window: NSWindow
+    private let menu: NSMenu
     private let appearanceAdapter: WindowAppearanceAdapter
+    private var currentSaveTitle: String?
 
     init(menu: NSMenu, appearanceAdapter: WindowAppearanceAdapter) {
+        self.menu = menu
         self.appearanceAdapter = appearanceAdapter
         window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.contentSize),
             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
@@ -21,6 +24,17 @@ final class ShortcutWindow: NSObject {
     }
 
     func show() {
+        let saveItem = menu.items.flatMap { $0.submenu?.items ?? [] }.first {
+            $0.identifier?.rawValue == "annotate.save.menu"
+        }
+        if let saveItem, let validator = saveItem.target as? NSMenuItemValidation {
+            _ = validator.validateMenuItem(saveItem)
+        }
+        if currentSaveTitle != saveItem?.title {
+            window.contentView = ShortcutListView(frame: NSRect(origin: .zero, size: Self.contentSize),
+                catalog: ShortcutCatalog(menu: menu))
+            currentSaveTitle = saveItem?.title
+        }
         appearanceAdapter.register(window)
         window.makeKeyAndOrderFront(nil)
     }
