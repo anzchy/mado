@@ -159,9 +159,14 @@ struct ExportSaveSelection: Equatable {
             guard let binding else { throw ExportSavePanelBindingError.selectionUnavailable }
             try binding.validate(url)
         } catch {
-            // AppKit keeps the Save panel open for another selection. The next slice supplies approved copy.
+            let message: String
+            if let error = error as? ExportSavePanelBindingError, error == .sourceIsTarget {
+                message = String(localized: "The exported copy can’t replace the original image.")
+            } else {
+                message = String(localized: "The destination file changed. Choose it again.")
+            }
             throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError,
-                          userInfo: [NSURLErrorKey: url])
+                          userInfo: [NSURLErrorKey: url, NSLocalizedDescriptionKey: message])
         }
     }
 }
