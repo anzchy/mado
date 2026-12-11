@@ -432,6 +432,26 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
     @objc private func showDiagnostics(_ item: NSMenuItem) { openDiagnostics() }
     @objc private func showShortcuts(_ item: NSMenuItem) { openShortcuts() }
+
+    /// The Help window can own key focus when its cached content is refreshed. Resolve
+    /// the visible viewer independently of that focus before reading the save label.
+    func refreshSaveItemForShortcuts(_ item: NSMenuItem) {
+        let viewer = (NSApp.keyWindow?.windowController as? CanvasWindowController)
+            ?? (NSApp.mainWindow?.windowController as? CanvasWindowController)
+            ?? NSApp.orderedWindows.first(where: { $0.isVisible && $0.windowController is CanvasWindowController })?
+                .windowController as? CanvasWindowController
+        updateSaveItem(item, controller: viewer)
+    }
+
+    @discardableResult private func updateSaveItem(_ item: NSMenuItem,
+                                                    controller: CanvasWindowController?) -> Bool {
+        let annotating = controller?.session.isAnnotating == true
+        item.title = String(localized: annotating ? "Save Annotated Copy" : "Save Copy")
+        let enabled = annotating ? controller?.canSaveAnnotatedCopyFromMenu == true
+            : controller?.canSaveEditedCopyFromMenu == true
+        item.isEnabled = enabled
+        return enabled
+    }
     @objc private func reportIssue(_ item: NSMenuItem) { openURL(EntryPoint.reportIssueURL) }
 
     @objc private func toggleAlwaysShowTools(_ item: NSMenuItem) {
@@ -486,11 +506,7 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
         if item.action == #selector(recogniseTable(_:)) { return windowController()?.canRecogniseTableFromMenu == true }
         if item.action == #selector(saveAnnotatedCopy(_:)) {
-            let controller = windowController()
-            let annotating = controller?.session.isAnnotating == true
-            item.title = String(localized: annotating ? "Save Annotated Copy" : "Save Copy")
-            return annotating ? controller?.canSaveAnnotatedCopyFromMenu == true
-                : controller?.canSaveEditedCopyFromMenu == true
+            return updateSaveItem(item, controller: windowController())
         }
         if let raw = item.representedObject as? String, let entry = EntryPoint(rawValue: raw), entry.state == .comingSoon {
             item.isEnabled = false

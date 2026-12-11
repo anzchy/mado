@@ -130,26 +130,60 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
         #expect(image.width == 600 && image.height == 400)
     }
 
-    @Test(.timeLimit(.minutes(3))) func issue1061CachedShortcutWindowRefreshesSaveContext() async throws {
+    @Test(.timeLimit(.minutes(3))) func issue1061HelpReopensShortcutWindowInViewerContext() async throws {
         let context = try await Issue690Context()
         defer { context.close() }
         let controller = try await context.open()
-        controller.window?.makeKeyAndOrderFront(nil)
-        let shortcuts = ShortcutWindow(menu: try #require(NSApp.mainMenu),
+        let viewer = try #require(controller.window)
+        viewer.makeKeyAndOrderFront(nil)
+        var shortcuts: ShortcutWindow?
+        var activeController: CanvasWindowController? = controller
+        context.menu = CommandMenu(preferencesStore: InMemoryDisplayPreferencesStore(),
+            openWithoutWindow: {}, openSettings: {}, openDiagnostics: {},
+            openShortcuts: { shortcuts?.show() }, windowController: { activeController })
+        let menu = try #require(NSApp.mainMenu)
+        shortcuts = ShortcutWindow(menu: menu,
             appearanceAdapter: WindowAppearanceAdapter(preferencesStore: InMemoryDisplayPreferencesStore()))
-        defer { shortcuts.window.close() }
+        defer { shortcuts?.window.close() }
+        let save = try context.item("annotate.save.menu")
+        let shortcutWindow = try #require(shortcuts?.window)
+        shortcutWindow.animationBehavior = .none
         func labels(_ view: NSView) -> [String] {
             ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(labels)
         }
-        shortcuts.show()
-        #expect(labels(try #require(shortcuts.window.contentView)).contains("Save Copy"))
-        controller.window?.makeKeyAndOrderFront(nil)
+        func openHelp() throws -> [String] {
+            try context.perform("help.keyboard-shortcuts.menu")
+            return labels(try #require(shortcutWindow.contentView))
+        }
+        #expect(try context.enabled("annotate.save.menu"))
+        #expect(save.title == String(localized: "Save Copy"))
+        #expect(try openHelp().contains("Save Copy"))
+        shortcutWindow.close()
+        viewer.makeKeyAndOrderFront(nil)
         controller.enterAnnotateMode()
         context.mark()
-        shortcuts.show()
-        let current = labels(try #require(shortcuts.window.contentView))
-        #expect(current.contains("Save Annotated Copy"))
-        #expect(!current.contains("Save Copy"))
+        #expect(try context.enabled("annotate.save.menu"))
+        #expect(save.title == String(localized: "Save Annotated Copy"))
+        // A Help command can arrive while another utility window holds key focus.
+        // The viewer remains the visible image context for the shortcut directory.
+        let utility = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        utility.animationBehavior = .none
+        utility.isReleasedWhenClosed = false
+        defer { utility.close() }
+        utility.makeKeyAndOrderFront(nil)
+        activeController = nil
+        #expect(try openHelp().contains("Save Annotated Copy"))
+        #expect(!labels(try #require(shortcutWindow.contentView)).contains("Save Copy"))
+        shortcutWindow.close()
+        viewer.makeKeyAndOrderFront(nil)
+        activeController = controller
+        context.ui.answer = .discard
+        controller.leaveAnnotateMode(.escape, proceed: {})
+        #expect(!controller.session.isAnnotating)
+        #expect(try context.enabled("annotate.save.menu"))
+        #expect(save.title == String(localized: "Save Copy"))
+        #expect(try openHelp().contains("Save Copy"))
     }
 
     @Test(.timeLimit(.minutes(3))) func issue1061ShortcutCatalogNamesCurrentSaveContext() async throws {

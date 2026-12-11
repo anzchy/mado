@@ -27,7 +27,9 @@ final class ShortcutWindow: NSObject {
         let saveItem = menu.items.flatMap { $0.submenu?.items ?? [] }.first {
             $0.identifier?.rawValue == "annotate.save.menu"
         }
-        if let saveItem, let validator = saveItem.target as? NSMenuItemValidation {
+        if let saveItem, let commandMenu = saveItem.target as? CommandMenu {
+            commandMenu.refreshSaveItemForShortcuts(saveItem)
+        } else if let saveItem, let validator = saveItem.target as? NSMenuItemValidation {
             _ = validator.validateMenuItem(saveItem)
         }
         if currentSaveTitle != saveItem?.title {
