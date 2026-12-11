@@ -125,8 +125,10 @@ import UniformTypeIdentifiers
             finish(id: id, result: .failed(.destinationFailed))
             return
         }
-        Task { [weak self] in
-            await self?.run(id: id, submission: submission)
+        // A submitted export owns its immutable input and must finish even if the
+        // Viewer controller is released after its window closes.
+        Task { [self] in
+            await run(id: id, submission: submission)
         }
     }
 
@@ -155,8 +157,11 @@ import UniformTypeIdentifiers
         case .preparing:
             finish(id: current.id, result: .noLongerCurrent)
         case .options:
-            if let sheet = current.sheet { sheet.cancel() }
-            else { finish(id: current.id, result: .noLongerCurrent) }
+            // The window is already closing; ending its sheet reentrantly from
+            // willClose can corrupt AppKit's animation cleanup. Retire our
+            // model and admission, and let AppKit close the attached sheet.
+            current.sheet?.model.close()
+            finish(id: current.id, result: .noLongerCurrent)
         case .running:
             // A submitted write keeps its captured source and intent. Only feedback is suppressed.
             break
