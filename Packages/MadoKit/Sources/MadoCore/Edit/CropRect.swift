@@ -21,6 +21,42 @@ public struct CropRect: Hashable, Sendable {
 
     public func transformed(from old: Orientation, to new: Orientation,
                             sourceWidth: Int, sourceHeight: Int) -> CropRect {
-        self
+        precondition(sourceWidth > 0 && sourceHeight > 0, "A crop needs a nonempty image")
+        let corners = [(x, y), (x + width, y), (x, y + height), (x + width, y + height)]
+        let moved = corners.map { point -> (Int, Int) in
+            let (sourceX, sourceY) = Self.sourcePoint(point, orientation: old,
+                                                       width: sourceWidth, height: sourceHeight)
+            return Self.displayPoint((sourceX, sourceY), orientation: new,
+                                     width: sourceWidth, height: sourceHeight)
+        }
+        let xs = moved.map(\.0), ys = moved.map(\.1)
+        let size = new.orientedSize(width: sourceWidth, height: sourceHeight)
+        return CropRect(fromX: xs.min()!, fromY: ys.min()!, toX: xs.max()!, toY: ys.max()!,
+                        imageWidth: size.width, imageHeight: size.height)
+    }
+
+    private static func sourcePoint(_ point: (Int, Int), orientation: Orientation,
+                                    width: Int, height: Int) -> (Int, Int) {
+        let (x, y) = point
+        let unturned: (Int, Int)
+        switch orientation.quarterTurns {
+        case 0: unturned = (x, y)
+        case 1: unturned = (y, height - x)
+        case 2: unturned = (width - x, height - y)
+        default: unturned = (width - y, x)
+        }
+        return (orientation.isMirrored ? width - unturned.0 : unturned.0, unturned.1)
+    }
+
+    private static func displayPoint(_ point: (Int, Int), orientation: Orientation,
+                                     width: Int, height: Int) -> (Int, Int) {
+        let x = orientation.isMirrored ? width - point.0 : point.0
+        let y = point.1
+        switch orientation.quarterTurns {
+        case 0: return (x, y)
+        case 1: return (height - y, x)
+        case 2: return (width - x, height - y)
+        default: return (y, width - x)
+        }
     }
 }
