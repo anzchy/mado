@@ -294,6 +294,26 @@ private struct Issue1060FlowFixture {
         #expect(counts.0 == counts.1)
     }
 
+    @Test func issue1060FlowSubmittedWriteFinishesAfterHostCloses() async throws {
+        let fixture = try Issue1060FlowFixture()
+        defer { fixture.cleanup() }
+        let window = issue1060FlowWindow()
+        var result: ViewerExportFlow.Result?
+        var flow: ViewerExportFlow? = ViewerExportFlow(window: window, leases: Issue1060FlowLeases(),
+            destination: { source, _, _ in
+                try issue1060FlowSelection(source: source, target: fixture.target)
+            })
+        #expect(flow?.start(source: fixture.source, recipe: .identity, access: .fileGrant(fixture.source),
+                            isCurrent: { true }, completion: { result = $0 }) == true)
+        await issue1060FlowWait { flow?.activeSheet != nil }
+        flow?.activeSheet?.submit()
+        flow = nil
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
+        await issue1060FlowWait { result != nil }
+        if case .noLongerCurrent = result {} else { Issue.record("closed host received feedback") }
+        #expect(FileManager.default.fileExists(atPath: fixture.target.path))
+    }
+
     @Test func issue1060FlowWindowCloseDismissesChoicesAndRetiresAdmission() async throws {
         let fixture = try Issue1060FlowFixture()
         defer { fixture.cleanup() }
