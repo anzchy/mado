@@ -216,6 +216,36 @@ private struct Issue1060FlowFixture {
         #expect(counts.0 == counts.1)
     }
 
+    @Test func issue1060FlowContextChangeWhileOptionsVisibleRetiresWithoutDestination() async throws {
+        let fixture = try Issue1060FlowFixture()
+        defer { fixture.cleanup() }
+        let window = issue1060FlowWindow()
+        let leases = Issue1060FlowLeases()
+        var current = true
+        var destinationCount = 0
+        var result: ViewerExportFlow.Result?
+        let flow = ViewerExportFlow(window: window, leases: leases,
+            destination: { source, _, _ in
+                destinationCount += 1
+                return try issue1060FlowSelection(source: source, target: fixture.target)
+            })
+        let admitted = flow.start(source: fixture.source, recipe: .identity, access: .fileGrant(fixture.source),
+                                  isCurrent: { current }, completion: { result = $0 })
+        #expect(admitted)
+        await issue1060FlowWait { flow.activeSheet != nil }
+        let sheet = try #require(flow.activeSheet)
+        #expect(window.attachedSheet != nil)
+        current = false
+        sheet.submit()
+        await issue1060FlowWait { result != nil }
+        if case .noLongerCurrent = result {} else { Issue.record("stale options submission was not retired") }
+        #expect(destinationCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: fixture.target.path))
+        #expect(!flow.isBusy && flow.activeSheet == nil && window.attachedSheet == nil)
+        let counts = await leases.counts()
+        #expect(counts.0 == counts.1)
+    }
+
     @Test func issue1060FlowRejectsOccupiedModalSlotAndInvalidContext() {
         let window = issue1060FlowWindow()
         let flow = ViewerExportFlow(window: window, leases: Issue1060FlowLeases())

@@ -120,6 +120,10 @@ import UniformTypeIdentifiers
     private func submit(id: UUID, submission: ExportSubmission) {
         guard let current = invocation, current.id == id else { return }
         current.sheet = nil
+        guard !current.closed, current.isCurrent() else {
+            finish(id: id, result: .noLongerCurrent)
+            return
+        }
         current.phase = .running
         guard let window, window.attachedSheet == nil else {
             finish(id: id, result: .failed(.destinationFailed))
