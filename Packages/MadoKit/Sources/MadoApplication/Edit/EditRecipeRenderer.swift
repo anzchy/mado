@@ -1,8 +1,8 @@
 import CoreGraphics
 import MadoCore
 
-/// P5-03 (#1048): the one transform from a source image and an EditRecipe to the output image. The screen preview
-/// calls it; the P5-04 export will call it too. CoreGraphics only; no file I/O.
+/// P5-03 (#1048, #1050): the one transform from a source image and an EditRecipe to the output image.
+/// Screen preview and P5-04 export use it. CoreGraphics only; no file I/O.
 public enum EditRecipeRenderer {
     /// `image` is upright (as decoded for the screen); the result is `recipe` applied to it.
     /// The identity recipe returns `image` itself. Otherwise the pixels are remapped exactly (no interpolation) by the

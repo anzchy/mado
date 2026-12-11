@@ -6,7 +6,7 @@ public struct CropRect: Hashable, Sendable {
     public let height: Int
 
     public init(fromX: Int, fromY: Int, toX: Int, toY: Int, imageWidth: Int, imageHeight: Int) {
-        precondition(imageWidth > 0 && imageHeight > 0, "A crop needs a nonempty image")
+        precondition(imageWidth > 0 && imageHeight > 0)
         let left = Self.bound(min(fromX, toX), limit: imageWidth)
         let right = Self.bound(max(fromX, toX), limit: imageWidth)
         let top = Self.bound(min(fromY, toY), limit: imageHeight)
@@ -21,7 +21,7 @@ public struct CropRect: Hashable, Sendable {
 
     public func transformed(from old: Orientation, to new: Orientation,
                             sourceWidth: Int, sourceHeight: Int) -> CropRect {
-        precondition(sourceWidth > 0 && sourceHeight > 0, "A crop needs a nonempty image")
+        precondition(sourceWidth > 0 && sourceHeight > 0)
         let corners = [(x, y), (x + width, y), (x, y + height), (x + width, y + height)]
         let moved = corners.map { point -> (Int, Int) in
             let (sourceX, sourceY) = Self.sourcePoint(point, orientation: old,

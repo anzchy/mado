@@ -133,3 +133,22 @@ func issue1050CropSessionGuardsAndImageLifecycle() async {
     await session.imageLoader.loadTask?.value
     #expect(session.pendingCrop == nil && session.editRecipe == .identity)
 }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050CropSessionDraftTurnsWithContent() async throws {
+    let session = await cropShowingSession()
+    let undo = UndoManager()
+    undo.groupsByEvent = false
+    #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 3))
+    #expect(session.setPendingCrop(fromX: 1, fromY: 0, toX: 4, toY: 2))
+    session.rotate(.right, undoManager: undo)
+    #expect(session.pendingCrop == CropRect(fromX: 1, fromY: 1, toX: 3, toY: 4,
+                                            imageWidth: 3, imageHeight: 4))
+    #expect(session.confirmCrop(undoManager: undo))
+    #expect(sessionCropRows(try EditRecipeRenderer.render(sessionCropImage(), recipe: session.editRecipe))
+            == ["FB", "GC", "HD"])
+    undo.undo()
+    #expect(session.editRecipe.crop == nil && session.editRecipe.orientation == .init(quarterTurns: 1))
+    undo.undo()
+    #expect(session.editRecipe == .identity)
+}
