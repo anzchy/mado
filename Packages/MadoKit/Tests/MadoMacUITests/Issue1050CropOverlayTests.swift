@@ -1,0 +1,130 @@
+import AppKit
+import Testing
+import MadoCore
+@testable import MadoApplication
+@testable import MadoMacUI
+
+@MainActor private func cropOverlayScene(source: CGSize = CGSize(width: 4, height: 3),
+                                          preview: CGSize = CGSize(width: 4, height: 3)) async -> StatesScene {
+    let scene = StatesScene(width: 400)
+    let pipeline = StatesPipeline(), leases = StatesLeases()
+    await scene.open(URL(fileURLWithPath: "/photos/A.png"), pipeline: pipeline, leases: leases)?.value
+    let pixels = Data(repeating: 255, count: Int(preview.width * preview.height) * 4)
+    let provider = CGDataProvider(data: pixels as CFData)!
+    let image = CGImage(width: Int(preview.width), height: Int(preview.height), bitsPerComponent: 8,
+        bitsPerPixel: 32, bytesPerRow: Int(preview.width) * 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    scene.canvas.install(DecodedImage(image: image, sourcePixelSize: source, formatIdentifier: "public.png"))
+    return scene
+}
+
+private func overlayRect(_ x: Int, _ y: Int, _ width: Int, _ height: Int) -> CropRect {
+    CropRect(fromX: x, fromY: y, toX: x + width, toY: y + height,
+             imageWidth: 4, imageHeight: 4)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050B1MapsAllEightOrientedFullSourceBoxes() async {
+    // Literal 4×3 ABCD/EFGH/IJKL oracle from the #1050 brief; output pixels are covered by the model tests.
+    let cases: [(Bool, Int, CGSize, (Int, Int, Int, Int))] = [
+        (false, 0, CGSize(width: 4, height: 3), (1, 0, 3, 2)),
+        (false, 1, CGSize(width: 3, height: 4), (1, 1, 2, 3)),
+        (false, 2, CGSize(width: 4, height: 3), (0, 1, 3, 2)),
+        (false, 3, CGSize(width: 3, height: 4), (0, 0, 2, 3)),
+        (true, 0, CGSize(width: 4, height: 3), (0, 0, 3, 2)),
+        (true, 1, CGSize(width: 3, height: 4), (1, 0, 2, 3)),
+        (true, 2, CGSize(width: 4, height: 3), (1, 1, 3, 2)),
+        (true, 3, CGSize(width: 3, height: 4), (0, 1, 2, 3)),
+    ]
+    for (mirror, turns, size, box) in cases {
+        let scene = await cropOverlayScene()
+        scene.session.editRecipeState = EditRecipeState(generation: scene.session.imageLoader.generation,
+            recipe: EditRecipe(orientation: Orientation(quarterTurns: turns, isMirrored: mirror)))
+        scene.canvas.refreshEditRecipe()
+        await scene.canvas.waitForRecipeRenders()
+        #expect(scene.canvas.backdropFrame.sourceSize == size)
+        #expect((try? scene.canvas.beginInternalCrop()) == true)
+        let transform = scene.canvas.backdropFrame.transform
+        let start = transform.imageToView(CGPoint(x: box.0, y: box.1))
+        let end = transform.imageToView(CGPoint(x: box.0 + box.2, y: box.1 + box.3))
+        #expect((try? scene.canvas.selectInternalCrop(from: start, to: end)) == true)
+        #expect(scene.session.pendingCrop == CropRect(fromX: box.0, fromY: box.1,
+            toX: box.0 + box.2, toY: box.1 + box.3,
+            imageWidth: Int(size.width), imageHeight: Int(size.height)))
+        let projected = try? scene.canvas.internalCropRect()
+        #expect(abs((projected?.minX ?? -1000) - start.x) <= 0.5)
+        #expect(abs((projected?.maxX ?? -1000) - end.x) <= 0.5)
+        #expect(abs((projected?.minY ?? -1000) - start.y) <= 0.5)
+        #expect(abs((projected?.maxY ?? -1000) - end.y) <= 0.5)
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050B1SecondCropUsesFullOffsetAcrossReducedPreviewAndViewChanges() async {
+    let scene = await cropOverlayScene(source: CGSize(width: 16, height: 12),
+                                       preview: CGSize(width: 8, height: 6))
+    let first = CropRect(fromX: 4, fromY: 2, toX: 12, toY: 10, imageWidth: 16, imageHeight: 12)
+    scene.session.editRecipeState = EditRecipeState(generation: scene.session.imageLoader.generation,
+                                                    recipe: EditRecipe(crop: first))
+    scene.canvas.refreshEditRecipe()
+    await scene.canvas.waitForRecipeRenders()
+    #expect(scene.canvas.backdropFrame.sourceSize == CGSize(width: 8, height: 8))
+    #expect(scene.canvas.backdropFrame.image?.width == 4)
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
+    for (start, end, expected) in [
+        (CGPoint(x: 1, y: 2), CGPoint(x: 5, y: 7), (5, 4, 4, 5)),
+        (CGPoint(x: 5, y: 7), CGPoint(x: 1, y: 2), (5, 4, 4, 5)),
+        (CGPoint(x: -9, y: -3), CGPoint(x: 99, y: 99), (4, 2, 8, 8)),
+        (CGPoint(x: 8, y: 8), CGPoint(x: 8, y: 8), (11, 9, 1, 1)),
+    ] {
+        let t = scene.canvas.backdropFrame.transform
+        #expect((try? scene.canvas.selectInternalCrop(from: t.imageToView(start),
+                                                     to: t.imageToView(end))) == true)
+        #expect(scene.session.pendingCrop == CropRect(fromX: expected.0, fromY: expected.1,
+            toX: expected.0 + expected.2, toY: expected.1 + expected.3,
+            imageWidth: 16, imageHeight: 12))
+    }
+    let t = scene.canvas.backdropFrame.transform
+    #expect((try? scene.canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 1, y: 2)),
+                                                 to: t.imageToView(CGPoint(x: 5, y: 7)))) == true)
+    let selected = scene.session.pendingCrop
+    scene.canvas.magnify(by: 0.37, at: CGPoint(x: 170, y: 130))
+    scene.canvas.setFrameSize(CGSize(width: 520, height: 420))
+    #expect(scene.session.pendingCrop == selected)
+    let next = scene.canvas.backdropFrame.transform
+    let projected = try? scene.canvas.internalCropRect()
+    #expect(abs((projected?.minX ?? -1000) - next.imageToView(CGPoint(x: 1, y: 2)).x) <= 0.5)
+    #expect(abs((projected?.maxY ?? -1000) - next.imageToView(CGPoint(x: 5, y: 7)).y) <= 0.5)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050B1DraftCancelConfirmUndoAndStaleFrame() async {
+    let scene = await cropOverlayScene()
+    let undo = scene.window.undoManager!
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
+    #expect(scene.session.pendingCrop == nil)
+    #expect((try? scene.canvas.confirmInternalCrop(undoManager: undo)) == false)
+    let t = scene.canvas.backdropFrame.transform
+    #expect((try? scene.canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 1, y: 0)),
+                                                 to: t.imageToView(CGPoint(x: 4, y: 2)))) == true)
+    #expect(!undo.canUndo)
+    try? scene.canvas.cancelInternalCrop()
+    #expect(scene.session.pendingCrop == nil && scene.session.editRecipe == .identity && !undo.canUndo)
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
+    #expect(scene.session.pendingCrop == nil)
+    #expect((try? scene.canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 1, y: 0)),
+                                                 to: t.imageToView(CGPoint(x: 4, y: 2)))) == true)
+    #expect((try? scene.canvas.confirmInternalCrop(undoManager: undo)) == true)
+    #expect(scene.session.editRecipe.crop == CropRect(fromX: 1, fromY: 0, toX: 4, toY: 2,
+                                                      imageWidth: 4, imageHeight: 3))
+    undo.undo()
+    #expect(scene.session.editRecipe == .identity)
+    undo.redo()
+    #expect(scene.session.editRecipe.crop?.x == 1)
+    await scene.canvas.waitForRecipeRenders()
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
+    scene.canvas.beginOpening()
+    #expect((try? scene.canvas.internalCropRect()) == nil)
+    #expect((try? scene.canvas.selectInternalCrop(from: .zero, to: CGPoint(x: 4, y: 2))) != true)
+}
