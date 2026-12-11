@@ -463,12 +463,12 @@ open class CanvasView: NSView {
     }
 
     private func requestDetail() {
-        guard image != nil, sourceSize.width > 0 else { return }
+        guard image != nil, let delivered, sourceSize.width > 0 else { return }
         let backing = window?.backingScaleFactor ?? 1
         let viewport = CGSize(width: max(1, bounds.width - 32) * backing,
                               height: max(1, bounds.height - 32) * backing)
         // The decoder sizes the complete source bitmap, even though geometry now measures the cropped output.
-        let original = delivered?.sourcePixelSize ?? sourceSize
+        let original = delivered.sourcePixelSize
         let turned = !session.isAnnotating && !session.editRecipe.orientation.quarterTurns.isMultiple(of: 2)
         let full = turned ? CGSize(width: original.height, height: original.width) : original
         let decodeViewport = CGSize(width: viewport.width * full.width / sourceSize.width,
