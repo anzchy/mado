@@ -10,11 +10,33 @@ public enum FlipAxis: Sendable { case horizontal, vertical }
 struct EditRecipeState {
     let generation: UUID
     var recipe: EditRecipe
+    var pendingCrop: PendingCrop?
+}
+
+struct PendingCrop {
+    let sourceWidth: Int
+    let sourceHeight: Int
+    var rect: CropRect?
 }
 
 /// P5-03 (#1048, #1049): the viewer's EditRecipe. It belongs to the shown image: opening another image starts from
 /// the identity recipe, and it is dropped with the Session (ADR-0007). Each rotation or flip is one undo step.
 extension ViewerSession {
+    public var pendingCrop: CropRect? { nil }
+
+    @discardableResult public func beginCrop(sourceWidth: Int, sourceHeight: Int) -> Bool {
+        false
+    }
+
+    @discardableResult public func setPendingCrop(fromX: Int, fromY: Int, toX: Int, toY: Int) -> Bool {
+        false
+    }
+
+    @discardableResult public func confirmCrop(undoManager: UndoManager?, actionName: String? = nil) -> Bool {
+        false
+    }
+
+    public func cancelCrop() {}
     /// The recipe of the shown image; the identity recipe when it has none.
     public var editRecipe: EditRecipe {
         guard let editRecipeState, editRecipeState.generation == imageLoader.generation else { return .identity }
@@ -82,7 +104,7 @@ extension ViewerSession {
                 undoManager.groupsByEvent = byEvent
             }
         }
-        editRecipeState = EditRecipeState(generation: generation, recipe: recipe)
+        editRecipeState = EditRecipeState(generation: generation, recipe: recipe, pendingCrop: nil)
         onEditRecipeChange?()
     }
 }

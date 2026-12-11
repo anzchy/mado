@@ -49,8 +49,16 @@ public struct Orientation: Hashable, Sendable, CaseIterable {
 /// the Orientation; the rectangular Crop follows in a later ticket. Not kept across closing the window (ADR-0007).
 public struct EditRecipe: Hashable, Sendable {
     public var orientation: Orientation
+    public var crop: CropRect?
 
-    public init(orientation: Orientation = .up) { self.orientation = orientation }
+    public init(orientation: Orientation = .up, crop: CropRect? = nil) {
+        self.orientation = orientation
+        self.crop = crop
+    }
+
+    public func reoriented(to orientation: Orientation, sourceWidth: Int, sourceHeight: Int) -> EditRecipe {
+        self
+    }
 
     public static let identity = EditRecipe()
     public var isIdentity: Bool { self == .identity }
