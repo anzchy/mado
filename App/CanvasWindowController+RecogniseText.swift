@@ -4,6 +4,7 @@ import Observation
 import UniformTypeIdentifiers
 import MadoApplication
 import MadoInfrastructure
+import MadoMacUI
 
 /// One adapter per viewer window. The model owns admission; this object owns native window effects.
 @MainActor final class ViewerRecogniseTextAdapter {
@@ -25,6 +26,7 @@ import MadoInfrastructure
     private var overlay: RecogniseTextOverlay?
     nonisolated(unsafe) private var closeObserver: (any NSObjectProtocol)?
     private var activeGeneration: UUID?
+    private var activeCurrent: (@MainActor () -> Bool)?
     private var activeRun = UUID()
     /// Set when the window closes, cleared only by the next `start()`: "closed since the last run". Run-level checks
     /// (`isCurrent`, the focus hand-off) read this raw flag. Admission reads `isClosed` instead.
@@ -96,7 +98,7 @@ import MadoInfrastructure
     var canStart: Bool {
         guard let controller, !isClosed, controller.window != nil,
               !controller.session.isAnnotating, !controller.canvas.isHidden,
-              controller.canvas.backdropFrame.image != nil else { return false }
+              controller.canvas.currentRecognitionInput != nil else { return false }
         return model?.isRunning != true
     }
 
@@ -111,11 +113,10 @@ import MadoInfrastructure
     }
 
     private func start(using override: (@Sendable (Data, TextRecognitionIntent) async throws -> TextRecognitionResult)?) {
-        guard canStart, let controller, let image = controller.canvas.backdropFrame.image else { return }
+        guard canStart, let controller, let input = controller.canvas.currentRecognitionInput else { return }
         closed = false
         let generation = controller.session.imageLoader.generation
         let presentedKey = controller.session.imageLoader.presented?.key
-        let sourceSize = controller.canvas.backdropFrame.sourceSize
         let imageLoader = controller.session.imageLoader
         activeGeneration = generation
         activeRun = UUID()
@@ -125,22 +126,31 @@ import MadoInfrastructure
             guard let service else { throw TextRecognitionError.invalidImage }
             return try await service.recognise(data, intent: intent)
         }
+        let current: @MainActor () -> Bool = { [weak self, weak controller] in
+            guard let self, let controller, !self.closed, !controller.session.isAnnotating,
+                  controller.session.imageLoader.generation == generation,
+                  controller.canvas.recognitionInputIsCurrent(input) else { return false }
+            let key = controller.session.imageLoader.presented?.key
+            return self.activeRun == run && key?.itemID == presentedKey?.itemID
+                && key?.revision == presentedKey?.revision
+        }
+        activeCurrent = current
         let newModel = RecogniseTextModel(recognise: { _ in
-            let needsFullResolution = image.width != Int(sourceSize.width) || image.height != Int(sourceSize.height)
-            let sourceImage = needsFullResolution
-                ? try await imageLoader.recognitionImage(maximumPixelSize: max(Int(sourceSize.width), Int(sourceSize.height)))
+            guard await current() else { throw CancellationError() }
+            let full = input.sourcePixelSize
+            let needsFullResolution = input.decodedPixelSize != full
+            let decoded = needsFullResolution
+                ? try await imageLoader.recognitionImage(maximumPixelSize: max(Int(full.width), Int(full.height)))
                 : nil
-            let data = try await Self.sourceData(image: sourceImage ?? image)
+            guard await current() else { throw CancellationError() }
+            let pixels = try decoded.map { try EditRecipeRenderer.render($0, recipe: input.recipe) } ?? input.image
+            let data = try await Self.sourceData(image: pixels)
             try Task.checkCancellation()
+            guard await current() else { throw CancellationError() }
             return try await recognise(data, .explicit)
         }, pasteboard: makeTextPasteboard(pasteboard), isCurrent: { [weak self] identity in
-            guard let self, let controller = self.controller,
-                  controller.canvas.backdropFrame.image != nil else { return false }
-            let currentKey = controller.session.imageLoader.presented?.key
-            return !self.closed && identity == self.activeRun && identity == run
-                && controller.session.imageLoader.generation == generation
-                && currentKey?.itemID == presentedKey?.itemID
-                && currentKey?.revision == presentedKey?.revision
+            guard let self else { return false }
+            return identity == self.activeRun && identity == run && current()
         }, onChange: { [weak self] in self?.render() })
         model?.close()
         model = newModel
@@ -221,6 +231,7 @@ import MadoInfrastructure
                 overlay.showPanel(text: panelText, engine: Self.label(for: engine),
                     onEdit: { [weak self] in self?.model?.edit($0) },
                     onCopy: { [weak self] in
+                        guard self?.activeCurrent?() == true else { self?.model?.close(); return }
                         self?.model?.copyEditedText()
                         if let editor = self?.overlay?.panelView?.textView {
                             _ = self?.controller?.window?.makeFirstResponder(editor)
@@ -388,17 +399,18 @@ import MadoInfrastructure
         guard let controller else { return }
         withObservationTracking {
             _ = controller.session.imageLoader.generation
+            _ = controller.session.editRecipe
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if let activeGeneration,
-                   self.controller?.session.imageLoader.generation != activeGeneration {
+                if self.activeGeneration != nil && self.activeCurrent?() != true {
                     self.activeRun = UUID()
                     self.restorePanelKeyRouting()
                     self.model?.close()
                     self.overlay?.clear()
                     self.restoreWindowMinimumIfNeeded()
                     self.activeGeneration = nil
+                    self.activeCurrent = nil
                 }
                 self.observeImageGeneration()
             }
