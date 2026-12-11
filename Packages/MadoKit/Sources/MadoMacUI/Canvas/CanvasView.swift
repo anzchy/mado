@@ -21,6 +21,8 @@ open class CanvasView: NSView {
     private var transform = CanvasTransform(backingScale: 1)
     private var image: NSImage?
     private var decodedFrame: CGImage?
+    /// Recipe whose pixels were successfully installed; nil for a decoded fallback after render failure.
+    private var displayedRecipe: EditRecipe?
     /// P5-03 (#1048): the last decoded image as delivered, before the EditRecipe; nil while opening or failed.
     private var delivered: DecodedImage?
     /// P5-03 (#1048): the shown image's ImageIO type, which decides whether it can be edited; nil while none is shown.
@@ -130,7 +132,7 @@ open class CanvasView: NSView {
     private var cropFrameIsCurrent: Bool {
         delivered != nil && decodedFrame != nil && sourceSize.width > 0 && sourceSize.height > 0 &&
             recipeRender == nil && pendingRecipe == nil && !session.isAnnotating &&
-            session.imageLoader.presented != nil
+            session.imageLoader.presented != nil && displayedRecipe == session.editRecipe
     }
 
     private var cropOverlayIsCurrent: Bool {
@@ -222,6 +224,7 @@ open class CanvasView: NSView {
         if !preserveKeyboardFocusRingForOpening { hideKeyboardFocusRing() }
         image = nil
         decodedFrame = nil
+        displayedRecipe = nil
         delivered = nil
         formatIdentifier = nil
         recipeRenderToken &+= 1
@@ -243,6 +246,7 @@ open class CanvasView: NSView {
         dragPoint = nil
         image = nil
         decodedFrame = nil
+        displayedRecipe = nil
         delivered = nil
         formatIdentifier = nil
         recipeRenderToken &+= 1
@@ -274,7 +278,11 @@ open class CanvasView: NSView {
         let token = recipeRenderToken
         invalidateRecipeRender()
         let recipe = session.isAnnotating ? EditRecipe.identity : session.editRecipe
-        guard !recipe.isIdentity else { show(result.image, size: result.sourcePixelSize); return }
+        guard !recipe.isIdentity else {
+            displayedRecipe = recipe
+            show(result.image, size: result.sourcePixelSize)
+            return
+        }
         let input = PendingRecipe(token: token, result: result, recipe: recipe)
         if recipeRender == nil { startRecipeRender(input) } else { pendingRecipe = input }
     }
@@ -341,10 +349,12 @@ open class CanvasView: NSView {
                 let turned = !input.recipe.orientation.quarterTurns.isMultiple(of: 2)
                 let oriented = turned ? CGSize(width: size.height, height: size.width) : size
                 let logicalSize = input.recipe.crop.map { CGSize(width: $0.width, height: $0.height) } ?? oriented
+                displayedRecipe = input.recipe
                 show(shown, size: logicalSize)
             case .failure(let error):
                 // A current recipe that cannot be drawn shows the decoded image at its own size.
                 retireCropOverlay()
+                displayedRecipe = nil
                 recipeRenderFailed(error)
                 show(input.result.image, size: input.result.sourcePixelSize)
             }
