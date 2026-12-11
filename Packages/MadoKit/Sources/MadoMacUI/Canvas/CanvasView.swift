@@ -344,6 +344,7 @@ open class CanvasView: NSView {
                 show(shown, size: logicalSize)
             case .failure(let error):
                 // A current recipe that cannot be drawn shows the decoded image at its own size.
+                retireCropOverlay()
                 recipeRenderFailed(error)
                 show(input.result.image, size: input.result.sourcePixelSize)
             }
