@@ -90,6 +90,46 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
 }
 
 @MainActor @Suite(.serialized) struct Issue1061SaveEditedCopyAppTests {
+    @Test(.timeLimit(.minutes(3))) func issue1061DirectCollisionNumbersWithoutReplacingExistingFile() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        let original = try Data(contentsOf: context.first)
+        let occupied = context.folder.appendingPathComponent("a-edited.png")
+        let occupiedBytes = Data("occupied".utf8)
+        try occupiedBytes.write(to: occupied)
+        let numbered = context.folder.appendingPathComponent("a-edited-2.png")
+        #expect(try await controller.saveEditedCopy() == .saved(numbered))
+        #expect(try Data(contentsOf: occupied) == occupiedBytes)
+        #expect(try Data(contentsOf: context.first) == original)
+        #expect(FileManager.default.fileExists(atPath: numbered.path))
+    }
+
+    @Test(.timeLimit(.minutes(3)), arguments: [true, false])
+    func issue1061RepeatSavePlansUniqueNumberedCopy(_ grant: Bool) async throws {
+        let context = try await Issue690Context(grant: grant)
+        defer { context.close() }
+        let controller = try await context.open()
+        controller.rotate(.right, actionName: "Rotate Right")
+        let original = try Data(contentsOf: context.first)
+        var proposed: [String] = []
+        controller.editedCopyPanel = { folder, name, _, _ in
+            proposed.append(name)
+            return folder.appendingPathComponent(name)
+        }
+        let first = context.folder.appendingPathComponent("a-edited.png")
+        let second = context.folder.appendingPathComponent("a-edited-2.png")
+        #expect(try await controller.saveEditedCopy() == .saved(first))
+        #expect(try await controller.saveEditedCopy() == .saved(second))
+        #expect(proposed == (grant ? [] : ["a-edited.png", "a-edited-2.png"]))
+        #expect(try Data(contentsOf: context.first) == original)
+        #expect(FileManager.default.fileExists(atPath: first.path))
+        #expect(FileManager.default.fileExists(atPath: second.path))
+        let reopened = try #require(CGImageSourceCreateWithURL(second as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(reopened, 0, nil))
+        #expect(image.width == 600 && image.height == 400)
+    }
+
     @Test(.timeLimit(.minutes(3))) func issue1061CachedShortcutWindowRefreshesSaveContext() async throws {
         let context = try await Issue690Context()
         defer { context.close() }

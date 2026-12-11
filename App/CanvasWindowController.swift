@@ -225,6 +225,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     var editedCopyWriterHook: ExportWriter.StepHook?
     var editedCopyTask: Task<SaveEditedCopyResult, Never>?
     var editedCopyInFlight: UUID?
+    var editedCopySequence: (source: URL, generation: UUID, nextNumber: Int)?
     var editedCopyPanel: (@MainActor (URL, String, UTType, NSWindow?) async -> URL?)?
     var editedCopyFeedback: (@MainActor (SaveEditedCopyResult) -> Void)?
     var annotatePendingLeave: AnnotatePendingLeave?

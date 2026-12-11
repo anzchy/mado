@@ -43,6 +43,7 @@ extension CanvasWindowController {
         guard !session.isAnnotating, let source = session.imageLoader.fileURL,
               session.imageLoader.presented != nil,
               EditRecipe.isEditable(formatIdentifier: canvas.formatIdentifier) else { return .failed(.sourceUnavailable) }
+        let generation = session.imageLoader.generation
         let operation = UUID()
         editedCopyInFlight = operation
         defer { if editedCopyInFlight == operation { editedCopyInFlight = nil } }
@@ -72,20 +73,38 @@ extension CanvasWindowController {
 
         let folder = source.deletingLastPathComponent()
         let suffix = encoded.format == .jpeg ? "jpg" : "png"
-        let name = source.deletingPathExtension().lastPathComponent + "-edited." + suffix
-        let destination = folder.appendingPathComponent(name)
+        let stem = source.deletingPathExtension().lastPathComponent + "-edited"
+        let remembered = editedCopySequence
+        var number = remembered?.source == source && remembered?.generation == generation
+            ? remembered?.nextNumber ?? 1 : 1
+        func name() -> String { stem + (number > 1 ? "-\(number)" : "") + "." + suffix }
+        func destination() -> URL { folder.appendingPathComponent(name()) }
+        func saved(_ url: URL) -> SaveEditedCopyResult {
+            if session.imageLoader.fileURL == source && session.imageLoader.generation == generation {
+                editedCopySequence = (source, generation, number + 1)
+            }
+            return .saved(url)
+        }
         let writer = ExportWriter(leases: services.files, stepHook: hook)
+        func writeInRoot(_ root: AccessRootID) async throws -> URL {
+            // An exclusive create can lose a race to another writer; advance without touching that file.
+            for _ in 0..<1_000 {
+                let target = destination()
+                do { return try await writer.write(encoded.data, to: target, source: source,
+                                                   intent: .create, access: .root(root, file: target)) }
+                catch ExportWriteError.targetExists { number += 1 }
+            }
+            throw ExportWriteError.targetExists
+        }
         if let root = await services.files.rootCovering(source) {
-            do { return .saved(try await writer.write(encoded.data, to: destination, source: source,
-                                                       intent: .create, access: .root(root, file: destination))) }
+            do { return saved(try await writeInRoot(root)) }
             catch ExportWriteError.permissionDenied {
                 // A pre-read-write bookmark gets the same one-time re-grant path as Annotated Copy.
                 if let rootFolder = await services.files.rootURL(root),
                    let chosen = await annotateUI.regrantFolder(rootFolder, purpose: .editedCopy, window: window),
                    let rebound = try? await services.reselect(root, folder: chosen, reference: nil), rebound.restored,
                    let currentRoot = await services.files.rootCovering(source) {
-                    do { return .saved(try await writer.write(encoded.data, to: destination, source: source,
-                                                               intent: .create, access: .root(currentRoot, file: destination))) }
+                    do { return saved(try await writeInRoot(currentRoot)) }
                     catch ExportWriteError.permissionDenied { /* Continue to the system panel. */ }
                     catch let error as ExportWriteError { return .failed(.write(error)) }
                     catch { return .failed(.write(.writeFailed)) }
@@ -95,11 +114,11 @@ extension CanvasWindowController {
         }
         let type: UTType = encoded.format == .jpeg ? .jpeg : .png
         let selected: URL?
-        if let editedCopyPanel { selected = await editedCopyPanel(folder, name, type, window) }
-        else { selected = await chooseEditedCopyLocation(folder: folder, name: name, type: type, source: source) }
+        if let editedCopyPanel { selected = await editedCopyPanel(folder, name(), type, window) }
+        else { selected = await chooseEditedCopyLocation(folder: folder, name: name(), type: type, source: source) }
         guard let selected else { return .cancelled }
-        do { return .saved(try await writer.write(encoded.data, to: selected, source: source,
-                                                   intent: .create, access: nil)) }
+        do { return saved(try await writer.write(encoded.data, to: selected, source: source,
+                                                 intent: .create, access: nil)) }
         catch let error as ExportWriteError { return error == .cancelled ? .cancelled : .failed(.write(error)) }
         catch { return .failed(.write(.writeFailed)) }
     }
