@@ -220,3 +220,92 @@ func issue1050B1RenderFailureRetiresSelectionInsteadOfDrawingOnFallback() async 
     #expect(scene.session.pendingCrop == nil)
     #expect((try? scene.canvas.selectInternalCrop(from: .zero, to: CGPoint(x: 2, y: 2))) != true)
 }
+
+private let mediumRows = ["ABCDEFG", "HIJKLMN", "OPQRSTU", "VWXYZab", "cdefghi"]
+private let mediumLetters = Array(mediumRows.joined())
+
+private func mediumImage() -> CGImage {
+    var bytes: [UInt8] = []
+    for i in 0..<35 {
+        bytes.append(UInt8(10 + i * 5))
+        bytes.append(UInt8(20 + i * 3))
+        bytes.append(UInt8(30 + i * 2))
+        bytes.append(255)
+    }
+    return CGImage(width: 7, height: 5, bitsPerComponent: 8, bitsPerPixel: 32,
+        bytesPerRow: 28, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+        provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil,
+        shouldInterpolate: false, intent: .defaultIntent)!
+}
+
+private func mediumDecodedRows(_ image: CGImage?) -> [String] {
+    guard let image else { return [] }
+    var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+    bytes.withUnsafeMutableBytes { buffer in
+        let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    return (0..<image.height).map { y in
+        String((0..<image.width).map { x -> Character in
+            let p = (y * image.width + x) * 4
+            return mediumLetters.first { letter in
+                let i = mediumLetters.firstIndex(of: letter)!
+                return Array(bytes[p..<p + 4]) == [UInt8(10 + i * 5), UInt8(20 + i * 3), UInt8(30 + i * 2), 255]
+            } ?? "?"
+        })
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050B1MediumFailedCropFrameRefusesNewDraftThenRecovers() async {
+    let scene = await cropOverlayScene(source: CGSize(width: 7, height: 5))
+    scene.canvas.install(DecodedImage(image: mediumImage(), sourcePixelSize: CGSize(width: 7, height: 5),
+                                      formatIdentifier: "public.png"))
+    let first = CropRect(fromX: 2, fromY: 1, toX: 6, toY: 4, imageWidth: 7, imageHeight: 5)
+    scene.session.editRecipeState = EditRecipeState(generation: scene.session.imageLoader.generation,
+                                                    recipe: EditRecipe(crop: first))
+    scene.canvas.refreshEditRecipe()
+    await scene.canvas.waitForRecipeRenders()
+    #expect(mediumDecodedRows(scene.canvas.backdropFrame.image) == ["JKLM", "QRST", "XYZa"])
+    scene.canvas.recipeRenderFailed = { _ in }
+    scene.canvas.renderRecipe = { _, _ in throw OverlayRenderFailure.intentional }
+    scene.canvas.refreshEditRecipe()
+    await scene.canvas.waitForRecipeRenders()
+    #expect(mediumDecodedRows(scene.canvas.backdropFrame.image) == mediumRows)
+    #expect((try? scene.canvas.beginInternalCrop()) == false)
+    #expect((try? scene.canvas.selectInternalCrop(from: CGPoint(x: 1, y: 1), to: CGPoint(x: 4, y: 3))) == false)
+    #expect(scene.session.pendingCrop == nil && scene.session.editRecipe.crop == first)
+    #expect(scene.window.undoManager?.canUndo == false)
+
+    scene.session.editRecipeState = EditRecipeState(generation: scene.session.imageLoader.generation, recipe: .identity)
+    scene.canvas.refreshEditRecipe()
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
+    let identity = scene.canvas.backdropFrame.transform
+    #expect((try? scene.canvas.selectInternalCrop(from: identity.imageToView(CGPoint(x: 1, y: 0)),
+                                                 to: identity.imageToView(CGPoint(x: 3, y: 2)))) == true)
+    #expect(scene.session.pendingCrop == CropRect(fromX: 1, fromY: 0, toX: 3, toY: 2,
+                                                  imageWidth: 7, imageHeight: 5))
+    try? scene.canvas.cancelInternalCrop()
+
+    scene.session.editRecipeState = EditRecipeState(generation: scene.session.imageLoader.generation,
+                                                    recipe: EditRecipe(crop: first))
+    scene.canvas.renderRecipe = EditRecipeRenderer.render
+    scene.canvas.refreshEditRecipe()
+    await scene.canvas.waitForRecipeRenders()
+    #expect(mediumDecodedRows(scene.canvas.backdropFrame.image) == ["JKLM", "QRST", "XYZa"])
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
+    let cropped = scene.canvas.backdropFrame.transform
+    #expect((try? scene.canvas.selectInternalCrop(from: cropped.imageToView(CGPoint(x: 1, y: 0)),
+                                                 to: cropped.imageToView(CGPoint(x: 3, y: 2)))) == true)
+    #expect(scene.session.pendingCrop == CropRect(fromX: 3, fromY: 1, toX: 5, toY: 3,
+                                                  imageWidth: 7, imageHeight: 5))
+    #expect((try? scene.canvas.confirmInternalCrop(undoManager: scene.window.undoManager)) == true)
+    await scene.canvas.waitForRecipeRenders()
+    #expect(mediumDecodedRows(scene.canvas.backdropFrame.image) == ["KL", "RS"])
+    scene.window.undoManager?.undo()
+    #expect(scene.session.editRecipe.crop == first)
+}
