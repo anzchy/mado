@@ -11,6 +11,22 @@ struct EditRecipeState {
     let generation: UUID
     var recipe: EditRecipe
     var pendingCrop: PendingCrop?
+    var sourceWidth: Int?
+    var sourceHeight: Int?
+
+    init(generation: UUID, recipe: EditRecipe, pendingCrop: PendingCrop? = nil) {
+        self.init(generation: generation, recipe: recipe, pendingCrop: pendingCrop,
+                  sourceWidth: nil, sourceHeight: nil)
+    }
+
+    init(generation: UUID, recipe: EditRecipe, pendingCrop: PendingCrop?,
+         sourceWidth: Int?, sourceHeight: Int?) {
+        self.generation = generation
+        self.recipe = recipe
+        self.pendingCrop = pendingCrop
+        self.sourceWidth = sourceWidth
+        self.sourceHeight = sourceHeight
+    }
 }
 
 struct PendingCrop {
@@ -22,21 +38,52 @@ struct PendingCrop {
 /// P5-03 (#1048, #1049): the viewer's EditRecipe. It belongs to the shown image: opening another image starts from
 /// the identity recipe, and it is dropped with the Session (ADR-0007). Each rotation or flip is one undo step.
 extension ViewerSession {
-    public var pendingCrop: CropRect? { nil }
+    public var pendingCrop: CropRect? {
+        guard editRecipeState?.generation == imageLoader.generation else { return nil }
+        return editRecipeState?.pendingCrop?.rect
+    }
 
     @discardableResult public func beginCrop(sourceWidth: Int, sourceHeight: Int) -> Bool {
-        false
+        guard !isAnnotating, imageLoader.presented != nil, sourceWidth > 0, sourceHeight > 0 else { return false }
+        let draft = PendingCrop(sourceWidth: sourceWidth, sourceHeight: sourceHeight, rect: nil)
+        if editRecipeState?.generation == imageLoader.generation {
+            editRecipeState?.pendingCrop = draft
+            editRecipeState?.sourceWidth = sourceWidth
+            editRecipeState?.sourceHeight = sourceHeight
+        } else {
+            editRecipeState = EditRecipeState(generation: imageLoader.generation, recipe: .identity,
+                                              pendingCrop: draft, sourceWidth: sourceWidth,
+                                              sourceHeight: sourceHeight)
+        }
+        return true
     }
 
     @discardableResult public func setPendingCrop(fromX: Int, fromY: Int, toX: Int, toY: Int) -> Bool {
-        false
+        guard !isAnnotating, imageLoader.presented != nil,
+              editRecipeState?.generation == imageLoader.generation,
+              let draft = editRecipeState?.pendingCrop else { return false }
+        let size = editRecipe.orientation.orientedSize(width: draft.sourceWidth, height: draft.sourceHeight)
+        editRecipeState?.pendingCrop?.rect = CropRect(fromX: fromX, fromY: fromY, toX: toX, toY: toY,
+                                                      imageWidth: size.width, imageHeight: size.height)
+        return true
     }
 
     @discardableResult public func confirmCrop(undoManager: UndoManager?, actionName: String? = nil) -> Bool {
-        false
+        guard !isAnnotating, imageLoader.presented != nil,
+              editRecipeState?.generation == imageLoader.generation,
+              let rect = editRecipeState?.pendingCrop?.rect else { return false }
+        editRecipeState?.pendingCrop = nil
+        var recipe = editRecipe
+        guard recipe.crop != rect else { return false }
+        recipe.crop = rect
+        setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
+        return true
     }
 
-    public func cancelCrop() {}
+    public func cancelCrop() {
+        guard editRecipeState?.generation == imageLoader.generation else { return }
+        editRecipeState?.pendingCrop = nil
+    }
     /// The recipe of the shown image; the identity recipe when it has none.
     public var editRecipe: EditRecipe {
         guard let editRecipeState, editRecipeState.generation == imageLoader.generation else { return .identity }
@@ -57,7 +104,8 @@ extension ViewerSession {
         guard !isAnnotating, imageLoader.presented != nil else { return }
         let orientation = editRecipe.orientation
         var recipe = editRecipe
-        recipe.orientation = direction == .right ? orientation.rotatedRight() : orientation.rotatedLeft()
+        let next = direction == .right ? orientation.rotatedRight() : orientation.rotatedLeft()
+        recipe = recipeChangingOrientation(to: next)
         setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
     }
 
@@ -65,10 +113,22 @@ extension ViewerSession {
     public func flip(_ axis: FlipAxis, undoManager: UndoManager?, actionName: String? = nil) {
         guard !isAnnotating, imageLoader.presented != nil else { return }
         var recipe = editRecipe
-        recipe.orientation = axis == .horizontal
+        let next = axis == .horizontal
             ? recipe.orientation.flippedHorizontally()
             : recipe.orientation.flippedVertically()
+        recipe = recipeChangingOrientation(to: next)
         setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
+    }
+
+    private func recipeChangingOrientation(to orientation: Orientation) -> EditRecipe {
+        let recipe = editRecipe
+        guard editRecipeState?.generation == imageLoader.generation,
+              let width = editRecipeState?.sourceWidth, let height = editRecipeState?.sourceHeight else {
+            var updated = recipe
+            updated.orientation = orientation
+            return updated
+        }
+        return recipe.reoriented(to: orientation, sourceWidth: width, sourceHeight: height)
     }
 
     /// Forgets the recipe and its undo steps (the image changed or the window closes).
@@ -104,7 +164,15 @@ extension ViewerSession {
                 undoManager.groupsByEvent = byEvent
             }
         }
-        editRecipeState = EditRecipeState(generation: generation, recipe: recipe, pendingCrop: nil)
+        var draft = editRecipeState?.generation == generation ? editRecipeState?.pendingCrop : nil
+        let width = editRecipeState?.generation == generation ? editRecipeState?.sourceWidth : nil
+        let height = editRecipeState?.generation == generation ? editRecipeState?.sourceHeight : nil
+        if let rect = draft?.rect, let width, let height, previous.orientation != recipe.orientation {
+            draft?.rect = rect.transformed(from: previous.orientation, to: recipe.orientation,
+                                           sourceWidth: width, sourceHeight: height)
+        }
+        editRecipeState = EditRecipeState(generation: generation, recipe: recipe, pendingCrop: draft,
+                                          sourceWidth: width, sourceHeight: height)
         onEditRecipeChange?()
     }
 }
