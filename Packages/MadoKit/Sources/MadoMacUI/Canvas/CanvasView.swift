@@ -51,6 +51,7 @@ open class CanvasView: NSView {
     private var recipeRenderValidity: RecipeRenderValidity?
     private var pendingRecipe: PendingRecipe?
     private var backdropGeneration: UInt64 = 0
+    private var cropOverlayGeneration: UUID?
     private var sourceSize = CGSize.zero
     private var message: String?
     private var dragPoint: CGPoint?
@@ -80,6 +81,17 @@ open class CanvasView: NSView {
         let background = NSColor(srgbRed: components[0], green: components[1], blue: components[2], alpha: components[3])
         return CanvasBackdropFrame(image: decodedFrame, sourceSize: sourceSize, transform: transform,
             canvasSize: bounds.size, background: background, generation: backdropGeneration)
+    }
+
+    /// Internal B1 seam; the eventual viewer command owns exposure and focus routing.
+    @discardableResult public func beginInternalCrop() throws -> Bool { throw InternalCropStub.unimplemented }
+    @discardableResult public func selectInternalCrop(from start: CGPoint, to end: CGPoint) throws -> Bool {
+        throw InternalCropStub.unimplemented
+    }
+    public func internalCropRect() throws -> CGRect? { throw InternalCropStub.unimplemented }
+    public func cancelInternalCrop() throws { throw InternalCropStub.unimplemented }
+    @discardableResult public func confirmInternalCrop(undoManager: UndoManager?) throws -> Bool {
+        throw InternalCropStub.unimplemented
     }
 
     private func publishBackdrop() {
