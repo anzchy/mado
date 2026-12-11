@@ -57,7 +57,9 @@ public struct EditRecipe: Hashable, Sendable {
     }
 
     public func reoriented(to orientation: Orientation, sourceWidth: Int, sourceHeight: Int) -> EditRecipe {
-        self
+        EditRecipe(orientation: orientation,
+                   crop: crop?.transformed(from: self.orientation, to: orientation,
+                                           sourceWidth: sourceWidth, sourceHeight: sourceHeight))
     }
 
     public static let identity = EditRecipe()
