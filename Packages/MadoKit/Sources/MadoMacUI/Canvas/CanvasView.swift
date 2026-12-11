@@ -1,6 +1,7 @@
 import AppKit
 import MadoCore
 import MadoApplication
+import Observation
 import os
 
 /// Shared with detached renderer work so a request replaced while waiting for the executor never allocates a bitmap.
@@ -52,6 +53,7 @@ open class CanvasView: NSView {
     private var pendingRecipe: PendingRecipe?
     private var backdropGeneration: UInt64 = 0
     private var cropOverlayGeneration: UUID?
+    private var cropOverlayActivation: UUID?
     private var cropOverlaySourceSize: CGSize?
     private var sourceSize = CGSize.zero
     private var message: String?
@@ -90,7 +92,9 @@ open class CanvasView: NSView {
               session.beginCrop(sourceWidth: Int(delivered.sourcePixelSize.width),
                                 sourceHeight: Int(delivered.sourcePixelSize.height)) else { return false }
         cropOverlayGeneration = session.imageLoader.generation
+        cropOverlayActivation = UUID()
         cropOverlaySourceSize = delivered.sourcePixelSize
+        observeCropLifetime()
         needsDisplay = true
         return true
     }
@@ -115,6 +119,7 @@ open class CanvasView: NSView {
         let confirmed = session.confirmCrop(undoManager: undoManager)
         if confirmed {
             cropOverlayGeneration = nil
+            cropOverlayActivation = nil
             cropOverlaySourceSize = nil
             refreshEditRecipe()
             needsDisplay = true
@@ -129,12 +134,28 @@ open class CanvasView: NSView {
     }
 
     private var cropOverlayIsCurrent: Bool {
-        cropFrameIsCurrent && cropOverlayGeneration == session.imageLoader.generation &&
+        cropFrameIsCurrent && session.mode == .viewing &&
+            cropOverlayGeneration == session.imageLoader.generation &&
             cropOverlaySourceSize == delivered?.sourcePixelSize
+    }
+
+    private func observeCropLifetime() {
+        guard let activation = cropOverlayActivation else { return }
+        withObservationTracking {
+            _ = session.isAnnotating
+            _ = session.mode
+            _ = session.imageLoader.generation
+        } onChange: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.cropOverlayActivation == activation else { return }
+                self.retireCropOverlay()
+            }
+        }
     }
 
     private func retireCropOverlay() {
         cropOverlayGeneration = nil
+        cropOverlayActivation = nil
         cropOverlaySourceSize = nil
         session.cancelCrop()
         needsDisplay = true
