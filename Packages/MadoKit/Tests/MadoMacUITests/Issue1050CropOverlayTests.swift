@@ -170,3 +170,53 @@ func issue1050B1AnnotateAndRemovalRetireDraftPermanently() async {
     #expect((try? scene.canvas.internalCropRect()) == nil)
     #expect((try? scene.canvas.selectInternalCrop(from: .zero, to: CGPoint(x: 2, y: 2))) != true)
 }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050B1OverlayStrokeFollowsRenderedPixelEdges() async throws {
+    let scene = await cropOverlayScene()
+    #expect(try scene.canvas.beginInternalCrop())
+    let t = scene.canvas.backdropFrame.transform
+    #expect(try scene.canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 1, y: 0)),
+                                               to: t.imageToView(CGPoint(x: 3, y: 2))))
+    let projected = try #require(try scene.canvas.internalCropRect())
+    let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil,
+        pixelsWide: Int(scene.canvas.bounds.width), pixelsHigh: Int(scene.canvas.bounds.height),
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    rep.size = scene.canvas.bounds.size
+    scene.canvas.cacheDisplay(in: scene.canvas.bounds, to: rep)
+    let middle = Int(projected.midY)
+    func strokeNear(_ edge: CGFloat) -> Bool {
+        let center = Int(edge.rounded())
+        return ((center - 1)...(center + 1)).contains { x in
+            guard let color = rep.colorAt(x: x, y: middle)?.usingColorSpace(.deviceRGB) else { return false }
+            return min(color.redComponent, color.greenComponent, color.blueComponent) < 0.9
+        }
+    }
+    // At most one bitmap/backing pixel from each independently projected image-pixel boundary.
+    #expect(strokeNear(t.imageToView(CGPoint(x: 1, y: 1)).x))
+    #expect(strokeNear(t.imageToView(CGPoint(x: 3, y: 1)).x))
+}
+
+private enum OverlayRenderFailure: Error { case intentional }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050B1RenderFailureRetiresSelectionInsteadOfDrawingOnFallback() async {
+    let scene = await cropOverlayScene()
+    let crop = CropRect(fromX: 1, fromY: 0, toX: 4, toY: 2, imageWidth: 4, imageHeight: 3)
+    scene.session.editRecipeState = EditRecipeState(generation: scene.session.imageLoader.generation,
+                                                    recipe: EditRecipe(crop: crop))
+    scene.canvas.refreshEditRecipe()
+    await scene.canvas.waitForRecipeRenders()
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
+    let t = scene.canvas.backdropFrame.transform
+    #expect((try? scene.canvas.selectInternalCrop(from: t.imageToView(.zero),
+                                                 to: t.imageToView(CGPoint(x: 2, y: 2)))) == true)
+    scene.canvas.recipeRenderFailed = { _ in }
+    scene.canvas.renderRecipe = { _, _ in throw OverlayRenderFailure.intentional }
+    scene.canvas.refreshEditRecipe()
+    await scene.canvas.waitForRecipeRenders()
+    #expect((try? scene.canvas.internalCropRect()) == nil)
+    #expect(scene.session.pendingCrop == nil)
+    #expect((try? scene.canvas.selectInternalCrop(from: .zero, to: CGPoint(x: 2, y: 2))) != true)
+}
