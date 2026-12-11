@@ -2,6 +2,7 @@ import AppKit
 import ImageIO
 import Observation
 import UniformTypeIdentifiers
+import MadoCore
 import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
@@ -12,6 +13,8 @@ import MadoMacUI
     var pasteboard: NSPasteboard = .general
     /// Tests' full override of recognition; nil uses `makeRecognitionService`.
     var recognise: (@Sendable (Data, TextRecognitionIntent) async throws -> TextRecognitionResult)?
+    /// Tests hold encoding to prove a recipe change cannot send an already prepared bitmap.
+    var encodeImage: @Sendable (CGImage) async throws -> Data = ViewerRecogniseTextAdapter.sourceData
     /// #689 WI-8: the engine choice (switch, consent, keys, online) behind 识别文字; tests inject in-memory ports.
     var makeRecognitionService: @MainActor () -> TextRecognitionService = {
         CloudRecognitionAppServices.recognitionService(onDevice: OnDeviceTextRecognitionProvider())
@@ -118,6 +121,7 @@ import MadoMacUI
         let generation = controller.session.imageLoader.generation
         let presentedKey = controller.session.imageLoader.presented?.key
         let imageLoader = controller.session.imageLoader
+        let encodeImage = self.encodeImage
         activeGeneration = generation
         activeRun = UUID()
         let run = activeRun
@@ -143,8 +147,16 @@ import MadoMacUI
                 ? try await imageLoader.recognitionImage(maximumPixelSize: max(Int(full.width), Int(full.height)))
                 : nil
             guard await current() else { throw CancellationError() }
-            let pixels = try decoded.map { try EditRecipeRenderer.render($0, recipe: input.recipe) } ?? input.image
-            let data = try await Self.sourceData(image: pixels)
+            let pixels: CGImage
+            if let decoded,
+               (input.recipe.isIdentity ||
+                (decoded.width == Int(full.width) && decoded.height == Int(full.height))) {
+                pixels = try await Self.renderedSource(image: decoded, recipe: input.recipe)
+            } else {
+                pixels = input.image
+            }
+            guard await current() else { throw CancellationError() }
+            let data = try await encodeImage(pixels)
             try Task.checkCancellation()
             guard await current() else { throw CancellationError() }
             return try await recognise(data, .explicit)
@@ -169,6 +181,18 @@ import MadoMacUI
             guard CGImageDestinationFinalize(destination) else { throw TextRecognitionError.invalidImage }
             try Task.checkCancellation()
             return buffer as Data
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    nonisolated static func renderedSource(image: CGImage, recipe: EditRecipe) async throws -> CGImage {
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return try EditRecipeRenderer.render(image, recipe: recipe)
         }
         return try await withTaskCancellationHandler {
             try await worker.value
