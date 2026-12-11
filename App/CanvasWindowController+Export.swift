@@ -3,12 +3,19 @@ import ObjectiveC
 import MadoApplication
 import MadoCore
 import MadoInfrastructure
+import MadoMacUI
+import Observation
 
 @MainActor private final class ViewerExportHostState: NSObject {
     var admitting = false
     var flow: ViewerExportFlow?
     var flowOverride: ViewerExportFlow?
     var feedback: ((ViewerExportFlow.Result) -> Void)?
+    var savedConfirmation: AnnotateSaveConfirmationView?
+    var confirmationSource: URL?
+    var confirmationGeneration: UUID?
+    var confirmationID = UUID()
+    var closeObserver: NSObjectProtocol?
 }
 
 @MainActor private var viewerExportHostKey: UInt8 = 0
@@ -33,6 +40,69 @@ extension CanvasWindowController {
     }
 
     var activeExportSheet: ExportOptionsSheet? { exportHost.flow?.activeSheet }
+
+    /// Viewer Export and Save Copy share the approved saved confirmation without Annotate's mark state.
+    func showViewerSavedConfirmation(_ url: URL) {
+        guard let window, window.isVisible, let content = window.contentView,
+              session.mode == .viewing, session.annotateMode == nil,
+              session.imageStatus == .showing, let source = session.imageLoader.fileURL,
+              session.imageLoader.presented != nil else { return }
+        dismissViewerSavedConfirmation()
+        let state = exportHost
+        let view = AnnotateSaveConfirmationView(fileName: url.lastPathComponent)
+        // The shared component sizes its single-line label to its intrinsic width. Give the Viewer copy a small
+        // metric-drift margin while keeping the same controls, gaps and docking position.
+        let labelHeadroom = ceil(view.messageField.frame.width * 0.01)
+        view.messageField.frame.size.width += labelHeadroom
+        view.revealButton.frame.origin.x += labelHeadroom
+        view.closeButton.frame.origin.x += labelHeadroom
+        view.frame.size.width += labelHeadroom
+        view.onReveal = { [weak self] in self?.annotateRevealInFinder(url) }
+        view.onClose = { [weak self] in
+            self?.dismissViewerSavedConfirmation()
+            if let self { self.window?.makeFirstResponder(self.canvas) }
+        }
+        content.addSubview(view)
+        state.savedConfirmation = view
+        state.confirmationSource = source
+        state.confirmationGeneration = session.imageLoader.generation
+        let id = state.confirmationID
+        state.closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.dismissViewerSavedConfirmation() }
+            }
+        observeViewerSavedConfirmation(id)
+    }
+
+    func dismissViewerSavedConfirmation() {
+        let state = exportHost
+        state.savedConfirmation?.removeFromSuperview()
+        state.savedConfirmation = nil
+        state.confirmationSource = nil
+        state.confirmationGeneration = nil
+        state.confirmationID = UUID()
+        if let observer = state.closeObserver { NotificationCenter.default.removeObserver(observer) }
+        state.closeObserver = nil
+    }
+
+    private func observeViewerSavedConfirmation(_ id: UUID) {
+        let state = exportHost
+        guard state.confirmationID == id, state.savedConfirmation != nil else { return }
+        let current = session.imageLoader.fileURL == state.confirmationSource
+            && session.imageLoader.generation == state.confirmationGeneration
+            && session.imageStatus == .showing && session.mode == .viewing
+            && session.annotateMode == nil && window?.isVisible == true
+        guard current else { dismissViewerSavedConfirmation(); return }
+        withObservationTracking {
+            _ = session.imageLoader.fileURL
+            _ = session.imageLoader.generation
+            _ = session.imageStatus
+            _ = session.mode
+            _ = session.annotateMode
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeViewerSavedConfirmation(id) }
+        }
+    }
 
     var canExportFromMenu: Bool {
         guard !exportHost.admitting, exportHost.flow?.isBusy != true, window?.attachedSheet == nil else { return false }
@@ -65,7 +135,7 @@ extension CanvasWindowController {
                 let root = await services.files.rootCovering(source)
                 guard current(), window.attachedSheet == nil else { state.admitting = false; return }
                 let access: AccessRequest = root.map { .root($0, file: source) } ?? .fileGrant(source)
-                let flow = state.flow ?? ViewerExportFlow(window: window, leases: services.files)
+                let flow = state.flow ?? state.flowOverride ?? ViewerExportFlow(window: window, leases: services.files)
                 state.flow = flow
                 let admitted = flow.start(source: source, recipe: recipe, access: access,
                                           isCurrent: current) { [weak self] result in
