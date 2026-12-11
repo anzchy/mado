@@ -90,6 +90,27 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
 }
 
 @MainActor @Suite(.serialized) struct Issue1061SaveEditedCopyAppTests {
+    @Test(.timeLimit(.minutes(3))) func issue1061ShortcutCatalogNamesCurrentSaveContext() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        let menu = try #require(NSApp.mainMenu)
+        func saveRow(_ language: EntryPointLanguage) throws -> ShortcutRow {
+            try #require(ShortcutCatalog(menu: menu, language: language).cards.flatMap(\.rows).first {
+                $0.sources.map(\.id) == ["menu:Save Annotated Copy"]
+            })
+        }
+        #expect(try context.enabled("annotate.save.menu"))
+        #expect(try saveRow(.english).name == "Save Copy")
+        #expect(try saveRow(.simplifiedChinese).name == "保存副本")
+        controller.enterAnnotateMode()
+        context.mark()
+        #expect(try context.enabled("annotate.save.menu"))
+        #expect(try saveRow(.english).name == "Save Annotated Copy")
+        #expect(try saveRow(.simplifiedChinese).name == "存储标注副本")
+        #expect(try saveRow(.english).keycaps == ["⌘", "S"])
+    }
+
     @Test(.timeLimit(.minutes(3))) func issue1061AppKitCommandSUsesTheSingleFileItem() async throws {
         let context = try await Issue690Context()
         defer { context.close() }
@@ -134,12 +155,13 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
             let measured = (title as NSString).size(withAttributes: [.font: font]).width
             #expect(measured < available, "menu title \(title) needs \(measured) pt of \(available) pt")
         }
+        #expect(try context.enabled("annotate.save.menu"))
         let englishRow = ShortcutCatalog(menu: menu, language: .english).cards
             .flatMap(\.rows).filter { $0.sources.map(\.id) == ["menu:Save Annotated Copy"] }
         let chineseRow = ShortcutCatalog(menu: menu, language: .simplifiedChinese).cards
             .flatMap(\.rows).filter { $0.sources.map(\.id) == ["menu:Save Annotated Copy"] }
-        #expect(englishRow.count == 1 && englishRow.first?.name == "Save Copy / Save Annotated Copy")
-        #expect(chineseRow.count == 1 && chineseRow.first?.name == "保存副本 / 存储标注副本")
+        #expect(englishRow.count == 1 && englishRow.first?.name == "Save Copy")
+        #expect(chineseRow.count == 1 && chineseRow.first?.name == "保存副本")
         #expect(englishRow.first?.keycaps == ["⌘", "S"] && chineseRow.first?.keycaps == ["⌘", "S"])
         controller.enterAnnotateMode()
         #expect(try !context.enabled("annotate.save.menu"))
