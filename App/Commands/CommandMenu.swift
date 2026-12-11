@@ -309,6 +309,11 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         saveCopy.target = self
         saveCopy.identifier = NSUserInterfaceItemIdentifier("annotate.save.menu")
         saveCopy.setAccessibilityIdentifier("annotate.save.menu")
+        let export = file.addItem(withTitle: String(localized: "Export…"), action: #selector(exportImage(_:)),
+                                  keyEquivalent: "")
+        export.target = self
+        export.identifier = NSUserInterfaceItemIdentifier("viewer.export.menu")
+        export.setAccessibilityIdentifier("viewer.export.menu")
         let windows = submenu(String(localized: "Window"))
         windows.addItem(withTitle: String(localized: "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: String(localized: "Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
@@ -431,6 +436,7 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         else { controller.requestSaveEditedCopy() }
     }
     @objc private func showDiagnostics(_ item: NSMenuItem) { openDiagnostics() }
+    @objc private func exportImage(_ item: NSMenuItem) { windowController()?.requestExport() }
     @objc private func showShortcuts(_ item: NSMenuItem) { openShortcuts() }
 
     /// The Help window can own key focus when its cached content is refreshed. Resolve
@@ -507,6 +513,11 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if item.action == #selector(recogniseTable(_:)) { return windowController()?.canRecogniseTableFromMenu == true }
         if item.action == #selector(saveAnnotatedCopy(_:)) {
             return updateSaveItem(item, controller: windowController())
+        }
+        if item.action == #selector(exportImage(_:)) {
+            let enabled = windowController()?.canExportFromMenu == true
+            item.isEnabled = enabled
+            return enabled
         }
         if let raw = item.representedObject as? String, let entry = EntryPoint(rawValue: raw), entry.state == .comingSoon {
             item.isEnabled = false

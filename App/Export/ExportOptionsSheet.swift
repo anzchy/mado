@@ -28,7 +28,9 @@ import Observation
     private weak var previousResponder: NSResponder?
     private var finished = false
 
-    init(model: ExportOptionsModel, localize: @escaping Localize = { String(localized: String.LocalizationValue($0)) },
+    init(model: ExportOptionsModel, localize: @escaping Localize = {
+        String(localized: String.LocalizationValue($0 == "Size" ? "Export Size" : $0))
+    },
          onCancel: @escaping () -> Void, onSubmit: @escaping (ExportSubmission) -> Void) {
         self.model = model
         self.localize = localize
