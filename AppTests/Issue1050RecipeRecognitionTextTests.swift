@@ -38,12 +38,18 @@ private actor RecipeTextPipeline: ImagePipeline {
 private actor RecipeTextFullPipeline: ImagePipeline {
     let full: CGImage
     let preview: CGImage
+    let sourceSize: CGSize
+    let fullThreshold: Int
     let item = ItemID.ephemeral(UUID())
     let revision = FileRevision(byteCount: 2, modificationDate: nil)
     private var holdingFull = false
     private var fullContinuation: CheckedContinuation<Void, Never>?
     private(set) var fullRequested = false
-    init(full: CGImage, preview: CGImage) { self.full = full; self.preview = preview }
+    init(full: CGImage, preview: CGImage, sourceSize: CGSize? = nil, fullThreshold: Int? = nil) {
+        self.full = full; self.preview = preview
+        self.sourceSize = sourceSize ?? CGSize(width: full.width, height: full.height)
+        self.fullThreshold = fullThreshold ?? full.width
+    }
     func holdFullDecode() { holdingFull = true; fullRequested = false }
     func releaseFullDecode() {
         holdingFull = false
@@ -55,12 +61,12 @@ private actor RecipeTextFullPipeline: ImagePipeline {
             renderKey: RenderKey(itemID: item, revision: revision, maximumPixelSize: maximumPixelSize))
     }
     func image(for request: ImageDecodeRequest) async throws -> DecodedImage {
-        if request.maximumPixelSize >= full.width {
+        if request.maximumPixelSize >= fullThreshold {
             fullRequested = true
             if holdingFull { await withCheckedContinuation { fullContinuation = $0 } }
         }
-        return DecodedImage(image: request.maximumPixelSize >= full.width ? full : preview,
-            sourcePixelSize: CGSize(width: full.width, height: full.height),
+        return DecodedImage(image: request.maximumPixelSize >= fullThreshold ? full : preview,
+            sourcePixelSize: sourceSize,
             formatIdentifier: "public.png", revision: revision, itemID: item)
     }
 }
@@ -442,4 +448,126 @@ func issue1050TextRecipeChangeBlocksEditedPanelCopy() async throws {
     copyButton.performClick(nil)
     #expect(board.string(forType: .string) == "original")
     #expect(controller.recogniseTextAdapter.model?.panelText == nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1050TextBoundedDecodeFallsBackToSuccessfulRecipePreview() async throws {
+    _ = NSApplication.shared
+    let unavailable = Task<AccessServices, Error> { throw CancellationError() }
+    let controller = CanvasWindowController(pipeline: ImageIOPipeline(),
+        preferencesStore: InMemoryDisplayPreferencesStore(), accessServices: unavailable,
+        motionPolicy: MotionPolicy(source: RecipeTextMotion()))
+    let window = try #require(controller.window)
+    defer { window.close() }
+    let red: [UInt8] = [255, 0, 0, 255], blue: [UInt8] = [0, 0, 255, 255]
+    let bounded = recipeTextImage(width: 4, height: 3, pixels: Array(repeating: red, count: 12).flatMap { $0 })
+    let preview = recipeTextImage(width: 4, height: 3, pixels: Array(repeating: blue, count: 12).flatMap { $0 })
+    let pipeline = RecipeTextFullPipeline(full: bounded, preview: preview,
+        sourceSize: CGSize(width: 8, height: 6), fullThreshold: 8)
+    let leases = RecipeTextLeases(), url = URL(fileURLWithPath: "/tmp/issue1050-bounded.png")
+    controller.session.openImage(url, maximumPixelSize: 4) {
+        try await AccessImageSource.open(.fileGrant(url), access: leases, pipeline: pipeline)
+    }
+    for _ in 0..<200 {
+        if controller.session.imageLoader.phase == .settled { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let key = try #require(controller.session.imageLoader.presented?.key)
+    controller.installImage(DecodedImage(image: preview, sourcePixelSize: CGSize(width: 8, height: 6),
+        formatIdentifier: "public.png", revision: key.revision, itemID: key.itemID), fileURL: url)
+    #expect((try? controller.canvas.beginInternalCrop()) == true)
+    let transform = controller.canvas.backdropFrame.transform
+    #expect((try? controller.canvas.selectInternalCrop(from: transform.imageToView(CGPoint(x: 2, y: 2)),
+        to: transform.imageToView(CGPoint(x: 6, y: 4)))) == true)
+    #expect((try? controller.canvas.confirmInternalCrop(undoManager: window.undoManager)) == true)
+    await controller.canvas.waitForRecipeRenders()
+    #expect(controller.canvas.backdropFrame.image?.width == 2)
+    let payload = RecipeTextPayload()
+    controller.recogniseTextAdapter.recognise = { data, intent in
+        await payload.record(data, intent: intent)
+        return TextRecognitionResult(text: "preview", characterCount: 7, engine: .onDevice, isEmpty: false)
+    }
+    controller.recogniseText()
+    await controller.recogniseTextAdapter.recognitionTask?.value
+    let data = try #require(await payload.data)
+    let ref = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let encoded = try #require(CGImageSourceCreateImageAtIndex(ref, 0, nil))
+    #expect(encoded.width == 2 && encoded.height == 1)
+    #expect(recipeTextBytes(encoded) == blue + blue)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1050TextUndoRedoDuringEncodeNeverSendsOrCopiesOldPixels() async throws {
+    _ = NSApplication.shared
+    let unavailable = Task<AccessServices, Error> { throw CancellationError() }
+    let controller = CanvasWindowController(pipeline: ImageIOPipeline(),
+        preferencesStore: InMemoryDisplayPreferencesStore(), accessServices: unavailable,
+        motionPolicy: MotionPolicy(source: RecipeTextMotion()))
+    let window = try #require(controller.window)
+    defer { window.close() }
+    let colour: [UInt8] = [90, 30, 190, 255]
+    let image = recipeTextImage(width: 3, height: 2, pixels: Array(repeating: colour, count: 6).flatMap { $0 })
+    let pipeline = RecipeTextPipeline(image: image), leases = RecipeTextLeases()
+    let url = URL(fileURLWithPath: "/tmp/issue1050-encode.png")
+    controller.session.openImage(url, maximumPixelSize: 4) {
+        try await AccessImageSource.open(.fileGrant(url), access: leases, pipeline: pipeline)
+    }
+    for _ in 0..<200 {
+        if controller.session.imageLoader.phase == .settled { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let board = NSPasteboard(name: .init("mado.issue1050.encode.\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    controller.recogniseTextAdapter.pasteboard = board
+    let payload = RecipeTextPayload()
+    controller.recogniseTextAdapter.recognise = { data, intent in
+        await payload.record(data, intent: intent)
+        return TextRecognitionResult(text: "fresh", characterCount: 5, engine: .onDevice, isEmpty: false)
+    }
+
+    let undoGate = RecipeTextGate()
+    controller.recogniseTextAdapter.encodeImage = { image in
+        await undoGate.wait()
+        return try await ViewerRecogniseTextAdapter.sourceData(image: image)
+    }
+    controller.rotate(.right, actionName: "Rotate Right")
+    await controller.canvas.waitForRecipeRenders()
+    controller.recogniseText()
+    for _ in 0..<200 {
+        if await undoGate.entered { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await undoGate.entered)
+    window.undoManager?.undo()
+    await controller.canvas.waitForRecipeRenders()
+    #expect(controller.session.editRecipe == .identity)
+    await undoGate.release()
+    await controller.recogniseTextAdapter.recognitionTask?.value
+    #expect(await payload.data == nil)
+    #expect(board.string(forType: .string) == nil)
+
+    let redoGate = RecipeTextGate()
+    controller.recogniseTextAdapter.encodeImage = { image in
+        await redoGate.wait()
+        return try await ViewerRecogniseTextAdapter.sourceData(image: image)
+    }
+    controller.recogniseText()
+    for _ in 0..<200 {
+        if await redoGate.entered { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await redoGate.entered)
+    window.undoManager?.redo()
+    await controller.canvas.waitForRecipeRenders()
+    #expect(controller.session.editRecipe.orientation == Orientation(quarterTurns: 1))
+    await redoGate.release()
+    await controller.recogniseTextAdapter.recognitionTask?.value
+    #expect(await payload.data == nil)
+    #expect(board.string(forType: .string) == nil)
+
+    controller.recogniseTextAdapter.encodeImage = ViewerRecogniseTextAdapter.sourceData
+    controller.recogniseText()
+    await controller.recogniseTextAdapter.recognitionTask?.value
+    #expect(await payload.data != nil)
+    #expect(board.string(forType: .string) == "fresh")
 }
