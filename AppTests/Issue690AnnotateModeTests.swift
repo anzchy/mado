@@ -267,7 +267,8 @@ private func issue690ExpectFlattened(_ image: CGImage, original: CGImage) throws
         defer { context.close() }
         let controller = try await context.open()
         #expect(try context.enabled("command.next.menu"))
-        #expect(try !context.enabled("annotate.save.menu"))
+        // #1061: the same native row now saves an ordinary Viewer copy too.
+        #expect(try context.enabled("annotate.save.menu"))
         #expect(try context.item("annotate.save.menu").keyEquivalent == "s")
         controller.enterAnnotateMode()
         for id in ["command.next.menu", "command.previous.menu", "command.open.menu", "annotate.save.menu"] {

@@ -63,7 +63,7 @@ let issue219ExpectedRows: [(String, [String], [String], [String], [String])] = [
     ("viewer", ["command:zoomIn", "command:zoomOut"], ["+", "−"], ["Zoom In / Out"], ["放大 / 缩小"]),
     ("viewer", ["key:viewer-tab"], ["Tab"], ["Recall Tools"], ["唤回工具"]),
     ("viewer", ["menu:Annotate"], ["⌘", "E"], ["Annotate"], ["标注"]),
-    ("viewer", ["menu:Save Annotated Copy"], ["⌘", "S"], ["Save Annotated Copy"], ["存储标注副本"]),
+    ("viewer", ["menu:Save Annotated Copy"], ["⌘", "S"], ["Save Copy / Save Annotated Copy"], ["保存副本 / 存储标注副本"]),
     // #1048: View › Rotate Left ⌘R / Rotate Right ⌥⌘R, as in Photos (owner 2026-12-08).
     ("viewer", ["menu:Rotate Left"], ["⌘", "R"], ["Rotate Left"], ["向左旋转"]),
     ("viewer", ["menu:Rotate Right"], ["⌥", "⌘", "R"], ["Rotate Right"], ["向右旋转"]),

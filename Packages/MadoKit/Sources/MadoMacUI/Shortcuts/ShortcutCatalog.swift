@@ -119,7 +119,7 @@ public struct ShortcutCatalog: Sendable {
                 singleNames: [("Zoom In", "放大"), ("Zoom Out", "缩小")]),
             keyRow("viewer-tab", ["Tab"], "Recall Tools", "唤回工具"),
             menuRow("enterAnnotate:", "Annotate", "标注"),
-            menuRow("saveAnnotatedCopy:", "Save Annotated Copy", "存储标注副本"),
+            menuRow("saveAnnotatedCopy:", "Save Copy / Save Annotated Copy", "保存副本 / 存储标注副本"),
             menuRow("rotateLeft:", "Rotate Left", "向左旋转"),
             menuRow("rotateRight:", "Rotate Right", "向右旋转"),
             menuRow("flipHorizontal:", "Flip Horizontal", "水平翻转"),

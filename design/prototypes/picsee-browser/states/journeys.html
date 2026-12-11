@@ -255,7 +255,7 @@ const JOURNEYS = [
           { id: 'J2-error', p: 'image-error', t: '翻到无法读取的图片', outs: [
               { k: '重试成功或 [→] 下一张 → 13', to: 'viewer-quiet' },
               { k: '[Esc] → 11，错误后不回流旧图', to: 'grid-light' }] },
-          { id: 'J2-tools', loop: true, p: 'viewer-controls', t: '移到边缘 / [Tab]', note: '更多浏览操作中可水平翻转或垂直翻转静态图片；显示菜单与快捷键也可操作', outs: [{ k: '约 2.5 秒无操作后隐藏，回到 13', to: 'viewer-quiet' }] },
+          { id: 'J2-tools', loop: true, p: 'viewer-controls', t: '移到边缘 / [Tab]', note: '更多浏览操作中可水平翻转或垂直翻转静态图片；显示菜单与快捷键也可操作。查看器文件菜单 [⌘S] 为「保存副本」，与标注模式「存储标注副本」共用第 36 页的一条快捷键。', outs: [{ k: '约 2.5 秒无操作后隐藏，回到 13', to: 'viewer-quiet' }] },
           { id: 'J2-actual', loop: true, p: 'original-size', t: '[1] 原始尺寸', outs: [{ k: '[0] 适应窗口，回到 13', to: 'viewer-quiet' }] },
           { id: 'J2-film', loop: true, p: 'viewer-filmstrip', t: '展开胶片条（J2 加厚）', outs: [{ k: '收起胶片条，回到 13', to: 'viewer-quiet' }] },
         ] },
@@ -337,7 +337,7 @@ const JOURNEYS = [
             variants: [['tool=redact&style=solid', '实色块']] },
         ] },
     ],
-    end: { p: 'annotate', q: 'saved=1', t: '[⌘S] 存储', note: '另存为 DSC_0342-annotated.jpg，原图不变；留在标注模式，打开的预览集不变（#680）',
+    end: { p: 'annotate', q: 'saved=1', t: '[⌘S] 存储标注副本', note: '查看器中为「保存副本」；标注模式中为「存储标注副本」，另存为 DSC_0342-annotated.jpg，原图不变；留在标注模式，打开的预览集不变（#680）',
       branches: [{ id: 'J5-finder', t: '在访达中显示', to: '访达打开并选中标注副本；回到 Mado 时仍在标注模式' }] } },
   { id: 'J6', name: '识别表格', goal: '从一张表格图片到 Word 里的完整表格', stages: ['设置服务', '进入', '首次同意', '识别', '核对修改', '拷贝与粘贴'],
     wps: '待 /to-spec、/to-tickets；账簿 EXT-06（Absent，拟新增）· EXT-04/05 · CAP-01/02 · 计划 docs/plans/20261124-table-recognition-plan.md、grilling 记录',

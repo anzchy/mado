@@ -90,6 +90,94 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
 }
 
 @MainActor @Suite(.serialized) struct Issue1061SaveEditedCopyAppTests {
+    @Test(.timeLimit(.minutes(3))) func issue1061AppKitCommandSUsesTheSingleFileItem() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        let window = try #require(controller.window)
+        window.makeKeyAndOrderFront(nil)
+        let original = try Data(contentsOf: context.first)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: [.command], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "s", charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
+        #expect(try context.enabled("annotate.save.menu"))
+        #expect(try #require(NSApp.mainMenu).performKeyEquivalent(with: event))
+        let task = try #require(controller.editedCopyTask)
+        let copy = context.folder.appendingPathComponent("a-edited.png")
+        #expect(await task.value == .saved(copy))
+        #expect(try Data(contentsOf: context.first) == original)
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+        #expect(try context.enabled("annotate.save.menu"))
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1061NativeSaveHasOneKeyAndBilingualContextLabels() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        let item = try context.item("annotate.save.menu")
+        let menu = try #require(NSApp.mainMenu)
+        func descendants(_ menu: NSMenu) -> [NSMenuItem] {
+            menu.items.flatMap { [$0] + ($0.submenu.map(descendants) ?? []) }
+        }
+        let matches = descendants(menu).filter {
+            $0.keyEquivalent == "s" && $0.keyEquivalentModifierMask == [.command]
+        }
+        #expect(matches.count == 1 && matches.first === item)
+        let english = try captureCatalog("en")
+        let chinese = try captureCatalog("zh-Hans")
+        #expect(english["Save Copy"] == "Save Copy" && chinese["Save Copy"] == "保存副本")
+        #expect(english["Save Annotated Copy"] == "Save Annotated Copy")
+        #expect(chinese["Save Annotated Copy"] == "存储标注副本")
+        let font = NSFont.menuFont(ofSize: 0)
+        let available = (NSScreen.main?.visibleFrame.width ?? 800) - 160
+        for title in ["Save Copy", "保存副本", "Save Annotated Copy", "存储标注副本"] {
+            let measured = (title as NSString).size(withAttributes: [.font: font]).width
+            #expect(measured < available, "menu title \(title) needs \(measured) pt of \(available) pt")
+        }
+        let englishRow = ShortcutCatalog(menu: menu, language: .english).cards
+            .flatMap(\.rows).filter { $0.sources.map(\.id) == ["menu:Save Annotated Copy"] }
+        let chineseRow = ShortcutCatalog(menu: menu, language: .simplifiedChinese).cards
+            .flatMap(\.rows).filter { $0.sources.map(\.id) == ["menu:Save Annotated Copy"] }
+        #expect(englishRow.count == 1 && englishRow.first?.name == "Save Copy / Save Annotated Copy")
+        #expect(chineseRow.count == 1 && chineseRow.first?.name == "保存副本 / 存储标注副本")
+        #expect(englishRow.first?.keycaps == ["⌘", "S"] && chineseRow.first?.keycaps == ["⌘", "S"])
+        controller.enterAnnotateMode()
+        #expect(try !context.enabled("annotate.save.menu"))
+        #expect(item.title == String(localized: "Save Annotated Copy"))
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1061NativeFileSaveRoutesViewerAndAnnotateContexts() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        controller.window?.orderFront(nil)
+        let item = try context.item("annotate.save.menu")
+        #expect(item.keyEquivalent == "s" && item.keyEquivalentModifierMask == [.command])
+        #expect(try context.enabled("annotate.save.menu"))
+        #expect(item.title == String(localized: "Save Copy"))
+        let original = try Data(contentsOf: context.first)
+        try context.perform("annotate.save.menu")
+        let viewerTask = try #require(controller.editedCopyTask)
+        let viewerCopy = context.folder.appendingPathComponent("a-edited.png")
+        #expect(await viewerTask.value == .saved(viewerCopy))
+        #expect(try Data(contentsOf: context.first) == original)
+        #expect(FileManager.default.fileExists(atPath: viewerCopy.path))
+        context.ui.saved.removeAll()
+
+        controller.enterAnnotateMode()
+        #expect(try !context.enabled("annotate.save.menu"))
+        #expect(item.title == String(localized: "Save Annotated Copy"))
+        context.mark()
+        #expect(try context.enabled("annotate.save.menu"))
+        try context.perform("annotate.save.menu")
+        try await waitUntil("annotated copy saved", timeout: .seconds(60)) { context.ui.saved.count == 1 }
+        let annotatedCopy = context.folder.appendingPathComponent("a-annotated.png")
+        #expect(context.ui.saved == [annotatedCopy])
+        #expect(controller.session.isAnnotating)
+        #expect(controller.session.annotateMode?.needsPrompt == false)
+        #expect(try Data(contentsOf: context.first) == original)
+    }
+
     @Test(.timeLimit(.minutes(3))) func issue1061RegrantPresentationKeepsCopyPurposeInBothLocales() throws {
         let folder = URL(fileURLWithPath: "/tmp/MadoRegrantFixture")
         let english = try captureCatalog("en")

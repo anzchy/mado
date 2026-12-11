@@ -425,7 +425,11 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         return viewMenu.performKeyEquivalent(with: event)
     }
     @objc private func recogniseTable(_ item: NSMenuItem) { windowController()?.recogniseTable() }
-    @objc private func saveAnnotatedCopy(_ item: NSMenuItem) { windowController()?.saveAnnotatedCopy() }
+    @objc private func saveAnnotatedCopy(_ item: NSMenuItem) {
+        guard let controller = windowController() else { return }
+        if controller.session.isAnnotating { controller.saveAnnotatedCopy() }
+        else { controller.requestSaveEditedCopy() }
+    }
     @objc private func showDiagnostics(_ item: NSMenuItem) { openDiagnostics() }
     @objc private func showShortcuts(_ item: NSMenuItem) { openShortcuts() }
     @objc private func reportIssue(_ item: NSMenuItem) { openURL(EntryPoint.reportIssueURL) }
@@ -481,7 +485,13 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             return windowController()?.canFlipFromMenu == true
         }
         if item.action == #selector(recogniseTable(_:)) { return windowController()?.canRecogniseTableFromMenu == true }
-        if item.action == #selector(saveAnnotatedCopy(_:)) { return windowController()?.canSaveAnnotatedCopyFromMenu == true }
+        if item.action == #selector(saveAnnotatedCopy(_:)) {
+            let controller = windowController()
+            let annotating = controller?.session.isAnnotating == true
+            item.title = String(localized: annotating ? "Save Annotated Copy" : "Save Copy")
+            return annotating ? controller?.canSaveAnnotatedCopyFromMenu == true
+                : controller?.canSaveEditedCopyFromMenu == true
+        }
         if let raw = item.representedObject as? String, let entry = EntryPoint(rawValue: raw), entry.state == .comingSoon {
             item.isEnabled = false
             item.keyEquivalent = ""
