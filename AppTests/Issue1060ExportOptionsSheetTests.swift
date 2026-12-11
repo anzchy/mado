@@ -17,6 +17,33 @@ import MadoApplication
 
 @Suite(.timeLimit(.minutes(2))) @MainActor struct Issue1060ExportOptionsSheetTests {
 
+@Test @MainActor func issue1060SheetCompiledExportSizeLabelMatchesApprovedCopy() throws {
+    let appURL = Bundle(for: ExportOptionsSheet.self).bundleURL
+        .deletingLastPathComponent().appendingPathComponent("Mado.app")
+    let app = try #require(Bundle(url: appURL))
+    for (locale, expected, globalSize) in [("en", "Size", "Size"), ("zh-Hans", "尺寸", "大小")] {
+        let languageURL = try #require(app.url(forResource: locale, withExtension: "lproj"))
+        let languageBundle = try #require(Bundle(url: languageURL))
+        func compiled(_ key: String) -> String {
+            languageBundle.localizedString(forKey: key, value: nil, table: "Localizable")
+        }
+        #expect(compiled("Export Size") == expected)
+        #expect(compiled("Size") == globalSize)
+        let model = issue1060SheetModel()
+        let sheet = ExportOptionsSheet(model: model, localize: { key in
+            compiled(key == "Size" ? "Export Size" : key)
+        }, onCancel: {}, onSubmit: { _ in })
+        sheet.view.layoutSubtreeIfNeeded()
+        #expect(sheet.sizeLabel.stringValue == expected)
+        #expect(sheet.sizePopup.accessibilityLabel() == expected)
+        expectLayoutFits(layoutLabelMeasure(sheet.sizeLabel.stringValue,
+            font: sheet.sizeLabel.font ?? .systemFont(ofSize: 13), frame: sheet.sizeLabel.frame.size),
+            view: sheet.sizeLabel, shown: sheet.sizeLabel.stringValue, locale: locale,
+            test: "issue1060SheetCompiledExportSizeLabelMatchesApprovedCopy")
+        model.close()
+    }
+}
+
 @Test @MainActor func issue1060SheetShowsActualOptionsAndConditionalJPEGControls() throws {
     let model = issue1060SheetModel()
     let sheet = issue1060Sheet(model)

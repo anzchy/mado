@@ -3951,7 +3951,7 @@
     "Export": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Export"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "导出"}}}},
     "Export…": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Export…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "导出…"}}}},
     "Format": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Format"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "格式"}}}},
-    "Export Size": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Export Size"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "尺寸"}}}},
+    "Export Size": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Size"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "尺寸"}}}},
     "Original Size": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Original Size"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "原始尺寸"}}}},
     "JPEG Quality": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "JPEG Quality"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "JPEG 质量"}}}},
     "Metadata": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Metadata"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "元数据"}}}},
