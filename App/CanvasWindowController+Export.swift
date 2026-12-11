@@ -7,6 +7,7 @@ import MadoInfrastructure
 @MainActor private final class ViewerExportHostState: NSObject {
     var admitting = false
     var flow: ViewerExportFlow?
+    var flowOverride: ViewerExportFlow?
     var feedback: ((ViewerExportFlow.Result) -> Void)?
 }
 
@@ -23,6 +24,12 @@ extension CanvasWindowController {
     var exportFeedback: ((ViewerExportFlow.Result) -> Void)? {
         get { exportHost.feedback }
         set { exportHost.feedback = newValue }
+    }
+
+    /// Native host tests supply a controlled destination while keeping the real command and completion path.
+    var exportFlowOverride: ViewerExportFlow? {
+        get { exportHost.flowOverride }
+        set { exportHost.flowOverride = newValue }
     }
 
     var activeExportSheet: ExportOptionsSheet? { exportHost.flow?.activeSheet }
