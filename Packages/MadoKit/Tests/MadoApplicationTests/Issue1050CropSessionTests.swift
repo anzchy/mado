@@ -56,6 +56,31 @@ private func sessionCropRows(_ image: CGImage) -> [String] {
     return session
 }
 
+@MainActor private func finishCropUndoEvent() {
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050CropConfirmIsOneEventGroupedUndoStep() async {
+    let session = await cropShowingSession()
+    let undo = UndoManager()
+    undo.groupsByEvent = true
+    #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 3))
+    #expect(session.setPendingCrop(fromX: 1, fromY: 0, toX: 4, toY: 2))
+    #expect(session.confirmCrop(undoManager: undo, actionName: "Crop"))
+    finishCropUndoEvent()
+    #expect(undo.canUndo)
+    #expect(undo.undoActionName == "Crop")
+    undo.undo()
+    #expect(session.editRecipe == .identity)
+    #expect(!undo.canUndo)
+    #expect(undo.canRedo)
+    undo.redo()
+    #expect(session.editRecipe.crop == CropRect(fromX: 1, fromY: 0, toX: 4, toY: 2,
+                                                imageWidth: 4, imageHeight: 3))
+    #expect(!undo.canRedo)
+}
+
 @Test(.timeLimit(.minutes(2))) @MainActor
 func issue1050CropSessionConfirmCancelUndoRedoAndZoom() async throws {
     let session = await cropShowingSession()
