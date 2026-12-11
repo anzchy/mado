@@ -578,7 +578,7 @@ open class CanvasView: NSView {
         if let selected = try? internalCropRect() {
             NSColor.controlAccentColor.setStroke()
             let outline = NSBezierPath(rect: selected)
-            outline.lineWidth = 1 / CGFloat(window?.backingScaleFactor ?? 1)
+            outline.lineWidth = 1 / CGFloat(transform.backingScale)
             outline.stroke()
         }
         if showsKeyboardFocusRing, window?.firstResponder === self {
