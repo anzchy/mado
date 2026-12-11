@@ -16,6 +16,14 @@ private func cropPreview(width: Int, height: Int) -> CGImage {
                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
 }
 
+private func cropFullDetail(width: Int, height: Int) -> CGImage {
+    let provider = CGDataProvider(data: Data(repeating: 255, count: width * height * 4) as CFData)!
+    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                   bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+}
+
 private func cropColor(x: Int, y: Int) -> [UInt8] {
     [UInt8(20 + x * 17), UInt8(30 + y * 23), UInt8(60 + x + y), 255]
 }
@@ -82,5 +90,44 @@ func issue1050CanvasCropFitUsesOrientedCropDimensions() async {
         #expect(canvas.backdropFrame.sourceSize == CGSize(width: 4, height: 8))
         #expect(canvas.backdropFrame.transform.zoom == CanvasTransform.fitted(
             source: CGSize(width: 4, height: 8), viewport: canvas.bounds.size, backingScale: 1).zoom)
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050CanvasSmallCropRequestsFullSourceDetailImmediatelyAfterFit() async {
+    _ = NSApplication.shared
+    for turns in [0, 1] {
+        let session = ViewerSession()
+        let canvas = CanvasView(frame: CGRect(x: 0, y: 0, width: 300, height: 200), session: session)
+        var requests: [Int] = []
+        canvas.onResolutionNeeded = { requests.append($0) }
+        canvas.install(DecodedImage(image: cropPreview(width: 8, height: 6),
+                                    sourcePixelSize: CGSize(width: 1600, height: 1200)))
+        #expect(requests.allSatisfy { $0 < 1600 })
+        requests.removeAll()
+
+        let orientedSize = turns == 0 ? (1600, 1200) : (1200, 1600)
+        let crop = CropRect(fromX: 400, fromY: 300, toX: 600, toY: 450,
+                            imageWidth: orientedSize.0, imageHeight: orientedSize.1)
+        session.editRecipeState = EditRecipeState(generation: session.imageLoader.generation,
+            recipe: EditRecipe(orientation: Orientation(quarterTurns: turns), crop: crop))
+        canvas.refreshEditRecipe()
+        await canvas.waitForRecipeRenders()
+
+        #expect(canvas.backdropFrame.sourceSize == CGSize(width: 200, height: 150))
+        #expect(canvas.backdropFrame.transform.zoom == CanvasTransform.fitted(
+            source: CGSize(width: 200, height: 150), viewport: canvas.bounds.size, backingScale: 1).zoom)
+        #expect(requests == [1600], "fit must immediately request the complete 1600-pixel source edge")
+
+        canvas.install(DecodedImage(image: cropFullDetail(width: 1600, height: 1200),
+                                    sourcePixelSize: CGSize(width: 1600, height: 1200)))
+        await canvas.waitForRecipeRenders()
+        #expect(canvas.backdropFrame.image?.width == 200)
+        #expect(canvas.backdropFrame.image?.height == 150)
+        #expect(requests == [1600, 1600], "a sufficient detail frame may report demand once, then settles")
+
+        canvas.showFailure()
+        canvas.synchronizeViewport()
+        #expect(requests == [1600, 1600], "a failed or empty canvas has no detail demand")
     }
 }

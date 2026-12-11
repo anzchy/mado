@@ -277,9 +277,8 @@ open class CanvasView: NSView {
         if changedSize {
             session.beginCanvasImage()
             fit()
-        } else {
-            requestDetail()
         }
+        requestDetail()
         previousViewport = bounds.size
         needsDisplay = true
         publishBackdrop()
