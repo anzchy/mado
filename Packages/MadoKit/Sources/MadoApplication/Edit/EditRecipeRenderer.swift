@@ -10,6 +10,9 @@ public enum EditRecipeRenderer {
     /// space and depth. Throws `AnnotationFlattener.Failure.contextUnavailable` when no bitmap can be made.
     public static func render(_ image: CGImage, recipe: EditRecipe) throws -> CGImage {
         guard !recipe.isIdentity else { return image }
-        return try AnnotationFlattener.flatten(image, orientation: recipe.orientation.exifValue, marks: [])
+        let crop = recipe.crop.map {
+            CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+        }
+        return try AnnotationFlattener.flatten(image, orientation: recipe.orientation.exifValue, marks: [], crop: crop)
     }
 }
