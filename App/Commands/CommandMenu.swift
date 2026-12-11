@@ -52,6 +52,13 @@ final class CommandMainMenu: NSMenu {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // A plain ⌘H/⌘V item earlier in the main menu can claim its shifted form before View is searched.
+        // Give the exact viewer flip equivalents to their native View items first.
+        let flipOwner = commandOwner
+        nonisolated(unsafe) let flipEvent = event
+        if MainActor.assumeIsolated({ [flipOwner] in flipOwner?.performViewerFlipKeyEquivalent(flipEvent) == true }) {
+            return true
+        }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             let allowsBareEquivalent = MainActor.assumeIsolated {
                 NSApp.keyWindow?.windowController is CanvasWindowController
@@ -107,8 +114,11 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     /// only while such an image is shown; `menuNeedsUpdate` puts it under Rotate Right or takes it out.
     private let rotateReason = NSMenuItem(title: String(localized: "Only still images can be rotated (not GIF, PDF or RAW)"),
                                           action: nil, keyEquivalent: "")
+    private let flipReason = NSMenuItem(title: String(localized: "Only still images can be flipped (not GIF, PDF or RAW)"),
+                                        action: nil, keyEquivalent: "")
     private var viewMenu: NSMenu?
     private var rotateRightItem: NSMenuItem?
+    private var flipVerticalItem: NSMenuItem?
 
     init(preferencesStore: any DisplayPreferencesStore, openWithoutWindow: @escaping () -> Void,
          openSettings: @escaping () -> Void, openDiagnostics: @escaping () -> Void,
@@ -254,8 +264,23 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         rotateRight.setAccessibilityIdentifier("viewer.rotate-right.menu")
         rotateReason.identifier = NSUserInterfaceItemIdentifier("viewer.rotate-unavailable.menu")
         rotateReason.setAccessibilityIdentifier("viewer.rotate-unavailable.menu")
+        let flipHorizontal = view.addItem(withTitle: String(localized: "Flip Horizontal"),
+            action: #selector(flipHorizontal(_:)), keyEquivalent: "h")
+        flipHorizontal.keyEquivalentModifierMask = [.shift, .command]
+        flipHorizontal.target = self
+        flipHorizontal.identifier = NSUserInterfaceItemIdentifier("viewer.flip-horizontal.menu")
+        flipHorizontal.setAccessibilityIdentifier("viewer.flip-horizontal.menu")
+        let flipVertical = view.addItem(withTitle: String(localized: "Flip Vertical"),
+            action: #selector(flipVertical(_:)), keyEquivalent: "v")
+        flipVertical.keyEquivalentModifierMask = [.shift, .command]
+        flipVertical.target = self
+        flipVertical.identifier = NSUserInterfaceItemIdentifier("viewer.flip-vertical.menu")
+        flipVertical.setAccessibilityIdentifier("viewer.flip-vertical.menu")
+        flipReason.identifier = NSUserInterfaceItemIdentifier("viewer.flip-unavailable.menu")
+        flipReason.setAccessibilityIdentifier("viewer.flip-unavailable.menu")
         viewMenu = view
         rotateRightItem = rotateRight
+        flipVerticalItem = flipVertical
         let recognise = view.addItem(withTitle: String(localized: "Recognise Text"),
             action: #selector(recogniseText(_:)), keyEquivalent: "")
         recognise.target = self
@@ -340,6 +365,15 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     func makeViewerMoreMenu(fileName: String?) -> NSMenu {
         let menu = NSMenu(title: String(localized: "More browse actions"))
         if let fileName { menu.addItem(.sectionHeader(title: fileName)) }
+        let flipHorizontal = menu.addItem(withTitle: String(localized: "Flip Horizontal"),
+            action: #selector(flipHorizontal(_:)), keyEquivalent: "")
+        flipHorizontal.target = self
+        flipHorizontal.setAccessibilityIdentifier("viewer.more.flip-horizontal")
+        let flipVertical = menu.addItem(withTitle: String(localized: "Flip Vertical"),
+            action: #selector(flipVertical(_:)), keyEquivalent: "")
+        flipVertical.target = self
+        flipVertical.setAccessibilityIdentifier("viewer.more.flip-vertical")
+        menu.addItem(.separator())
         let inspector = menu.addItem(withTitle: String(localized: "Show image information"), action: #selector(invoke(_:)),
                                      keyEquivalent: "")
         inspector.target = self
@@ -381,6 +415,15 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     @objc private func recogniseText(_ item: NSMenuItem) { windowController()?.recogniseText() }
     @objc private func rotateLeft(_ item: NSMenuItem) { windowController()?.rotate(.left, actionName: item.title) }
     @objc private func rotateRight(_ item: NSMenuItem) { windowController()?.rotate(.right, actionName: item.title) }
+    @objc private func flipHorizontal(_ item: NSMenuItem) { windowController()?.flip(.horizontal, actionName: item.title) }
+    @objc private func flipVertical(_ item: NSMenuItem) { windowController()?.flip(.vertical, actionName: item.title) }
+    func performViewerFlipKeyEquivalent(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
+        guard modifiers == [.shift, .command],
+              let controller = windowController(), controller.canFlipFromMenu,
+              !(controller.window?.firstResponder is NSTextInputClient), let viewMenu else { return false }
+        return viewMenu.performKeyEquivalent(with: event)
+    }
     @objc private func recogniseTable(_ item: NSMenuItem) { windowController()?.recogniseTable() }
     @objc private func saveAnnotatedCopy(_ item: NSMenuItem) { windowController()?.saveAnnotatedCopy() }
     @objc private func showDiagnostics(_ item: NSMenuItem) { openDiagnostics() }
@@ -434,6 +477,9 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if item.action == #selector(rotateLeft(_:)) || item.action == #selector(rotateRight(_:)) {
             return windowController()?.canRotateFromMenu == true
         }
+        if item.action == #selector(flipHorizontal(_:)) || item.action == #selector(flipVertical(_:)) {
+            return windowController()?.canFlipFromMenu == true
+        }
         if item.action == #selector(recogniseTable(_:)) { return windowController()?.canRecogniseTableFromMenu == true }
         if item.action == #selector(saveAnnotatedCopy(_:)) { return windowController()?.canSaveAnnotatedCopyFromMenu == true }
         if let raw = item.representedObject as? String, let entry = EntryPoint(rawValue: raw), entry.state == .comingSoon {
@@ -483,7 +529,7 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             commandModified: item.keyEquivalentModifierMask.contains(.command)) ?? (id == .open)
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
-        if menu === viewMenu { updateRotateReason(in: menu); return }
+        if menu === viewMenu { updateRotateReason(in: menu); updateFlipReason(in: menu); return }
         guard menu === extensionMenu else { return }
         extensionMenu.removeAllItems()
         addFolderItem(.clearFilter, to: extensionMenu)
@@ -501,6 +547,12 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         guard windowController()?.showsRotateUnavailableReason == true, let rotateRightItem,
               case let index = menu.index(of: rotateRightItem), index >= 0 else { return }
         menu.insertItem(rotateReason, at: index + 1)
+    }
+    private func updateFlipReason(in menu: NSMenu) {
+        if flipReason.menu === menu { menu.removeItem(flipReason) }
+        guard windowController()?.showsFlipUnavailableReason == true, let flipVerticalItem,
+              case let index = menu.index(of: flipVerticalItem), index >= 0 else { return }
+        menu.insertItem(flipReason, at: index + 1)
     }
     func menuWillOpen(_ menu: NSMenu) {
         trackingMenus.insert(ObjectIdentifier(menu))

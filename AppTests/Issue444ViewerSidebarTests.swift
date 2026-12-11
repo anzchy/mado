@@ -213,13 +213,14 @@ func i444ReturnToGridToolMatchesEscapeOnTwinControllers(index: Int) async throws
         menu.update()
         menu.items.compactMap(\.submenu).forEach { $0.update() }
         #expect(menu.items.map { $0.isSeparatorItem ? "—" : $0.title }
-            == ["003.png", inspector ? "Hide image information" : "Show image information", "—",
+            == ["003.png", "Flip Horizontal", "Flip Vertical", "—",
+                inspector ? "Hide image information" : "Show image information", "—",
                 "Appearance", "Always Show Tools", "Keyboard Shortcuts"], "inspector \(inspector)")
-        try #require(menu.items.count == 6)
+        try #require(menu.items.count == 9)
         #expect(!menu.items[0].isEnabled, "the file name header is not a command")
         #expect(!menu.items.contains { $0.title.contains("avorite") || $0.title.contains("ilmstrip") || $0.title.contains("收藏") })
-        #expect(menu.items[4].state == .on)
-        let appearance = try #require(menu.items[3].submenu)
+        #expect(menu.items[7].state == .on)
+        let appearance = try #require(menu.items[6].submenu)
         #expect(appearance.items.map(\.state) == [.off, .off, .on])
         // A submenu's parent item carries AppKit's submenuAction:; only command items have twins.
         for item in issue444Items(menu) where item.action != nil && item.submenu == nil {
@@ -244,18 +245,18 @@ func i444ReturnToGridToolMatchesEscapeOnTwinControllers(index: Int) async throws
     try await scene.openGrid()
     try await scene.enterViewer()
     func more() throws -> NSMenu { try #require(scene.overlay?.moreMenuProvider?()) }
-    try more().performActionForItem(at: 1)
+    try more().performActionForItem(at: 4)
     scene.layout()
     #expect(scene.controller.inspectorVisible)
     for (index, expected) in [DisplayAppearance.system, .light, .dark].enumerated() {
-        let appearance = try #require(try more().items[3].submenu)
+        let appearance = try #require(try more().items[6].submenu)
         appearance.performActionForItem(at: index)
         #expect(scene.store.value.appearance == expected)
     }
     let always = scene.store.value.alwaysShowTools
-    try more().performActionForItem(at: 4)
+    try more().performActionForItem(at: 7)
     #expect(scene.store.value.alwaysShowTools == !always)
-    try more().performActionForItem(at: 5)
+    try more().performActionForItem(at: 8)
     #expect(scene.shortcuts == 1)
 }
 

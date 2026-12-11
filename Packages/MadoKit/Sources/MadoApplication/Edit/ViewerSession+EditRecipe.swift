@@ -4,13 +4,16 @@ import MadoCore
 /// P5-03 (#1048): which way a rotate command turns the image.
 public enum RotationDirection: Sendable { case left, right }
 
+/// The displayed axis mirrored by a viewer flip command.
+public enum FlipAxis: Sendable { case horizontal, vertical }
+
 struct EditRecipeState {
     let generation: UUID
     var recipe: EditRecipe
 }
 
-/// P5-03 (#1048): the viewer's EditRecipe. It belongs to the shown image: opening another image starts from the
-/// identity recipe, and it is dropped with the Session (ADR-0007). Each rotation is one undo step.
+/// P5-03 (#1048, #1049): the viewer's EditRecipe. It belongs to the shown image: opening another image starts from
+/// the identity recipe, and it is dropped with the Session (ADR-0007). Each rotation or flip is one undo step.
 extension ViewerSession {
     /// The recipe of the shown image; the identity recipe when it has none.
     public var editRecipe: EditRecipe {
@@ -33,6 +36,16 @@ extension ViewerSession {
         let orientation = editRecipe.orientation
         var recipe = editRecipe
         recipe.orientation = direction == .right ? orientation.rotatedRight() : orientation.rotatedLeft()
+        setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
+    }
+
+    /// Flips the displayed image along `axis`; one undo step on the same window UndoManager used by rotation.
+    public func flip(_ axis: FlipAxis, undoManager: UndoManager?, actionName: String? = nil) {
+        guard !isAnnotating, imageLoader.presented != nil else { return }
+        var recipe = editRecipe
+        recipe.orientation = axis == .horizontal
+            ? recipe.orientation.flippedHorizontally()
+            : recipe.orientation.flippedVertically()
         setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
     }
 
