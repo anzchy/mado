@@ -202,7 +202,9 @@ open class CanvasView: NSView {
     private func startRecipeRender(_ input: PendingRecipe) {
         guard input.token == recipeRenderToken else { return }
         let render = renderRecipe, execute = recipeRenderExecutor
-        let source = input.result.image, recipe = input.recipe, validity = RecipeRenderValidity()
+        let source = input.result.image
+        let recipe = Self.previewRecipe(input.recipe, decoded: input.result)
+        let validity = RecipeRenderValidity()
         recipeRenderValidity = validity
         recipeRender = Task { [weak self] in
             let outcome: Result<CGImage, any Error>
@@ -217,6 +219,32 @@ open class CanvasView: NSView {
         }
     }
 
+    /// The session keeps crop edges in full-source oriented pixels; ImageIO may supply a smaller upright bitmap.
+    /// Cover every touched preview pixel, including fractional edges, without changing the export recipe.
+    private static func previewRecipe(_ recipe: EditRecipe, decoded: DecodedImage) -> EditRecipe {
+        guard let crop = recipe.crop else { return recipe }
+        let turned = !recipe.orientation.quarterTurns.isMultiple(of: 2)
+        let full = decoded.sourcePixelSize
+        let fullWidth = turned ? full.height : full.width
+        let fullHeight = turned ? full.width : full.height
+        let previewWidth = turned ? decoded.image.height : decoded.image.width
+        let previewHeight = turned ? decoded.image.width : decoded.image.height
+        guard fullWidth > 0, fullHeight > 0 else { return recipe }
+
+        func edges(_ origin: Int, _ length: Int, full: CGFloat, preview: Int) -> (Int, Int) {
+            let scale = CGFloat(preview) / full
+            let near = min(max(0, Int((CGFloat(origin) * scale).rounded(.down))), preview - 1)
+            let far = min(preview, max(near + 1, Int((CGFloat(origin + length) * scale).rounded(.up))))
+            return (near, far)
+        }
+        let (left, right) = edges(crop.x, crop.width, full: fullWidth, preview: previewWidth)
+        let (top, bottom) = edges(crop.y, crop.height, full: fullHeight, preview: previewHeight)
+        var mapped = recipe
+        mapped.crop = CropRect(fromX: left, fromY: top, toX: right, toY: bottom,
+                               imageWidth: previewWidth, imageHeight: previewHeight)
+        return mapped
+    }
+
     private func finishRecipeRender(_ input: PendingRecipe, outcome: Result<CGImage, any Error>) {
         recipeRender = nil
         recipeRenderValidity = nil
@@ -225,7 +253,9 @@ open class CanvasView: NSView {
             case .success(let shown):
                 let size = input.result.sourcePixelSize
                 let turned = !input.recipe.orientation.quarterTurns.isMultiple(of: 2)
-                show(shown, size: turned ? CGSize(width: size.height, height: size.width) : size)
+                let oriented = turned ? CGSize(width: size.height, height: size.width) : size
+                let logicalSize = input.recipe.crop.map { CGSize(width: $0.width, height: $0.height) } ?? oriented
+                show(shown, size: logicalSize)
             case .failure(let error):
                 // A current recipe that cannot be drawn shows the decoded image at its own size.
                 recipeRenderFailed(error)
@@ -437,7 +467,13 @@ open class CanvasView: NSView {
         let backing = window?.backingScaleFactor ?? 1
         let viewport = CGSize(width: max(1, bounds.width - 32) * backing,
                               height: max(1, bounds.height - 32) * backing)
-        onResolutionNeeded?(CanvasDecodePolicy.maximumPixelSize(source: sourceSize, viewport: viewport,
+        // The decoder sizes the complete source bitmap, even though geometry now measures the cropped output.
+        let original = delivered?.sourcePixelSize ?? sourceSize
+        let turned = !session.isAnnotating && !session.editRecipe.orientation.quarterTurns.isMultiple(of: 2)
+        let full = turned ? CGSize(width: original.height, height: original.width) : original
+        let decodeViewport = CGSize(width: viewport.width * full.width / sourceSize.width,
+                                    height: viewport.height * full.height / sourceSize.height)
+        onResolutionNeeded?(CanvasDecodePolicy.maximumPixelSize(source: full, viewport: decodeViewport,
                                                                 zoom: transform.zoom))
     }
 
