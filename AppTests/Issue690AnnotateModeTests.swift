@@ -20,8 +20,10 @@ import MadoMacUI
     /// #690 fix r1: the open panel that re-grants a root after a refused direct write; nil cancels.
     var regrant: (@MainActor (URL) -> URL?)?
     var regrantRequests: [URL] = []
-    func regrantFolder(_ folder: URL, window: NSWindow?) async -> URL? {
+    var regrantPurposes: [FolderRegrantPurpose] = []
+    func regrantFolder(_ folder: URL, purpose: FolderRegrantPurpose, window: NSWindow?) async -> URL? {
         regrantRequests.append(folder)
+        regrantPurposes.append(purpose)
         return regrant?(folder)
     }
     func askToLeave(_ reason: AnnotateLeaveReason, window: NSWindow?,
@@ -265,7 +267,8 @@ private func issue690ExpectFlattened(_ image: CGImage, original: CGImage) throws
         defer { context.close() }
         let controller = try await context.open()
         #expect(try context.enabled("command.next.menu"))
-        #expect(try !context.enabled("annotate.save.menu"))
+        // #1061: the same native row now saves an ordinary Viewer copy too.
+        #expect(try context.enabled("annotate.save.menu"))
         #expect(try context.item("annotate.save.menu").keyEquivalent == "s")
         controller.enterAnnotateMode()
         for id in ["command.next.menu", "command.previous.menu", "command.open.menu", "annotate.save.menu"] {
@@ -1021,6 +1024,7 @@ private final class Issue690FlattenGate: @unchecked Sendable {
         #expect(await issue690Eventually { context.ui.saved.count == 1 || !context.ui.failures.isEmpty })
         #expect(context.ui.regrantRequests.map { $0.resolvingSymlinksInPath().path }
                 == [context.folder.resolvingSymlinksInPath().path])
+        #expect(context.ui.regrantPurposes == [.annotatedCopy])
         #expect(context.ui.saved.map(\.lastPathComponent) == ["a-annotated.png"])
         #expect(context.ui.panelRequests.isEmpty && context.ui.failures.isEmpty)
         #expect(controller.session.annotateMode?.directRefused == false)
@@ -1055,6 +1059,7 @@ private final class Issue690FlattenGate: @unchecked Sendable {
         controller.saveAnnotatedCopy()
         #expect(await issue690Eventually { !context.ui.failures.isEmpty || !context.ui.saved.isEmpty })
         #expect(context.ui.regrantRequests.count == 1, "\(answer)")
+        #expect(context.ui.regrantPurposes == [.annotatedCopy], "\(answer)")
         #expect(context.ui.panelRequests.map(\.name) == ["a-annotated.png"], "\(answer)")
         #expect(context.ui.failures == [.permissionDenied], "\(answer): the cancelled panel reports the refusal")
         #expect(context.ui.saved.isEmpty, "\(answer): nothing was written directly")

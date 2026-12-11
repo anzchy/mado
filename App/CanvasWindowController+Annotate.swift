@@ -7,6 +7,30 @@ import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
 
+enum FolderRegrantPurpose {
+    case annotatedCopy, editedCopy
+
+    struct Presentation {
+        let title: String
+        let prompt: String
+        let message: String
+    }
+
+    func presentation(folder: URL, localize: (String) -> String) -> Presentation {
+        let title = localize("Grant Folder Access")
+        let prompt = localize("Grant Folder")
+        let message: String
+        switch self {
+        case .annotatedCopy:
+            message = String(format: localize("To save the annotated copy in “%@”, grant access to this folder again."),
+                             folder.lastPathComponent)
+        case .editedCopy:
+            message = localize("Mado isn't allowed to write in this folder.")
+        }
+        return Presentation(title: title, prompt: prompt, message: message)
+    }
+}
+
 /// The native surfaces Annotate Mode asks through; tests replace them.
 @MainActor protocol AnnotateNativeUI: AnyObject {
     /// 存储/不存储/取消 for unsaved marks.
@@ -17,7 +41,7 @@ import MadoMacUI
     func showSaved(_ url: URL, window: NSWindow?)
     func showSaveFailure(_ error: AnnotatedCopyError, window: NSWindow?)
     /// ADR-006: the system open panel on a root whose stored bookmark refused a write; nil when cancelled.
-    func regrantFolder(_ folder: URL, window: NSWindow?) async -> URL?
+    func regrantFolder(_ folder: URL, purpose: FolderRegrantPurpose, window: NSWindow?) async -> URL?
 }
 
 /// What to do once a leave that asked 存储/不存储/取消 has been answered (and any save has finished).
@@ -78,12 +102,12 @@ struct AnnotatePendingLeave {
     }
 
     /// ADR-006: the system open panel on the folder, as for any grant; choosing it again replaces the stored bookmark.
-    func regrantFolder(_ folder: URL, window: NSWindow?) async -> URL? {
+    func regrantFolder(_ folder: URL, purpose: FolderRegrantPurpose, window: NSWindow?) async -> URL? {
         let panel = NSOpenPanel()
-        panel.title = String(localized: "Grant Folder Access")
-        panel.prompt = String(localized: "Grant Folder")
-        panel.message = String(format: String(localized: "To save the annotated copy in “%@”, grant access to this folder again."),
-                               folder.lastPathComponent)
+        let presentation = purpose.presentation(folder: folder) { String(localized: String.LocalizationValue($0)) }
+        panel.title = presentation.title
+        panel.prompt = presentation.prompt
+        panel.message = presentation.message
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -549,7 +573,7 @@ extension CanvasWindowController {
     /// or when the selection cannot be granted.
     private func annotateRegrant(_ root: AccessRootID, source: URL, services: AccessServices) async -> AccessRequest? {
         guard let folder = await services.files.rootURL(root),
-              let chosen = await annotateUI.regrantFolder(folder, window: window),
+              let chosen = await annotateUI.regrantFolder(folder, purpose: .annotatedCopy, window: window),
               let result = try? await services.reselect(root, folder: chosen, reference: nil), result.restored,
               let covering = await services.files.rootCovering(source) else { return nil }
         return .root(covering, file: source)

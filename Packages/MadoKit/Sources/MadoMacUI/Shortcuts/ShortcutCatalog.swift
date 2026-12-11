@@ -48,6 +48,7 @@ public struct ShortcutCatalog: Sendable {
         struct MenuKey {
             let key: String
             let modifiers: NSEvent.ModifierFlags
+            let title: String
         }
         var menuKeys: [String: [MenuKey]] = [:]
         func collect(_ menu: NSMenu) {
@@ -55,7 +56,7 @@ public struct ShortcutCatalog: Sendable {
                 if let submenu = item.submenu { collect(submenu) }
                 if !item.keyEquivalent.isEmpty, let action = item.action {
                     menuKeys[NSStringFromSelector(action), default: []].append(
-                        MenuKey(key: item.keyEquivalent, modifiers: item.keyEquivalentModifierMask))
+                        MenuKey(key: item.keyEquivalent, modifiers: item.keyEquivalentModifierMask, title: item.title))
                 }
             }
         }
@@ -109,6 +110,8 @@ public struct ShortcutCatalog: Sendable {
             menuRow("focusGridSearch:", "Search Current Folder", "搜索当前文件夹", requiredCommand: .search),
             menuRow("toggleSidebar:", "Show / Hide Sidebar", "显示 / 隐藏侧栏"),
         ].compactMap { $0 }
+        let annotatedSaveTitle = menuKeys["saveAnnotatedCopy:"]?.first?.title
+        let showsAnnotatedSave = annotatedSaveTitle == "Save Annotated Copy" || annotatedSaveTitle == "存储标注副本"
         let viewer = [
             commandRow([.previous, .next], "Previous / Next Image", "上一张 / 下一张",
                 singleNames: [("Previous Image", "上一张"), ("Next Image", "下一张")]),
@@ -119,7 +122,8 @@ public struct ShortcutCatalog: Sendable {
                 singleNames: [("Zoom In", "放大"), ("Zoom Out", "缩小")]),
             keyRow("viewer-tab", ["Tab"], "Recall Tools", "唤回工具"),
             menuRow("enterAnnotate:", "Annotate", "标注"),
-            menuRow("saveAnnotatedCopy:", "Save Annotated Copy", "存储标注副本"),
+            menuRow("saveAnnotatedCopy:", showsAnnotatedSave ? "Save Annotated Copy" : "Save Copy",
+                    showsAnnotatedSave ? "存储标注副本" : "保存副本"),
             menuRow("rotateLeft:", "Rotate Left", "向左旋转"),
             menuRow("rotateRight:", "Rotate Right", "向右旋转"),
             menuRow("flipHorizontal:", "Flip Horizontal", "水平翻转"),
