@@ -11,6 +11,16 @@ private final class RecipeRenderValidity: Sendable {
     var isCurrent: Bool { current.withLock { $0 } }
 }
 
+/// Pixels actually installed for one committed recipe, with the decoder's full upright source size.
+/// Viewport changes do not change this content identity.
+public struct ViewerRecognitionInput: Sendable {
+    public let image: CGImage
+    public let recipe: EditRecipe
+    public let sourcePixelSize: CGSize
+    public let decodedPixelSize: CGSize
+    fileprivate let recipeVersion: UInt64
+}
+
 /// Reusable renderer and input adapter. Geometry is pure; zoom intent belongs to the Session.
 @MainActor
 open class CanvasView: NSView {
@@ -23,6 +33,7 @@ open class CanvasView: NSView {
     private var decodedFrame: CGImage?
     /// Recipe whose pixels were successfully installed; nil for a decoded fallback after render failure.
     private var displayedRecipe: EditRecipe?
+    private var recognitionRecipeVersion: UInt64 = 0
     /// P5-03 (#1048): the last decoded image as delivered, before the EditRecipe; nil while opening or failed.
     private var delivered: DecodedImage?
     /// P5-03 (#1048): the shown image's ImageIO type, which decides whether it can be edited; nil while none is shown.
@@ -86,6 +97,26 @@ open class CanvasView: NSView {
         let background = NSColor(srgbRed: components[0], green: components[1], blue: components[2], alpha: components[3])
         return CanvasBackdropFrame(image: decodedFrame, sourceSize: sourceSize, transform: transform,
             canvasSize: bounds.size, background: background, generation: backdropGeneration)
+    }
+
+    /// A pending or failed nonidentity render cannot authorize recognition from older or raw fallback pixels.
+    public var currentRecognitionInput: ViewerRecognitionInput? {
+        guard let image = decodedFrame, let delivered, displayedRecipe == session.editRecipe,
+              recipeRender == nil, pendingRecipe == nil, !session.isAnnotating,
+              (session.editRecipe.isIdentity || session.imageLoader.presented != nil) else { return nil }
+        if let shown = session.imageLoader.presented?.key {
+            if let item = delivered.itemID, item != shown.itemID { return nil }
+            if let revision = delivered.revision, revision != shown.revision { return nil }
+        }
+        return ViewerRecognitionInput(image: image, recipe: session.editRecipe,
+            sourcePixelSize: delivered.sourcePixelSize,
+            decodedPixelSize: CGSize(width: delivered.image.width, height: delivered.image.height),
+            recipeVersion: recognitionRecipeVersion)
+    }
+
+    public func recognitionInputIsCurrent(_ input: ViewerRecognitionInput) -> Bool {
+        guard let current = currentRecognitionInput else { return false }
+        return current.recipeVersion == input.recipeVersion && current.recipe == input.recipe
     }
 
     /// Internal B1 seam; the eventual viewer command owns exposure and focus routing.
@@ -265,6 +296,7 @@ open class CanvasView: NSView {
 
     /// P5-03 (#1048): shows the delivered image again after the Session's EditRecipe changed.
     public func refreshEditRecipe() {
+        recognitionRecipeVersion &+= 1
         guard let delivered else { return }
         present(delivered)
     }
