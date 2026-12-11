@@ -45,8 +45,8 @@ public struct Orientation: Hashable, Sendable, CaseIterable {
     }
 }
 
-/// P5-03 (#1048, GLOSSARY): the non-destructive changes the viewer applies to the current image. This ticket holds
-/// the Orientation; the rectangular Crop follows in a later ticket. Not kept across closing the window (ADR-0007).
+/// P5-03 (#1048, #1050, GLOSSARY): non-destructive Orientation and Crop for the shown image.
+/// Not kept across closing the window (ADR-0007).
 public struct EditRecipe: Hashable, Sendable {
     public var orientation: Orientation
     public var crop: CropRect?
