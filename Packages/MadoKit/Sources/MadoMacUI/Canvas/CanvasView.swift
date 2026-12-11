@@ -52,6 +52,7 @@ open class CanvasView: NSView {
     private var pendingRecipe: PendingRecipe?
     private var backdropGeneration: UInt64 = 0
     private var cropOverlayGeneration: UUID?
+    private var cropOverlaySourceSize: CGSize?
     private var sourceSize = CGSize.zero
     private var message: String?
     private var dragPoint: CGPoint?
@@ -84,14 +85,59 @@ open class CanvasView: NSView {
     }
 
     /// Internal B1 seam; the eventual viewer command owns exposure and focus routing.
-    @discardableResult public func beginInternalCrop() throws -> Bool { throw InternalCropStub.unimplemented }
-    @discardableResult public func selectInternalCrop(from start: CGPoint, to end: CGPoint) throws -> Bool {
-        throw InternalCropStub.unimplemented
+    @discardableResult public func beginInternalCrop() throws -> Bool {
+        guard cropFrameIsCurrent, let delivered, EditRecipe.isEditable(formatIdentifier: formatIdentifier),
+              session.beginCrop(sourceWidth: Int(delivered.sourcePixelSize.width),
+                                sourceHeight: Int(delivered.sourcePixelSize.height)) else { return false }
+        cropOverlayGeneration = session.imageLoader.generation
+        cropOverlaySourceSize = delivered.sourcePixelSize
+        needsDisplay = true
+        return true
     }
-    public func internalCropRect() throws -> CGRect? { throw InternalCropStub.unimplemented }
-    public func cancelInternalCrop() throws { throw InternalCropStub.unimplemented }
+    @discardableResult public func selectInternalCrop(from start: CGPoint, to end: CGPoint) throws -> Bool {
+        guard cropOverlayIsCurrent, let delivered else { return false }
+        let full = delivered.sourcePixelSize
+        let size = session.editRecipe.orientation.orientedSize(width: Int(full.width), height: Int(full.height))
+        let rect = ViewerCropOverlay.rectangle(from: start, to: end, frame: backdropFrame,
+            existing: session.editRecipe.crop, orientedSize: CGSize(width: size.width, height: size.height))
+        let selected = session.setPendingCrop(fromX: rect.x, fromY: rect.y,
+            toX: rect.x + rect.width, toY: rect.y + rect.height)
+        if selected { needsDisplay = true }
+        return selected
+    }
+    public func internalCropRect() throws -> CGRect? {
+        guard cropOverlayIsCurrent, let rect = session.pendingCrop else { return nil }
+        return ViewerCropOverlay.projected(rect, frame: backdropFrame, existing: session.editRecipe.crop)
+    }
+    public func cancelInternalCrop() throws { retireCropOverlay() }
     @discardableResult public func confirmInternalCrop(undoManager: UndoManager?) throws -> Bool {
-        throw InternalCropStub.unimplemented
+        guard cropOverlayIsCurrent else { return false }
+        let confirmed = session.confirmCrop(undoManager: undoManager)
+        if confirmed {
+            cropOverlayGeneration = nil
+            cropOverlaySourceSize = nil
+            refreshEditRecipe()
+            needsDisplay = true
+        }
+        return confirmed
+    }
+
+    private var cropFrameIsCurrent: Bool {
+        delivered != nil && decodedFrame != nil && sourceSize.width > 0 && sourceSize.height > 0 &&
+            recipeRender == nil && pendingRecipe == nil && !session.isAnnotating &&
+            session.imageLoader.presented != nil
+    }
+
+    private var cropOverlayIsCurrent: Bool {
+        cropFrameIsCurrent && cropOverlayGeneration == session.imageLoader.generation &&
+            cropOverlaySourceSize == delivered?.sourcePixelSize
+    }
+
+    private func retireCropOverlay() {
+        cropOverlayGeneration = nil
+        cropOverlaySourceSize = nil
+        session.cancelCrop()
+        needsDisplay = true
     }
 
     private func publishBackdrop() {
@@ -122,6 +168,11 @@ open class CanvasView: NSView {
     public override var acceptsFirstResponder: Bool { true }
     public override var mouseDownCanMoveWindow: Bool { false }
 
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { retireCropOverlay() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     private func hideKeyboardFocusRing() {
         let wasVisible = showsKeyboardFocusRing
         showsKeyboardFocusRing = false
@@ -146,6 +197,7 @@ open class CanvasView: NSView {
     }
 
     public func beginOpening() {
+        retireCropOverlay()
         if !preserveKeyboardFocusRingForOpening { hideKeyboardFocusRing() }
         image = nil
         decodedFrame = nil
@@ -166,6 +218,7 @@ open class CanvasView: NSView {
     }
 
     public func showFailure() {
+        retireCropOverlay()
         dragPoint = nil
         image = nil
         decodedFrame = nil
@@ -499,6 +552,12 @@ open class CanvasView: NSView {
             let rectangle = NSRect(x: origin.x, y: origin.y, width: end.x - origin.x, height: end.y - origin.y)
             image.draw(in: rectangle, from: .zero, operation: .sourceOver, fraction: 1,
                        respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none])
+        }
+        if let selected = try? internalCropRect() {
+            NSColor.controlAccentColor.setStroke()
+            let outline = NSBezierPath(rect: selected)
+            outline.lineWidth = 1 / CGFloat(window?.backingScaleFactor ?? 1)
+            outline.stroke()
         }
         if showsKeyboardFocusRing, window?.firstResponder === self {
             effectiveAppearance.performAsCurrentDrawingAppearance {
