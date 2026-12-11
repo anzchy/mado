@@ -309,3 +309,149 @@ func issue1050B1MediumFailedCropFrameRefusesNewDraftThenRecovers() async {
     scene.window.undoManager?.undo()
     #expect(scene.session.editRecipe.crop == first)
 }
+
+@MainActor private final class MediumBackingWindow: NSWindow {
+    var imposedBackingScale: CGFloat = 1
+    override var backingScaleFactor: CGFloat { imposedBackingScale }
+}
+
+@MainActor private func mediumRaster(_ canvas: CanvasView, backing: Int) throws -> NSBitmapImageRep {
+    let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil,
+        pixelsWide: Int(canvas.bounds.width) * backing, pixelsHigh: Int(canvas.bounds.height) * backing,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    rep.size = canvas.bounds.size
+    canvas.cacheDisplay(in: canvas.bounds, to: rep)
+    return rep
+}
+
+private func mediumRGB(_ rep: NSBitmapImageRep, x: Int, y: Int) -> [Int] {
+    guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return [] }
+    return [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
+}
+
+@MainActor private func mediumAssertRasterEdges(baseline: NSBitmapImageRep,
+                                                 selected: NSBitmapImageRep, backing: Int) {
+    let row = baseline.pixelsHigh / 2
+    let background = mediumRGB(baseline, x: 0, y: row)
+    var runs: [(start: Int, width: Int, color: [Int])] = []
+    for x in 0..<baseline.pixelsWide {
+        let color = mediumRGB(baseline, x: x, y: row)
+        if let last = runs.indices.last, runs[last].color == color { runs[last].width += 1 }
+        else { runs.append((x, 1, color)) }
+    }
+    let imageRuns = runs.filter { $0.color != background && $0.width >= 8 * backing }
+    #expect(imageRuns.count == 4, "four literal rendered source-pixel color bands must be visible")
+    guard imageRuns.count == 4 else { return }
+    let edges = [imageRuns[1].start, imageRuns[3].start]
+    let changed = (0..<baseline.pixelsWide).filter { x in
+        let before = mediumRGB(baseline, x: x, y: row)
+        let after = mediumRGB(selected, x: x, y: row)
+        return zip(before, after).contains { abs($0 - $1) >= 8 }
+    }
+    #expect(!changed.isEmpty)
+    #expect(changed.allSatisfy { x in edges.contains { abs(x - $0) <= 1 } },
+            "every stroke pixel must be within one backing pixel of an independently rendered image edge")
+    for edge in edges {
+        #expect(changed.contains { abs($0 - edge) <= 1 })
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050B1MediumLiveOneAndTwoBackingRasterTracksImageEdges() async throws {
+    let scene = await cropOverlayScene(source: CGSize(width: 7, height: 5))
+    scene.canvas.install(DecodedImage(image: mediumImage(), sourcePixelSize: CGSize(width: 7, height: 5),
+                                      formatIdentifier: "public.png"))
+    let crop = CropRect(fromX: 2, fromY: 1, toX: 6, toY: 4, imageWidth: 7, imageHeight: 5)
+    scene.session.editRecipeState = EditRecipeState(generation: scene.session.imageLoader.generation,
+                                                    recipe: EditRecipe(crop: crop))
+    scene.canvas.refreshEditRecipe()
+    await scene.canvas.waitForRecipeRenders()
+    #expect(mediumDecodedRows(scene.canvas.backdropFrame.image) == ["JKLM", "QRST", "XYZa"])
+    let window = MediumBackingWindow(contentRect: NSRect(x: 0, y: 0, width: 180, height: 140),
+                                     styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = scene.canvas
+    defer { window.close() }
+    scene.canvas.setFrameSize(NSSize(width: 180, height: 140))
+    window.imposedBackingScale = 1
+    scene.canvas.viewDidChangeBackingProperties()
+    scene.canvas.magnify(by: log(20), at: CGPoint(x: 90, y: 70))
+    #expect(scene.canvas.backdropFrame.transform.backingScale == 1)
+    let baseline1 = try mediumRaster(scene.canvas, backing: 1)
+    #expect(try scene.canvas.beginInternalCrop())
+    let transform = scene.canvas.backdropFrame.transform
+    #expect(try scene.canvas.selectInternalCrop(from: transform.imageToView(CGPoint(x: 1, y: 0)),
+                                               to: transform.imageToView(CGPoint(x: 3, y: 2))))
+    #expect(scene.session.pendingCrop == CropRect(fromX: 3, fromY: 1, toX: 5, toY: 3,
+                                                  imageWidth: 7, imageHeight: 5))
+    let overlay1 = try mediumRaster(scene.canvas, backing: 1)
+    mediumAssertRasterEdges(baseline: baseline1, selected: overlay1, backing: 1)
+
+    window.imposedBackingScale = 2
+    window.setContentSize(NSSize(width: 200, height: 160))
+    scene.canvas.setFrameSize(NSSize(width: 200, height: 160))
+    scene.canvas.viewDidChangeBackingProperties()
+    #expect(scene.canvas.backdropFrame.transform.backingScale == 2)
+    #expect(scene.session.pendingCrop?.x == 3)
+    let overlay2 = try mediumRaster(scene.canvas, backing: 2)
+    try scene.canvas.cancelInternalCrop()
+    let baseline2 = try mediumRaster(scene.canvas, backing: 2)
+    mediumAssertRasterEdges(baseline: baseline2, selected: overlay2, backing: 2)
+}
+
+private actor MediumStaleRenderGate {
+    private var firstEntered = false
+    private var entryWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+    private var calls = 0
+
+    func waitForFirst() async {
+        if firstEntered { return }
+        await withCheckedContinuation { entryWaiter = $0 }
+    }
+
+    func releaseFirst() { releaseWaiter?.resume(); releaseWaiter = nil }
+
+    func execute(_ work: @escaping @Sendable () throws -> CGImage) async throws -> CGImage {
+        calls += 1
+        if calls == 1 {
+            await withCheckedContinuation { continuation in
+                releaseWaiter = continuation
+                firstEntered = true
+                entryWaiter?.resume()
+                entryWaiter = nil
+            }
+            throw OverlayRenderFailure.intentional
+        }
+        return try work()
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050B1MediumStaleFailureCannotDisableNewSuccessfulCrop() async {
+    let scene = await cropOverlayScene(source: CGSize(width: 7, height: 5))
+    scene.canvas.install(DecodedImage(image: mediumImage(), sourcePixelSize: CGSize(width: 7, height: 5),
+                                      formatIdentifier: "public.png"))
+    let gate = MediumStaleRenderGate()
+    scene.canvas.recipeRenderExecutor = { work in try await gate.execute(work) }
+    scene.canvas.recipeRenderFailed = { _ in }
+    let oldCrop = CropRect(fromX: 1, fromY: 0, toX: 5, toY: 3, imageWidth: 7, imageHeight: 5)
+    scene.session.editRecipeState = EditRecipeState(generation: scene.session.imageLoader.generation,
+                                                    recipe: EditRecipe(crop: oldCrop))
+    scene.canvas.refreshEditRecipe()
+    await gate.waitForFirst()
+    let newCrop = CropRect(fromX: 2, fromY: 1, toX: 6, toY: 4, imageWidth: 7, imageHeight: 5)
+    scene.session.editRecipeState = EditRecipeState(generation: scene.session.imageLoader.generation,
+                                                    recipe: EditRecipe(crop: newCrop))
+    scene.canvas.refreshEditRecipe()
+    await gate.releaseFirst()
+    await scene.canvas.waitForRecipeRenders()
+    #expect(mediumDecodedRows(scene.canvas.backdropFrame.image) == ["JKLM", "QRST", "XYZa"])
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
+    let t = scene.canvas.backdropFrame.transform
+    #expect((try? scene.canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 1, y: 0)),
+                                                 to: t.imageToView(CGPoint(x: 3, y: 2)))) == true)
+    #expect(scene.session.pendingCrop == CropRect(fromX: 3, fromY: 1, toX: 5, toY: 3,
+                                                  imageWidth: 7, imageHeight: 5))
+}
