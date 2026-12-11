@@ -128,3 +128,45 @@ func issue1050B1DraftCancelConfirmUndoAndStaleFrame() async {
     #expect((try? scene.canvas.internalCropRect()) == nil)
     #expect((try? scene.canvas.selectInternalCrop(from: .zero, to: CGPoint(x: 4, y: 2))) != true)
 }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050B1HalfPixelTiesAndBackingScaleKeepLiteralPixels() async {
+    let scene = await cropOverlayScene(source: CGSize(width: 16, height: 12),
+                                       preview: CGSize(width: 8, height: 6))
+    let base = scene.canvas.backdropFrame
+    for backing in [1.0, 2.0] {
+        let transform = CanvasTransform(backingScale: backing, zoom: 1.25,
+                                        origin: CGPoint(x: 30.25, y: 40.5))
+        let frame = CanvasBackdropFrame(image: base.image, sourceSize: base.sourceSize,
+            transform: transform, canvasSize: scene.canvas.bounds.size,
+            background: base.background, generation: base.generation)
+        let start = transform.imageToView(CGPoint(x: 0.5, y: 2.5))
+        let end = transform.imageToView(CGPoint(x: 3.5, y: 5.5))
+        let rect = ViewerCropOverlay.rectangle(from: start, to: end, frame: frame,
+            existing: nil, orientedSize: CGSize(width: 16, height: 12))
+        #expect(rect == CropRect(fromX: 1, fromY: 3, toX: 4, toY: 6,
+                                 imageWidth: 16, imageHeight: 12))
+        let view = ViewerCropOverlay.projected(rect, frame: frame, existing: nil)
+        #expect(abs(view.minX - transform.imageToView(CGPoint(x: 1, y: 3)).x) <= 1 / backing)
+        #expect(abs(view.maxY - transform.imageToView(CGPoint(x: 4, y: 6)).y) <= 1 / backing)
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050B1AnnotateAndRemovalRetireDraftPermanently() async {
+    let scene = await cropOverlayScene()
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
+    let t = scene.canvas.backdropFrame.transform
+    #expect((try? scene.canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 1, y: 0)),
+                                                 to: t.imageToView(CGPoint(x: 4, y: 2)))) == true)
+    #expect((try? scene.canvas.internalCropRect()) != nil)
+    scene.session.annotateMode = AnnotateModeState(itemID: nil, fileURL: scene.session.imageLoader.fileURL)
+    #expect((try? scene.canvas.internalCropRect()) == nil)
+    scene.session.annotateMode = nil
+    #expect((try? scene.canvas.internalCropRect()) == nil)
+    #expect((try? scene.canvas.selectInternalCrop(from: .zero, to: CGPoint(x: 2, y: 2))) != true)
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
+    scene.canvas.removeFromSuperview()
+    #expect((try? scene.canvas.internalCropRect()) == nil)
+    #expect((try? scene.canvas.selectInternalCrop(from: .zero, to: CGPoint(x: 2, y: 2))) != true)
+}
