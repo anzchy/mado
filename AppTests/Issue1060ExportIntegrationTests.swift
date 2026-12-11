@@ -140,6 +140,76 @@ import MadoMacUI
         #expect(context.views(AnnotateSaveConfirmationView.self).isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(3))) func issue1060ViewerLongFilenameFeedbackFitsAndKeepsActions() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open(fakeUI: false)
+        let window = try #require(controller.window)
+        window.setContentSize(NSSize(width: 960, height: 640))
+        window.makeKeyAndOrderFront(nil)
+        #expect(window.makeFirstResponder(controller.canvas))
+
+        let english = String(repeating: "a", count: 196) + ".png"
+        let chinese = String(repeating: "长", count: 66) + ".png"
+        #expect(english.utf8.count == 200)
+        #expect(chinese.utf8.count == 202)
+        var target = context.folder.appendingPathComponent(english)
+        var revealed: [URL] = []
+        controller.annotateRevealInFinder = { revealed.append($0) }
+        controller.exportFlowOverride = ViewerExportFlow(window: window, leases: context.services.files,
+            destination: { source, _, _ in
+                let binding = ExportSavePanelBinding(source: source)
+                binding.filename(target.lastPathComponent, confirmed: true, displayedURL: target)
+                try binding.validate(target)
+                return try binding.complete(response: .OK, selectedURL: target)
+            })
+
+        func expectContained(_ confirmation: AnnotateSaveConfirmationView) {
+            let content = context.content.bounds
+            for view in [confirmation, confirmation.messageField, confirmation.revealButton, confirmation.closeButton] {
+                let frame = context.topLeft(view)
+                #expect(frame.minX >= 0 && frame.maxX <= content.width)
+                #expect(frame.minY >= 0 && frame.maxY <= content.height)
+            }
+            #expect(confirmation.bounds.contains(confirmation.messageField.frame))
+            #expect(confirmation.bounds.contains(confirmation.revealButton.frame))
+            #expect(confirmation.bounds.contains(confirmation.closeButton.frame))
+            #expect(confirmation.revealButton.isEnabled && confirmation.closeButton.isEnabled)
+            #expect(!(confirmation.revealButton.accessibilityLabel() ?? "").isEmpty)
+            #expect(confirmation.closeButton.accessibilityLabel() == String(localized: "Close"))
+        }
+
+        for (name, width) in [(english, CGFloat(960)), (chinese, CGFloat(960))] {
+            window.setContentSize(NSSize(width: width, height: 640))
+            target = context.folder.appendingPathComponent(name)
+            controller.requestExport()
+            try await waitUntil("long-name export options", timeout: .seconds(60)) { controller.activeExportSheet != nil }
+            controller.activeExportSheet?.submit()
+            let saved = target
+            try await waitUntil("long-name export feedback", timeout: .seconds(60)) {
+                FileManager.default.fileExists(atPath: saved.path)
+                    && context.views(AnnotateSaveConfirmationView.self).first?.fileName == name
+            }
+            #expect(try Data(contentsOf: saved).isEmpty == false)
+            #expect(context.views(AnnotateSaveConfirmationView.self).count == 1)
+            let confirmation = try #require(context.views(AnnotateSaveConfirmationView.self).first)
+            #expect(confirmation.messageField.accessibilityLabel() == String(format: String(localized: "Saved as %@"), name))
+            expectContained(confirmation)
+            window.setContentSize(NSSize(width: 640, height: 480))
+            expectContained(confirmation)
+            let narrowWidth = confirmation.frame.width
+            window.setContentSize(NSSize(width: 960, height: 640))
+            expectContained(confirmation)
+            #expect(confirmation.frame.width > narrowWidth)
+            confirmation.revealButton.performClick(nil)
+            #expect(revealed.last == saved)
+        }
+        let confirmation = try #require(context.views(AnnotateSaveConfirmationView.self).first)
+        confirmation.closeButton.performClick(nil)
+        #expect(context.views(AnnotateSaveConfirmationView.self).isEmpty)
+        #expect(window.firstResponder === controller.canvas)
+    }
+
     @Test(.timeLimit(.minutes(3))) func issue1060ViewerHostCancelHasNoVisibleConfirmation() async throws {
         let context = try await Issue690Context()
         defer { context.close() }

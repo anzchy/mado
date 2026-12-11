@@ -16,6 +16,7 @@ import Observation
     var confirmationGeneration: UUID?
     var confirmationID = UUID()
     var closeObserver: NSObjectProtocol?
+    var resizeObserver: NSObjectProtocol?
 }
 
 @MainActor private var viewerExportHostKey: UInt8 = 0
@@ -57,6 +58,10 @@ extension CanvasWindowController {
         view.revealButton.frame.origin.x += labelHeadroom
         view.closeButton.frame.origin.x += labelHeadroom
         view.frame.size.width += labelHeadroom
+        view.messageField.lineBreakMode = .byTruncatingMiddle
+        view.messageField.cell?.truncatesLastVisibleLine = true
+        view.messageField.toolTip = view.messageField.stringValue
+        view.messageField.setAccessibilityLabel(view.messageField.stringValue)
         view.onReveal = { [weak self] in self?.annotateRevealInFinder(url) }
         view.onClose = { [weak self] in
             self?.dismissViewerSavedConfirmation()
@@ -64,6 +69,15 @@ extension CanvasWindowController {
         }
         content.addSubview(view)
         state.savedConfirmation = view
+        fitViewerSavedConfirmation(view, in: content)
+        state.resizeObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: content, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let view = self.exportHost.savedConfirmation,
+                          let content = self.window?.contentView else { return }
+                    self.fitViewerSavedConfirmation(view, in: content)
+                }
+            }
         state.confirmationSource = source
         state.confirmationGeneration = session.imageLoader.generation
         let id = state.confirmationID
@@ -82,7 +96,25 @@ extension CanvasWindowController {
         state.confirmationGeneration = nil
         state.confirmationID = UUID()
         if let observer = state.closeObserver { NotificationCenter.default.removeObserver(observer) }
+        if let observer = state.resizeObserver { NotificationCenter.default.removeObserver(observer) }
         state.closeObserver = nil
+        state.resizeObserver = nil
+    }
+
+    private func fitViewerSavedConfirmation(_ view: AnnotateSaveConfirmationView, in content: NSView) {
+        // The approved dock is centred over the image area (content width minus the 64-point strip).
+        // Keep its existing control sizes, gaps and padding; only the message can yield space.
+        let fixedWidth = view.frame.width - view.messageField.frame.width
+        let naturalWidth = ceil(view.messageField.intrinsicContentSize.width)
+        let headroom = ceil(naturalWidth * 0.01)
+        let availableWidth = max(0, content.bounds.width - 64)
+        let messageWidth = min(naturalWidth + headroom, max(0, availableWidth - fixedWidth))
+        let delta = messageWidth - view.messageField.frame.width
+        view.messageField.frame.size.width = messageWidth
+        view.revealButton.frame.origin.x += delta
+        view.closeButton.frame.origin.x += delta
+        view.frame.size.width += delta
+        view.resize(withOldSuperviewSize: .zero)
     }
 
     private func observeViewerSavedConfirmation(_ id: UUID) {
