@@ -123,16 +123,17 @@ test('#930 owner-gates --branch refuses a worktree on another branch before any 
   assert.doesNotMatch(summary, /DONE|swift=|node=/);
   git(r0.wt, 'switch', '-q', 'task/930-demo');
   // The right branch passes the preconditions; this fixture then stops at the later preflight (not the gated copy).
-  const right = run('--branch', 'task/930-demo', '--role', 'implementer', r0.wt, 'HEAD', 't', 'HEAD');
+  // #1119 D: one prefix is one run, so each attempt takes its own prefix.
+  const right = run('--branch', 'task/930-demo', '--role', 'implementer', r0.wt, 'HEAD', 't-a2', 'HEAD');
   assert.equal(right.status, 2);
-  const after = fs.readFileSync(path.join(out, 't-summary.txt'), 'utf8');
+  const after = fs.readFileSync(path.join(out, 't-a2-summary.txt'), 'utf8');
   assert.doesNotMatch(after, /expected task\/930-demo|in progress|head mismatch/);
   assert.match(after, /refused: preflight: script is not the gated worktree copy/);
   // Without --branch owner-gates still refuses an operation in progress, now through the same checker.
   fs.mkdirSync(path.join(r0.gitDir, 'rebase-merge'));
-  const rebase = run(r0.wt, 'HEAD', 't', 'HEAD');
+  const rebase = run(r0.wt, 'HEAD', 't-a3', 'HEAD');
   assert.equal(rebase.status, 2);
-  assert.match(fs.readFileSync(path.join(out, 't-summary.txt'), 'utf8'), /^owner-gates: refused: rebase in progress in /);
+  assert.match(fs.readFileSync(path.join(out, 't-a3-summary.txt'), 'utf8'), /^owner-gates: refused: rebase in progress in /);
   const bad = run('--branch', r0.wt, 'HEAD', 't');
   assert.equal(bad.status, 2);
 });
