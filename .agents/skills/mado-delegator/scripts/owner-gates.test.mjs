@@ -53,7 +53,7 @@ else{console.log('Swift started');if(process.env.MODE==='hang'){setTimeout(()=>p
 `);
   exe('node', `#!${process.execPath}
 const path=require('node:path');
-if(process.argv[2].endsWith('owner-gates-tools.mjs')){if(process.argv[3]==='select'&&process.env.SELECT_OUTPUT){console.log(process.env.SELECT_OUTPUT);process.exit(0);}import(path.resolve(process.argv[2])).then(()=>{});const r=require('node:child_process').spawnSync(process.execPath,process.argv.slice(2),{stdio:'inherit'});process.exit(r.status);}
+if(process.argv[2].endsWith('owner-gates-tools.mjs')){if(process.argv[3]==='preflight'&&process.env.INJECT_AT==='preflight')require('fs').writeFileSync(process.env.INJECT_PATH,'external evidence\\n');if(process.argv[3]==='select'&&process.env.SELECT_OUTPUT){console.log(process.env.SELECT_OUTPUT);process.exit(0);}import(path.resolve(process.argv[2])).then(()=>{});const r=require('node:child_process').spawnSync(process.execPath,process.argv.slice(2),{stdio:'inherit'});process.exit(r.status);}
 else if(process.argv[2]==='scripts/tdd/unit-lane.mjs'){
  if(process.env.MODE==='coverage-fail'){console.log('✔ Test run with 7 tests in 1 suite passed after 0.001 seconds.');process.exitCode=65;}
  else import(path.resolve(process.argv[2])).then(m=>{process.exitCode=m.runUnit({timeoutSeconds:process.env.MODE==='hang'?2:30,captureSeconds:0.2,graceSeconds:0.1,verifyCoverage:false});});
@@ -77,6 +77,7 @@ else if(process.argv[2]==='--test'){
  }
  const attempt=fs.existsSync(process.env.NODE_RECORDS)?fs.readFileSync(process.env.NODE_RECORDS,'utf8').trim().split('\\n').filter(Boolean).length:0;
  fs.appendFileSync(process.env.NODE_RECORDS,JSON.stringify(record)+'\\n');
+ if(process.env.INJECT_AT==='node')fs.writeFileSync(process.env.INJECT_PATH,'external evidence\\n');
  if(process.env.MODE==='node-fail')process.exit(1);
  // #892: NODE_SCRIPT is a JSON list of {code,out}, one per node --test invocation (attempt 1, then the rerun).
  if(process.env.NODE_SCRIPT){const step=JSON.parse(process.env.NODE_SCRIPT)[attempt]??{code:0,out:''};process.stdout.write(step.out);process.exit(step.code);}
@@ -84,6 +85,7 @@ else if(process.argv[2]==='--test'){
 else if(process.argv[2].endsWith('tdd-separation.mjs')){
  // #898: the lane prints one summary line; SEP_LINE/SEP_CODE script it, SEP_MARKER records its arguments.
  if(process.env.SEP_MARKER)require('fs').writeFileSync(process.env.SEP_MARKER,process.argv.slice(3).join('\\n'));
+ const out=process.argv.indexOf('--out');if(out>=0)require('fs').writeFileSync(process.argv[out+1],'fixture separation\\n');
  if(process.env.SEP_LINE)console.log(process.env.SEP_LINE);
  process.exit(Number(process.env.SEP_CODE||0));
 }
@@ -109,7 +111,7 @@ console.log('SF:/fixture.swift\\nFN:1,a\\nFN:2,b\\nFNDA:1,a\\nFNDA:${covered ===
   // #891: the competitor lane's test file only leaves a marker when it actually runs.
   fs.writeFileSync(path.join(dir, 'competitor.test.mjs'), `import fs from 'node:fs';\nfs.writeFileSync(process.env.COMPETITOR_MARKER, 'ran');\n`);
   const shell = path.join(dir, 'invoke.zsh');
-  fs.writeFileSync(shell, `git() { if [[ "$1" == rev-parse ]]; then print fixture-sha; elif [[ "$1" == merge-base ]]; then print fixture-base; elif [[ "$1" == diff && "$2" == --name-only ]]; then
+  fs.writeFileSync(shell, `git() { if [[ "$1" == rev-parse ]]; then print fixture-sha; elif [[ "$1" == merge-base ]]; then if [[ $INJECT_AT == merge-base ]]; then print -r -- 'external evidence' > "$INJECT_PATH"; fi; print fixture-base; elif [[ "$1" == diff && "$2" == --name-only ]]; then
   # #892 fix1: like git, -z prints raw NUL-terminated paths; without it, a path with non-ASCII bytes is quoted.
   if [[ " $* " == *" -z "* ]]; then if [[ -n $DIFF_PATH ]]; then print -rn -- "$DIFF_PATH"$'\\0'; fi
   elif [[ -n \${DIFF_PATH//[ -~]/} ]]; then print -r -- "\\"$DIFF_PATH\\""; else print -r -- $DIFF_PATH; fi
@@ -129,7 +131,8 @@ source "$OWNER" \${=OWNER_ARGS} "$FIXTURE_DIR" fixture-sha run fixture-base
     REAL_NODE_TEST: options.realScans ? '1' : '', MODE: mode, BUILD: build, DIFF_PATH: options.diff ?? 'Packages/MadoKit/Sources/MadoCore/Fake.swift', SELECT_OUTPUT:options.selectOutput ?? '', OWNER_GATES_HOSTED: options.hosted ? '1' : '0', XCODE_MARKER: path.join(dir, 'xcode-args'), XCODEGEN_MARKER: path.join(dir, 'xcodegen-args'), HOME: dir, EXPORT_MARKER: path.join(dir, 'exports'), NODE_MARKER: path.join(dir, 'node-args'), NODE_RECORDS: path.join(dir, 'node-records'), MADO_GATES_OUT: out,
     COMPETITOR_LOCK: path.join(dir, 'scripts/heavy-lock.sh'), COMPETITOR_SCRIPT: path.join(dir, 'competitor.test.mjs'), COMPETITOR_MARKER: path.join(dir, 'competitor-ran'),
     MADO_HEAVY_LOCK: path.join(dir, 'heavy.lock'), MADO_MDPRO_LOCK: path.join(dir, 'shared.lock'),
-    OWNER_GATES_MAX_LOAD: '', OWNER_GATES_MIN_MEM_FREE: '', OWNER_GATES_MAX_PRESSURE: '', MADO_GATES_PREFLIGHT: '' });
+    OWNER_GATES_MAX_LOAD: '', OWNER_GATES_MIN_MEM_FREE: '', OWNER_GATES_MAX_PRESSURE: '', MADO_GATES_PREFLIGHT: '',
+    INJECT_AT: options.injectAt ?? '', INJECT_PATH: path.join(out, `run-${options.injectArtifact ?? 'xcodegen.log'}`) });
   // The fake tools must win over the real xcodegen/Homebrew directories owner-gates.sh puts in front of PATH.
   env.OWNER_GATES_TOOL_PATH = bin;
   env.OWNER_GATES_SYSCTL = path.join(bin, 'sysctl');
@@ -158,6 +161,29 @@ test('owner node lane runs the name-check tests required by CI', t => {
   assert.ok(args.includes('scripts/name-checks/fixture.test.mjs'), args.join('\n'));
   assert.ok(args.includes('scripts/ci/name-checks-ci.test.mjs'), args.join('\n'));
   assert.ok(args.includes('.agents/skills/mado-delegator/scripts/fixture.test.mjs'), args.join('\n'));
+});
+
+test('1119 D external artifact after admission is never truncated at diff or lane write', t => {
+  for (const [injectAt, injectArtifact] of [['merge-base', 'diff.nul'], ['preflight', 'xcodegen.log']]) {
+    const f = fixture(t, 'pass', 2, true, {injectAt, injectArtifact});
+    assert.notEqual(f.result.status, 0, `${injectArtifact}: ${f.summary}`);
+    assert.equal(fs.readFileSync(path.join(f.out, `run-${injectArtifact}`), 'utf8'), 'external evidence\n');
+    assert.match(f.summary, /refused:|xcodegen=[1-9]/, f.summary);
+  }
+});
+
+test('1119 D direct separation JSON writer cannot truncate an artifact created after admission', t => {
+  const f = fixture(t, 'pass', 2, true, {injectAt: 'node', injectArtifact: 'tdd-separation.json'});
+  assert.notEqual(f.result.status, 0, f.summary);
+  assert.equal(fs.readFileSync(path.join(f.out, 'run-tdd-separation.json'), 'utf8'), 'external evidence\n');
+  assert.match(f.summary, /tdd-separation=error|tdd-separation=[^\n]*[1-9]/, f.summary);
+});
+
+test('1119 D stderr-only separation log created after admission is retained', t => {
+  const f = fixture(t, 'pass', 2, true, {injectAt: 'node', injectArtifact: 'tdd-separation.log'});
+  assert.notEqual(f.result.status, 0, f.summary);
+  assert.equal(fs.readFileSync(path.join(f.out, 'run-tdd-separation.log'), 'utf8'), 'external evidence\n');
+  assert.match(f.summary, /tdd-separation=error/);
 });
 
 test('invalid select output refuses before every lane', t => {
@@ -461,6 +487,17 @@ const tddFile = 'scripts/tdd/fixture.test.mjs', agentsFile = 'scripts/agents/fix
 const records = f => fs.existsSync(f.nodeRecords) ? fs.readFileSync(f.nodeRecords, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
 const script = steps => ({NODE_SCRIPT: JSON.stringify(steps.map(([code, out]) => ({code, out})))});
 
+test('1119 D rerun log created after admission survives and keeps the run failed', t => {
+  const f = fixture(t, 'pass', 2, true, {
+    injectAt: 'node', injectArtifact: 'node-rerun.log',
+    env: script([[1, block([[tddFile, 'first exec, slow']])], [0, passed(1)]])
+  });
+  assert.equal(f.result.status, 1, f.summary);
+  assert.equal(fs.readFileSync(path.join(f.out, 'run-node-rerun.log'), 'utf8'), 'external evidence\n');
+  assert.match(f.summary, /^node-rerun=[1-9]/m);
+  assert.match(f.summary, /^DONE$/m);
+});
+
 test('892 WI-2 an out-of-diff failure reruns only its file once, serially, and a pass is a flake candidate, not green', t => {
   const f = fixture(t, 'pass', 2, true, {env: script([[1, block([[tddFile, 'first exec, slow']])], [0, passed(1)]])});
   assert.equal(f.result.status, 1, 'never silently green: ' + f.result.stderr + f.summary);
@@ -598,7 +635,11 @@ test('898 WI-3 owner-gates writes the tdd-separation line and its JSON path, and
     assert.ok(f.summary.indexOf(line) < f.summary.indexOf('\nDONE'), 'the line comes before DONE');
     const argv = fs.readFileSync(marker, 'utf8').split('\n');
     assert.deepEqual(argv.slice(0, 7), ['gate', '--worktree', f.dir, '--base', 'fixture-base', '--head', 'fixture-sha']);
-    assert.deepEqual(argv.slice(7), ['--out', path.join(f.out, 'run-tdd-separation.json')]);
+    assert.equal(argv[7], '--out');
+    assert.equal(path.dirname(argv[8]), f.out);
+    assert.match(path.basename(argv[8]), /^\.run-tdd-separation\.[A-Za-z0-9]+$/);
+    assert.equal(fs.existsSync(argv[8]), false, 'private output is removed after publication');
+    assert.equal(fs.readFileSync(path.join(f.out, 'run-tdd-separation.json'), 'utf8'), 'fixture separation\n');
   }
 });
 

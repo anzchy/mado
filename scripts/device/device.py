@@ -223,6 +223,12 @@ def verify_toolchain():
     # #1119 C: before any compile, the trusted pin check (app-inputs-hash.mjs --verify-host: host Xcode and the
     # xcodegen on PATH against the CI pin, App inputs committed). A mismatch means no build and no proof image.
     # The xcodegen it checked is resolved once and that same binary runs `generate`, so the record names what ran.
+    # Resolve every relative PATH entry from the caller's cwd before the pin checker changes cwd to ROOT.
+    # The verifier, version probe and generate must all refer to the same executable.
+    original_path = os.environ.get('PATH')
+    caller = Path.cwd()
+    os.environ['PATH'] = os.pathsep.join(str((caller / entry).resolve()) if not Path(entry).is_absolute()
+                                        else entry for entry in (original_path or '').split(os.pathsep))
     try:
         digest = checked(['node', ROOT / 'scripts/ci/app-inputs-hash.mjs', '--verify-host'], timeout=120, cwd=ROOT)
         if not HASH_RE.fullmatch(digest):
@@ -230,11 +236,17 @@ def verify_toolchain():
         xcodegen = shutil.which('xcodegen')
         if not xcodegen:
             raise RuntimeError('no xcodegen on PATH')
+        xcodegen = str(Path(xcodegen).resolve())
         version = re.fullmatch(r'Version: (\S+)', checked([xcodegen, '--version']))
         if not version:
             raise RuntimeError(f'{xcodegen} --version printed no version')
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         raise RuntimeError(f'toolchain pin check failed before build (no compile started): {error}') from None
+    finally:
+        if original_path is None:
+            os.environ.pop('PATH', None)
+        else:
+            os.environ['PATH'] = original_path
     return dict(xcodegen=version.group(1), xcodegenPath=xcodegen, appInputsHash=digest)
 
 def build(run):
