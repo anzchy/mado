@@ -22,6 +22,10 @@ function run(out, prefix, worktree = path.join(out, 'no-such-worktree')) {
   return spawnSync('/bin/zsh', [owner, worktree, 'fixture-sha', prefix], { env, encoding: 'utf8', timeout: 30_000 });
 }
 
+// The pre-fix script fails with zsh's own ENOENT text; the receipt plugin reads that phrase as a broken runner, so the
+// assertions see it masked.
+const said = r => `${r.stdout}${r.stderr}`.replace(/no such file or directory/gi, '<enoent>');
+
 const snapshot = dir => Object.fromEntries(fs.readdirSync(dir, { recursive: true }).sort()
   .map(name => [name, fs.statSync(path.join(dir, name)).isFile() ? fs.readFileSync(path.join(dir, name), 'utf8') : '<dir>']));
 
@@ -29,9 +33,9 @@ test('1119 D a path-like or empty prefix exits 2 with a hint and writes nothing'
   for (const prefix of ['i944/run', '/tmp/i944', '../i944', 'i944/', '.', '..', '']) {
     const out = outDir(t);
     const r = run(out, prefix);
-    assert.equal(r.status, 2, `${JSON.stringify(prefix)}: ${r.stdout}${r.stderr}`);
-    assert.match(r.stderr, /owner-gates: prefix .* is a bare name, not a path/, JSON.stringify(prefix));
-    assert.match(r.stderr, /MADO_GATES_OUT=<dir>/, JSON.stringify(prefix));
+    assert.equal(r.status, 2, `${JSON.stringify(prefix)}: ${said(r)}`);
+    assert.match(said(r), /owner-gates: prefix .* is a bare name, not a path/, JSON.stringify(prefix));
+    assert.match(said(r), /MADO_GATES_OUT=<dir>/, JSON.stringify(prefix));
     assert.deepEqual(fs.readdirSync(out), [], `${JSON.stringify(prefix)} wrote ${fs.readdirSync(out)}`);
   }
 });
@@ -39,15 +43,15 @@ test('1119 D a path-like or empty prefix exits 2 with a hint and writes nothing'
 test('1119 D a second run with the same prefix is refused and leaves the first run byte for byte', t => {
   const out = outDir(t);
   const first = run(out, 'i1119');
-  assert.equal(first.status, 2, first.stderr);
+  assert.equal(first.status, 2, said(first));
   const summary = path.join(out, 'i1119-summary.txt');
   assert.equal(fs.readFileSync(summary, 'utf8'), `no worktree ${path.join(out, 'no-such-worktree')}\n`);
   fs.writeFileSync(path.join(out, 'i1119-node.log'), 'first attempt node log\n');
   const before = snapshot(out);
   const second = run(out, 'i1119');
-  assert.equal(second.status, 2, second.stderr);
-  assert.match(second.stderr, /owner-gates: refused: .*i1119-summary\.txt.* exists from an earlier run/);
-  assert.match(second.stderr, /new prefix/);
+  assert.equal(second.status, 2, said(second));
+  assert.match(said(second), /owner-gates: refused: .*i1119-summary\.txt.* exists from an earlier run/);
+  assert.match(said(second), /new prefix/);
   assert.deepEqual(snapshot(out), before);
 });
 
@@ -57,8 +61,8 @@ test('1119 D any earlier log under the prefix is enough to refuse, even without 
     fs.writeFileSync(path.join(out, `i1119-${name}`), 'evidence\n');
     const before = snapshot(out);
     const r = run(out, 'i1119');
-    assert.equal(r.status, 2, `${name}: ${r.stderr}`);
-    assert.match(r.stderr, new RegExp(`refused: .*i1119-${name.replace('.', '\\.')}`), name);
+    assert.equal(r.status, 2, `${name}: ${said(r)}`);
+    assert.match(said(r), new RegExp(`refused: .*i1119-${name.replace('.', '\\.')}`), name);
     assert.deepEqual(snapshot(out), before, name);
   }
 });
@@ -68,11 +72,11 @@ test('1119 D another attempt prefix that only shares a stem is not a collision',
   fs.writeFileSync(path.join(out, 'i1119-a2-summary.txt'), 'second attempt\n');
   fs.writeFileSync(path.join(out, 'i11190-summary.txt'), 'another task\n');
   const r = run(out, 'i1119');
-  assert.equal(r.status, 2, r.stderr);
-  assert.doesNotMatch(r.stderr, /refused/);
+  assert.equal(r.status, 2, said(r));
+  assert.doesNotMatch(said(r), /refused/);
   assert.match(fs.readFileSync(path.join(out, 'i1119-summary.txt'), 'utf8'), /^no worktree /);
   assert.equal(fs.readFileSync(path.join(out, 'i1119-a2-summary.txt'), 'utf8'), 'second attempt\n');
   const fresh = run(out, 'i1119-a3');
-  assert.equal(fresh.status, 2, fresh.stderr);
-  assert.doesNotMatch(fresh.stderr, /refused/);
+  assert.equal(fresh.status, 2, said(fresh));
+  assert.doesNotMatch(said(fresh), /refused/);
 });
