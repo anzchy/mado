@@ -48,26 +48,31 @@ export function createDispatch930RepoFixture(git) {
 }
 
 export function createAgy1005RepoFixture(git) {
+  const template = createTemplate('mado-i1005-template-', repo => {
+    git(repo, 'init', '-q', '-b', 'main');
+    fs.mkdirSync(path.join(repo, 'src'));
+    fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'one\n');
+    git(repo, 'add', 'src/a.txt');
+    git(repo, 'commit', '-q', '-m', 'base');
+    const base = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'switch', '-q', '-c', 'task/1005-demo', 'main');
+    fs.writeFileSync(path.join(repo, 'src', 'b.txt'), 'x\n');
+    git(repo, 'add', 'src/b.txt');
+    git(repo, 'commit', '-q', '-m', 'add b');
+    const c1 = git(repo, 'rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'two\n');
+    git(repo, 'commit', '-q', '-am', 'fix a');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'switch', '-q', '--detach', 'main');
+    return { base, c1, head };
+  });
   return {
     create(repo, wt) {
-      fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
-      git(repo, 'init', '-q', '-b', 'main');
-      fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'one\n');
-      git(repo, 'add', 'src/a.txt');
-      git(repo, 'commit', '-q', '-m', 'base');
-      const base = git(repo, 'rev-parse', 'HEAD');
-      git(repo, 'switch', '-q', '--detach');
+      template.copyTo(repo);
       fs.mkdirSync(path.dirname(wt), { recursive: true });
-      git(repo, 'worktree', 'add', '-q', '-b', 'task/1005-demo', wt, 'main');
-      fs.writeFileSync(path.join(wt, 'src', 'b.txt'), 'x\n');
-      git(wt, 'add', 'src/b.txt');
-      git(wt, 'commit', '-q', '-m', 'add b');
-      const c1 = git(wt, 'rev-parse', 'HEAD');
-      fs.writeFileSync(path.join(wt, 'src', 'a.txt'), 'two\n');
-      git(wt, 'commit', '-q', '-am', 'fix a');
-      const head = git(wt, 'rev-parse', 'HEAD');
-      return { base, c1, head };
+      git(repo, 'worktree', 'add', '-q', wt, 'task/1005-demo');
+      return { base: template.base, c1: template.c1, head: template.head };
     },
-    cleanup() {},
+    cleanup: template.cleanup,
   };
 }
