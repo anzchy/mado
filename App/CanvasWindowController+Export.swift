@@ -51,17 +51,11 @@ extension CanvasWindowController {
         dismissViewerSavedConfirmation()
         let state = exportHost
         let view = AnnotateSaveConfirmationView(fileName: url.lastPathComponent)
-        // The shared component sizes its single-line label to its intrinsic width. Give the Viewer copy a small
-        // metric-drift margin while keeping the same controls, gaps and docking position.
-        let labelHeadroom = ceil(view.messageField.frame.width * 0.01)
-        view.messageField.frame.size.width += labelHeadroom
-        view.revealButton.frame.origin.x += labelHeadroom
-        view.closeButton.frame.origin.x += labelHeadroom
-        view.frame.size.width += labelHeadroom
         view.messageField.lineBreakMode = .byTruncatingMiddle
         view.messageField.cell?.truncatesLastVisibleLine = true
         view.messageField.toolTip = view.messageField.stringValue
         view.messageField.setAccessibilityLabel(view.messageField.stringValue)
+        view.messageField.setAccessibilityHelp(view.messageField.stringValue)
         view.onReveal = { [weak self] in self?.annotateRevealInFinder(url) }
         view.onClose = { [weak self] in
             self?.dismissViewerSavedConfirmation()
@@ -102,19 +96,7 @@ extension CanvasWindowController {
     }
 
     private func fitViewerSavedConfirmation(_ view: AnnotateSaveConfirmationView, in content: NSView) {
-        // The approved dock is centred over the image area (content width minus the 64-point strip).
-        // Keep its existing control sizes, gaps and padding; only the message can yield space.
-        let fixedWidth = view.frame.width - view.messageField.frame.width
-        let naturalWidth = ceil(view.messageField.intrinsicContentSize.width)
-        let headroom = ceil(naturalWidth * 0.01)
-        let availableWidth = max(0, content.bounds.width - 64)
-        let messageWidth = min(naturalWidth + headroom, max(0, availableWidth - fixedWidth))
-        let delta = messageWidth - view.messageField.frame.width
-        view.messageField.frame.size.width = messageWidth
-        view.revealButton.frame.origin.x += delta
-        view.closeButton.frame.origin.x += delta
-        view.frame.size.width += delta
-        view.resize(withOldSuperviewSize: .zero)
+        view.fitViewer(to: content.bounds.width)
     }
 
     private func observeViewerSavedConfirmation(_ id: UUID) {
