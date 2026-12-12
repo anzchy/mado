@@ -26,4 +26,430 @@
   
 
 
+
+<template id="export-options-preview">
+  <style>
+/* Canonical C theme tokens are embedded from the pinned design revision. */
+:root {
+  --color-bg: #ffffff; /* @kind color */
+  --color-surface: #f6f7fb; /* @kind color */
+  --color-panel: #ffffff; /* @kind color */
+  --color-text: #1a1a1a; /* @kind color */
+  --color-muted: #6b7280; /* @kind color */
+  --color-border: color-mix(in srgb, var(--color-text) 10%, transparent); /* @kind color */
+  --color-border-subtle: color-mix(in srgb, var(--color-text) 6%, transparent); /* @kind color */
+  --color-hover: color-mix(in srgb, var(--color-text) 5%, transparent); /* @kind color */
+  --shadow-soft: 0 0 0 0.5px color-mix(in srgb, var(--color-text) 12%, transparent),
+                 0 8px 24px color-mix(in srgb, var(--color-text) 8%, transparent);
+  --color-accent: #2563eb; /* @kind color */
+  --color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, transparent); /* @kind color */
+
+  --color-accent-text: color-mix(in srgb, var(--color-accent) 80%, var(--color-text)); /* @kind color */
+  --color-accent-fill: var(--color-accent); /* @kind color */
+  --color-accent-fill-hover: color-mix(in srgb, var(--color-accent) 88%, var(--color-text)); /* @kind color */
+
+  --color-tab-active-fill: color-mix(in srgb, var(--color-text) 16%, var(--color-surface)); /* @kind color */
+  --color-tab-active-accent: var(--color-accent); /* @kind color */
+  --tab-active-close-opacity: 0.5; /* @kind other */
+
+  --color-focus-ring: var(--color-accent); /* @kind color */
+  --color-danger: #dc2626; /* @kind color */
+  --color-danger-soft: color-mix(in srgb, var(--color-danger) 12%, transparent); /* @kind color */
+
+  --color-error-text: #b91c1c; /* @kind color */
+
+  --color-highlight: rgba(255, 85, 130, 0.65); /* @kind color */
+
+  --color-control-border: color-mix(in srgb, var(--color-text) 50%, transparent); /* @kind color */
+  --color-editor-bg: #ffffff; /* @kind color */
+
+  --color-code-bg: color-mix(in srgb, var(--color-editor-bg) 94%, var(--color-text)); /* @kind color */
+  --font-sans: "SF Pro Text", "Avenir Next", "Helvetica Neue", sans-serif; /* @kind font */
+  --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; /* @kind font */
+  --title-bar-height: 38px; /* @kind spacing */
+
+  --traffic-lights-end: 0px; /* @kind spacing */
+  --traffic-lights-clearance: 0px; /* @kind spacing */
+  --traffic-lights-clearance-main: 0px; /* @kind spacing */
+
+  --sidebar-width: 220px; /* @kind spacing */
+  --sidebar-width-min: 180px; /* @kind spacing */
+  --main-min-width: 320px; /* @kind spacing */
+  --bottom-tabs-height: 36px; /* @kind spacing */
+
+  --editor-content-width: 780px; /* @kind spacing */
+  --content-padding: 40px; /* @kind spacing */
+
+
+  --editor-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; /* @kind font */
+  --editor-font-size: 16px; /* @kind font */
+  --editor-line-height: 1.6; /* @kind spacing */
+
+
+  --color-toggle-track-off: #cccccc; /* @kind color */
+  --color-running-fill: #dcfce7; /* @kind color */
+  --color-running-text: #16a34a; /* @kind color */
+  --color-banner-unsaved: #f59e0b; /* @kind color */
+
+  --color-group-bg: color-mix(in srgb, var(--color-surface) 80%, transparent); /* @kind color */
+  --color-input-bg: color-mix(in srgb, var(--color-panel) 90%, transparent); /* @kind color */
+
+
+  --color-text-secondary: #6b7280; /* @kind color */
+  --color-bg-secondary: #f6f7fb; /* @kind color */
+  --color-bg-tertiary: #eeeff3; /* @kind color */
+
+
+  --color-on-accent: #fff; /* @kind color */
+  --color-scrim: rgba(15, 23, 42, 0.35); /* @kind color */
+  --font-size-ui-sm: 12px; /* @kind font */
+  --font-size-ui: 13px; /* @kind font */
+  --font-size-ui-lg: 14px; /* @kind font */
+  --font-size-title: 16px; /* @kind font */
+  --radius-inner: 4px; /* @kind radius */
+  --radius-control: 6px; /* @kind radius */
+  --radius-popover: 10px; /* @kind radius */
+  --motion-duration-fast: 150ms; /* @kind other */
+}
+
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-fast: 0ms; /* @kind other */
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+
+body.tauri-macos {
+  --traffic-lights-end: 78px; /* @kind spacing */
+  --traffic-lights-clearance: calc(var(--traffic-lights-end) - 16px); /* @kind spacing */
+  --traffic-lights-clearance-main: calc(var(--traffic-lights-end) + 2px); /* @kind spacing */
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.theme-light {
+  color-scheme: light;
+  --color-bg: #ffffff; /* @kind color */
+  --color-surface: #f6f7fb; /* @kind color */
+  --color-panel: #ffffff; /* @kind color */
+  --color-text: #1a1a1a; /* @kind color */
+  --color-muted: #6b7280; /* @kind color */
+  --color-border: color-mix(in srgb, var(--color-text) 10%, transparent); /* @kind color */
+  --color-border-subtle: color-mix(in srgb, var(--color-text) 6%, transparent); /* @kind color */
+  --color-hover: color-mix(in srgb, var(--color-text) 5%, transparent); /* @kind color */
+  --shadow-soft: 0 0 0 0.5px color-mix(in srgb, var(--color-text) 12%, transparent),
+                 0 8px 24px color-mix(in srgb, var(--color-text) 8%, transparent);
+  --color-accent: #2563eb; /* @kind color */
+  --color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, transparent); /* @kind color */
+
+  --color-accent-text: color-mix(in srgb, var(--color-accent) 80%, var(--color-text)); /* @kind color */
+  --color-accent-fill: var(--color-accent); /* @kind color */
+  --color-accent-fill-hover: color-mix(in srgb, var(--color-accent) 88%, var(--color-text)); /* @kind color */
+
+  --color-tab-active-fill: color-mix(in srgb, var(--color-text) 16%, var(--color-surface)); /* @kind color */
+  --color-tab-active-accent: var(--color-accent); /* @kind color */
+  --tab-active-close-opacity: 0.5; /* @kind other */
+  --color-danger: #dc2626; /* @kind color */
+  --color-danger-soft: color-mix(in srgb, var(--color-danger) 12%, transparent); /* @kind color */
+
+  --color-error-text: #b91c1c; /* @kind color */
+
+  --color-highlight: rgba(255, 85, 130, 0.65); /* @kind color */
+
+  --color-control-border: color-mix(in srgb, var(--color-text) 50%, transparent); /* @kind color */
+  --color-editor-bg: #ffffff; /* @kind color */
+
+  --color-code-bg: color-mix(in srgb, var(--color-editor-bg) 94%, var(--color-text)); /* @kind color */
+
+
+  --color-toggle-track-off: #cccccc; /* @kind color */
+  --color-running-fill: #dcfce7; /* @kind color */
+  --color-running-text: #16a34a; /* @kind color */
+  --color-banner-unsaved: #f59e0b; /* @kind color */
+
+  --color-group-bg: color-mix(in srgb, var(--color-surface) 80%, transparent); /* @kind color */
+  --color-input-bg: color-mix(in srgb, var(--color-panel) 90%, transparent); /* @kind color */
+
+
+  --color-text-secondary: var(--color-muted); /* @kind color */
+  --color-bg-secondary: var(--color-surface); /* @kind color */
+  --color-bg-tertiary: #eeeff3; /* @kind color */
+}
+
+.theme-dark {
+  color-scheme: dark;
+  --color-bg: #0f1115; /* @kind color */
+  --color-surface: #161a22; /* @kind color */
+  --color-panel: #141821; /* @kind color */
+  --color-text: #e5e7eb; /* @kind color */
+  --color-muted: #9aa4b2; /* @kind color */
+  --color-border: color-mix(in srgb, var(--color-text) 12%, transparent); /* @kind color */
+  --color-border-subtle: color-mix(in srgb, var(--color-text) 7%, transparent); /* @kind color */
+  --color-hover: color-mix(in srgb, var(--color-text) 8%, transparent); /* @kind color */
+  --shadow-soft: 0 0 0 0.5px color-mix(in srgb, var(--color-text) 16%, transparent),
+                 0 8px 24px color-mix(in srgb, black 45%, transparent);
+  --color-accent: #60a5fa; /* @kind color */
+  --color-accent-soft: color-mix(in srgb, var(--color-accent) 22%, transparent); /* @kind color */
+
+  --color-accent-text: var(--color-accent); /* @kind color */
+  --color-accent-fill: #1d4ed8; /* @kind color */
+  --color-accent-fill-hover: color-mix(in srgb, var(--color-accent-fill) 88%, #000); /* @kind color */
+
+  --color-tab-active-fill: color-mix(in srgb, var(--color-text) 30%, var(--color-surface)); /* @kind color */
+  --color-tab-active-accent: #93c5fd; /* @kind color */
+  --tab-active-close-opacity: 0.6; /* @kind other */
+  --color-danger: #f87171; /* @kind color */
+  --color-danger-soft: color-mix(in srgb, var(--color-danger) 18%, transparent); /* @kind color */
+
+  --color-error-text: #f87171; /* @kind color */
+
+  --color-highlight: rgba(255, 85, 130, 0.40); /* @kind color */
+
+  --color-control-border: color-mix(in srgb, var(--color-text) 50%, transparent); /* @kind color */
+  --color-editor-bg: #0f1115; /* @kind color */
+
+  --color-code-bg: color-mix(in srgb, var(--color-editor-bg) 94%, var(--color-text)); /* @kind color */
+
+
+  --color-toggle-track-off: #cccccc; /* @kind color */
+  --color-running-fill: #dcfce7; /* @kind color */
+  --color-running-text: #16a34a; /* @kind color */
+  --color-banner-unsaved: #f59e0b; /* @kind color */
+
+  --color-group-bg: rgba(15, 18, 28, 0.6); /* @kind color */
+  --color-input-bg: rgba(15, 18, 28, 0.9); /* @kind color */
+
+
+  --color-text-secondary: var(--color-muted); /* @kind color */
+  --color-bg-secondary: var(--color-surface); /* @kind color */
+  --color-bg-tertiary: #1e2330; /* @kind color */
+}
+
+
+:root { background: var(--color-surface); }
+body {
+  display: grid;
+  place-items: start center;
+  padding: 24px 12px;
+  min-block-size: 100%;
+  block-size: auto;
+  background: var(--color-surface);
+  font: var(--font-size-ui) var(--font-sans);
+}
+.export-sheet {
+  position: fixed;
+  inset: 24px 12px auto;
+  inline-size: min(calc(100% - 24px), 456px);
+  max-block-size: calc(100dvh - 48px);
+  margin: 0 auto;
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-popover);
+  background: var(--color-panel);
+  color: var(--color-text);
+  box-shadow: var(--shadow-soft);
+}
+.export-sheet::backdrop { background: transparent; }
+h1 { margin: 0 0 24px; font-size: var(--font-size-title); font-weight: 600; }
+form { margin: 0; }
+.fields { display: grid; gap: 16px; }
+.field {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 2fr);
+  column-gap: 16px;
+  row-gap: 8px;
+}
+.field[hidden], [hidden] { display: none !important; }
+.field label { min-inline-size: 0; }
+select, button {
+  min-inline-size: 0;
+  min-block-size: 28px;
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  background: var(--color-input-bg);
+  color: var(--color-text);
+  font: inherit;
+}
+select { inline-size: 100%; padding-inline: 8px; }
+button { padding-inline: 12px; cursor: pointer; }
+button:disabled { cursor: default; opacity: .45; }
+button:focus-visible, select:focus-visible, input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+.quality-values {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4ch;
+  align-items: center;
+  gap: 8px;
+}
+input[type=range] { margin: 0; inline-size: 100%; min-inline-size: 0; accent-color: var(--color-accent); }
+output { font: var(--font-size-ui-sm) var(--font-mono); text-align: end; }
+.estimate {
+  grid-column: 2;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-ui-sm);
+  min-block-size: 16px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-block-start: 24px;
+}
+.primary {
+  border-color: transparent;
+  background: var(--color-accent-fill);
+  color: var(--color-on-accent);
+}
+.primary:not(:disabled):hover { background: var(--color-accent-fill-hover); }
+@media (max-width: 480px) {
+  .export-sheet { padding: 16px; }
+  .field { grid-template-columns: minmax(0, 1fr); }
+  .estimate { grid-column: 1; }
+}
+</style>
+
+<button id="export-entry" data-text="proceed" hidden>Export…</button>
+<dialog class="export-sheet" aria-labelledby="export-title" open>
+  <h1 id="export-title" data-text="title">Export</h1>
+  <form>
+    <div class="fields">
+      <div class="field">
+        <label for="format" data-text="format">Format</label>
+        <select id="format" autofocus><option value="jpeg">JPEG</option><option value="png">PNG</option></select>
+      </div>
+      <div class="field">
+        <label for="size" data-text="size">Size</label>
+        <select id="size"><option value="100"></option><option value="75"></option><option value="50"></option><option value="25"></option></select>
+      </div>
+      <div class="field" id="quality-field">
+        <label for="quality" data-text="quality">JPEG Quality</label>
+        <div class="quality-values">
+          <input id="quality" type="range" min="0" max="100" value="85">
+          <output id="quality-value" for="quality">85</output>
+        </div>
+        <p class="estimate" id="estimate" role="status"></p>
+      </div>
+      <div class="field">
+        <label for="metadata" data-text="metadata">Metadata</label>
+        <select id="metadata">
+          <option value="remove-gps" data-text="removeGps">Remove GPS, Keep Other Metadata</option>
+          <option value="keep-all" data-text="keepAll">Keep All</option>
+          <option value="remove-all" data-text="removeAll">Remove All</option>
+        </select>
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" id="cancel" data-text="cancel">Cancel</button>
+      <button type="submit" class="primary" data-text="proceed">Export…</button>
+    </div>
+  </form>
+</dialog>
+
+</template>
+<script>
+if (new URLSearchParams(location.search).get("case") === "export") {
+  const template = document.querySelector("#export-options-preview");
+  const content = template.content.cloneNode(true);
+  for (const style of document.querySelectorAll("head style, head link[rel=stylesheet]")) style.remove();
+  document.documentElement.classList.remove("theme-light", "theme-dark");
+  document.querySelector("meta[name=viewport]").content = "width=device-width, initial-scale=1";
+  document.body.replaceChildren(content);
+
+const options = new URLSearchParams(location.search);
+const isChinese = options.get("lang") === "zh-Hans";
+const baseFormat = options.get("format") === "png" ? "png" : "jpeg";
+const state = options.get("state");
+const copy = isChinese ? {
+  title: "导出", format: "格式", size: "尺寸", original: "原始尺寸",
+  quality: "JPEG 质量", metadata: "元数据", removeGps: "去除 GPS，其余保留",
+  keepAll: "保留全部", removeAll: "去除全部", cancel: "取消", proceed: "导出…",
+  estimate: "预计大小", estimating: "正在估算大小…", unavailable: "无法估算大小"
+} : {
+  title: "Export", format: "Format", size: "Size", original: "Original Size",
+  quality: "JPEG Quality", metadata: "Metadata", removeGps: "Remove GPS, Keep Other Metadata",
+  keepAll: "Keep All", removeAll: "Remove All", cancel: "Cancel", proceed: "Export…",
+  estimate: "Estimated Size", estimating: "Estimating size…", unavailable: "Size estimate unavailable"
+};
+document.documentElement.lang = isChinese ? "zh-Hans" : "en";
+document.documentElement.classList.add(options.get("theme") === "dark" ? "theme-dark" : "theme-light");
+document.title = copy.title + " · Mado";
+for (const node of document.querySelectorAll("[data-text]")) node.textContent = copy[node.dataset.text];
+const sheet = document.querySelector("dialog");
+const form = document.querySelector("form");
+const entry = document.querySelector("#export-entry");
+const format = document.querySelector("#format");
+const quality = document.querySelector("#quality");
+const qualityField = document.querySelector("#quality-field");
+const qualityValue = document.querySelector("#quality-value");
+const estimate = document.querySelector("#estimate");
+const size = document.querySelector("#size");
+for (const item of size.options) {
+  const factor = Number(item.value) / 100;
+  const dimensions = [4032, 3024].map(value => Math.round(value * factor)).join(" × ");
+  item.textContent = (factor === 1 ? copy.original : item.value + "%") + " · " + dimensions;
+}
+function showFormat() {
+  qualityField.hidden = format.value === "png";
+  quality.disabled = qualityField.hidden;
+  qualityValue.textContent = quality.value;
+  // Sample size is a fixed design fixture. Mado derives the real value from its encoder.
+  estimate.textContent = state === "unavailable" ? copy.unavailable
+    : state === "estimating" || quality.value !== "85" || size.value !== "100" ? copy.estimating
+    : copy.estimate + " · 2.4 MB";
+}
+function showSheet() {
+  form.reset();
+  format.value = baseFormat;
+  showFormat();
+  entry.hidden = true;
+  if (!sheet.open) sheet.showModal();
+  format.focus();
+}
+function returnToEntry(busy) {
+  sheet.close();
+  entry.hidden = false;
+  entry.disabled = busy;
+  if (!busy) entry.focus();
+}
+quality.addEventListener("input", showFormat);
+size.addEventListener("change", showFormat);
+format.addEventListener("change", showFormat);
+entry.addEventListener("click", showSheet);
+document.querySelector("#cancel").addEventListener("click", () => returnToEntry(false));
+sheet.addEventListener("cancel", event => { event.preventDefault(); returnToEntry(false); });
+form.addEventListener("submit", event => { event.preventDefault(); returnToEntry(true); });
+sheet.removeAttribute("open");
+if (state === "busy") returnToEntry(true);
+else showSheet();
+
+}
+</script>
 </body></html>

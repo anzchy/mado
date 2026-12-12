@@ -12,8 +12,8 @@ test('hosted comparison registers a live host after a 2.5 second registration st
   const dir=mkdtempSync(path.join(tmpdir(),'hosted-register-slow-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const out=path.join(dir,'out'),wrapper=path.join(dir,'compare.mjs'),hostPids=path.join(dir,'host-pids');
-  const summary=fileURLToPath(new URL('../../tdd/fixtures/i393-hosted/summary.json',import.meta.url));
-  const tests=fileURLToPath(new URL('../../tdd/fixtures/i393-hosted/tests.json',import.meta.url));
+  const summary=fileURLToPath(new URL('../../tdd/fixtures/i1060-hosted/summary.json',import.meta.url));
+  const tests=fileURLToPath(new URL('../../tdd/fixtures/i1060-hosted/tests.json',import.meta.url));
   writeHostedCompareXcodebuild(dir,hostPids,6000);
   writeFileSync(path.join(dir,'python3'),'#!/bin/sh\nif [ "$1" = "'+fileURLToPath(new URL('../../tdd/heavy-lock.py',import.meta.url))+'" ] && [ "$2" = "--register-host" ]; then /bin/sleep 2.5; fi\nexec /usr/bin/python3 "$@"\n',{mode:0o755});
   writeFileSync(path.join(dir,'xcrun'),`#!${process.execPath}\n`+
@@ -39,8 +39,8 @@ test('registration refusal reports transport and parent reason while retaining s
   const dir=mkdtempSync(path.join(tmpdir(),'hosted-register-refusal-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const out=path.join(dir,'out'),wrapper=path.join(dir,'compare.mjs'),hostPids=path.join(dir,'host-pids');
-  const summary=fileURLToPath(new URL('../../tdd/fixtures/i393-hosted/summary.json',import.meta.url));
-  const tests=fileURLToPath(new URL('../../tdd/fixtures/i393-hosted/tests.json',import.meta.url));
+  const summary=fileURLToPath(new URL('../../tdd/fixtures/i1060-hosted/summary.json',import.meta.url));
+  const tests=fileURLToPath(new URL('../../tdd/fixtures/i1060-hosted/tests.json',import.meta.url));
   writeHostedCompareXcodebuild(dir,hostPids,4000);
   writeFileSync(path.join(dir,'python3'),'#!/bin/sh\nif [ "$2" = "--register-host" ]; then echo "[heavy-lock] host registration refused: parent reply b\\x27NO\\x27" >&2; exit 70; fi\nexec /usr/bin/python3 "$@"\n',{mode:0o755});
   writeFileSync(path.join(dir,'xcrun'),`#!${process.execPath}\n`+

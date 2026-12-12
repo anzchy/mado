@@ -1165,7 +1165,7 @@ function combinedHarness({filter,unhostedStatus=0,hostedStatus=0,missingResult=f
 }
 test('complete App lane conserves both groups and only succeeds when both complete',()=>{
  const h=combinedHarness();assert.equal(h.status,0,h.stderr);assert.deepEqual(h.mechanisms,['unhosted','hosted']);
- assert.match(h.stdout,/Tests run: 10, Failures: 0/);assert.equal(h.record.complete,true);assert.equal(h.record.status,0);
+ assert.match(h.stdout,/Tests run: 11, Failures: 0/);assert.equal(h.record.complete,true);assert.equal(h.record.status,0);
 });
 test('focused filter runs hosted bodies exactly once without requiring retained tests',()=>{
  const h=combinedHarness({filter:'issue521'});assert.equal(h.status,0,h.stderr);assert.deepEqual(h.mechanisms,['hosted']);
@@ -1279,12 +1279,55 @@ test('hosted attempt persists native process outcome even when result parsing fa
 test('combined App lane emits one unambiguous generic completion summary',()=>{
  const h=combinedHarness();assert.equal(h.status,0,h.stderr);
  assert.equal((h.stdout.match(/Tests run: \d+, Failures:/g)??[]).length,1);
- assert.match(h.stdout,/Tests run: 10, Failures: 0/);
+ assert.match(h.stdout,/Tests run: 11, Failures: 0/);
 });
 
 const i393ActualProcess=JSON.parse(readFileSync(new URL('./fixtures/i393-hosted/process.json',import.meta.url),'utf8'));
 const i393ActualSummary=JSON.parse(readFileSync(new URL('./fixtures/i393-hosted/summary.json',import.meta.url),'utf8'));
 const i393ActualTests=JSON.parse(readFileSync(new URL('./fixtures/i393-hosted/tests.json',import.meta.url),'utf8'));
+const i1060ActualProcess=JSON.parse(readFileSync(new URL('./fixtures/i1060-hosted/process.json',import.meta.url),'utf8'));
+const i1060ActualSummary=JSON.parse(readFileSync(new URL('./fixtures/i1060-hosted/summary.json',import.meta.url),'utf8'));
+const i1060ActualTests=JSON.parse(readFileSync(new URL('./fixtures/i1060-hosted/tests.json',import.meta.url),'utf8'));
+test('i1060 actual eight-function hosted result matches the production manifest',()=>{
+ const r=parseHostedResult(i1060ActualProcess,i1060ActualSummary,i1060ActualTests,hostedTestNames);
+ assert.equal(r.status,0);
+ assert.equal(r.reliable,true);
+ assert.equal(r.count,8);
+ assert.equal(r.caseCount,13);
+ assert.ok(hostedTestNames.includes('issue1060HostedMinimumFeedbackUsesCompiledLocaleAndVisibleText()'));
+});
+function i1060ActualFixture() {
+ return {run:structuredClone(i1060ActualProcess),summary:structuredClone(i1060ActualSummary),
+  tree:structuredClone(i1060ActualTests)};
+}
+function i1060ActualCases(f) {return f.tree.testNodes[0].children[0].children;}
+for(const [label,corrupt] of [
+ ['missing new identity',f=>i1060ActualCases(f).splice(1,1)],
+ ['missing old identity',f=>i1060ActualCases(f).splice(0,1)],
+ ['unexpected identity',f=>i1060ActualCases(f)[1].nodeIdentifier='unexpectedHostedCase()'],
+ ['skipped case',f=>i1060ActualCases(f)[1].result='Skipped'],
+ ['summary function total mismatch',f=>f.summary.totalTestCount=7],
+ ['device case total mismatch',f=>f.summary.devicesAndConfigurations[0].passedTests=12],
+ ['missing completion marker',f=>f.run.stdout=''],
+]) test(`i1060 actual hosted ${label} fails closed`,()=>{
+ const f=i1060ActualFixture();corrupt(f);
+ const r=parseHostedResult(f.run,f.summary,f.tree,hostedTestNames);
+ assert.equal(r.status,70);assert.equal(r.reliable,false);assert.equal(r.count,0);
+});
+for(const [label,change] of [
+ ['function',f=>{i1060ActualCases(f)[1].result='Failed';f.summary.devicesAndConfigurations[0].passedTests=12;
+   f.summary.devicesAndConfigurations[0].failedTests=1;}],
+ ['argument',f=>{const drag=i1060ActualCases(f)[2];drag.result='Failed';drag.children[1].result='Failed';
+   f.summary.devicesAndConfigurations[0].passedTests=12;f.summary.devicesAndConfigurations[0].failedTests=1;}],
+]) test(`i1060 actual hosted failed ${label} remains a completed failure`,()=>{
+ const f=i1060ActualFixture();change(f);f.run.status=65;f.run.stdout='** TEST EXECUTE FAILED **\n';
+ f.tree.testNodes[0].result='Failed';f.tree.testNodes[0].children[0].result='Failed';
+ f.summary.result='Failed';f.summary.passedTests=7;f.summary.failedTests=1;
+ f.summary.testFailures=[{testName:label==='function'?i1060ActualCases(f)[1].name:i1060ActualCases(f)[2].name}];
+ const r=parseHostedResult(f.run,f.summary,f.tree,hostedTestNames);
+ assert.equal(r.status,1);assert.equal(r.reliable,true);assert.equal(r.count,8);
+ assert.equal(r.caseCount,13);assert.equal(r.failed,1);assert.equal(r.caseFailed,1);
+});
 function i393ActualFixture() {
  return {run:{...structuredClone(i393ActualProcess),stdout:'** TEST EXECUTE SUCCEEDED **\n',stderr:''},
   summary:structuredClone(i393ActualSummary),tree:structuredClone(i393ActualTests)};
@@ -1326,8 +1369,8 @@ test('actual hosted parameter failure preserves function and execution counts se
 // User approved real-format fixture correction (Report-Task i393-20261110-e).
 // Subsets preserve xcresult's function/argument levels independently of parser code.
 function i393ProtocolSubset(names,failed) {
- const tree=JSON.parse(readFileSync(new URL('./fixtures/i393-hosted/tests.json',import.meta.url),'utf8'));
- const summary=JSON.parse(readFileSync(new URL('./fixtures/i393-hosted/summary.json',import.meta.url),'utf8'));
+ const tree=structuredClone(i1060ActualTests);
+ const summary=structuredClone(i1060ActualSummary);
  const rows=tree.testNodes[0].children[0].children.filter(row=>names.includes(row.nodeIdentifier));
  let cases=0,failedCases=0;
  for(const row of rows) {
@@ -1387,7 +1430,7 @@ test('configured App RED setup supplies both groups needed by the combined nativ
    if(args.includes('xcresulttool'))return hasHosted?result(JSON.stringify(args.includes('summary')?i393ProtocolSubset(hostedTestNames).summary:i393ProtocolSubset(hostedTestNames).tree)):{status:1,stdout:''};
    return result('');
   }});
- assert.equal(status,0);assert.match(output,/Tests run: 10, Failures: 0/);
+ assert.equal(status,0);assert.match(output,/Tests run: 11, Failures: 0/);
 });
 
 // R3: completed assertion failures retain ownership of the remaining selected group.
@@ -1418,7 +1461,7 @@ for(const retainedStatus of [0,1])for(const hostedStatus of [0,1])test(`R3 compl
  assert.equal(h.status,failures?1:0,h.stderr);assert.deepEqual(h.transcript,['unhosted','hosted']);
  assert.deepEqual(h.record.groups,{unhosted:retainedStatus,hosted:hostedStatus});assert.equal(h.record.complete,true);
  assert.equal(h.record.status,h.status);assert.equal(h.record.attempts,1);assert.equal(h.record.retryEnabled,false);
- assert.match(h.stdout,new RegExp(`Tests run: 10, Failures: ${failures}, Errors: 0, Skipped: 1`));
+ assert.match(h.stdout,new RegExp(`Tests run: 11, Failures: ${failures}, Errors: 0, Skipped: 1`));
  assert.equal((h.stdout.match(/^Tests run:/gm)??[]).length,1);
  if(retainedStatus===1){assert.match(h.stdout,/failing\(\) failed/);assert.match(h.stdout,/Expectation failed: 1 == 0/);}
  if(hostedStatus===1)assert.ok((h.stdout+h.stderr).includes(hostedTestNames[0]),'hosted failing function survives alongside prior retained failure');

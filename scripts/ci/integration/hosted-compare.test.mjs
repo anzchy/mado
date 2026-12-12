@@ -17,8 +17,8 @@ test('hostedCompareRealProcessesRequireHostDrainBeforeSecondIteration',t=>{
   const dir=mkdtempSync(path.join(tmpdir(),'hosted-compare-native-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const out=path.join(dir,'out'),wrapper=path.join(dir,'compare.mjs'),hostPids=path.join(dir,'host-pids');
-  const summary=fileURLToPath(new URL('../../tdd/fixtures/i393-hosted/summary.json',import.meta.url));
-  const tests=fileURLToPath(new URL('../../tdd/fixtures/i393-hosted/tests.json',import.meta.url));
+  const summary=fileURLToPath(new URL('../../tdd/fixtures/i1060-hosted/summary.json',import.meta.url));
+  const tests=fileURLToPath(new URL('../../tdd/fixtures/i1060-hosted/tests.json',import.meta.url));
   writeHostedCompareXcodebuild(dir,hostPids);
   writeFileSync(path.join(dir,'xcrun'),`#!${process.execPath}\n`+
     `const fs=require('node:fs');process.stdout.write(fs.readFileSync(process.argv.includes('summary')?`+
@@ -55,8 +55,8 @@ test('hostedCompareRejectsContradictoryRealWorkerBeforeSecondIteration',t=>{
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const out=path.join(dir,'out'),wrapper=path.join(dir,'compare.mjs');
   const workerScript=path.join(dir,'worker.mjs'),launches=path.join(dir,'launches');
-  const summary=fileURLToPath(new URL('../../tdd/fixtures/i393-hosted/summary.json',import.meta.url));
-  const tests=fileURLToPath(new URL('../../tdd/fixtures/i393-hosted/tests.json',import.meta.url));
+  const summary=fileURLToPath(new URL('../../tdd/fixtures/i1060-hosted/summary.json',import.meta.url));
+  const tests=fileURLToPath(new URL('../../tdd/fixtures/i1060-hosted/tests.json',import.meta.url));
   writeFileSync(path.join(dir,'xcodebuild'),`#!${process.execPath}\n`+
     `const fs=require('node:fs');const {spawn}=require('node:child_process');`+
     `fs.appendFileSync(${JSON.stringify(launches)},'launch\\n');`+

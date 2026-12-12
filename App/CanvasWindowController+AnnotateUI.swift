@@ -66,7 +66,8 @@ struct AnnotateWindowViews {
     /// The confirmation, plus the VoiceOver announcement the native surface posts.
     func showSaved(_ url: URL, window: NSWindow?) {
         native.showSaved(url, window: window)
-        controller?.showAnnotateConfirmation(url)
+        if controller?.session.annotateMode != nil { controller?.showAnnotateConfirmation(url) }
+        else { controller?.showViewerSavedConfirmation(url) }
     }
 
     func showSaveFailure(_ error: AnnotatedCopyError, window: NSWindow?) {

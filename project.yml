@@ -90,6 +90,7 @@ targets:
       - path: AppTests
         excludes:
           - HostedAppProofTests.swift
+          - Issue1060HostedMinimumFeedbackTests.swift
           - Issue521CanvasToolFocusTests.swift
           - Issue521NativePanRunner.swift
           - Issue527CanvasFocusTests.swift
@@ -157,6 +158,7 @@ targets:
     platform: macOS
     sources:
       - path: AppTests/HostedAppProofTests.swift
+      - path: AppTests/Issue1060HostedMinimumFeedbackTests.swift
       - path: AppTests/Issue521CanvasToolFocusTests.swift
       - path: AppTests/Issue527CanvasFocusTests.swift
       - path: AppTests/Issue527InspectorFocusTests.swift
