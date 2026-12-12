@@ -110,8 +110,8 @@ test(`ownership integration ${mode} step preserves ${outcome} runner outcome and
   if(outcome==='zero')assert.match(report,/^# tests 0$/m,'the zero fixture must reach the actual runner boundary');
   if(outcome==='crash')assert.doesNotMatch(report,/^# tests \d+$/m,'the interrupted runner must not claim a completed root');
 });
-const hostedSummary=readFileSync(new URL('../tdd/fixtures/i393-hosted/summary.json',import.meta.url),'utf8');
-const hostedTests=readFileSync(new URL('../tdd/fixtures/i393-hosted/tests.json',import.meta.url),'utf8');
+const hostedSummary=readFileSync(new URL('../tdd/fixtures/i1060-hosted/summary.json',import.meta.url),'utf8');
+const hostedTests=readFileSync(new URL('../tdd/fixtures/i1060-hosted/tests.json',import.meta.url),'utf8');
 const result=stdout=>({status:0,signal:null,stdout,stderr:''});
 function harness(t,{mode='hosted',scope='focus',native,...options}={}) {
   const dir=mkdtempSync(path.join(tmpdir(),'i393-compare-'));
