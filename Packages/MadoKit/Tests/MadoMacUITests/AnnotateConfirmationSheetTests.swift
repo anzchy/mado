@@ -81,6 +81,58 @@ import MadoApplication
     #expect(log == ["reveal", "close"])
 }
 
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1060ViewerConfirmationCompactsAndRestores() throws {
+    let (host, window) = container(CGSize(width: 960, height: 640))
+    defer { window.close() }
+    let filename = "pre" + String(repeating: "a", count: 80) + "end.png"
+    let confirmation = AnnotateSaveConfirmationView(fileName: filename)
+    confirmation.messageField.lineBreakMode = .byTruncatingMiddle
+    host.addSubview(confirmation)
+    confirmation.fitViewer(to: host.bounds.width)
+    let normal = confirmation.frame
+    #expect(normal.height == 36)
+    #expect(abs(normal.midX - (960 - 64) / 2) <= 1)
+    #expect(confirmation.revealButton.frame.minX == confirmation.messageField.frame.maxX + 10)
+    host.setFrameSize(NSSize(width: 238, height: 168))
+    let compact = confirmation.frame
+    #expect(compact.minX >= 0 && compact.maxX <= host.bounds.width)
+    #expect(compact.midX == host.bounds.midX)
+    #expect(compact.height == 62)
+    #expect(confirmation.messageField.frame.width > 0)
+    #expect(confirmation.bounds.contains(confirmation.revealButton.frame))
+    #expect(confirmation.bounds.contains(confirmation.closeButton.frame))
+    #expect(confirmation.revealButton.frame.minY == 32)
+    #expect(confirmation.closeButton.frame.minY == 32)
+    let font = try #require(confirmation.messageField.font)
+    let preview = "Saved as pre…end.png"
+    let textWidth = (preview as NSString).size(withAttributes: [.font: font]).width * 1.005
+    let drawing = try #require(confirmation.messageField.cell).drawingRect(forBounds: confirmation.messageField.bounds)
+    #expect(textWidth <= drawing.width)
+    host.setFrameSize(NSSize(width: 960, height: 640))
+    #expect(confirmation.frame == normal)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1060ViewerConfirmationShortAndExtensionlessFit() throws {
+    let (host, window) = container(CGSize(width: 238, height: 168))
+    defer { window.close() }
+    for filename in ["abc", "longnamestem", "a.png"] {
+        let confirmation = AnnotateSaveConfirmationView(fileName: filename)
+        host.addSubview(confirmation)
+        confirmation.fitViewer(to: host.bounds.width)
+        #expect(confirmation.frame.minX >= 0 && confirmation.frame.maxX <= host.bounds.width)
+        #expect(confirmation.messageField.frame.width > 0)
+        #expect(confirmation.bounds.contains(confirmation.revealButton.frame))
+        #expect(confirmation.bounds.contains(confirmation.closeButton.frame))
+        confirmation.removeFromSuperview()
+    }
+    let withoutFont = AnnotateSaveConfirmationView(fileName: "fallback-font.png")
+    host.addSubview(withoutFont)
+    withoutFont.messageField.font = nil
+    #expect(withoutFont.messageField.font == nil)
+    withoutFont.fitViewer(to: host.bounds.width)
+    #expect(withoutFont.frame.minX >= 0 && withoutFont.frame.maxX <= host.bounds.width)
+}
+
 @Test(.timeLimit(.minutes(2))) @MainActor func issue690SheetFrameAndScrim() throws {
     let (host, window) = container()
     defer { window.close() }
