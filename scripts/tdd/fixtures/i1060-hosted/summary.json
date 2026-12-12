@@ -1,0 +1,17 @@
+{
+  "totalTestCount": 8,
+  "passedTests": 8,
+  "failedTests": 0,
+  "skippedTests": 0,
+  "expectedFailures": 0,
+  "result": "Passed",
+  "testFailures": [],
+  "devicesAndConfigurations": [
+    {
+      "passedTests": 13,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "expectedFailures": 0
+    }
+  ]
+}
