@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import './fixtures/dispatch-audit/deadline-reliability.test.mjs';
+import { createDispatch930RepoFixture } from './fixtures/dispatch-repo.mjs';
 
 // #930 item 3: an audit or confirm round goes to BOTH auditors through one helper, which records each auditor's
 // acknowledgment (its agent reached `working` on a prompt naming the head) bound to the head, and reports done only
@@ -17,13 +18,18 @@ const freshDir = path.join(here, 'fixtures/fresh-codex');
 const fakeDir = path.join(here, 'fixtures/dispatch-audit');
 const env0 = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 Object.assign(env0, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' });
+let gitLaunches = 0;
 const git = (cwd, ...args) => {
+  gitLaunches++;
   const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: env0, encoding: 'utf8' });
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
+const repoFixture = createDispatch930RepoFixture(git);
+test.after(() => repoFixture.cleanup());
 
 function scenario(t, { gpt = { dialog: true }, opus = {}, opusStatus = 'idle' } = {}) {
+  const setupGitStart = gitLaunches;
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i930-da-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bin = path.join(dir, 'bin');
@@ -32,14 +38,8 @@ function scenario(t, { gpt = { dialog: true }, opus = {}, opusStatus = 'idle' } 
   fs.symlinkSync(path.join(fakeDir, 'fake-herdr.cjs'), path.join(bin, 'herdr'));
   // The implementer's task worktree, on its branch at the audited head.
   const home = path.join(dir, 'opus-imple-9');
-  fs.mkdirSync(home);
-  git(home, 'init', '-q', '-b', 'main');
-  git(home, 'commit', '-q', '--allow-empty', '-m', 'base');
-  git(home, 'switch', '-q', '--detach');
   const wt = path.join(dir, '930-demo');
-  git(home, 'worktree', 'add', '-q', '-b', 'task/930-demo', wt, 'main');
-  git(wt, 'commit', '-q', '--allow-empty', '-m', 'task work');
-  const head = git(wt, 'rev-parse', 'HEAD');
+  const { head } = repoFixture.create(home, wt);
   const auditorWt = path.join(dir, 'gpt-auditor');
   fs.mkdirSync(auditorWt);
   const herdrDir = path.join(dir, 'herdr');
@@ -71,7 +71,7 @@ function scenario(t, { gpt = { dialog: true }, opus = {}, opusStatus = 'idle' } 
   const record = () => JSON.parse(fs.readFileSync(path.join(records, 'i930-r1-dispatch.json'), 'utf8'));
   const setGpt = value => { env.MADO_FIXTURE_SCENARIO = JSON.stringify(value); const s = gptS(); Object.assign(s, { phase: 'old', status: 'idle' }); fs.writeFileSync(gptState, JSON.stringify(s)); };
   const setOpus = (value, status = 'idle') => { env.MADO_FIXTURE_OPUS = JSON.stringify(value); const s = opusS(); Object.assign(s, { phase: 'old', status }); fs.writeFileSync(opusState, JSON.stringify(s)); };
-  return { dir, wt, head, home, herdrDir, auditorWt, records, run, runArgs, base, gptS, opusS, record, setGpt, setOpus, env };
+  return { dir, wt, head, home, herdrDir, auditorWt, records, run, runArgs, base, gptS, opusS, record, setGpt, setOpus, env, setupGitLaunches: gitLaunches - setupGitStart };
 }
 const untouched = s => {
   assert.equal(s.gptS().prompts, 0);
@@ -81,6 +81,7 @@ const untouched = s => {
 
 test('#930 both auditors acknowledge: done is reported once, with a record bound to the head', t => {
   const s = scenario(t);
+  assert.ok(s.setupGitLaunches <= 2, `fixture setup launched git ${s.setupGitLaunches} times`);
   const r = s.run();
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.match(r.stdout, new RegExp(`^dispatched i930-r1 @ ${s.head}: gpt-auditor acknowledged, opus-auditor acknowledged$`, 'm'));
@@ -104,6 +105,31 @@ test('#930 both auditors acknowledge: done is reported once, with a record bound
   assert.equal(opus.prompts, 1);
   assert.ok(opus.lastPrompt.includes(s.head) && opus.lastPrompt.includes('i930-r1-request-opus-auditor.md') && opus.lastPrompt.includes(path.join(s.herdrDir, 'opus-auditor', 'i930-r1.md')), opus.lastPrompt);
   assert.ok(opus.lastPrompt.includes('Report-Task: i930-r1'), opus.lastPrompt);
+});
+
+test('dispatch fixture copies preserve detached base, linked head and isolation after mutation', t => {
+  const a = scenario(t);
+  const aBase = git(a.home, 'rev-parse', 'main');
+  assert.equal(git(a.home, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
+  assert.equal(git(a.home, 'rev-parse', 'HEAD'), aBase);
+  assert.equal(git(a.wt, 'rev-parse', 'HEAD'), a.head);
+  git(a.home, 'config', 'audit.fixture', 'only-a');
+  fs.writeFileSync(path.join(a.wt, 'only-a.txt'), 'staged only in a\n');
+  git(a.wt, 'add', 'only-a.txt');
+  assert.match(git(a.wt, 'ls-files', '--stage'), /only-a\.txt/);
+  git(a.wt, 'commit', '-q', '-m', 'only a moves');
+  const b = scenario(t);
+  const common = s => fs.realpathSync(path.resolve(s.wt, git(s.wt, 'rev-parse', '--git-common-dir')));
+  assert.notEqual(common(a), common(b));
+  assert.equal(git(b.home, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
+  assert.equal(git(b.home, 'rev-parse', 'HEAD'), git(b.home, 'rev-parse', 'main'));
+  assert.equal(git(b.wt, 'rev-parse', 'HEAD'), b.head);
+  assert.equal(git(b.wt, 'ls-files', '--stage'), '');
+  assert.doesNotMatch(git(b.home, 'config', '--local', '--list'), /audit\.fixture=/);
+  assert.equal(git(b.home, 'rev-parse', 'main'), aBase);
+  assert.equal(git(b.wt, 'rev-parse', 'HEAD'), a.head);
+  assert.ok(fs.readFileSync(path.join(a.wt, '.git'), 'utf8').includes(a.home));
+  assert.ok(fs.readFileSync(path.join(b.wt, '.git'), 'utf8').includes(b.home));
 });
 
 test('#930 one auditor that never starts: NOT DONE names it, the other is still dispatched, the record keeps both states', t => {

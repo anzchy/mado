@@ -1,21 +1,49 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
-// R4 starting point: the original per-scenario histories, behind a stable API.
-// Each Git invocation uses the caller's counted wrapper. Optimization will
-// change this module only, after the specifications have recorded RED.
+// Build each history once while its primary has no linked worktree. Each
+// scenario receives its own copied object store, refs, index and config;
+// git worktree add then creates backlinks only inside that copy.
+function createTemplate(prefix, build) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  const primary = path.join(root, 'primary');
+  fs.mkdirSync(primary);
+  let history;
+  try {
+    history = build(primary);
+    const links = path.join(primary, '.git', 'worktrees');
+    if (fs.existsSync(links) && fs.readdirSync(links).length) {
+      throw new Error('dispatch template contains linked worktrees');
+    }
+  } catch (error) {
+    fs.rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+  return {
+    ...history,
+    copyTo(destination) { fs.cpSync(primary, destination, { recursive: true, force: false, errorOnExist: true }); },
+    cleanup() { fs.rmSync(root, { recursive: true, force: true }); },
+  };
+}
+
 export function createDispatch930RepoFixture(git) {
+  const template = createTemplate('mado-i930-template-', repo => {
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'base');
+    git(repo, 'switch', '-q', '-c', 'task/930-demo', 'main');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'task work');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'switch', '-q', '--detach', 'main');
+    return { head };
+  });
   return {
     create(home, wt) {
-      fs.mkdirSync(home);
-      git(home, 'init', '-q', '-b', 'main');
-      git(home, 'commit', '-q', '--allow-empty', '-m', 'base');
-      git(home, 'switch', '-q', '--detach');
-      git(home, 'worktree', 'add', '-q', '-b', 'task/930-demo', wt, 'main');
-      git(wt, 'commit', '-q', '--allow-empty', '-m', 'task work');
-      return { head: git(wt, 'rev-parse', 'HEAD') };
+      template.copyTo(home);
+      git(home, 'worktree', 'add', '-q', wt, 'task/930-demo');
+      return { head: template.head };
     },
-    cleanup() {},
+    cleanup: template.cleanup,
   };
 }
 
