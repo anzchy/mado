@@ -661,6 +661,24 @@
       "gateOn": ["manual"],
       "coverage": "none",
       "timeoutMs": 120000
+    },
+    {
+      "name": "owner-gates-attempts-node",
+      "description": "Manual #1119 D / #944 receipts: owner-gates.sh refuses a path-like prefix and never overwrites an earlier run's summary or logs (owner-gates-attempts.test.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates-attempts.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "device-toolchain-py",
+      "description": "Manual #1119 C receipts: device.py build runs app-inputs-hash.mjs --verify-host before any compile and records the checked xcodegen (toolchain_pin_test.py).",
+      "command": "python3 scripts/device/tests/toolchain_pin_test.py",
+      "probeCommand": "python3 --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
     }
   ],
   "coverageThresholds": {

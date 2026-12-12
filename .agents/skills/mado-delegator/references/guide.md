@@ -813,7 +813,8 @@ The verdict follows the App build inputs, not the head SHA (#734, owner 2026-11-
   entitlements, xcstrings, xcprivacy, Info.plist or `.lproj` file. It refuses uncommitted App inputs, and with
   `--verify-host` refuses a host `xcodebuild -version` or `xcodegen --version` other than the pin (device.py itself
   builds only with its `LOCKED_XCODE_BUILD`, which a test keeps equal to the pinned build). device.py runs the first
-  `xcodegen` on PATH, and this Mac's Homebrew one (2.46.0) is not the pinned 2.44.1 that CI downloads; the refusal
+  `xcodegen` on PATH; since #1119 C its build runs `--verify-host` first and refuses before any compile on a mismatch,
+  recording the checked xcodegen version, path and App-inputs hash under `toolchain` in `build.json`. This Mac's Homebrew one (2.46.0) is not the pinned 2.44.1 that CI downloads; the refusal
   prints the exact install command. Install the pinned release into `.build/ci-tools` as the pin does, then put
   `.build/ci-tools/xcodegen/bin` first on PATH for both `scripts/device/build.sh` and `--verify-host`. Write `Device-Smoke: PASS <head7> run=<id> inputs=<hash> — <flow>`; the `device-smoke`
   Gates row keeps the smoked SHA and needs no `CODE same`.

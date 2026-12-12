@@ -21,6 +21,9 @@
 # A node failure outside the diff gets one serial rerun of only the failed files under the
 # heavy lock; both attempts go to the summary, and the run stays exit 1 whatever the rerun says.
 # #898: a tdd-separation= line (report-only today) and <prefix>-tdd-separation.json follow the node lane.
+# #944 / #1119 D: <prefix> is a bare name (a '/' exits 2 before anything is written; the directory is MADO_GATES_OUT). One
+# prefix is one run: when <prefix>-summary.txt or any lane log of that prefix already exists, the run exits 2 and writes
+# nothing, so an earlier attempt's evidence is never overwritten; rerun with a new prefix such as <prefix>-a2.
 set -u
 here=${0:A:h}
 role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from=''
@@ -37,10 +40,25 @@ while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from ]]; 
 done
 (( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
+# #944: the prefix is a file-name stem under the output directory, never a path; the directory is MADO_GATES_OUT.
+if [[ -z $p || $p == . || $p == .. || $p == */* ]]; then
+  print -r -- "owner-gates: prefix '$p' is a bare name, not a path (e.g. i1119-r2); choose the directory with MADO_GATES_OUT=<dir>" >&2
+  exit 2
+fi
+# #1119 D: one prefix is one run. An earlier run's summary or log under this prefix is evidence (a refusal or a run that
+# died included), so the run is refused before anything is written; use a new prefix (i1119 -> i1119-a2) for another attempt.
+for artifact in summary.txt diff.nul tdd-separation.json \
+    {swift,lcov,xcodegen,xcodebuild,apptests-retained,apptests-hosted,source-scans,node,node-rerun,tdd-separation,design}.log; do
+  if [[ -f $o/$p-$artifact || -L $o/$p-$artifact ]]; then
+    print -r -- "owner-gates: refused: $o/$p-$artifact exists from an earlier run; nothing was overwritten. Rerun with a new prefix (e.g. $p-a2)" >&2
+    exit 2
+  fi
+done
 s=$o/$p-summary.txt
 summary_error() { echo "owner-gates: cannot write summary $s" >&2; exit 1; }
 mkdir -p "$o" || summary_error
-: > "$s" || summary_error
+# noclobber: a run started with the same prefix after the check above still cannot truncate the other run's summary.
+( set -o noclobber; : > "$s" ) 2>/dev/null || summary_error
 # OWNER_GATES_TOOL_PATH replaces the tool directories put in front of PATH (tests point it at their fakes).
 export PATH=${OWNER_GATES_TOOL_PATH:-$HOME/.mado/tools/xcodegen/bin:/opt/homebrew/bin}:$PATH
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}

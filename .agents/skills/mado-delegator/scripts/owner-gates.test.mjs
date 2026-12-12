@@ -725,6 +725,8 @@ test('916 WI-4 the same diff without the banned loop passes the source scans; th
 test('916 WI-4 a missing source-scan file fails closed instead of passing', t => {
   const f = fixture(t, 'pass', 2, true, {diff: 'App/New.swift', args: ['--role', 'implementer'], realScans: {'App/New.swift': guarded}});
   fs.rmSync(path.join(f.dir, 'scripts/name-checks/module-name.test.mjs'));
+  // #1119 D: one prefix is one run; the rerun starts from an empty output directory.
+  fs.rmSync(f.out, { recursive: true, force: true });
   const again = spawnSync('/bin/zsh', [path.join(f.dir, 'invoke.zsh')], {env: f.env, cwd: f.dir, encoding: 'utf8', timeout: 90_000});
   const summary = fs.existsSync(path.join(f.out, 'run-summary.txt')) ? fs.readFileSync(path.join(f.out, 'run-summary.txt'), 'utf8') : '';
   assert.equal(again.status, 1, again.stderr + summary);

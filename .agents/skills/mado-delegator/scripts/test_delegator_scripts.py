@@ -925,6 +925,9 @@ exec "{real_git}" "$@"
             lanes = ("swift", "lcov", "xcodegen", "xcodebuild", "apptests", "node", "ledger", "diffcheck", "design")
             for fail in ("", *(lane for lane in lanes if lane != "apptests"), "missing", ""):
                 with self.subTest(fail=fail):
+                    # #1119 D: one prefix is one run, so each case starts from an output directory without t-* files.
+                    for earlier in out.glob("t-*"):
+                        earlier.unlink()
                     result = subprocess.run(["zsh", str(tools / "owner-gates.sh"), str(work), "HEAD", "t", "HEAD"],
                                             env={**env, "FAIL_LANE": fail}, capture_output=True, text=True, timeout=20)
                     summary = (out / "t-summary.txt").read_text().splitlines()

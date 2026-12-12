@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -20,12 +21,12 @@ ROOT = HERE.parent.parent
 LOCKED_XCODE_BUILD = 'Build version 17F113'
 DEFAULT_XCODE_APPS = (Path('/Applications/Xcode-26.6.app'), Path('/Applications/Xcode.app'))
 
-def command(argv, timeout=30):
+def command(argv, timeout=30, cwd=None):
     return subprocess.run([str(a) for a in argv], text=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, timeout=timeout, env={**os.environ, 'LC_ALL': 'C'})
+                          stderr=subprocess.PIPE, timeout=timeout, env={**os.environ, 'LC_ALL': 'C'}, cwd=cwd)
 
-def checked(argv, timeout=30, strip=True):
-    r = command(argv, timeout)
+def checked(argv, timeout=30, strip=True, cwd=None):
+    r = command(argv, timeout, cwd)
     if r.returncode:
         raise RuntimeError(r.stderr.strip() or r.stdout.strip() or str(argv))
     return r.stdout.strip() if strip else r.stdout
@@ -216,6 +217,26 @@ def signing_identity(app):
             raise RuntimeError('built app has no signing certificate to re-sign with')
         return hashlib.sha1(leaf.read_bytes()).hexdigest().upper()
 
+HASH_RE = re.compile(r'[0-9a-f]{64}')
+
+def verify_toolchain():
+    # #1119 C: before any compile, the trusted pin check (app-inputs-hash.mjs --verify-host: host Xcode and the
+    # xcodegen on PATH against the CI pin, App inputs committed). A mismatch means no build and no proof image.
+    # The xcodegen it checked is resolved once and that same binary runs `generate`, so the record names what ran.
+    try:
+        digest = checked(['node', ROOT / 'scripts/ci/app-inputs-hash.mjs', '--verify-host'], timeout=120, cwd=ROOT)
+        if not HASH_RE.fullmatch(digest):
+            raise RuntimeError(f'app-inputs-hash.mjs printed no App-inputs hash: {digest!r}')
+        xcodegen = shutil.which('xcodegen')
+        if not xcodegen:
+            raise RuntimeError('no xcodegen on PATH')
+        version = re.fullmatch(r'Version: (\S+)', checked([xcodegen, '--version']))
+        if not version:
+            raise RuntimeError(f'{xcodegen} --version printed no version')
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError(f'toolchain pin check failed before build (no compile started): {error}') from None
+    return dict(xcodegen=version.group(1), xcodegenPath=xcodegen, appInputsHash=digest)
+
 def build(run):
     if running():
         raise RuntimeError('another Mado is running; ask its owner to quit it')
@@ -224,9 +245,10 @@ def build(run):
     os.environ['DEVELOPER_DIR'] = str(xcode / 'Contents/Developer')
     sha = checked(['git', '-C', ROOT, 'rev-parse', '--short', 'HEAD'])
     full = checked(['git', '-C', ROOT, 'rev-parse', 'HEAD'])
+    toolchain = verify_toolchain()
     dd = ROOT / '.build' / ('device-' + run.name)
     with (run / 'build.log').open('w') as output:
-        for argv in [['xcodegen', 'generate'], ['/usr/bin/xcodebuild', 'build', '-scheme', 'Mado',
+        for argv in [[toolchain['xcodegenPath'], 'generate'], ['/usr/bin/xcodebuild', 'build', '-scheme', 'Mado',
                      '-configuration', 'Debug', '-destination', 'platform=macOS', '-derivedDataPath', str(dd)]]:
             r = subprocess.run(argv, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
             if r.returncode:
@@ -244,7 +266,7 @@ def build(run):
     if inputs != assert_clean_inputs(ROOT):
         raise RuntimeError('build inputs changed during signing')
     (run / 'bundle.path').write_text(str(app) + '\n')
-    save(run, 'build.json', dict(sha=sha, fullSHA=full, machine=machine(), configuration='Debug', xcode=version, inputs=inputs))
+    save(run, 'build.json', dict(sha=sha, fullSHA=full, machine=machine(), configuration='Debug', xcode=version, toolchain=toolchain, inputs=inputs))
     print(f'PASS build bundle={app} git={sha}')
 
 def launch(run):

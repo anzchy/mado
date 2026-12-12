@@ -100,7 +100,9 @@ If a needed change crosses a fence: stop, propose the minimal hunk, ask in your 
 Follow `.agents/skills/mado-verify/SKILL.md` step 1: a clean worktree at the committed head, `git diff --check`, then
 this branch's `.agents/skills/mado-delegator/scripts/owner-gates.sh <worktree> <head-sha> <prefix>` (Swift, coverage,
 xcodegen, unsigned build, the full App tests when the change is App-facing, node, ledger, diff check, design). Known
-flakes: only the two-rerun procedure in step 1. Paste the summary lines and decisive log lines in the handoff. Only
+flakes: only the two-rerun procedure in step 1. Set `MADO_GATES_OUT=<your pane directory>` so your logs stay out of the
+delegator's directory; `<prefix>` is a bare name (no `/`), and every rerun takes a new prefix (`<prefix>-a2`): the script
+refuses to overwrite an earlier run's files. Paste the summary lines and decisive log lines in the handoff. Only
 the heavy job itself goes under `scripts/heavy-lock.sh`, one command per call, in the foreground.
 
 ## Verify (mado-verify) — mandatory, keep this section in every brief
