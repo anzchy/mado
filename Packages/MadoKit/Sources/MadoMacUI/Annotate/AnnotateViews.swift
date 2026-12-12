@@ -922,6 +922,8 @@ public enum AnnotatePaint {
     public let closeButton: NSButton = AnnotateButton(style: .icon)
     public var onReveal: (() -> Void)?
     public var onClose: (() -> Void)?
+    private var viewerFitting = false
+    private var viewerCompact = false
 
     public init(fileName: String) {
         self.fileName = fileName
@@ -960,6 +962,47 @@ public enum AnnotatePaint {
 
     public override var isFlipped: Bool { true }
 
+    /// Viewer alone opts into a two-row confirmation when the measured one-row message cannot
+    /// retain both ends of the filename. Annotate keeps its original intrinsic layout and dock.
+    public func fitViewer(to contentWidth: CGFloat) {
+        viewerFitting = true
+        let font = messageField.font ?? NSFont.systemFont(ofSize: 12)
+        let renderedTextWidth = ceil((messageField.stringValue as NSString).size(withAttributes: [.font: font]).width)
+        let natural = max(ceil(messageField.intrinsicContentSize.width), renderedTextWidth)
+        let headroom = ceil(natural * 0.01)
+        let fixed = tick.frame.minX + tick.frame.width + 10 + 10
+            + revealButton.frame.width + 10 + closeButton.frame.width + 6
+        let stem = (fileName as NSString).deletingPathExtension
+        let ext = (fileName as NSString).pathExtension
+        let abbreviatedName = stem.count > 6
+            ? String(stem.prefix(3)) + "…" + String(stem.suffix(3)) + (ext.isEmpty ? "" : "." + ext)
+            : fileName
+        let meaningful = String(format: String(localized: "Saved as %@"), abbreviatedName)
+        let meaningfulWidth = ceil((meaningful as NSString).size(withAttributes: [.font: font]).width * 1.01)
+        let oneRowWidth = max(0, contentWidth - 64)
+        viewerCompact = oneRowWidth < fixed + min(natural + headroom, meaningfulWidth)
+
+        if viewerCompact {
+            let minControls = revealButton.frame.width + closeButton.frame.width + 22
+            let width = min(contentWidth, max(minControls, natural + headroom + 44))
+            tick.frame.origin = NSPoint(x: 12, y: 9)
+            messageField.frame = NSRect(x: 38, y: (30 - messageField.intrinsicContentSize.height) / 2,
+                                        width: max(0, width - 44), height: messageField.intrinsicContentSize.height)
+            closeButton.frame.origin = NSPoint(x: width - closeButton.frame.width - 6, y: 32)
+            revealButton.frame.origin = NSPoint(x: closeButton.frame.minX - revealButton.frame.width - 10, y: 32)
+            setFrameSize(NSSize(width: width, height: 62))
+        } else {
+            let messageWidth = min(natural + headroom, max(0, oneRowWidth - fixed))
+            tick.frame.origin = NSPoint(x: 12, y: 10)
+            messageField.frame = NSRect(x: 38, y: (36 - messageField.intrinsicContentSize.height) / 2,
+                                        width: messageWidth, height: messageField.intrinsicContentSize.height)
+            revealButton.frame.origin = NSPoint(x: messageField.frame.maxX + 10, y: 6)
+            closeButton.frame.origin = NSPoint(x: revealButton.frame.maxX + 10, y: 6)
+            setFrameSize(NSSize(width: closeButton.frame.maxX + 6, height: 36))
+        }
+        dock()
+    }
+
     @objc private func reveal() { onReveal?() }
     @objc private func close() { onClose?() }
 
@@ -972,14 +1015,17 @@ public enum AnnotatePaint {
         follow(self, #selector(superviewFrameChanged))
         dock()
     }
-    @objc private func superviewFrameChanged() { dock() }
+    @objc private func superviewFrameChanged() {
+        if viewerFitting, let superview { fitViewer(to: superview.bounds.width) }
+        else { dock() }
+    }
     public override func resize(withOldSuperviewSize oldSize: NSSize) { dock() }
 
     private func dock() {
         guard let superview else { return }
         let width = frame.width
-        let centre = ((superview.bounds.width - 64) / 2).rounded()
-        place(self, topLeft: CGRect(x: centre - width / 2, y: 12, width: width, height: 36))
+        let centre = ((superview.bounds.width - (viewerCompact ? 0 : 64)) / 2).rounded()
+        place(self, topLeft: CGRect(x: centre - width / 2, y: 12, width: width, height: frame.height))
     }
 
     public override func draw(_ dirtyRect: NSRect) {
