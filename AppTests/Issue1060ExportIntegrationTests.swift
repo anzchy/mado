@@ -5,6 +5,58 @@ import MadoCore
 import MadoMacUI
 
 @MainActor @Suite(.serialized) struct Issue1060ExportIntegrationTests {
+    @Test(.timeLimit(.minutes(3))) func issue1060ViewerShortSavedNameRendersEveryGlyph() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open(fakeUI: false)
+        let window = try #require(controller.window)
+        window.setContentSize(NSSize(width: 960, height: 640))
+        window.makeKeyAndOrderFront(nil)
+        let name = "smoke-jpeg-half.jpg"
+        controller.showViewerSavedConfirmation(context.folder.appendingPathComponent(name))
+        let confirmation = try #require(context.views(AnnotateSaveConfirmationView.self).first)
+        let field = confirmation.messageField
+        let full = String(format: String(localized: "Saved as %@"), name)
+        #expect(field.stringValue == full)
+        #expect(confirmation.frame.height == 36)
+
+        func pixels(_ view: NSView) throws -> Data {
+            let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            return try #require(rep.representation(using: .png, properties: [:]))
+        }
+        let baseline = try pixels(field)
+        #expect(try pixels(field) == baseline, "native bitmap capture must be repeatable")
+
+        let reference = NSTextField(labelWithString: full)
+        reference.font = field.font
+        reference.textColor = field.textColor
+        reference.lineBreakMode = .byClipping
+        reference.frame = NSRect(origin: .zero, size: field.bounds.size)
+        reference.appearance = field.effectiveAppearance
+        context.content.addSubview(reference)
+        defer { reference.removeFromSuperview() }
+        let unclipped = try pixels(reference)
+        #expect(try pixels(reference) == unclipped, "independent native reference must be repeatable")
+        reference.stringValue = ""
+        let empty = try pixels(reference)
+        reference.stringValue = full
+        #expect(baseline != empty && unclipped != empty, "both native captures must contain text ink")
+
+        for (fragment, replacement) in [("Saved", "Xaved"), ("smoke", "smoxe"), (".jpg", ".jpe")] {
+            let changed = full.replacingOccurrences(of: fragment, with: replacement)
+            #expect(changed != full)
+            reference.stringValue = changed
+            #expect(try pixels(reference) != unclipped, "reference must expose changed glyph: \(fragment)")
+            field.stringValue = changed
+            #expect(try pixels(field) != baseline, "production must visibly expose changed glyph: \(fragment)")
+        }
+        field.stringValue = full
+        reference.stringValue = full
+        #expect(try pixels(field) == unclipped,
+                "the actual Viewer confirmation must render the complete short filename")
+    }
+
     @Test(.timeLimit(.minutes(3))) func issue1060IntegrationFileMenuHasViewerOnlyExportWithoutShortcut() async throws {
         let context = try await Issue690Context()
         defer { context.close() }

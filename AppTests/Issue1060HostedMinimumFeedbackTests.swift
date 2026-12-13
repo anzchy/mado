@@ -32,13 +32,37 @@ func issue1060HostedMinimumFeedbackUsesCompiledLocaleAndVisibleText() throws {
     let fullWidth = (full as NSString).size(withAttributes: [.font: font]).width * 1.005
     let normalDrawing = try #require(short.messageField.cell).drawingRect(forBounds: short.messageField.bounds)
     #expect(fullWidth <= normalDrawing.width, "short name must render fully at 960 points")
+    func rendered(_ view: NSTextField) throws -> Data {
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return try #require(rep.representation(using: .png, properties: [:]))
+    }
+    let reference = NSTextField(labelWithString: full)
+    reference.font = short.messageField.font
+    reference.textColor = short.messageField.textColor
+    reference.lineBreakMode = .byClipping
+    reference.appearance = short.messageField.effectiveAppearance
+    content.addSubview(reference)
+    defer { reference.removeFromSuperview() }
+    func expectVisibleFullName() throws {
+        reference.frame = NSRect(origin: .zero, size: short.messageField.bounds.size)
+        let actual = try rendered(short.messageField)
+        let expected = try rendered(reference)
+        reference.stringValue = ""
+        let empty = try rendered(reference)
+        reference.stringValue = full
+        #expect(actual != empty && expected != empty, "native fields must render ink")
+        #expect(try rendered(short.messageField) == actual, "native bitmap must be repeatable")
+        #expect(actual == expected, "compiled-locale short filename must be visibly complete")
+    }
+    try expectVisibleFullName()
     #expect(abs(short.frame.midX - (content.bounds.width - 64) / 2) <= 1)
     #expect(short.frame.height == 36)
     let fixed = short.frame.width - short.messageField.frame.width
     #expect(window.contentMinSize.width < fixed + 64)
 
     for width in [960, 640, Int(window.contentMinSize.width), 320, 384, 960] {
-        window.setContentSize(NSSize(width: CGFloat(width), height: 640))
+        window.setContentSize(NSSize(width: CGFloat(width), height: width == Int(window.contentMinSize.width) ? 168 : 640))
         let bounds = content.bounds
         #expect(bounds.width == CGFloat(width))
         for item in [short, short.tick, short.messageField, short.revealButton, short.closeButton] {
@@ -54,6 +78,9 @@ func issue1060HostedMinimumFeedbackUsesCompiledLocaleAndVisibleText() throws {
             let drawing = try #require(short.messageField.cell).drawingRect(forBounds: short.messageField.bounds)
             #expect(fullWidth <= drawing.width,
                     "the short filename should stay fully visible at the true minimum")
+            try expectVisibleFullName()
+        } else if width == 960 {
+            try expectVisibleFullName()
         }
     }
 }
