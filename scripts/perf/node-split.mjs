@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { nodeLaneFiles, readExceptions, NODE_LANE_EXCEPTIONS } from '../../.agents/skills/mado-delegator/scripts/owner-gates-tools.mjs';
@@ -94,6 +96,7 @@ export function buildPlan({ head, files, excepted, linuxAllowlist = VERIFIED_LIN
   return {
     schemaVersion: 1, kind: 'supplementary-node-split', head, files: [...files], exceptions: [...excepted], mac, linux,
     linuxBatches,
+    macEnv: { MADO_HEAVY_LOCK_WAIT_SECS: process.env.MADO_HEAVY_LOCK_WAIT_SECS || '3600' },
     commands: { mac: ['scripts/heavy-lock.sh', 'env', ...LOCAL_LOCK_ENV.flatMap(name => ['-u', name]),
       'node', '--test', '--test-concurrency=1', '--test-reporter=spec', ...mac] },
   };
@@ -131,7 +134,7 @@ function parseSpec(text) {
     if (match[2] === '✖') throw new Error(`spec failure: ${match[3]}`);
     const skip = match[2] === '﹣' ? (match[4]?.trim() || 'SKIP') : '';
     if (skip) skips++;
-    addCase(cases, caseKey(Boolean(match[1]), match[3], skip));
+    addCase(cases, caseKey(match[1].length / 2, match[3], skip));
     entries++;
   }
   if (entries !== totals.tests + totals.suites || skips !== totals.skipped)
@@ -142,23 +145,35 @@ function parseTap(text) {
   const totals = footer(text, '#');
   const lines = text.split(/\r?\n/);
   if (lines.filter(line => line === 'TAP version 13').length !== 1) throw new Error('TAP header missing or duplicate');
-  const plans = lines.filter(line => /^1\.\.\d+$/.test(line));
-  if (plans.length !== 1) throw new Error('TAP final plan missing or duplicate');
+  const counts = new Map();
   const cases = new Map();
-  let entries = 0, topLevel = 0, skips = 0;
+  let entries = 0, finished = false, skips = 0;
   for (const line of lines) {
-    const match = /^( *)(ok|not ok) \d+ - (.*)$/.exec(line);
+    const plan = /^( *)1\.\.(\d+)$/.exec(line);
+    if (plan) {
+      const depth = plan[1].length / 4;
+      if (finished || counts.get(depth) !== Number(plan[2])) throw new Error('TAP plan count mismatch');
+      counts.delete(depth);
+      finished = depth === 0;
+      continue;
+    }
+    const match = /^( *)(ok|not ok) (\d+) - (.*)$/.exec(line);
     if (!match) continue;
-    if (match[2] !== 'ok') throw new Error(`TAP failure: ${match[3]}`);
-    const marker = match[3].indexOf(' # SKIP');
-    const name = (marker < 0 ? match[3] : match[3].slice(0, marker)).replace(/\\([\\#])/g, '$1');
-    const skip = marker < 0 ? '' : (match[3].slice(marker + ' # SKIP'.length).trim() || 'SKIP');
-    if (!match[1]) topLevel++;
+    if (match[2] !== 'ok') throw new Error(`TAP failure: ${match[4]}`);
+    const depth = match[1].length / 4;
+    const number = (counts.get(depth) ?? 0) + 1;
+    if (finished || !Number.isInteger(depth) || number !== Number(match[3]) || counts.has(depth + 1))
+      throw new Error('TAP numbering or nested plan mismatch');
+    counts.set(depth, number);
+    const title = match[4];
+    const marker = title.indexOf(' # SKIP');
+    const name = (marker < 0 ? title : title.slice(0, marker)).replace(/\\([\\#])/g, '$1');
+    const skip = marker < 0 ? '' : (title.slice(marker + ' # SKIP'.length).trim() || 'SKIP');
     if (skip) skips++;
-    addCase(cases, caseKey(Boolean(match[1]), name, skip));
+    addCase(cases, caseKey(depth, name, skip));
     entries++;
   }
-  if (Number(plans[0].slice(3)) !== topLevel || entries !== totals.tests + totals.suites || skips !== totals.skipped)
+  if (!finished || counts.size || entries !== totals.tests + totals.suites || skips !== totals.skipped)
     throw new Error('TAP plan, count or skip mismatch');
   return { totals, cases };
 }
@@ -203,33 +218,50 @@ function compareCases(expected, actual) {
   if (missing.length || unexpected.length)
     throw new Error(`test multiset mismatch: missing ${JSON.stringify(missing.slice(0, 6))}; unexpected ${JSON.stringify(unexpected.slice(0, 6))}`);
 }
-function validatePlan(plan) {
-  if (!plan || plan.schemaVersion !== 1) throw new Error('unsupported plan schema');
-  requireHead(plan.head);
-  const selected = checkedPaths(plan.files, 'plan files');
-  const mac = checkedPaths(plan.mac, 'Mac');
-  const linux = checkedPaths(plan.linux, 'Linux');
-  const excepted = checkedPaths(plan.exceptions, 'exception');
-  if (selected.size !== mac.size + linux.size || [...selected].some(file => !mac.has(file) && !linux.has(file)) ||
-      [...mac].some(file => linux.has(file)) || [...excepted].some(file => selected.has(file)))
-    throw new Error('plan has missing, duplicate or overlapping files');
-  if (!Array.isArray(plan.linuxBatches) || !plan.linuxBatches.length) throw new Error('plan has no Linux batches');
-  const batched = [];
-  for (const batch of plan.linuxBatches) {
-    if (!batch || !['agents-device', 'other', 'tdd'].includes(batch.id)) throw new Error('unknown Linux batch');
-    checkedPaths(batch.files, 'Linux batch');
-    if (!batch.files.length) throw new Error('empty Linux batch');
-    exactArray(batch.command, preflightCommand(plan.head, batch.files), `Linux batch ${batch.id} command`);
-    batched.push(...batch.files);
-  }
-  if (new Set(plan.linuxBatches.map(batch => batch.id)).size !== plan.linuxBatches.length)
-    throw new Error('duplicate Linux batch');
-  if (batched.length !== linux.size || new Set(batched).size !== linux.size || batched.some(file => !linux.has(file)))
-    throw new Error('Linux batches have duplicate or missing files');
+function planFor(worktree, head) {
+  if (!worktree) throw new Error('a worktree is required');
+  requireHead(head);
+  const root = fs.realpathSync(worktree);
+  if (git(root, 'rev-parse', '--show-toplevel') !== root) throw new Error('worktree must be a Git root');
+  if (git(root, 'rev-parse', 'HEAD') !== head) throw new Error('worktree HEAD differs from requested SHA');
+  sameSelectionRules(root);
+  if (git(root, 'status', '--porcelain', '--untracked-files=no')) throw new Error('worktree has tracked changes');
+  const selection = nodeLaneFiles(root, null, readExceptions(NODE_LANE_EXCEPTIONS));
+  const plan = buildPlan({ head, ...selection });
+  // The selector reads the filesystem, so even ignored tests can alter the run.
+  const tracked = new Set(git(root, 'ls-files', '-z', '--', ...RULES, ...plan.files, ...plan.exceptions).split('\0'));
+  for (const file of [...RULES, ...plan.files, ...plan.exceptions])
+    if (!tracked.has(file)) throw new Error(`untracked Node lane input: ${file}`);
+  return plan;
+}
+function validatePlan(worktree, plan) {
+  const expected = planFor(worktree, plan?.head);
+  if (!isDeepStrictEqual(plan, expected)) throw new Error('plan differs from verified worktree selection, partition or commands');
+}
+function digest(text) {
+  return createHash('sha256').update(text).digest('hex');
+}
+function checkDigest(actual, text, label) {
+  if (actual !== digest(text)) throw new Error(`${label} SHA256 digest missing or different`);
+}
+function parseBatch(head, batch, summary, tap, success) {
+  const label = `Linux batch ${batch.id}`;
+  const required = ['mode=repro', `heads=${head}`, `command=${batch.command[4]}`, 'expect=pass'];
+  if (success) required.push('outcome=MATCH', `result:${head}:exit=0`, `result:${head}:outcome=PASS`);
+  completedSummary(summary, head, label + ' summary', required);
+  const markers = [...tap.matchAll(/^head [a-f0-9]{40}:\r?\n/gm)];
+  if (markers.length !== 1 || !markers[0][0].startsWith(`head ${head}:`))
+    throw new Error(`${label} TAP head/SHA mismatch`);
+  if (!success) return;
+  // repro.mjs prints the marker, output.slice(0, 100000), then one newline.
+  const payload = tap.slice(markers[0].index + markers[0][0].length).replace(/\n$/, '');
+  if (payload.length >= 100000)
+    throw new Error(`${label} reached the 100000 UTF-16 code unit repro limit; possible truncation, review batch sizes`);
+  return parseTap(payload);
 }
 
-export function compareEvidence({ plan, referenceSpec, referenceSummary, macSpec, macStart, macFinish, linuxRuns }) {
-  validatePlan(plan);
+export function compareEvidence({ worktree, plan, referenceSpec, referenceSummary, macSpec, macStart, macFinish, linuxRuns }) {
+  validatePlan(worktree, plan);
   completedSummary(referenceSummary, plan.head, 'reference summary', ['node=0']);
   const reference = parseSpec(referenceSpec);
   const mac = parseSpec(macSpec);
@@ -239,7 +271,7 @@ export function compareEvidence({ plan, referenceSpec, referenceSummary, macSpec
     throw new Error('Mac start preflight is incomplete');
   if (Number(start.path_count) !== plan.mac.length) throw new Error('Mac start path count differs from plan');
   const macStartSeconds = Number(start.start_epoch), macEndSeconds = Number(finish.end_epoch);
-  if (!Number.isInteger(macStartSeconds) || !Number.isInteger(macEndSeconds) || macEndSeconds <= macStartSeconds ||
+  if (!Number.isFinite(macStartSeconds) || !Number.isFinite(macEndSeconds) || macStartSeconds <= 0 || macEndSeconds <= macStartSeconds ||
       Number(finish.wall_seconds) !== macEndSeconds - macStartSeconds || finish.exit_code !== '0')
     throw new Error('Mac finish has invalid time or nonzero exit');
   if (!Array.isArray(linuxRuns) || linuxRuns.length !== plan.linuxBatches.length)
@@ -251,18 +283,15 @@ export function compareEvidence({ plan, referenceSpec, referenceSummary, macSpec
     const { record, summary, tap } = linuxRuns[i] ?? {};
     const batch = plan.linuxBatches[i];
     if (!record || record.exit !== 0 || !Number.isFinite(record.start) || !Number.isFinite(record.end) ||
-        record.end <= record.start || record.start < previousEnd)
+        record.start <= 0 || record.end <= record.start || record.start < previousEnd)
       throw new Error(`Linux batch ${i + 1} has nonzero exit, duplicate, overlap or incomplete clock`);
     exactArray(record.files, batch.files, `Linux batch ${i + 1} files`);
     exactArray(record.cmd, batch.command, `Linux batch ${i + 1} command`);
-    completedSummary(summary, plan.head, `Linux batch ${i + 1} summary`, [
-      'mode=repro', `heads=${plan.head}`, `command=node --test ${batch.files.join(' ')}`, 'expect=pass',
-      'outcome=MATCH', `result:${plan.head}:exit=0`, `result:${plan.head}:outcome=PASS`,
-    ]);
-    const tapHeads = typeof tap === 'string' ? tap.split(/\r?\n/).filter(line => /^head [a-f0-9]{40}:/.test(line)) : [];
-    if (tapHeads.length !== 1 || !tapHeads[0].startsWith(`head ${plan.head}:`))
-      throw new Error(`Linux batch ${i + 1} TAP head/SHA mismatch`);
-    const parsed = parseTap(tap);
+    if (record.head !== plan.head || record.id !== batch.id) throw new Error('Linux batch ID or head mismatch');
+    const parsed = parseBatch(plan.head, batch, summary, tap, true);
+    // Allow one millisecond for timestamp rounding, independent of gaps between batches.
+    if (record.end < record.start + (parsed.totals.duration_ms - 1) / 1000)
+      throw new Error(`Linux batch ${i + 1} wall time is shorter than its TAP duration`);
     for (const [key, count] of parsed.cases) all.set(key, (all.get(key) ?? 0) + count);
     for (const key of Object.keys(linuxTotals)) linuxTotals[key] += parsed.totals[key];
     firstLinuxStart ??= record.start;
@@ -272,9 +301,17 @@ export function compareEvidence({ plan, referenceSpec, referenceSummary, macSpec
     if (reference.totals[key] !== mac.totals[key] + linuxTotals[key])
       throw new Error(`complete ${key} count differs from reference`);
   compareCases(reference.cases, all);
+  checkDigest(finish.mac_sha256, macSpec, 'Mac spec');
+  checkDigest(finish.reference_sha256, referenceSpec, 'reference spec');
+  checkDigest(finish.reference_summary_sha256, referenceSummary, 'reference summary');
+  for (const { record, tap, summary } of linuxRuns) {
+    checkDigest(record.tapSha256, tap, 'Linux TAP');
+    checkDigest(record.summarySha256, summary, 'Linux summary');
+  }
   if (!(firstLinuxStart < macEndSeconds && macStartSeconds < lastLinuxEnd))
     throw new Error('Mac and Linux evidence did not overlap');
   const linuxWall = lastLinuxEnd - firstLinuxStart;
+  if (linuxWall < linuxTotals.duration_ms / 1000) throw new Error('negative Linux overhead; check batch clocks');
   const combinedWall = Math.max(macEndSeconds, lastLinuxEnd) - Math.min(macStartSeconds, firstLinuxStart);
   return {
     status: 'MATCH', head: plan.head,
@@ -286,7 +323,12 @@ export function compareEvidence({ plan, referenceSpec, referenceSummary, macSpec
   };
 }
 
-const USAGE = 'usage: node scripts/perf/node-split.mjs plan --worktree <root> --head <full-sha> [--out <plan.json>] | compare --plan <plan.json> --reference <node-spec.log> --reference-summary <owner-summary.txt> --mac-spec <mac.log> --mac-start <start.txt> --mac-finish <finish.txt> --linux <record.json> <repro-summary.txt> <raw-tap.log> [--linux ...] [--out <result.json>]';
+const USAGE = `usage: node scripts/perf/node-split.mjs <command> --worktree <root>
+  plan --head <full-sha> [--out <plan.json>]
+  record-mac --plan <plan.json> <Mac files> --start <epoch> --end <epoch> --exit <code>
+  record-linux --plan <plan.json> --batch <id> --summary <summary> --tap <raw> --start <epoch> --end <epoch> --exit <code> --out <record.json>
+  compare --plan <plan.json> <Mac files> --linux <record.json> <summary> <raw> [--linux ...] [--out <result.json>]
+Mac files: --reference <spec> --reference-summary <summary> --mac-spec <spec> --mac-start <start> --mac-finish <finish>`;
 function readOptionMap(args, names, { linuxTriples = false } = {}) {
   const values = {}, linux = [];
   for (let i = 0; i < args.length; i++) {
@@ -309,11 +351,12 @@ function git(root, ...args) {
   if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr.trim()}`);
   return result.stdout.trim();
 }
-function sameSelectionRules(root) {
-  for (const file of [
+const RULES = [
     '.agents/skills/mado-delegator/scripts/owner-gates-tools.mjs',
     '.agents/skills/mado-delegator/scripts/node-lane-exceptions.json',
-  ]) {
+];
+function sameSelectionRules(root) {
+  for (const file of RULES) {
     const source = fileURLToPath(new URL(`../../${file}`, import.meta.url));
     const target = path.join(root, file);
     let equal = false;
@@ -323,37 +366,82 @@ function sameSelectionRules(root) {
 }
 function emit(value, out) {
   const data = JSON.stringify(value, null, 2) + '\n';
-  if (out) fs.writeFileSync(out, data);
+  if (out) fs.writeFileSync(out, data, { flag: 'wx' });
   process.stdout.write(data);
 }
-function read(file) { return fs.readFileSync(file, 'utf8'); }
-function main(args) {
-  const [command, ...rest] = args;
+// Preserve exact bytes for SHA-256, rejecting invalid UTF-8 instead of silently replacing it.
+function read(file) {
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
+}
+function recordClock(values) {
+  const start = Number(values['--start']), end = Number(values['--end']), exit = Number(values['--exit']);
+  if (!Number.isFinite(start) || start <= 0 || !Number.isFinite(end) || end <= start ||
+      !Number.isInteger(exit) || exit < 0 || exit > 255) throw new Error('invalid clock or exit status');
+  return { start, end, exit };
+}
+function macInputs(values) {
+  return {
+    referenceSpec: read(values['--reference']), referenceSummary: read(values['--reference-summary']),
+    macSpec: read(values['--mac-spec']),
+  };
+}
+function recordMac(plan, values, { start, end, exit }) {
+  const { referenceSpec, referenceSummary, macSpec } = macInputs(values);
+  completedSummary(referenceSummary, plan.head, 'reference summary', ['node=0']);
+  parseSpec(referenceSpec);
+  if (!exit) parseSpec(macSpec);
+  const startFile = values['--mac-start'], finishFile = values['--mac-finish'];
+  if (path.resolve(startFile) === path.resolve(finishFile) || fs.existsSync(startFile) || fs.existsSync(finishFile))
+    throw new Error('refusing to overwrite existing Mac records');
+  fs.writeFileSync(startFile, [
+    `start_epoch=${start}`, `head=${plan.head}`, 'tracked_clean=yes', `path_count=${plan.mac.length}`,
+    'node_suites_exact_match=yes', 'partition_disjoint_cover=yes', '',
+  ].join('\n'), { flag: 'wx' });
+  fs.writeFileSync(finishFile, [
+    `end_epoch=${end}`, `wall_seconds=${end - start}`, `exit_code=${exit}`, `mac_sha256=${digest(macSpec)}`,
+    `reference_sha256=${digest(referenceSpec)}`, `reference_summary_sha256=${digest(referenceSummary)}`, '',
+  ].join('\n'), { flag: 'wx' });
+}
+function recordLinux(plan, values, clock) {
+  const batch = plan.linuxBatches.find(item => item.id === values['--batch']);
+  if (!batch) throw new Error('unknown Linux batch ID');
+  const summary = read(values['--summary']), tap = read(values['--tap']);
+  parseBatch(plan.head, batch, summary, tap, clock.exit === 0);
+  emit({ head: plan.head, id: batch.id, files: batch.files, cmd: batch.command, ...clock,
+    summarySha256: digest(summary), tapSha256: digest(tap) }, values['--out']);
+}
+
+function main([command, ...args]) {
   if (command === '--help' || command === 'help') { process.stdout.write(USAGE + '\n'); return; }
-  if (command === 'plan') {
-    const { values } = readOptionMap(rest, new Set(['--worktree', '--head', '--out']));
-    if (!values['--worktree'] || !values['--head']) throw new Error(USAGE);
-    requireHead(values['--head']);
-    const root = fs.realpathSync(values['--worktree']);
-    if (git(root, 'rev-parse', '--show-toplevel') !== root) throw new Error('worktree must be a Git root');
-    if (git(root, 'rev-parse', 'HEAD') !== values['--head']) throw new Error('worktree HEAD differs from requested SHA');
-    if (git(root, 'status', '--porcelain', '--untracked-files=no')) throw new Error('worktree has tracked changes');
-    sameSelectionRules(root);
-    const { files, excepted } = nodeLaneFiles(root, null, readExceptions(NODE_LANE_EXCEPTIONS));
-    emit(buildPlan({ head: values['--head'], files, excepted }), values['--out']);
-  } else if (command === 'compare') {
-    const { values, linux } = readOptionMap(rest, new Set(['--plan', '--reference', '--reference-summary', '--mac-spec', '--mac-start', '--mac-finish', '--out']), { linuxTriples: true });
-    for (const name of ['--plan', '--reference', '--reference-summary', '--mac-spec', '--mac-start', '--mac-finish'])
-      if (!values[name]) throw new Error(`missing ${name}; ${USAGE}`);
+  const mac = ['--reference', '--reference-summary', '--mac-spec', '--mac-start', '--mac-finish'];
+  const clock = ['--start', '--end', '--exit'];
+  const options = {
+    plan: ['--head'],
+    compare: ['--plan', ...mac],
+    'record-mac': ['--plan', ...mac, ...clock],
+    'record-linux': ['--plan', '--batch', '--summary', '--tap', ...clock, '--out'],
+  };
+  if (!Object.hasOwn(options, command)) throw new Error(USAGE);
+  const required = ['--worktree', ...options[command]];
+  const allowed = new Set(required);
+  if (command === 'plan' || command === 'compare') allowed.add('--out');
+  const { values, linux } = readOptionMap(args, allowed, { linuxTriples: command === 'compare' });
+  for (const name of required) if (!values[name]) throw new Error(`missing ${name}; ${USAGE}`);
+  const worktree = values['--worktree'];
+  if (command === 'plan') return emit(planFor(worktree, values['--head']), values['--out']);
+  const plan = JSON.parse(read(values['--plan']));
+  if (command === 'compare') {
     if (!linux.length) throw new Error(`missing --linux evidence; ${USAGE}`);
     const evidence = {
-      plan: JSON.parse(read(values['--plan'])), referenceSpec: read(values['--reference']),
-      referenceSummary: read(values['--reference-summary']), macSpec: read(values['--mac-spec']),
+      worktree, plan, ...macInputs(values),
       macStart: read(values['--mac-start']), macFinish: read(values['--mac-finish']),
       linuxRuns: linux.map(([record, summary, tap]) => ({ record: JSON.parse(read(record)), summary: read(summary), tap: read(tap) })),
     };
-    emit(compareEvidence(evidence), values['--out']);
-  } else throw new Error(USAGE);
+    return emit(compareEvidence(evidence), values['--out']);
+  }
+  validatePlan(worktree, plan);
+  if (command === 'record-mac') recordMac(plan, values, recordClock(values));
+  else recordLinux(plan, values, recordClock(values));
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { main(process.argv.slice(2)); }

@@ -25,49 +25,38 @@ jq -r '.commands.mac | @sh' "$EVIDENCE_DIR/plan.json"
 jq -r '.linuxBatches[].command | @sh' "$EVIDENCE_DIR/plan.json"
 ```
 
-Run only the reviewed commands by hand. The Mac argv keeps the regular `scripts/heavy-lock.sh` and one serial `node --test --test-concurrency=1 --test-reporter=spec` process, with the same four lock handoff variables removed as in `owner-gates.sh`. Use its ordinary tool PATH and `DEVELOPER_DIR`. Save the raw spec log, start/end epoch seconds, full head, tracked-clean and partition checks, wall seconds, exit code, and counts. For each Linux batch, retain the requested files, exact argv, start/end timestamps and exit code in a record JSON, plus the reviewed preflight's summary and raw TAP output. Keep evidence from every batch, including failed ones; a failure will make comparison refuse.
+Run only the reviewed commands by hand. Before running the Mac command set
+`export MADO_HEAVY_LOCK_WAIT_SECS=$(jq -r '.macEnv.MADO_HEAVY_LOCK_WAIT_SECS' "$EVIDENCE_DIR/plan.json")`.
+Keep this setting when recording and comparing. The default is 3600 seconds. Use the ordinary owner-gates tool PATH and DEVELOPER_DIR. Its lock wraps one serial Node process with four lock handoff variables removed inside the lock.
 
-The comparator requires these exact `key=value` fields (one per line) in `mac-start.txt`:
+## Record each attempt
 
-```text
-start_epoch=1790000000
-head=<full-40-character-SHA>
-tracked_clean=yes
-path_count=<number of plan.mac files>
-node_suites_exact_match=yes
-partition_disjoint_cover=yes
+Use the same clock for both sides. Capture start and finish in Unix seconds around each command, including the entire preflight, and save its exit status immediately. Run the Mac and Linux sides concurrently. Their windows must overlap for positive time. Run the Linux batches in plan order, one at a time. Record Linux times to millisecond precision or better. The comparator rejects a batch more than 1 ms shorter than its own TAP duration, even if gaps make the total span look plausible. It also rejects negative total overhead. Retain the original invocation, times, status and output even on failure. Keep evidence and temporary logs outside selected test directories.
+
+Use the original Node log and matching summary from a completed owner-gates run at the measured SHA. The reference covers the successful Node lane only. Check the entire owner-gates result independently before using it for a PR. Save these files under the names in the example. Set MAC_START, MAC_END and MAC_EXIT to the recorded values. The recorders validate local inputs and bind the supplied logs by SHA-256. They do not execute the plan. Command execution, timestamps and the original pairing of a spec log with its summary still require operator review.
+
+```sh
+node scripts/perf/node-split.mjs record-mac --worktree "$PWD" --plan "$EVIDENCE_DIR/plan.json" \
+  --reference "$EVIDENCE_DIR/reference-node.log" --reference-summary "$EVIDENCE_DIR/reference-summary.txt" \
+  --mac-spec "$EVIDENCE_DIR/mac.log" --start "$MAC_START" --end "$MAC_END" --exit "$MAC_EXIT" \
+  --mac-start "$EVIDENCE_DIR/mac-start.txt" --mac-finish "$EVIDENCE_DIR/mac-finish.txt"
 ```
 
-`start_epoch` is an integer Unix timestamp in seconds. `head` must equal `plan.head`; the two `yes` list checks attest that the current selector output matched the saved plan and that its Mac/Linux paths form an exact disjoint cover. In `mac-finish.txt`, the required fields are:
+For each batch set N to its one-based position. Supply the corresponding preflight summary, raw output, LINUX_START, LINUX_END and LINUX_EXIT.
 
-```text
-end_epoch=1790000100
-wall_seconds=100
-exit_code=0
+```sh
+batch=$(jq -r --argjson n "$N" '.linuxBatches[$n-1].id' "$EVIDENCE_DIR/plan.json")
+node scripts/perf/node-split.mjs record-linux --worktree "$PWD" --plan "$EVIDENCE_DIR/plan.json" \
+  --batch "$batch" --summary "$EVIDENCE_DIR/linux-$N-summary.txt" --tap "$EVIDENCE_DIR/linux-$N-raw.log" \
+  --start "$LINUX_START" --end "$LINUX_END" --exit "$LINUX_EXIT" --out "$EVIDENCE_DIR/linux-$N.json"
 ```
-
-`end_epoch` is an integer Unix timestamp after `start_epoch`; `wall_seconds` must equal their difference. The raw Mac spec log supplies its own unique `ℹ tests`, `suites`, `pass`, `fail`, `cancelled`, `skipped`, `todo` and `duration_ms` footer. Extra descriptive fields such as `start_local`, `end_local`, `report_task`, `developer_dir` and `loadavg` are allowed.
-
-Each Linux batch needs one JSON record with these exact keys and value types:
-
-```json
-{
-  "start": 1790000000.25,
-  "end": 1790000045.75,
-  "exit": 0,
-  "files": ["<each path from this plan batch, in order>"],
-  "cmd": ["<each argv element from this plan batch's command, in order>"]
-}
-```
-
-`start` and `end` are numeric Unix seconds; `end` must exceed `start`, and batches must not overlap. `files` and `cmd` must equal the corresponding `plan.linuxBatches[i].files` and `.command` arrays exactly. Use the preflight's actual summary and raw TAP output for the other two `--linux` arguments. The summary must end in `DONE` and uniquely report the expected SHA, `outcome=MATCH` and exit 0; the TAP must uniquely mark the same head and contain a complete footer and final plan. No local host paths belong in the plan or repository documentation.
 
 ## Compare evidence
 
 Provide a complete `owner-gates` Node spec log **and its `DONE` summary from the same SHA**, one Mac spec/start/finish set, and one record/summary/raw-TAP triple for each planned Linux batch, in plan order:
 
 ```sh
-node scripts/perf/node-split.mjs compare \
+node scripts/perf/node-split.mjs compare --worktree "$PWD" \
   --plan "$EVIDENCE_DIR/plan.json" \
   --reference "$EVIDENCE_DIR/reference-node.log" \
   --reference-summary "$EVIDENCE_DIR/reference-summary.txt" \
@@ -82,7 +71,18 @@ node scripts/perf/node-split.mjs compare \
 
 The comparator refuses wrong or conflicting SHA/status fields, nonzero exits, incomplete footers or TAP plans, missing/duplicated batches, paths, tests, suites or skips, and changed titles, nesting, repetitions or skip reasons. It reports observed wall time and Linux setup/transfer overhead separately. The Mac start/finish records are operator evidence, not a cryptographic command attestation; retain the original invocation log as well.
 
-The archived stage-2 experiment at its R4 commit had 2575 tests, 2572 passes, 3 skips and no failures in the original serial lane and both split rounds, with exact title/status matches. The original Node spec took 22:58; round 1 combined elapsed time was 17:46 with about 112 seconds of Linux overhead; round 2 was 13:33 with about 110 seconds of Linux overhead. Those are observations at that commit and machine state, not a predicted gain for a new head. The tool's own test file is a new Mac test by default, so current plan counts may differ from the archived 77/39 partition.
+## Historical measurements and limits
+
+Both rounds used `d63bbd447861f4b68b53698b740e67d8d4049be6`. The local experiment archive contains `stage2/results.csv` and, for each row, `mac-start.txt`, `mac-finish.txt`, `linux-{1,2,3}.json` and the corresponding preflight logs. Round 1 is in `stage2/` with `mac-r1.log`. Round 2 is in `stage2/r2/` with `mac-r2.log`. Round 2 moved `agy-audit-dispatch.test.mjs` to Linux. Only that partition seeded the reviewed list. Later additions can change the Mac count.
+
+| Round | Mac/Linux files | Mac/Linux tests | Mac wall s | Linux wall s | TAP sum s | Overhead s | Combined s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 78/38 | 1436/1139 | 1009 | 496.402 | 384.098 | 112.304 | 1065.937 |
+| 2 | 77/39 | 1306/1269 | 813 | 653.195 | 543.490 | 109.705 | 813.000 |
+
+The serial reference and both rounds matched 2575 cases, 2572 passes and 3 skips. Combined time runs from the earlier start to the later finish. Linux overhead subtracts the sum of TAP durations from the span of all batches, including setup, transport and operator gaps. The observed difference subtracts combined wall time from the serial reporter duration (1377.910 s). This mixes two clocks and excludes some serial startup costs. Neither difference predicts a new run.
+
+`ci-linux-preflight/scripts/repro.mjs` keeps the first 100,000 UTF-16 code units of stdout, a newline and stderr combined for each head. Exclude the Git setup text, head marker and final wrapper newline when measuring. Round 2 measured 92,235, 93,522 and 84,556 units in batch order (92,235, 93,660 and 84,560 UTF-8 bytes). The smallest margin was 6,478 units. A larger test suite may exhaust it. If output is cut off, preserve the failed attempt, review smaller batches in the planner and rerun with a fresh plan. Editing a recorded plan or appending a footer invalidates the comparison.
 
 ## Return to the binding check
 
