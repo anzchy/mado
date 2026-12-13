@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,4 +122,34 @@ test('coverage cache key includes the exact atomic instrumentation identity', ()
   assert.match(atomic.prefix, /^spm-coverage-v1-atomic[0-9a-f]{16}-/);
   assert.notEqual(atomic.prefix, regular.prefix);
   assert.equal(atomic.key, atomic.prefix + base.inputs);
+});
+
+test('restored DerivedData still gets one unsigned, incrementally hashed build for the requested mode', t => {
+  const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const steps = workflow.split(/^      - name: /m);
+  const build = steps.find(step => step.startsWith('Build unsigned app\n'));
+  assert.ok(steps.findIndex(step => step.startsWith('Restore DerivedData\n')) > 0);
+  assert.ok(steps.indexOf(build) > steps.findIndex(step => step.startsWith('Restore DerivedData\n')));
+  const script = build.match(/^        run: \|\n((?:          .*\n)+)/m)[1];
+  const cwd = mkdtempSync(join(tmpdir(), 'mado-cached-build-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  for (const command of ['xcodebuild', 'node']) {
+    writeFileSync(join(cwd, command), `#!/bin/sh\necho ${command}\nprintf '%s\\n' "$@"\n`, { mode: 0o755 });
+  }
+  for (const [event, tests, expected] of [
+    ['pull_request', undefined, 'build-for-testing'], ['push', undefined, 'build-for-testing'],
+    ['workflow_dispatch', true, 'build-for-testing'], ['workflow_dispatch', false, 'build'],
+  ]) {
+    // The workflow contract pins this expression. Run its selected action through the real step.
+    const BUILD_ACTION = event !== 'workflow_dispatch' || tests ? 'build-for-testing' : 'build';
+    const run = spawnSync('/bin/bash', ['-e', '-c', script], { cwd, encoding: 'utf8', env: { PATH: cwd, BUILD_ACTION } });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.stdout.trim().split('\n'), [
+      'xcodebuild', expected, '-scheme', 'Mado', '-destination', 'platform=macOS',
+      'CODE_SIGNING_ALLOWED=NO', '-derivedDataPath', '.build/dd-ci',
+      'OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing',
+      'node', 'scripts/name-checks/built-product.mjs', '.build/dd-ci/Build/Products/Debug/Mado.app',
+      '--entitlements', 'App/Resources/Mado.entitlements',
+    ], event);
+  }
 });
