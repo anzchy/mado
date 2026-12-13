@@ -1000,6 +1000,12 @@ public enum AnnotatePaint {
             closeButton.frame.origin = NSPoint(x: revealButton.frame.maxX + 10, y: 6)
             setFrameSize(NSSize(width: closeButton.frame.maxX + 6, height: 36))
         }
+        // AppKit's middle-truncating cell can elide glyphs even when the complete line
+        // draws in the allocated field. Use clipping for a measured natural fit and
+        // reserve middle truncation for names that actually exceed the available width.
+        let fullNameFits = messageField.frame.width >= natural + headroom
+        messageField.lineBreakMode = fullNameFits ? .byClipping : .byTruncatingMiddle
+        messageField.cell?.truncatesLastVisibleLine = !fullNameFits
         dock()
     }
 
