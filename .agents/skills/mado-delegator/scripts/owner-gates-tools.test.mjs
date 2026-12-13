@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { DIFF_NAME_ARGS, failingTestInDiff, nodeLaneRequired, NODE_LANE_PREFIXES } from '../../mado-verify/scripts/gate-policy.mjs';
 import { rerunPlan, selectSuites, failureFact, preflight, inspectLock, workflowNodeTests, expandPattern, readExceptions, nodeLaneFiles, uncoveredWorkflowTests, NODE_LANE_EXCEPTIONS, loadThresholds, parseFacts, loadVerdict, competingHeavyProcesses } from './owner-gates-tools.mjs';
+import { buildPlan, compareEvidence } from '../../../../scripts/perf/node-split.mjs';
 
 const fixture = name => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 test('WI-1 skips both optional suites only for reviewed native-only paths', () => {
@@ -434,4 +435,43 @@ test('916 WI-4 SOURCE_SCANS are node-lane files that scan the Swift sources, and
     assert.equal(missing.status, 2);
     assert.match(missing.stderr, /missing source scan: scripts\/ci\/for-where-ban\.test\.mjs/);
   } finally { fs.rmSync(empty, {recursive: true, force: true}); }
+});
+
+test('1123 node split plan uses the real Node lane and keeps new tests on Mac', () => {
+  const { files, excepted } = nodeLaneFiles(repo, null, readExceptions(NODE_LANE_EXCEPTIONS));
+  const plan = buildPlan({ head: 'a'.repeat(40), files, excepted });
+  assert.deepEqual(plan.files, files);
+  assert.deepEqual(plan.exceptions, excepted);
+  assert.equal(plan.linux.length, 39);
+  assert.ok(plan.linux.includes('.agents/skills/mado-delegator/scripts/agy-audit-dispatch.test.mjs'));
+  assert.ok(plan.mac.includes('scripts/perf/node-split.test.mjs'));
+  assert.ok(plan.mac.includes('scripts/tdd/swift-lane.test.mjs'));
+  assert.deepEqual(new Set([...plan.mac, ...plan.linux]), new Set(files));
+  assert.equal(new Set([...plan.mac, ...plan.linux]).size, files.length);
+  assert.equal(plan.commands.mac.slice(0, 2).join(' '), 'scripts/heavy-lock.sh env');
+  assert.equal(plan.linuxBatches.length, 3);
+  assert.ok(plan.linuxBatches.every(batch => batch.command[0] === '.agents/skills/ci-linux-preflight/scripts/preflight.sh'));
+});
+
+test('1123 node split comparison requires exact SHA, counts and test multiset', () => {
+  const head = 'a'.repeat(40);
+  const macFile = 'scripts/ci/app-compare.test.mjs';
+  const linuxFile = 'scripts/ledger/build.test.mjs';
+  const preflight = ['.agents/skills/ci-linux-preflight/scripts/preflight.sh', 'repro', head, '--cmd', `node --test ${linuxFile}`, '--expect', 'pass', '--step-timeout', '900', '--deadline', '1150'];
+  const plan = { schemaVersion: 1, head, files: [macFile, linuxFile], exceptions: [], mac: [macFile], linux: [linuxFile],
+    linuxBatches: [{ id: 'other', files: [linuxFile], command: preflight }], commands: { mac: ['scripts/heavy-lock.sh', 'env'] } };
+  const footer = (mark, count) => ['tests', 'suites', 'pass', 'fail', 'cancelled', 'skipped', 'todo', 'duration_ms']
+    .map(key => `${mark} ${key} ${key === 'duration_ms' ? 10 : key === 'tests' || key === 'pass' ? count : 0}`).join('\n') + '\n';
+  const referenceSpec = '✔ Mac case (1ms)\n✔ Linux case (1ms)\n' + footer('ℹ', 2);
+  const macSpec = '✔ Mac case (1ms)\n' + footer('ℹ', 1);
+  const tap = `TAP version 13\nhead ${head}: pass\nok 1 - Linux case\n1..1\n` + footer('#', 1);
+  const summary = `mode=repro\nhead=${head}\nheads=${head}\ncommand=node --test ${linuxFile}\nexpect=pass\noutcome=MATCH\nresult:${head}:exit=0\nresult:${head}:outcome=PASS\nDONE\n`;
+  const macStart = `start_epoch=1000\nhead=${head}\ntracked_clean=yes\npath_count=1\nnode_suites_exact_match=yes\npartition_disjoint_cover=yes\n`;
+  const macFinish = 'end_epoch=1010\nwall_seconds=10\nexit_code=0\n';
+  const linuxRuns = [{ record: { start: 1001, end: 1005, exit: 0, files: [linuxFile], cmd: preflight }, summary, tap }];
+  const args = { plan, referenceSpec, macSpec, macStart, macFinish, linuxRuns };
+  args.referenceSummary = `head=${head}\nnode=0\nDONE\n`;
+  assert.equal(compareEvidence(args).status, 'MATCH');
+  assert.throws(() => compareEvidence({ ...args, macStart: macStart.replace(head, 'b'.repeat(40)) }), /head|SHA/i);
+  assert.throws(() => compareEvidence({ ...args, macSpec: macSpec.replace('Mac case', 'Other case') }), /missing|unexpected|multiset/i);
 });
