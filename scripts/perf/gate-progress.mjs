@@ -4,10 +4,26 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { gateExitCode } from '../../.agents/skills/mado-verify/scripts/tdd-separation.mjs';
 
 const sha = /^[a-f0-9]{40}$/i;
-const keys = new Set(['head', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests-retained',
-  'apptests-hosted', 'apptests', 'node', 'source-scans', 'ledger', 'diffcheck', 'design', 'tdd-separation']);
+const stages = ['swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests-retained',
+  'apptests-hosted', 'apptests', 'node', 'source-scans', 'tdd-separation', 'ledger', 'diffcheck', 'design'];
+// These writer fields can begin with a number or repeat. A new node-* lane is still a primary result.
+const context = new Set(['role', 'role-source', 'role-env-ignored', 'load', 'mem_free', 'pressure',
+  'limits', 'competing-heavy', 'preflight-guard', 'node-excepted', 'node-attempt1', 'node-failed-test',
+  'node-rerun', 'node-verdict']);
+
+function separationCode(value) {
+  // owner-gates writes the process exit itself when no report line was produced.
+  const fallback = /^error \(no result line; exit (\d+); see .+-tdd-separation\.log\)$/.exec(value);
+  if (fallback) return Number(fallback[1]);
+  // summaryLine places the mode after the verdict (after the reason for error/skipped).
+  // Only a trailing required=no exempts a report. Free-form reasons may contain either field.
+  const report = /^(\w+)(?: \(.*\))? mode=(mandatory|report-only)(?: |$)/.exec(value);
+  if (!report) return 0;
+  return gateExitCode({ verdict: report[1] }, report[2], !value.endsWith(' required=no'));
+}
 
 function laneCode(key, value) {
   if (['swift', 'lcov'].includes(key) && value === 'skipped (no native inputs)') return 'skipped';
@@ -15,6 +31,7 @@ function laneCode(key, value) {
   if (key === 'apptests' && value === 'skip (no App-facing change)') return 'skipped';
   const [code, ...details] = value.split(' ');
   if (!/^(0|[1-9]\d{0,2})$/.test(code) || Number(code) > 255) return null;
+  if (!stages.includes(key)) return Number(code); // Future lane details are opaque.
   const detail = details.join(' ');
   if (key === 'apptests-retained') {
     const match = /^(\d+)\/(\d+)( skipped-permission=2)?$/.exec(detail);
@@ -31,6 +48,7 @@ export function snapshot(text, expected) {
   const invalid = { diagnosticOnly: true, state: 'invalid', swift: 'invalid', lcov: 'invalid', failures: {} };
   if (!sha.test(expected)) return invalid;
   const seen = new Set();
+  let nodeSkipped = false;
   const lines = text.split(/\r?\n/);
   lines.pop(); // Unterminated tail belongs to the writer.
   for (const line of lines) {
@@ -47,22 +65,23 @@ export function snapshot(text, expected) {
       view.state = 'done';
       continue;
     }
-    // Ignore context (load, logs, failure facts and reruns). Only primary lane records count.
-    // Recognize case variants so the exact spelling check below rejects them as malformed.
-    const key = line.match(/^\s*([\w-]+)\s*=/)?.[1].toLowerCase();
-    if (!keys.has(key)) continue;
-    if (seen.has(key) || !line.startsWith(key + '=')) return invalid;
+    const record = /^\s*([\w-]+)\s*=\s*(.*)$/.exec(line);
+    if (!record) continue;
+    const key = record[1].toLowerCase();
+    if (context.has(key)) continue;
+    if (seen.has(key)) return invalid;
+    if (!stages.includes(key) && !/^[+-]?\d+(?:\s|$)/.test(record[2])) continue;
+    if (!/^[a-z][a-z0-9-]*$/.test(key) || !line.startsWith(key + '=')) return invalid;
     seen.add(key);
     const value = line.slice(key.length + 1);
-    if (key === 'tdd-separation') {
-      view.advisory = value;
-      continue;
-    }
-    const code = laneCode(key, value);
+    if (key === 'tdd-separation') view.advisory = value;
+    const code = key === 'tdd-separation' ? separationCode(value) : laneCode(key, value);
     if (code === null) return invalid;
+    if (key === 'node') nodeSkipped = code === 'skipped';
     if (key === 'swift' || key === 'lcov') view[key] = code === 'skipped' ? 'skipped' : code ? 'fail' : 'pass';
     if (typeof code === 'number' && code !== 0) view.failures[key] = code;
   }
+  view.pending = stages.filter(key => !seen.has(key) && (key !== 'source-scans' || nodeSkipped));
   return view;
 }
 

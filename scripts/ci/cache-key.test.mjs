@@ -1,12 +1,17 @@
+import { chmodSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { cacheKey, FORMAT } from './cache-key.mjs';
+import { verdict } from './walking-skeleton.mjs';
+import { snapshot } from '../perf/gate-progress.mjs';
+import { summaryLine } from '../../.agents/skills/mado-verify/scripts/tdd-separation.mjs';
 
 const hash = c => c.repeat(64);
 const base = { workspace: '/Users/runner/work/mado/mado', family: 'spm', manifest: hash('a'), inputs: hash('b'), os: 'macOS', arch: 'ARM64',
@@ -124,10 +129,34 @@ test('coverage cache key includes the exact atomic instrumentation identity', ()
   assert.equal(atomic.key, atomic.prefix + base.inputs);
 });
 
-test('restored DerivedData still gets one unsigned, incrementally hashed build for the requested mode', t => {
+test('#1124 a successful build cannot hide subsequent failed checks in the owner summary', () => {
+  const head = 'a'.repeat(40);
+  const separation = summaryLine({ verdict: 'error', mode: 'mandatory', reason: 'cannot write report' });
+  const summary = `head=${head}\nxcodebuild=0\nfuture-lane=1\n${separation}\n`;
+  for (const end of ['', 'DONE\n']) {
+    const view = snapshot(summary + end, head);
+    assert.deepEqual(view.failures, { 'future-lane': 1, 'tdd-separation': 1 });
+    assert.equal(view.diagnosticOnly, true);
+  }
+});
+
+// Only this workflow's lowercase event names, boolean inputs and logical operators
+// share JS semantics. Fail on unfamiliar syntax instead of guessing how Actions treats it.
+function evaluate(expression, event, tests) {
+  assert.match(expression, /^(?:github\.event_name|inputs\.app_tests|'[a-z_-]+'|[ ()]|!=|==|&&|\|\|)+$/);
+  return runInNewContext(expression, { github: { event_name: event }, inputs: { app_tests: tests } });
+}
+
+test('#1124 restored DerivedData still gets one unsigned, incrementally hashed build for the requested mode', t => {
   const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  const steps = workflow.split(/^      - name: /m);
+  const app = workflow.split(/^  app-tests:\n/m)[1].split(/^  [\w-]+:\n/m)[0];
+  assert.equal(app.match(/\bxcodebuild\b/g)?.length, 1);
+  const steps = app.split(/^      - name: /m);
   const build = steps.find(step => step.startsWith('Build unsigned app\n'));
+  const check = steps.find(step => step.startsWith('Build App tests\n'));
+  const runTests = steps.find(step => step.startsWith('Run App tests\n'));
+  const action = build.match(/^          BUILD_ACTION: \$\{\{ (.+) \}\}$/m)[1];
+  const condition = step => step.match(/^        if: (.+)$/m)[1];
   assert.ok(steps.findIndex(step => step.startsWith('Restore DerivedData\n')) > 0);
   assert.ok(steps.indexOf(build) > steps.findIndex(step => step.startsWith('Restore DerivedData\n')));
   const script = build.match(/^        run: \|\n((?:          .*\n)+)/m)[1];
@@ -136,12 +165,16 @@ test('restored DerivedData still gets one unsigned, incrementally hashed build f
   for (const command of ['xcodebuild', 'node']) {
     writeFileSync(join(cwd, command), `#!/bin/sh\necho ${command}\nprintf '%s\\n' "$@"\n`, { mode: 0o755 });
   }
-  for (const [event, tests, expected] of [
-    ['pull_request', undefined, 'build-for-testing'], ['push', undefined, 'build-for-testing'],
-    ['workflow_dispatch', true, 'build-for-testing'], ['workflow_dispatch', false, 'build'],
+  for (const [event, tests, expected, enabled] of [
+    ['pull_request', undefined, 'build-for-testing', true], ['push', undefined, 'build-for-testing', true],
+    ['workflow_dispatch', true, 'build-for-testing', true], ['workflow_dispatch', false, 'build', false],
   ]) {
-    // The workflow contract pins this expression. Run its selected action through the real step.
-    const BUILD_ACTION = event !== 'workflow_dispatch' || tests ? 'build-for-testing' : 'build';
+    const BUILD_ACTION = evaluate(action, event, tests);
+    assert.equal(BUILD_ACTION, expected);
+    const verifyBundles = evaluate(condition(check), event, tests);
+    const execute = evaluate(condition(runTests), event, tests);
+    assert.equal(verifyBundles, enabled);
+    assert.equal(execute, enabled);
     const run = spawnSync('/bin/bash', ['-e', '-c', script], { cwd, encoding: 'utf8', env: { PATH: cwd, BUILD_ACTION } });
     assert.equal(run.status, 0, run.stderr);
     assert.deepEqual(run.stdout.trim().split('\n'), [
@@ -151,5 +184,31 @@ test('restored DerivedData still gets one unsigned, incrementally hashed build f
       'node', 'scripts/name-checks/built-product.mjs', '.build/dd-ci/Build/Products/Debug/Mado.app',
       '--entitlements', 'App/Resources/Mado.entitlements',
     ], event);
+    const result = verdict({ CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', PACKAGE: 'success',
+      MACUI: 'success', APP_JOB: 'success', UNSIGNED_BUILD: 'success', EVENT_NAME: event,
+      APP_TESTS: String(tests ?? ''), APP_TEST_STEP: execute ? 'success' : 'skipped',
+      APP_RETRIED: 'false', APP_FORMAL: String(execute) });
+    assert.equal(result.ok, true, result.reason);
+    assert.equal(result.formalAppEvidence, enabled);
+  }
+
+  const verify = check.match(/^        run: \|\n((?:          .*\n)+)/m)[1];
+  const products = join(cwd, '.build/dd-ci/Build/Products/Debug');
+  const binaries = [join(products, 'MadoAppTests.xctest/Contents/MacOS/MadoAppTests'),
+    join(products, 'Mado.app/Contents/PlugIns/MadoHostedFocusTests.xctest/Contents/MacOS/MadoHostedFocusTests')];
+  for (const file of binaries) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, '', { mode: 0o755 });
+  }
+  const verifyStatus = () => spawnSync('/bin/bash', ['-e', '-c', verify], { cwd, env: { PATH: cwd } }).status;
+  assert.equal(verifyStatus(), 0);
+  for (const file of binaries) {
+    renameSync(file, file + '.missing');
+    assert.equal(verifyStatus(), 1, file);
+    renameSync(file + '.missing', file);
+    chmodSync(file, 0o644);
+    assert.equal(verifyStatus(), 1, file);
+    chmodSync(file, 0o755);
+    assert.equal(verifyStatus(), 0);
   }
 });
