@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { verdict as oldBaseVerdict } from './fixtures/walking-skeleton-b213bb18.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
-const BASELINE_BUILD = "xcodebuild build -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath .build/dd-ci";
+const BASELINE_BUILD = "xcodebuild \"$BUILD_ACTION\" -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath .build/dd-ci";
 const HASHING_SETTING = "'OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing'";
 const jobBlock = id => {
   const match = workflow.match(new RegExp(`^  ${id}:\\n([\\s\\S]*?)(?=^  [a-z][a-z0-9-]*:\\n|(?![\\s\\S]))`, 'm'));
@@ -53,8 +53,8 @@ test('the App tests job keeps the exact unsigned build as its own step, and Walk
   const build = steps.find(step => step.startsWith('Build unsigned app\n'));
   assert.ok(build, 'Build unsigned app step exists');
   assert.match(build, /^        id: unsigned-build$/m);
-  // The baseline command (`xcodebuild build -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
-  // -derivedDataPath .build/dd-ci`) plus exactly one argument, the hashing flag (#479 acceptance criteria).
+  // Only the action varies. Preserve the exact unsigned arguments and hashing flag (#479).
+  assert.ok(build.includes("          BUILD_ACTION: ${{ (github.event_name != 'workflow_dispatch' || inputs.app_tests) && 'build-for-testing' || 'build' }}\n"));
   const run = build.match(/^        run: \|\n((?:          .*\n)+)/m)?.[1].trimEnd().split('\n');
   assert.deepEqual(run, [
     `          ${BASELINE_BUILD} ${HASHING_SETTING}`,
@@ -62,7 +62,13 @@ test('the App tests job keeps the exact unsigned build as its own step, and Walk
   ]);
   assert.doesNotMatch(build, /^        if:/m, 'the unsigned build runs on every event');
   assert.match(app, /^      unsigned_build: \$\{\{ steps\.unsigned-build\.outcome \}\}$/m);
-  assert.ok(app.indexOf('Build unsigned app\n') < app.indexOf('Build App tests\n'), 'build runs before build-for-testing');
+  assert.ok(app.indexOf('Build unsigned app\n') < app.indexOf('Build App tests\n'));
+  assert.ok(app.indexOf('Build App tests\n') < app.indexOf('Run App tests\n'));
+  assert.match(app, /^    if: needs\.changes\.outputs\.native == 'true'$/m);
+  for (const name of ['Build unsigned app', 'Build App tests', 'Run App tests']) {
+    assert.equal(steps.filter(step => step.startsWith(name + '\n')).length, 1);
+    assert.doesNotMatch(appStep(name), /^        continue-on-error:/m);
+  }
   const skeleton = jobBlock('walking-skeleton');
   assert.match(skeleton, /^    if: always\(\)$/m);
   for (const need of ['ledger-check', 'package-tests', 'package-macui-tests', 'app-tests']) {
@@ -202,10 +208,8 @@ test('every cached build uses incremental file hashing, with identical flags in 
   assert.equal(swift.length, 2);
   for (const line of swift) assert.match(line, / -Xswiftc -enable-incremental-file-hashing$/);
   const xcode = [...workflow.matchAll(/(?:run: |^ {10})xcodebuild .*$/gm)].map(match => 'run: ' + match[0].trim().replace(/^run: /, ''));
-  assert.deepEqual(xcode, [
-    `run: ${BASELINE_BUILD} ${HASHING_SETTING}`,
-    `run: ${BASELINE_BUILD.replace('xcodebuild build ', 'xcodebuild build-for-testing ')} ${HASHING_SETTING}`,
-  ]);
+  assert.deepEqual(xcode, [`run: ${BASELINE_BUILD} ${HASHING_SETTING}`]);
+  assert.equal(jobBlock('app-tests').match(/\bxcodebuild\b/g)?.length, 1);
 });
 
 test('the classification ledger and verdict jobs read the repo only and keep no token in their checkouts', () => {
@@ -273,6 +277,23 @@ const shellBlock = step => {
   assert.ok(script, 'step has a shell run block');
   return script;
 };
+
+test('Build App tests requires both test executables before the runner can start', t => {
+  const script = shellBlock(appStep('Build App tests'));
+  for (const retained of [false, true]) for (const hosted of [false, true]) {
+    const cwd = mkdtempSync(join(tmpdir(), 'mado-test-products-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    for (const [name, present] of [['MadoAppTests', retained], ['MadoHostedFocusTests', hosted]]) {
+      const plugins = name === 'MadoAppTests' ? '' : 'Mado.app/Contents/PlugIns';
+      const dir = join(cwd, '.build/dd-ci/Build/Products/Debug', plugins, name + '.xctest/Contents/MacOS');
+      mkdirSync(dir, { recursive: true });
+      if (present) writeFileSync(join(dir, name), '#!/bin/sh\n', { mode: 0o755 });
+    }
+    const run = spawnSync('/bin/bash', ['-e', '-c', script + 'echo ready'], { cwd, encoding: 'utf8', env: { PATH: cwd } });
+    assert.equal(run.status === 0, retained && hosted, run.stderr);
+    assert.equal(run.stdout, retained && hosted ? 'ready\n' : '');
+  }
+});
 
 test('App evidence step outputs reach Walking skeleton and report runs on every outcome', () => {
   const app = jobBlock('app-tests');
