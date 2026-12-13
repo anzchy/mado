@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -21,22 +21,29 @@ test('Node name suites and code scan run in the existing required macOS ledger j
   assert.equal(verdict({ ...success, APP_JOB: 'failure' }).ok, false);
 });
 
-test('executing the real unsigned-build shell block gates on build AND product checker outcomes', () => {
+test('executing the real unsigned-build shell block gates on build AND product checker outcomes', t => {
   const app = job('app-tests');
   const step = app.split(/^      - name: /m).find(block => block.startsWith('Build unsigned app\n'));
   const body = step?.match(/^        run: \|\n((?:          .*\n)+)/m)?.[1];
   assert.ok(body, 'build and checker share the required unsigned-build outcome');
   const script = body.replace(/^ {10}/gm, '');
-  assert.ok(script.indexOf('xcodebuild build') < script.indexOf('node scripts/name-checks/built-product.mjs'));
+  assert.ok(script.indexOf('xcodebuild ') >= 0 && script.indexOf('xcodebuild ') < script.indexOf('node scripts/name-checks/built-product.mjs'));
   const bin = mkdtempSync(join(tmpdir(), 'identity-ci-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
   // Only external executable outcomes are controlled. The real product CLI is covered separately on fixtures and a fresh app.
-  writeFileSync(join(bin, 'xcodebuild'), '#!/bin/sh\nexit "$BUILD_STATUS"\n', { mode: 0o755 });
-  writeFileSync(join(bin, 'node'), '#!/bin/sh\nexit "$NAME_STATUS"\n', { mode: 0o755 });
-  for (const [build, checker, ok] of [[0, 0, true], [1, 0, false], [0, 1, false], [1, 1, false]]) {
-    const run = spawnSync('/bin/bash', ['-e', '-c', script], { encoding: 'utf8',
-      env: { PATH: bin, BUILD_STATUS: String(build), NAME_STATUS: String(checker) } });
-    assert.equal(run.status === 0, ok, `build=${build} checker=${checker}: ${run.stderr}`);
-    assert.equal(verdict({ ...success, UNSIGNED_BUILD: run.status === 0 ? 'success' : 'failure' }).ok, ok);
+  writeFileSync(join(bin, 'xcodebuild'), '#!/bin/sh\necho "$1"\nexit "$BUILD_STATUS"\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'node'), '#!/bin/sh\necho checker\nexit "$NAME_STATUS"\n', { mode: 0o755 });
+  for (const BUILD_ACTION of ['build', 'build-for-testing']) {
+    for (const [build, checker, ok] of [[0, 0, true], [1, 0, false], [0, 1, false], [1, 1, false]]) {
+      const run = spawnSync('/bin/bash', ['-e', '-c', script], { encoding: 'utf8', cwd: bin,
+        env: { PATH: bin, BUILD_ACTION, BUILD_STATUS: String(build), NAME_STATUS: String(checker) } });
+      assert.equal(run.status === 0, ok, `build=${build} checker=${checker}: ${run.stderr}`);
+      assert.equal(run.stdout, BUILD_ACTION + (build ? '\n' : '\nchecker\n'));
+      const mode = BUILD_ACTION === 'build' ? { EVENT_NAME: 'workflow_dispatch', APP_TESTS: 'false', APP_TEST_STEP: 'skipped' } : {};
+      const result = verdict({ ...success, ...mode, UNSIGNED_BUILD: run.status === 0 ? 'success' : 'failure' });
+      assert.equal(result.ok, ok);
+      assert.equal(result.formalAppEvidence, ok && BUILD_ACTION === 'build-for-testing');
+    }
   }
 });
 
