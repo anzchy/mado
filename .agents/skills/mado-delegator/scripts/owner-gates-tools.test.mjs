@@ -456,3 +456,23 @@ test('1123 selector partition keeps newly selected files on the locked serial Ma
   assert.deepEqual(plan.commands.mac.slice(-5), ['node', '--test', '--test-concurrency=1', '--test-reporter=spec', fresh]);
   assert.deepEqual(plan.macEnv, { MADO_HEAVY_LOCK_WAIT_SECS: process.env.MADO_HEAVY_LOCK_WAIT_SECS || '3600' });
 });
+
+test('1123 duplicate mac fields cannot hide a selector result in a saved plan', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'selector-evidence-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'scripts/ci'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'scripts/ci/selected.test.mjs'), '');
+  const selection = nodeLaneFiles(root, null, readExceptions(NODE_LANE_EXCEPTIONS));
+  const plan = buildPlan({ head: 'a'.repeat(40), ...selection, linuxAllowlist: [] });
+  assert.deepEqual(plan.mac, ['scripts/ci/selected.test.mjs']);
+  const filename = path.join(root, 'plan.json'), out = path.join(root, 'result.json');
+  fs.writeFileSync(filename, JSON.stringify(plan).replace('{', '{"mac":[],'));
+  const cli = new URL('../../../../scripts/perf/node-split.mjs', import.meta.url).pathname;
+  const result = spawnSync(process.execPath, [cli, 'record-linux', '--worktree', root, '--plan', filename,
+    '--batch', 'other', '--summary', 'unused.txt', '--tap', 'unused.log',
+    '--start', '1', '--end', '2', '--exit', '0', '--out', out], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /duplicate.*mac/i);
+  assert.equal(fs.existsSync(out), false);
+});

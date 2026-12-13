@@ -374,3 +374,161 @@ test('1123 local CLI binds validated raw logs to the clean checkout, retains fai
     restore(name);
   }
 });
+
+// Give each invocation fresh paths. Rebind hashes after mutations to exercise parsing
+// independently of the log-change checks.
+function evidenceCLI(data, { plan = JSON.stringify(data.plan), recordJSON = JSON.stringify } = {}) {
+  const dir = fs.mkdtempSync(path.join(target.root, 'evidence-'));
+  const file = name => path.join(dir, name);
+  const write = (name, text) => { fs.writeFileSync(file(name), text); return file(name); };
+  const common = ['--worktree', target.root, '--plan', write('plan.json', plan)];
+  const mac = ['--reference', write('ref', data.referenceSpec), '--reference-summary', write('summary', data.referenceSummary),
+    '--mac-spec', write('mac', data.macSpec)];
+  const start = data.macStart.match(/^start_epoch=(.+)$/m)[1], end = data.macFinish.match(/^end_epoch=(.+)$/m)[1];
+  const recordMac = ['record-mac', ...common, ...mac, '--mac-start', file('new-start'), '--mac-finish', file('new-finish'),
+    '--start', start, '--end', end, '--exit', '0'];
+  const finish = data.macFinish.replace(/^mac_sha256=.+$/m, 'mac_sha256=' + digest(data.macSpec))
+    .replace(/^reference_sha256=.+$/m, 'reference_sha256=' + digest(data.referenceSpec));
+  const compare = ['compare', ...common, ...mac, '--mac-start', write('start', data.macStart),
+    '--mac-finish', write('finish', finish), '--out', file('match.json')];
+  const linux = data.linuxRuns.map(({ record, summary, tap }) => {
+    const json = recordJSON({ ...record, tapSha256: digest(tap) });
+    const raw = write(record.id + '.log', tap), meta = write(record.id + '.txt', summary);
+    compare.push('--linux', write(record.id + '.json', json), meta, raw);
+    return ['record-linux', ...common, '--tap', raw, '--summary', meta, '--batch', record.id,
+      '--start', String(record.start), '--end', String(record.end), '--exit', String(record.exit), '--out', file('new-' + record.id)];
+  });
+  return { recordMac, recordLinux: linux[0], compare };
+}
+
+function checkCLI(args, refusal) {
+  const result = run(...args);
+  if (!refusal) {
+    assert.equal(result.status, 0, result.stderr);
+    if (args[0] === 'compare') return JSON.parse(result.stdout);
+    return;
+  }
+  assert.equal(result.status, 2, args[0]);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, refusal);
+  for (const flag of args[0] === 'record-mac' ? ['--mac-start', '--mac-finish'] : ['--out'])
+    assert.equal(fs.existsSync(args[args.indexOf(flag) + 1]), false);
+}
+
+test('1123 ambiguous JSON keys are rejected before last-value-wins decoding at any object depth', () => {
+  const data = sample();
+  const pretty = JSON.stringify(data.plan, null, 2);
+  for (const plan of [pretty, JSON.stringify(data.plan)]) {
+    const clean = evidenceCLI(data, { plan });
+    checkCLI(clean.recordMac);
+    checkCLI(clean.recordLinux);
+    assert.equal(checkCLI(clean.compare).status, 'MATCH');
+    for (const ambiguous of [plan.replace('{', '{"head":"' + HEAD + '",'),
+      plan.replace('"id"', '"\\u0069d":"other","id"')]) {
+      const bad = evidenceCLI(data, { plan: ambiguous });
+      checkCLI(bad.recordMac, /duplicate.*(head|id)/i);
+      checkCLI(bad.compare, /duplicate.*(head|id)/i);
+    }
+  }
+  for (const key of ['exit', '\\u0065xit']) {
+    const recordJSON = record => JSON.stringify(record, null, 2).replace('{', '{"' + key + '":1,');
+    checkCLI(evidenceCLI(data, { recordJSON }).compare, /duplicate.*exit/i);
+  }
+  assert.equal(checkCLI(evidenceCLI(data).compare).status, 'MATCH');
+});
+
+test('1123 both spec logs require a terminated duration even when a truncated number still parses', () => {
+  for (const field of ['macSpec', 'referenceSpec']) {
+    const data = sample();
+    data[field] = data[field].slice(0, -2);
+    const invocation = evidenceCLI(data);
+    for (const args of [invocation.recordMac, invocation.compare]) checkCLI(args, /footer|terminat|truncat/i);
+  }
+});
+
+test('1123 Linux requires separate payload footer and wrapper terminators', () => {
+  for (const tail of ['1000', '1000\n', '10', '10\n']) {
+    const data = sample();
+    const run = data.linuxRuns[0];
+    run.tap = run.tap.replace(/1000\n+$/, tail);
+    const invocation = evidenceCLI(data);
+    for (const args of [invocation.recordLinux, invocation.compare]) checkCLI(args, /footer|terminat|truncat|wrapper/i);
+  }
+});
+
+test('1123 Linux setup may include Git hints but cannot contain TAP or malformed head markers', () => {
+  const data = sample(), first = data.linuxRuns[0];
+  first.tap = 'HEAD is now at abc1234 fixture\n' + first.tap;
+  const original = 'warning: You appear to have cloned an empty repository.\nhint: Using main\nnode v22 OK\n' + first.tap;
+  for (const prefix of ['TAP version 13', '  not ok 1 - stale', 'ok 1 - stale', '1..1', '# fail 1',
+    '# Subtest: stale', 'Bail out! stale',
+    'HEAD bad:',
+    'head bad:', '  head ' + target.head + ':', 'head ' + target.head + ':']) {
+    first.tap = prefix + '\n' + original;
+    const invocation = evidenceCLI(data);
+    for (const args of [invocation.recordLinux, invocation.compare]) checkCLI(args, /prefix|head|TAP/i);
+  }
+  first.tap = original;
+  const restored = evidenceCLI(data);
+  checkCLI(restored.recordLinux);
+  assert.equal(checkCLI(restored.compare).status, 'MATCH');
+  first.record.exit = 1;
+  first.tap = original.replace('ok 1 - Linux case', 'not ok 1 - Linux case');
+  const failed = evidenceCLI(data);
+  checkCLI(failed.recordLinux);
+  checkCLI(failed.compare, /exit/i);
+});
+
+test('1123 Mac clocks permit whole-second rounding only when both timestamps have whole seconds', () => {
+  for (const [start, end, limit] of [[1000,1813,814000], [1000.25,1813.25,813001],
+    [1000,1813.25,813251], [1000.75,1814,813251]]) {
+    for (const duration of [limit, limit + 1, ...(start === 1000 && end === 1813 ? [813326.4045] : [])]) {
+      const data = sample();
+      data.macStart = data.macStart.replace('start_epoch=1000', 'start_epoch=' + start);
+      data.macFinish = data.macFinish.replace('end_epoch=1010', 'end_epoch=' + end)
+        .replace('wall_seconds=10', 'wall_seconds=' + (end - start));
+      data.macSpec = data.macSpec.replace('duration_ms 10', 'duration_ms ' + duration);
+      const invocation = evidenceCLI(data);
+      const refusal = duration > limit ? /Mac.*(time|clock|duration)/i : undefined;
+      checkCLI(invocation.recordMac, refusal);
+      const result = checkCLI(invocation.compare, refusal);
+      if (!refusal) assert.equal(result.observedSavedSeconds, 14 - (end - start));
+      data.macFinish = data.macFinish.replace(/^mac_sha256=.+$/m, 'mac_sha256=' + digest(data.macSpec));
+      data.macStart = data.macStart.replace('start_epoch=' + start, 'start_epoch=' + (start + 500));
+      data.macFinish = data.macFinish.replace('end_epoch=' + end, 'end_epoch=' + (end + 500));
+      for (const {record} of data.linuxRuns) { record.start += 500; record.end += 500; }
+      if (refusal) assert.throws(() => compareEvidence(data), refusal);
+      else assert.equal(compareEvidence(data).observedSavedSeconds, result.observedSavedSeconds);
+    }
+  }
+});
+
+test('1123 suite ancestry distinguishes reparented cases, skip reasons and repetitions while allowing reorder', () => {
+  const data = sample();
+  const first = data.linuxRuns[0];
+  const ref = [
+    '✔ Mac case (1ms)', '▶ A', '  ▶ shared', '    ✔ x (1ms)', '    ✔ x (1ms)', '    ✔ y (1ms)',
+    '    ✔ alpha (1ms)', '    ﹣ pending (1ms) # left', '  ✔ shared (1ms)', '✔ A (1ms)',
+    '▶ B', '  ▶ shared', '    ✔ y (1ms)', '    ✔ y (1ms)', '    ✔ x (1ms)',
+    '    ✔ beta (1ms)', '    ﹣ pending (1ms) # right', '  ✔ shared (1ms)', '✔ B (1ms)',
+    '✔ Other case (1ms)', '﹣ Optional (1ms) # platform',
+  ];
+  data.referenceSpec = ref.join('\n') + '\n' + footer('ℹ', { tests: 13, pass: 10, suites: 4, skipped: 3, duration_ms: 14000 });
+  data.macFinish = data.macFinish.replace(/^reference_sha256=.+$/m, 'reference_sha256=' + digest(data.referenceSpec));
+  const group = (name, i, titles) => [
+    '# Subtest: ' + name, '    # Subtest: shared',
+    ...titles.map((title, j) => '        ok ' + (j + 1) + ' - ' + title),
+    '        1..5', '    ok 1 - shared', '    1..1', 'ok ' + i + ' - ' + name,
+  ];
+  const left = ['alpha', 'pending # SKIP left', 'y', 'x', 'x'];
+  const right = ['beta', 'pending # SKIP right', 'x', 'y', 'y'];
+  for (const swap of [null, 0, 1, 4]) {
+    const a = [...left], b = [...right];
+    if (swap !== null) [a[swap], b[swap]] = [b[swap], a[swap]];
+    first.tap = ['head ' + target.head + ':', 'TAP version 13', ...group('B', 1, b), ...group('A', 2, a),
+      '1..2', footer('#', { tests: 10, pass: 8, suites: 4, skipped: 2, duration_ms: 1000 }), ''].join('\n');
+    first.record.tapSha256 = digest(first.tap);
+    if (swap === null) assert.equal(compareEvidence(data).status, 'MATCH');
+    else assert.throws(() => compareEvidence(data), /multiset/i);
+  }
+});

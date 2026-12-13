@@ -115,39 +115,50 @@ function footer(text, mark) {
       throw new Error(`invalid ${mark} ${key} footer`);
     totals[key] = Number(value);
   }
-  if (lines.filter(Boolean).at(-1) !== `${mark} duration_ms ${totals.duration_ms}`)
+  if (!text.endsWith('\n') || lines.filter(Boolean).at(-1) !== `${mark} duration_ms ${totals.duration_ms}`)
     throw new Error('test log is truncated or has content after the footer');
   if (!(totals.tests > 0 && totals.duration_ms > 0 && totals.tests === totals.pass + totals.skipped &&
       totals.fail === 0 && totals.cancelled === 0 && totals.todo === 0))
     throw new Error('test footer reports failed, skipped inconsistently, or zero tests');
   return totals;
 }
-function caseKey(nested, name, skip) { return JSON.stringify([nested, name, skip]); }
-function addCase(cases, key) { cases.set(key, (cases.get(key) ?? 0) + 1); }
+// Both reporters finish a suite after its children. Reading result rows backwards
+// puts the enclosing suite on the path before any of its children's results.
+function caseMultiset(rows) {
+  const ancestry = [], cases = new Map();
+  for (const { depth, name, skip } of rows.reverse()) {
+    if (!Number.isInteger(depth) || depth > ancestry.length)
+      throw new Error('invalid nesting in test multiset');
+    ancestry.length = depth;
+    const key = JSON.stringify([ancestry, name, skip]);
+    cases.set(key, (cases.get(key) ?? 0) + 1);
+    ancestry.push(name);
+  }
+  return cases;
+}
 function parseSpec(text) {
   const totals = footer(text, 'ℹ');
-  const cases = new Map();
-  let entries = 0, skips = 0;
+  const rows = [];
+  let skips = 0;
   for (const line of text.split(/\r?\n/)) {
     const match = /^( *)([✔✖﹣✓]) (.*) \([\d.]+ms\)(?: # (.*))?$/.exec(line);
     if (!match) continue;
     if (match[2] === '✖') throw new Error(`spec failure: ${match[3]}`);
     const skip = match[2] === '﹣' ? (match[4]?.trim() || 'SKIP') : '';
     if (skip) skips++;
-    addCase(cases, caseKey(match[1].length / 2, match[3], skip));
-    entries++;
+    rows.push({ depth: match[1].length / 2, name: match[3], skip });
   }
-  if (entries !== totals.tests + totals.suites || skips !== totals.skipped)
+  if (rows.length !== totals.tests + totals.suites || skips !== totals.skipped)
     throw new Error('spec count or skip mismatch');
-  return { totals, cases };
+  return { totals, cases: caseMultiset(rows) };
 }
 function parseTap(text) {
   const totals = footer(text, '#');
   const lines = text.split(/\r?\n/);
   if (lines.filter(line => line === 'TAP version 13').length !== 1) throw new Error('TAP header missing or duplicate');
   const counts = new Map();
-  const cases = new Map();
-  let entries = 0, finished = false, skips = 0;
+  const rows = [];
+  let finished = false, skips = 0;
   for (const line of lines) {
     const plan = /^( *)1\.\.(\d+)$/.exec(line);
     if (plan) {
@@ -170,12 +181,11 @@ function parseTap(text) {
     const name = (marker < 0 ? title : title.slice(0, marker)).replace(/\\([\\#])/g, '$1');
     const skip = marker < 0 ? '' : (title.slice(marker + ' # SKIP'.length).trim() || 'SKIP');
     if (skip) skips++;
-    addCase(cases, caseKey(depth, name, skip));
-    entries++;
+    rows.push({ depth, name, skip });
   }
-  if (!finished || counts.size || entries !== totals.tests + totals.suites || skips !== totals.skipped)
+  if (!finished || counts.size || rows.length !== totals.tests + totals.suites || skips !== totals.skipped)
     throw new Error('TAP plan, count or skip mismatch');
-  return { totals, cases };
+  return { totals, cases: caseMultiset(rows) };
 }
 function requireLine(lines, line, label) {
   if (lines.filter(item => item === line).length !== 1) throw new Error(`${label} missing or duplicate: ${line}`);
@@ -249,15 +259,29 @@ function parseBatch(head, batch, summary, tap, success) {
   const required = ['mode=repro', `heads=${head}`, `command=${batch.command[4]}`, 'expect=pass'];
   if (success) required.push('outcome=MATCH', `result:${head}:exit=0`, `result:${head}:outcome=PASS`);
   completedSummary(summary, head, label + ' summary', required);
-  const markers = [...tap.matchAll(/^head [a-f0-9]{40}:\r?\n/gm)];
-  if (markers.length !== 1 || !markers[0][0].startsWith(`head ${head}:`))
+  const markers = [...tap.matchAll(/^[ \t]*head\b[^\r\n]*/gim)];
+  // Git may announce a checkout before repro prints its single head marker.
+  while (markers.length && /^HEAD is now at [0-9a-f]{4,40}(?: .*)?$/.test(markers[0][0])) markers.shift();
+  if (markers.length !== 1 || markers[0][0] !== `head ${head}:`)
     throw new Error(`${label} TAP head/SHA mismatch`);
   if (!success) return;
+  const prefix = tap.slice(0, markers[0].index);
+  if (/^[ \t]*(?:TAP version\b|(?:not )?ok\b|1\.\.\d+|Bail out!|#\s*Subtest:|#\s*(?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\b)/im.test(prefix))
+    throw new Error(`${label} unexpected TAP in preflight prefix`);
   // repro.mjs prints the marker, output.slice(0, 100000), then one newline.
-  const payload = tap.slice(markers[0].index + markers[0][0].length).replace(/\n$/, '');
+  const body = tap.slice(markers[0].index + markers[0][0].length);
+  if (!/^\r?\n/.test(body) || !body.endsWith('\n')) throw new Error(`${label} truncated TAP wrapper`);
+  const payload = body.replace(/^\r?\n/, '').slice(0, -1);
   if (payload.length >= 100000)
     throw new Error(`${label} reached the 100000 UTF-16 code unit repro limit; possible truncation, review batch sizes`);
   return parseTap(payload);
+}
+
+function checkMacDuration(start, end, durationMs) {
+  // Historical records used whole epoch seconds. New fractional clocks round to milliseconds.
+  const toleranceMs = Number.isInteger(start) && Number.isInteger(end) ? 1000 : 1;
+  if (end < start + (durationMs - toleranceMs) / 1000)
+    throw new Error('Mac wall time is shorter than the reported spec duration');
 }
 
 export function compareEvidence({ worktree, plan, referenceSpec, referenceSummary, macSpec, macStart, macFinish, linuxRuns }) {
@@ -274,6 +298,7 @@ export function compareEvidence({ worktree, plan, referenceSpec, referenceSummar
   if (!Number.isFinite(macStartSeconds) || !Number.isFinite(macEndSeconds) || macStartSeconds <= 0 || macEndSeconds <= macStartSeconds ||
       Number(finish.wall_seconds) !== macEndSeconds - macStartSeconds || finish.exit_code !== '0')
     throw new Error('Mac finish has invalid time or nonzero exit');
+  checkMacDuration(macStartSeconds, macEndSeconds, mac.totals.duration_ms);
   if (!Array.isArray(linuxRuns) || linuxRuns.length !== plan.linuxBatches.length)
     throw new Error('Linux batch evidence count differs from plan');
   const all = new Map(mac.cases);
@@ -373,6 +398,24 @@ function emit(value, out) {
 function read(file) {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
 }
+function readJSON(file) {
+  const text = read(file);
+  const value = JSON.parse(text);
+  // JSON.parse validates syntax but discards earlier keys. Scan the validated
+  // source for object boundaries and quoted keys, ignoring braces in strings.
+  const objects = [];
+  for (const [token, colon] of text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|[{}]/g)) {
+    if (token === '{') objects.push(new Set());
+    else if (token === '}') objects.pop();
+    else if (colon) {
+      const key = JSON.parse(token.slice(0, -colon.length));
+      const keys = objects.at(-1);
+      if (keys.has(key)) throw new Error(`duplicate JSON key ${JSON.stringify(key)} in ${file}`);
+      keys.add(key);
+    }
+  }
+  return value;
+}
 function recordClock(values) {
   const start = Number(values['--start']), end = Number(values['--end']), exit = Number(values['--exit']);
   if (!Number.isFinite(start) || start <= 0 || !Number.isFinite(end) || end <= start ||
@@ -389,7 +432,7 @@ function recordMac(plan, values, { start, end, exit }) {
   const { referenceSpec, referenceSummary, macSpec } = macInputs(values);
   completedSummary(referenceSummary, plan.head, 'reference summary', ['node=0']);
   parseSpec(referenceSpec);
-  if (!exit) parseSpec(macSpec);
+  if (!exit) checkMacDuration(start, end, parseSpec(macSpec).totals.duration_ms);
   const startFile = values['--mac-start'], finishFile = values['--mac-finish'];
   if (path.resolve(startFile) === path.resolve(finishFile) || fs.existsSync(startFile) || fs.existsSync(finishFile))
     throw new Error('refusing to overwrite existing Mac records');
@@ -429,13 +472,13 @@ function main([command, ...args]) {
   for (const name of required) if (!values[name]) throw new Error(`missing ${name}; ${USAGE}`);
   const worktree = values['--worktree'];
   if (command === 'plan') return emit(planFor(worktree, values['--head']), values['--out']);
-  const plan = JSON.parse(read(values['--plan']));
+  const plan = readJSON(values['--plan']);
   if (command === 'compare') {
     if (!linux.length) throw new Error(`missing --linux evidence; ${USAGE}`);
     const evidence = {
       worktree, plan, ...macInputs(values),
       macStart: read(values['--mac-start']), macFinish: read(values['--mac-finish']),
-      linuxRuns: linux.map(([record, summary, tap]) => ({ record: JSON.parse(read(record)), summary: read(summary), tap: read(tap) })),
+      linuxRuns: linux.map(([record, summary, tap]) => ({ record: readJSON(record), summary: read(summary), tap: read(tap) })),
     };
     return emit(compareEvidence(evidence), values['--out']);
   }

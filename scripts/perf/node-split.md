@@ -33,6 +33,8 @@ Keep this setting when recording and comparing. The default is 3600 seconds. Use
 
 Use the same clock for both sides. Capture start and finish in Unix seconds around each command, including the entire preflight, and save its exit status immediately. Run the Mac and Linux sides concurrently. Their windows must overlap for positive time. Run the Linux batches in plan order, one at a time. Record Linux times to millisecond precision or better. The comparator rejects a batch more than 1 ms shorter than its own TAP duration, even if gaps make the total span look plausible. It also rejects negative total overhead. Retain the original invocation, times, status and output even on failure. Keep evidence and temporary logs outside selected test directories.
 
+For Mac, prefer millisecond precision or better. When either timestamp has a fractional part, the recorded interval may be up to 1 ms shorter than the Node duration. When both are whole seconds, the allowance is 1 s to accommodate historical timestamps. For example, round 2 recorded 813 s for a reporter duration of 813.3264045 s.
+
 Use the original Node log and matching summary from a completed owner-gates run at the measured SHA. The reference covers the successful Node lane only. Check the entire owner-gates result independently before using it for a PR. Save these files under the names in the example. Set MAC_START, MAC_END and MAC_EXIT to the recorded values. The recorders validate local inputs and bind the supplied logs by SHA-256. They do not execute the plan. Command execution, timestamps and the original pairing of a spec log with its summary still require operator review.
 
 ```sh
@@ -69,7 +71,9 @@ node scripts/perf/node-split.mjs compare --worktree "$PWD" \
   --out "$EVIDENCE_DIR/comparison.json"
 ```
 
-The comparator refuses wrong or conflicting SHA/status fields, nonzero exits, incomplete footers or TAP plans, missing/duplicated batches, paths, tests, suites or skips, and changed titles, nesting, repetitions or skip reasons. It reports observed wall time and Linux setup/transfer overhead separately. The Mac start/finish records are operator evidence, not a cryptographic command attestation; retain the original invocation log as well.
+Keep raw logs intact. Each spec and TAP duration footer must end with a newline. Linux preflight adds a separate final newline around the captured output. Git setup messages may precede the single head marker. Stray TAP results in that prefix invalidate the evidence. Plans and Linux records must use unique JSON keys in every object, including names written with escape sequences.
+
+The comparator rejects conflicting SHA or status fields, nonzero exits, incomplete TAP plans, missing or duplicated batches, and changes to the selected paths. It counts each occurrence of a test by its full suite path, title and skip reason. Sibling order may differ. Parents with identical full names share an identity. The report separates wall time from Linux setup and transfer overhead. Retain the original invocation log for operator review.
 
 ## Historical measurements and limits
 
