@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createAgy1005RepoFixture } from './fixtures/dispatch-repo.mjs';
 
 // Issue 1005 fix1: stage 2 of the audit pipeline on the persistent agy-auditor pane (owner, 2026-12-03).
 // dispatch-agy-audit.sh sends the live agy-auditor agent both stage-1 reports of a round only when both are valid for
@@ -35,11 +36,28 @@ const READ_ONLY = new Set(['agent list', 'agent get', 'pane get', 'pane read', '
 
 const env0 = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') && !key.startsWith('MADO_')));
 Object.assign(env0, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' });
+let gitLaunches = 0;
 const git = (cwd, ...args) => {
+  gitLaunches++;
   const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: env0, encoding: 'utf8' });
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
+const assertObjectAbsent = (cwd, oid) => {
+  const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', 'cat-file', '-e', `${oid}^{commit}`],
+    { cwd, env: env0, encoding: 'utf8' });
+  assert.equal(r.error, undefined, `git cat-file failed to launch: ${r.error}`);
+  assert.equal(r.signal, null, `git cat-file was signalled: ${r.signal}`);
+  // Git reports a missing peeled revision as 128 with this exact diagnostic.
+  if (r.status === 128) {
+    assert.equal(r.stderr, `fatal: Not a valid object name ${oid}^{commit}\n`);
+    return;
+  }
+  assert.equal(r.status, 1, `Git object ${oid} unexpectedly exists in ${cwd}: ${r.stderr}`);
+  assert.equal(r.stderr, '', `git cat-file failed for a reason other than object absence: ${r.stderr}`);
+};
+const repoFixture = createAgy1005RepoFixture(git);
+test.after(() => repoFixture.cleanup());
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const squash = s => s.replace(/\s+/g, '');
 const underTmp = p => ['/tmp', '/private/tmp'].some(t => p === t || p.startsWith(t + '/'));
@@ -93,6 +111,7 @@ const realTmpDir = prefix => {
 // reports (same basename, the real layout), an agy-auditor folder and pane w1:pF started by start-agy-auditor.sh on
 // the fake herdr (so the pane's argv, settings file, rounds/ and reports/ are the helper's own).
 function scenario(t, opts = {}) {
+  const setupGitStart = gitLaunches;
   const dir = realTmpDir('mado-i1005-ad-');
   const cleanups = [];
   t.after(() => {
@@ -106,24 +125,10 @@ function scenario(t, opts = {}) {
   const home = path.join(dir, 'home');
   fs.mkdirSync(home);
   const repo = path.join(dir, 'opus-imple-9');
-  fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
-  git(repo, 'init', '-q', '-b', 'main');
-  fs.writeFileSync(path.join(repo, 'src', 'a.txt'), 'one\n');
-  git(repo, 'add', 'src/a.txt');
-  git(repo, 'commit', '-q', '-m', 'base');
-  const base = git(repo, 'rev-parse', 'HEAD');
-  git(repo, 'switch', '-q', '--detach');
   const wtParent = opts.wtParent ? path.join(dir, opts.wtParent) : dir;
-  fs.mkdirSync(wtParent, { recursive: true });
-  git(repo, 'worktree', 'add', '-q', '-b', BRANCH, path.join(wtParent, '1005-demo'), 'main');
-  const wt = fs.realpathSync(path.join(wtParent, '1005-demo'));
-  fs.writeFileSync(path.join(wt, 'src', 'b.txt'), 'x\n');
-  git(wt, 'add', 'src/b.txt');
-  git(wt, 'commit', '-q', '-m', 'add b');
-  const c1 = git(wt, 'rev-parse', 'HEAD');
-  fs.writeFileSync(path.join(wt, 'src', 'a.txt'), 'two\n');
-  git(wt, 'commit', '-q', '-am', 'fix a');
-  const head = git(wt, 'rev-parse', 'HEAD');
+  const wtPath = path.join(wtParent, '1005-demo');
+  const { base, c1, head } = repoFixture.create(repo, wtPath);
+  const wt = fs.realpathSync(wtPath);
   // Ignored and untracked files must never reach the auditor's snapshot.
   fs.writeFileSync(path.join(wt, '.git-secret-untracked.txt'), 'SECRET-UNTRACKED\n');
 
@@ -195,6 +200,7 @@ function scenario(t, opts = {}) {
   const finalPath = path.join(records, `${ROUND}-final-dispatch.json`);
   return {
     dir, bin, home, repo, wt, base, c1, head, herdrDir, agyDir, paneHome, records, T, dispatchedAt, requests, reports, env, statePath,
+    setupGitLaunches: gitLaunches - setupGitStart,
     stage1Path, finalPath, args, run, runArgs, attempt, stage1Text, writeReport, stage1Record, writeStage1, calls, changing,
     herdrState, editState, editPane,
     setScenario: value => editState(st => { st.scenario = value; }),
@@ -205,6 +211,42 @@ function scenario(t, opts = {}) {
     cleanup: fn => cleanups.push(fn),
   };
 }
+
+test('agy dispatch fixture launches at most two Git setup commands per scenario', t => {
+  const s = scenario(t);
+  assert.ok(s.setupGitLaunches <= 2, `fixture setup launched git ${s.setupGitLaunches} times`);
+});
+
+test('agy fixture copies preserve base to c1 to head and isolation after mutation', t => {
+  const a = scenario(t, { wtParent: 'nested parent/with "quotes" > sign' });
+  assert.equal(git(a.repo, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
+  assert.equal(git(a.repo, 'rev-parse', 'HEAD'), a.base);
+  assert.equal(git(a.wt, 'rev-parse', 'HEAD'), a.head);
+  assert.equal(git(a.wt, 'rev-parse', 'HEAD^'), a.c1);
+  assert.equal(git(a.wt, 'rev-parse', 'HEAD^^'), a.base);
+  git(a.repo, 'config', 'audit.fixture', 'only-a');
+  fs.writeFileSync(path.join(a.wt, 'only-a.txt'), 'staged only in a\n');
+  git(a.wt, 'add', 'only-a.txt');
+  assert.match(git(a.wt, 'ls-files', '--stage'), /only-a\.txt/);
+  git(a.wt, 'commit', '-q', '-m', 'only a moves');
+  const aOnlyCommit = git(a.wt, 'rev-parse', 'HEAD');
+  assert.equal(git(a.wt, 'cat-file', '-t', `${aOnlyCommit}^{commit}`), 'commit');
+  const b = scenario(t);
+  const common = s => fs.realpathSync(path.resolve(s.wt, git(s.wt, 'rev-parse', '--git-common-dir')));
+  assert.notEqual(common(a), common(b));
+  assertObjectAbsent(b.wt, aOnlyCommit);
+  assert.equal(git(b.repo, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
+  assert.equal(git(b.repo, 'rev-parse', 'HEAD'), b.base);
+  assert.equal(git(b.repo, 'rev-parse', 'main'), b.base);
+  assert.equal(git(b.wt, 'rev-parse', 'HEAD'), b.head);
+  assert.equal(git(b.wt, 'rev-parse', 'HEAD^'), b.c1);
+  assert.equal(git(b.wt, 'rev-parse', 'HEAD^^'), b.base);
+  assert.equal(git(b.wt, 'ls-files', '--stage').includes('only-a.txt'), false);
+  assert.doesNotMatch(git(b.repo, 'config', '--local', '--list'), /audit\.fixture=/);
+  assert.equal(b.head, a.head);
+  assert.ok(fs.readFileSync(path.join(a.wt, '.git'), 'utf8').includes(a.repo));
+  assert.ok(fs.readFileSync(path.join(b.wt, '.git'), 'utf8').includes(b.repo));
+});
 
 const promptFor = (s, n, dirOf = s.agyDir) => {
   const a = s.attempt(n, dirOf);
