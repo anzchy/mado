@@ -5,6 +5,8 @@ import path from 'node:path';
 // Build each history once while its primary has no linked worktree. Each
 // scenario receives its own copied object store, refs, index and config;
 // git worktree add then creates backlinks only inside that copy.
+// The copied primary index retains template stat data. These fixtures read
+// refs and objects there; do not use its index for diff-index assertions.
 function createTemplate(prefix, build) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   const primary = path.join(root, 'primary');
@@ -40,6 +42,7 @@ export function createDispatch930RepoFixture(git) {
   return {
     create(home, wt) {
       template.copyTo(home);
+      fs.mkdirSync(path.dirname(wt), { recursive: true });
       git(home, 'worktree', 'add', '-q', wt, 'task/930-demo');
       return { head: template.head };
     },

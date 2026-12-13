@@ -25,10 +25,33 @@ const git = (cwd, ...args) => {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
+const assertObjectAbsent = (cwd, oid) => {
+  const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', 'cat-file', '-e', `${oid}^{commit}`],
+    { cwd, env: env0, encoding: 'utf8' });
+  assert.equal(r.error, undefined, `git cat-file failed to launch: ${r.error}`);
+  assert.equal(r.signal, null, `git cat-file was signalled: ${r.signal}`);
+  // Git reports a missing peeled revision as 128 with this exact diagnostic.
+  if (r.status === 128) {
+    assert.equal(r.stderr, `fatal: Not a valid object name ${oid}^{commit}\n`);
+    return;
+  }
+  assert.equal(r.status, 1, `Git object ${oid} unexpectedly exists in ${cwd}: ${r.stderr}`);
+  assert.equal(r.stderr, '', `git cat-file failed for a reason other than object absence: ${r.stderr}`);
+};
 const repoFixture = createDispatch930RepoFixture(git);
 test.after(() => repoFixture.cleanup());
 
+function specialParentScenario(t, parent) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i930-special-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const home = path.join(dir, 'opus-imple-9');
+  const wt = path.join(dir, parent, '930-demo');
+  const { head } = repoFixture.create(home, wt);
+  return { dir, wt, head };
+}
+
 function scenario(t, { gpt = { dialog: true }, opus = {}, opusStatus = 'idle' } = {}) {
+  if (arguments[1]?.wtParent) return specialParentScenario(t, arguments[1].wtParent);
   const setupGitStart = gitLaunches;
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i930-da-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -81,7 +104,6 @@ const untouched = s => {
 
 test('#930 both auditors acknowledge: done is reported once, with a record bound to the head', t => {
   const s = scenario(t);
-  assert.ok(s.setupGitLaunches <= 2, `fixture setup launched git ${s.setupGitLaunches} times`);
   const r = s.run();
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.match(r.stdout, new RegExp(`^dispatched i930-r1 @ ${s.head}: gpt-auditor acknowledged, opus-auditor acknowledged$`, 'm'));
@@ -107,6 +129,18 @@ test('#930 both auditors acknowledge: done is reported once, with a record bound
   assert.ok(opus.lastPrompt.includes('Report-Task: i930-r1'), opus.lastPrompt);
 });
 
+test('dispatch fixture launches at most two Git setup commands per scenario', t => {
+  const s = scenario(t);
+  assert.ok(s.setupGitLaunches <= 2, `fixture setup launched git ${s.setupGitLaunches} times`);
+});
+
+test('dispatch fixture accepts a special nested worktree parent', t => {
+  const parent = 'nested parent/with "quotes" > sign';
+  const s = scenario(t, { wtParent: parent });
+  assert.equal(path.dirname(s.wt), path.join(s.dir, parent));
+  assert.equal(git(s.wt, 'rev-parse', 'HEAD'), s.head);
+});
+
 test('dispatch fixture copies preserve detached base, linked head and isolation after mutation', t => {
   const a = scenario(t);
   const aBase = git(a.home, 'rev-parse', 'main');
@@ -118,9 +152,12 @@ test('dispatch fixture copies preserve detached base, linked head and isolation 
   git(a.wt, 'add', 'only-a.txt');
   assert.match(git(a.wt, 'ls-files', '--stage'), /only-a\.txt/);
   git(a.wt, 'commit', '-q', '-m', 'only a moves');
+  const aOnlyCommit = git(a.wt, 'rev-parse', 'HEAD');
+  assert.equal(git(a.wt, 'cat-file', '-t', `${aOnlyCommit}^{commit}`), 'commit');
   const b = scenario(t);
   const common = s => fs.realpathSync(path.resolve(s.wt, git(s.wt, 'rev-parse', '--git-common-dir')));
   assert.notEqual(common(a), common(b));
+  assertObjectAbsent(b.wt, aOnlyCommit);
   assert.equal(git(b.home, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
   assert.equal(git(b.home, 'rev-parse', 'HEAD'), git(b.home, 'rev-parse', 'main'));
   assert.equal(git(b.wt, 'rev-parse', 'HEAD'), b.head);

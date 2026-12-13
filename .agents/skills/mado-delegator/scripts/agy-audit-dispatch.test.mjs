@@ -43,6 +43,19 @@ const git = (cwd, ...args) => {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
+const assertObjectAbsent = (cwd, oid) => {
+  const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', 'cat-file', '-e', `${oid}^{commit}`],
+    { cwd, env: env0, encoding: 'utf8' });
+  assert.equal(r.error, undefined, `git cat-file failed to launch: ${r.error}`);
+  assert.equal(r.signal, null, `git cat-file was signalled: ${r.signal}`);
+  // Git reports a missing peeled revision as 128 with this exact diagnostic.
+  if (r.status === 128) {
+    assert.equal(r.stderr, `fatal: Not a valid object name ${oid}^{commit}\n`);
+    return;
+  }
+  assert.equal(r.status, 1, `Git object ${oid} unexpectedly exists in ${cwd}: ${r.stderr}`);
+  assert.equal(r.stderr, '', `git cat-file failed for a reason other than object absence: ${r.stderr}`);
+};
 const repoFixture = createAgy1005RepoFixture(git);
 test.after(() => repoFixture.cleanup());
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -216,9 +229,12 @@ test('agy fixture copies preserve base to c1 to head and isolation after mutatio
   git(a.wt, 'add', 'only-a.txt');
   assert.match(git(a.wt, 'ls-files', '--stage'), /only-a\.txt/);
   git(a.wt, 'commit', '-q', '-m', 'only a moves');
+  const aOnlyCommit = git(a.wt, 'rev-parse', 'HEAD');
+  assert.equal(git(a.wt, 'cat-file', '-t', `${aOnlyCommit}^{commit}`), 'commit');
   const b = scenario(t);
   const common = s => fs.realpathSync(path.resolve(s.wt, git(s.wt, 'rev-parse', '--git-common-dir')));
   assert.notEqual(common(a), common(b));
+  assertObjectAbsent(b.wt, aOnlyCommit);
   assert.equal(git(b.repo, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
   assert.equal(git(b.repo, 'rev-parse', 'HEAD'), b.base);
   assert.equal(git(b.repo, 'rev-parse', 'main'), b.base);
