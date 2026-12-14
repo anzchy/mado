@@ -14,7 +14,8 @@ enum EditDepartureAlert {
     static func make(_ prompt: EditDeparturePrompt, localize: (String) -> String) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = String(format: localize("Save changes to ‘%@’?"), prompt.fileName)
-        alert.informativeText = localize("Save an edited copy or discard your changes. The original file stays unchanged.")
+        let body = localize("Save an edited copy or discard your changes. The original file stays unchanged.")
+        alert.informativeText = prompt.reason == .quitApp ? joined(body, localize(notRestored)) : body
         let save = alert.addButton(withTitle: localize("Save Copy"))
         let discard = alert.addButton(withTitle: localize("Don't Save"))
         let cancel = alert.addButton(withTitle: localize("Cancel"))
@@ -25,6 +26,14 @@ enum EditDepartureAlert {
         cancel.keyEquivalent = "\u{1b}"
         cancel.keyEquivalentModifierMask = []
         return alert
+    }
+
+    /// Quit, logout and restart only (#1066, UNCONFIRMED wording): nothing unsaved comes back on relaunch (ADR-0007).
+    static let notRestored = "Unsaved edits are not restored when you reopen Mado."
+
+    /// Chinese sentences run on after 。; others take a space.
+    private static func joined(_ body: String, _ sentence: String) -> String {
+        body.hasSuffix("。") ? body + sentence : body + " " + sentence
     }
 
     static func choice(for response: NSApplication.ModalResponse) -> AnnotateLeaveChoice {
