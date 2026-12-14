@@ -33,8 +33,8 @@ enum FolderRegrantPurpose {
 
 /// The native surfaces Annotate Mode asks through; tests replace them.
 @MainActor protocol AnnotateNativeUI: AnyObject {
-    /// 存储/不存储/取消 for unsaved marks.
-    func askToLeave(_ reason: AnnotateLeaveReason, window: NSWindow?,
+    /// 保存副本/不保存/取消 for unsaved edits (#1065: the one departure alert).
+    func askToLeave(_ prompt: EditDeparturePrompt, window: NSWindow?,
                     answer: @escaping @MainActor (AnnotateLeaveChoice) -> Void)
     /// A save panel prefilled with the original's folder and the planned name; nil when cancelled.
     func chooseSaveLocation(folder: URL, name: String, type: UTType, window: NSWindow?) async -> URL?
@@ -59,7 +59,7 @@ struct AnnotatePendingLeave {
 /// The native surfaces: a standard NSSavePanel and failure alert. Page 39's sheet and confirmation
 /// (`InWindowAnnotateUI`) fall back to the alert and the announcement when the window has no content.
 @MainActor final class AlertAnnotateUI: AnnotateNativeUI {
-    func askToLeave(_ reason: AnnotateLeaveReason, window: NSWindow?,
+    func askToLeave(_ prompt: EditDeparturePrompt, window: NSWindow?,
                     answer: @escaping @MainActor (AnnotateLeaveChoice) -> Void) {
         let alert = NSAlert()
         alert.messageText = String(localized: "Save the annotated copy before leaving?")
@@ -426,7 +426,8 @@ extension CanvasWindowController {
         case .proceed: proceed()
         case .ask:
             annotatePendingLeave = AnnotatePendingLeave(proceed: proceed, refused: refused)
-            annotateUI.askToLeave(reason, window: window) { [weak self] choice in
+            annotateUI.askToLeave(EditDeparturePrompt(fileName: session.imageLoader.fileURL?.lastPathComponent ?? "",
+                                                      reason: reason), window: window) { [weak self] choice in
                 guard let self else { return }
                 self.finishAnnotateLeave(self.session.resolveAnnotatePrompt(choice))
             }

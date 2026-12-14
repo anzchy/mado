@@ -223,7 +223,11 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     /// #1061: the Viewer copy uses an independent encoder and writer hook so native tests can hold the operation.
     var editedCopyEngine: any ExportEngine = ExportEncoder()
     var editedCopyWriterHook: ExportWriter.StepHook?
-    var editedCopyTask: Task<SaveEditedCopyResult, Never>?
+    var editedCopyTask: Task<SaveEditedCopyResult, Never>? {
+        didSet { editedCopyTaskChanged(editedCopyTask, previous: oldValue) }
+    }
+    /// #1065: the window's Edit Session and its departure (CanvasWindowController+EditSession.swift).
+    let editState = EditSessionWindowState()
     var editedCopyInFlight: UUID?
     var editedCopySequence: (source: URL, generation: UUID, nextNumber: Int)?
     var editedCopyPanel: (@MainActor (URL, String, UTType, NSWindow?) async -> URL?)?
@@ -399,6 +403,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         gridShell.mainContent.addSubview(lostAccessView)
         observeAccessMotionPolicy()
         observeAnnotateMode()
+        observeEditSessionInputs()
         content.addSubview(stateHost, positioned: .above, relativeTo: gridShell)
         content.addSubview(inspectorHost, positioned: .above, relativeTo: stateHost)
         content.addSubview(chromeOverlay, positioned: .above, relativeTo: inspectorHost)

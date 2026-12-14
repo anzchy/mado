@@ -51,10 +51,10 @@ struct AnnotateWindowViews {
 
     init(controller: CanvasWindowController) { self.controller = controller }
 
-    func askToLeave(_ reason: AnnotateLeaveReason, window: NSWindow?,
+    func askToLeave(_ prompt: EditDeparturePrompt, window: NSWindow?,
                     answer: @escaping @MainActor (AnnotateLeaveChoice) -> Void) {
         guard let controller, controller.presentAnnotateLeaveSheet(answer: answer) else {
-            native.askToLeave(reason, window: window, answer: answer)
+            native.askToLeave(prompt, window: window, answer: answer)
             return
         }
     }

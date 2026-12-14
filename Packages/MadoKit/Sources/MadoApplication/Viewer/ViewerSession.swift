@@ -56,6 +56,9 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     var editRecipeState: EditRecipeState?
     /// P5-03 (#1048): told after the EditRecipe changes, including by Undo and Redo (the host redraws).
     @ObservationIgnored public var onEditRecipeChange: (() -> Void)?
+    /// #1065 (P5-07): asked before ←/→ or a return to the grid leaves the shown image, wherever the command came from
+    /// (key, menu or chrome button). False holds the command; the host runs `retry` once the user has answered.
+    @ObservationIgnored public var departureGate: (@MainActor (_ retry: @escaping @MainActor () -> Void) -> Bool)?
     private var orderedItemIDs: [ItemID] = []
     var folderEntryRestore: FolderEntryRestorePoint?
     private var sourceVersion = PreviewSourceVersion(0)
