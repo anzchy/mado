@@ -101,7 +101,7 @@ extension CanvasWindowController {
     }
 
     /// The viewer's recipe (or a crop draft) differs from the last saved copy.
-    private var editRecipeUnsaved: Bool {
+    var editRecipeUnsaved: Bool {
         !(editState.session?.unsavedParts ?? []).isDisjoint(with: [.recipe, .cropDraft])
     }
 
@@ -142,11 +142,14 @@ extension CanvasWindowController {
         }
         if session.annotateMode?.needsPrompt == true {
             // Marks and a rotation: Annotate Mode's leave asks once; 保存副本 cannot write both and keeps them.
+            // 不保存 while quitting keeps both until the app ends (#1066).
+            let deferral = EditQuitDiscardDeferral(), deferQuitDiscard = deferral.intercept(reason: reason)
             leaveAnnotateMode(reason, proceed: { [weak self] in
                 finish(self?.sendEdit(.discardAndProceed), reason != .quitApp)
-            }, refused: {
-                finish(nil, false)
+            }, refused: { [weak self] in
+                finish(deferral.discarded ? self?.sendEdit(.discardAndProceed) : nil, false)
             }, intercept: { [weak self] choice in
+                if deferQuitDiscard(choice) { return true }
                 guard choice == .save, let self else { return false }
                 self.editState.runAlert(EditDepartureAlert.mixedRefusal(localize: EditDepartureAlert.localized),
                                         self.window) { _ in }

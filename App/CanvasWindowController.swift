@@ -234,7 +234,6 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     var editedCopyFeedback: (@MainActor (SaveEditedCopyResult) -> Void)?
     var annotatePendingLeave: AnnotatePendingLeave?
     var annotatePasteboard: NSPasteboard = .general
-    var annotateTerminateReply: (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
     /// 在访达中显示 on page 39's confirmation; tests record it instead of driving Finder.
     var annotateRevealInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 

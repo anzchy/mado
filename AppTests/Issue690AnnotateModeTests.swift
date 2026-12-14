@@ -108,6 +108,8 @@ enum Issue690Frames {
     var menu: CommandMenu!
     let previousMenu: NSMenu?
     var replies: [Bool] = []
+    /// #1066: ⌘Q over this window; late replies go to `replies`.
+    var quit: EditQuitController!
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("mado.issue690.\(UUID().uuidString)"))
     /// #1065: the window's own departure alerts (`fakeUI: false`), recorded instead of run; `answerAlert` replies.
     var alerts: [(alert: NSAlert, reply: @MainActor (NSApplication.ModalResponse) -> Void)] = []
@@ -146,7 +148,8 @@ enum Issue690Frames {
         if fakeUI { controller.annotateUI = ui }
         controller.editState.runAlert = { [weak self] alert, _, reply in self?.alerts.append((alert, reply)) }
         controller.annotatePasteboard = pasteboard
-        controller.annotateTerminateReply = { [weak self] in self?.replies.append($0) }
+        quit = EditQuitController { [controller] }
+        quit.reply = { [weak self] in self?.replies.append($0) }
         menu = CommandMenu(preferencesStore: InMemoryDisplayPreferencesStore(), openWithoutWindow: {},
             openSettings: {}, openDiagnostics: {}, windowController: { controller })
         let window = try #require(controller.window)
@@ -439,20 +442,21 @@ private func issue690ExpectFlattened(_ image: CGImage, original: CGImage) throws
         let context = try await Issue690Context()
         defer { context.close() }
         let controller = try await context.open()
-        #expect(controller.annotateShouldTerminate() == .terminateNow)
+        #expect(context.quit.shouldTerminate() == .terminateNow)
         controller.enterAnnotateMode()
         context.mark()
-        #expect(controller.annotateShouldTerminate() == .terminateLater)
+        #expect(context.quit.shouldTerminate() == .terminateLater)
         #expect(context.ui.asked == [.quitApp])
         let cancel = try #require(context.ui.pending)
         cancel(.cancel)
         #expect(context.replies == [false])
         #expect(controller.session.isAnnotating)
-        #expect(controller.annotateShouldTerminate() == .terminateLater)
+        #expect(context.quit.shouldTerminate() == .terminateLater)
         let discard = try #require(context.ui.pending)
         discard(.discard)
         #expect(context.replies == [false, true])
-        #expect(!controller.session.isAnnotating)
+        // #1066: 不保存 while quitting discards nothing; the marks end with the app.
+        #expect(controller.session.isAnnotating)
     }
 
     @Test(.timeLimit(.minutes(3))) func issue690ExternalOpenAsksAndCancelKeeps() async throws {

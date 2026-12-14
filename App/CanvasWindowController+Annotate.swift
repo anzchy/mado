@@ -373,23 +373,6 @@ extension CanvasWindowController {
         return true
     }
 
-    /// ⌘Q and the Dock's Quit: asks while marks are unsaved and replies once answered (and saved).
-    func annotateShouldTerminate() -> NSApplication.TerminateReply {
-        guard session.isAnnotating else { return .terminateNow }
-        let answer = AnnotateSyncAnswer()
-        leaveAnnotateMode(.quitApp, proceed: { [weak self] in
-            if answer.waiting { answer.value = true } else { self?.annotateTerminateReply(true) }
-        }, refused: { [weak self] in
-            if answer.waiting { answer.value = false } else { self?.annotateTerminateReply(false) }
-        })
-        answer.waiting = false
-        switch answer.value {
-        case true?: return .terminateNow
-        case false?: return .terminateCancel
-        case nil: return .terminateLater
-        }
-    }
-
     /// The close button and ⌘W: asks while marks are unsaved; 存储 closes the window once the copy is written.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         session.dropAnnotateOnShow(.windowClosed)
