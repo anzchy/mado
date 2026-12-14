@@ -145,6 +145,9 @@ public struct EditSession {
                             editRevision: editRevision)
     }
 
+    /// Which parts differ from the last saved checkpoint (#1065).
+    public var unsavedParts: EditSessionUnsavedParts { [] }
+
     private var contents: Contents {
         Contents(recipe: recipe, marks: annotations.marks, annotationCrop: annotations.crop, cropDraft: cropDraft)
     }
