@@ -109,6 +109,9 @@ enum Issue690Frames {
     let previousMenu: NSMenu?
     var replies: [Bool] = []
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("mado.issue690.\(UUID().uuidString)"))
+    /// #1065: the window's own departure alerts (`fakeUI: false`), recorded instead of run; `answerAlert` replies.
+    var alerts: [(alert: NSAlert, reply: @MainActor (NSApplication.ModalResponse) -> Void)] = []
+    var answeredAlerts = 0
 
     /// `size` writes a real grey PNG of that size instead of the 400×600 fixture (#690 WI-6, page 39's 1600×2400);
     /// `existing` adds more copies of it under those names before the folder is scanned.
@@ -134,12 +137,14 @@ enum Issue690Frames {
             browser: FolderBrowser(), watch: WatchHub(access: access, source: FSEventSource(), scheduler: DispatchWatchScheduler()))
     }
 
-    /// `fakeUI: false` keeps the window's own Annotate surfaces (page 39's sheet and confirmation).
+    /// `fakeUI: false` keeps the window's own Annotate surfaces (the departure alert, recorded, and page 39's
+    /// confirmation).
     func open(fakeUI: Bool = true) async throws -> CanvasWindowController {
         let controller = CanvasWindowController(pipeline: ImageIOPipeline(), preferencesStore: InMemoryDisplayPreferencesStore(),
             accessServices: Task { self.services }, motionPolicy: MotionPolicy(source: Issue349Motion()))
         self.controller = controller
         if fakeUI { controller.annotateUI = ui }
+        controller.editState.runAlert = { [weak self] alert, _, reply in self?.alerts.append((alert, reply)) }
         controller.annotatePasteboard = pasteboard
         controller.annotateTerminateReply = { [weak self] in self?.replies.append($0) }
         menu = CommandMenu(preferencesStore: InMemoryDisplayPreferencesStore(), openWithoutWindow: {},
@@ -192,7 +197,7 @@ enum Issue690Frames {
     func close() {
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
         controller?.annotateSaveTask?.cancel()
-        if let sheet = views(AnnotateLeaveSheetView.self).first { sheet.discardButton.performClick(nil) }
+        if answeredAlerts < alerts.count { answerAlert(.discard) }
         if let controller, controller.session.isAnnotating {
             ui.answer = .discard
             _ = controller.windowShouldClose(controller.window!)
@@ -528,7 +533,17 @@ extension Issue690Context {
 
     func strip() throws -> AnnotateStripView { try #require(views(AnnotateStripView.self).first, "the strip is shown") }
     func overlay() throws -> AnnotationOverlayView { try #require(views(AnnotationOverlayView.self).first, "the overlay") }
-    func sheet() throws -> AnnotateLeaveSheetView { try #require(views(AnnotateLeaveSheetView.self).first, "the sheet") }
+    /// Answers the latest unanswered departure alert with the button for `choice`.
+    func answerAlert(_ choice: AnnotateLeaveChoice) {
+        guard answeredAlerts < alerts.count else { Issue.record("no departure alert is waiting"); return }
+        let reply = alerts[answeredAlerts].reply
+        answeredAlerts = alerts.count
+        switch choice {
+        case .save: reply(.alertFirstButtonReturn)
+        case .discard: reply(.alertSecondButtonReturn)
+        case .cancel: reply(.alertThirdButtonReturn)
+        }
+    }
 
     func mouse(_ view: NSView, _ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
         try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
@@ -829,36 +844,32 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
         #expect(context.views(AnnotateSaveConfirmationView.self).isEmpty, "the confirmation never outlives the mode")
     }
 
-    @Test(.timeLimit(.minutes(3))) func issue690EscShowsInWindowSheet() async throws {
+    /// #1065 replaces page 39's in-window sheet with the one native departure alert.
+    @Test(.timeLimit(.minutes(3))) func issue690EscShowsDepartureAlert() async throws {
         let context = try await Issue690Context(size: page39Size)
         defer { context.close() }
         let controller = try await context.open(fakeUI: false)
-        let window = try #require(controller.window)
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         try context.key("\u{1b}", code: 53)
-        #expect(window.attachedSheet == nil, "page 39's sheet lives in the window, not as an NSAlert")
-        let sheet = try context.sheet()
-        let panel = context.topLeft(sheet.panel)
-        #expect(panel.width == 400 && panel.minY == 0 && abs(panel.midX - 640) <= 1, "\(panel)")
-        #expect(context.topLeft(sheet.scrim) == context.content.bounds)
-        #expect(sheet.titleField.stringValue.contains("a.png"))
-        #expect(sheet.bodyField.stringValue.contains("a-annotated.png"))
+        try #require(context.alerts.count == 1)
+        #expect(context.alerts[0].alert.messageText.contains("a.png"))
         #expect(controller.session.isAnnotating)
     }
 
-    @Test(.timeLimit(.minutes(3))) func issue690SheetPlannedNameFromListing() async throws {
+    @Test(.timeLimit(.minutes(3))) func issue690AlertSaveWritesNextFreeName() async throws {
         let context = try await Issue690Context(size: page39Size, existing: ["a-annotated.png"])
         defer { context.close() }
         let controller = try await context.open(fakeUI: false)
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         try context.key("\u{1b}", code: 53)
-        let body = try context.sheet().bodyField.stringValue
-        #expect(body.contains("a-annotated-2.png"), "\(body)")
+        context.answerAlert(.save)
+        #expect(await issue690Eventually { !controller.session.isAnnotating })
+        #expect(context.exists("a-annotated-2.png"))
     }
 
-    @Test(.timeLimit(.minutes(3))) func issue690SheetBlocksKeysAndMenus() async throws {
+    @Test(.timeLimit(.minutes(3))) func issue690AlertBlocksKeysAndMenus() async throws {
         let context = try await Issue690Context(size: page39Size)
         defer { context.close() }
         let controller = try await context.open(fakeUI: false)
@@ -868,7 +879,7 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
         try context.click(CGPoint(x: 450, y: 250))
         let marks = try #require(controller.session.annotateMode?.document.marks)
         try context.key("\u{1b}", code: 53)
-        _ = try context.sheet()
+        try #require(context.alerts.count == 1)
         #expect(try !context.enabled("annotate.enter.menu"))
         #expect(try !context.enabled("annotate.save.menu"))
         for action in [#selector(CanvasWindowController.undo(_:)), #selector(CanvasWindowController.copy(_:))] {
@@ -882,52 +893,33 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
         #expect(controller.session.annotateMode?.document.marks == marks)
         try await context.settle()
         #expect(controller.session.imageLoader.fileURL == context.first)
-        // Esc answers 取消.
+        // A second Esc never stacks another alert; 取消 keeps everything.
         try context.key("\u{1b}", code: 53)
-        #expect(context.views(AnnotateLeaveSheetView.self).isEmpty)
+        #expect(context.alerts.count == 1)
+        context.answerAlert(.cancel)
         #expect(controller.session.isAnnotating && controller.session.annotateMode?.document.marks == marks)
     }
 
-    @Test(.timeLimit(.minutes(3))) func issue690SheetScrimIsTopmost() async throws {
-        let context = try await Issue690Context(size: page39Size)
-        defer { context.close() }
-        let controller = try await context.open(fakeUI: false)
-        controller.enterAnnotateMode()
-        try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
-        let undo = try context.strip().button(.undo)
-        try context.key("\u{1b}", code: 53)
-        let sheet = try context.sheet()
-        let frame = try #require(context.content.superview)
-        let undoCentre = frame.convert(CGPoint(x: undo.bounds.midX, y: undo.bounds.midY), from: undo)
-        let canvasPoint = frame.convert(CGPoint(x: 608, y: 400), from: try context.overlay())
-        for point in [undoCentre, canvasPoint] {
-            let hit = try #require(context.content.hitTest(point))
-            #expect(hit === sheet || hit.isDescendant(of: sheet), "\(hit)")
-        }
-        #expect(controller.session.annotateMode?.document.marks.count == 1)
-    }
-
-    @Test(.timeLimit(.minutes(3))) func issue690SheetChoices() async throws {
+    @Test(.timeLimit(.minutes(3))) func issue690AlertChoices() async throws {
         let context = try await Issue690Context(size: page39Size)
         defer { context.close() }
         let controller = try await context.open(fakeUI: false)
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         try context.key("\u{1b}", code: 53)
-        try context.sheet().cancelButton.performClick(nil)
-        #expect(context.views(AnnotateLeaveSheetView.self).isEmpty)
+        context.answerAlert(.cancel)
         #expect(controller.session.isAnnotating && controller.session.annotateMode?.document.marks.count == 1)
         try context.key("\u{1b}", code: 53)
-        try context.sheet().discardButton.performClick(nil)
+        context.answerAlert(.discard)
         #expect(!controller.session.isAnnotating)
         #expect(try context.names() == ["a.png", "b.png"])
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         try context.key("\u{1b}", code: 53)
-        try context.sheet().saveButton.performClick(nil)
+        context.answerAlert(.save)
         try await waitUntil("saved, then left", timeout: .seconds(60)) { !controller.session.isAnnotating }
         #expect(context.exists("a-annotated.png"))
-        #expect(context.views(AnnotateLeaveSheetView.self).isEmpty)
+        #expect(context.alerts.count == 3)
     }
 
     @Test(.timeLimit(.minutes(3))) func issue690EveryExitTearsDown() async throws {
@@ -946,12 +938,12 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         try context.strip().button(.done).performClick(nil)
-        try context.sheet().discardButton.performClick(nil)
+        context.answerAlert(.discard)
         try expectTornDown("Don't Save")
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         try context.key("\u{1b}", code: 53)
-        try context.sheet().saveButton.performClick(nil)
+        context.answerAlert(.save)
         try await waitUntil("saved, then left", timeout: .seconds(60)) { !controller.session.isAnnotating }
         try expectTornDown("Save")
     }
@@ -961,11 +953,10 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
             "Select": "选择", "Arrow": "箭头", "Rectangle": "矩形", "Text": "文字", "Highlighter": "荧光笔",
             "Pen": "画笔", "Redact": "遮挡", "Crop": "裁剪", "Step": "序号", "Undo": "撤销", "Redo": "重做",
             "Copy": "拷贝", "Save": "存储", "Done": "完成", "Saved as %@": "已存储为 %@",
-            "Show in Finder": "在访达中显示", "Close": "关闭", "Don't Save": "不存储", "Cancel": "取消",
+            "Show in Finder": "在访达中显示", "Close": "关闭", "Cancel": "取消",
             "Annotation Tools": "标注工具",
-            "Save the annotations on “%@”?": "要存储对“%@”的标注吗？",
-            "Save keeps the original unchanged and saves a copy as %@. Don't Save discards these marks.":
-                "存储会另存为 %@，原图不变。不存储则丢弃这些标记。",
+            // #1065: the shared departure alert's wording (owner 2026-12-10) replaces page 39's sheet.
+            "Don't Save": "不保存", "Save Copy": "保存副本",
         ]
         for (key, value) in expected {
             let found = try issue690CatalogValue(key, "zh-Hans")
@@ -1074,8 +1065,8 @@ private final class Issue690FlattenGate: @unchecked Sendable {
         #expect(context.ui.regrantRequests.count == 1)
     }
 
-    /// gpt M1 / opus M2: the sheet names the copy from a fresh listing, and 存储 writes exactly that name.
-    @Test(.timeLimit(.minutes(3))) func issue690SheetNameIsTheWrittenName() async throws {
+    /// gpt M1 / opus M2: 保存副本 names the copy from a fresh listing, not the folder scan.
+    @Test(.timeLimit(.minutes(3))) func issue690AlertSaveNamesFromFreshListing() async throws {
         let context = try await Issue690Context(size: page39Size)
         defer { context.close() }
         let controller = try await context.open(fakeUI: false)
@@ -1084,28 +1075,24 @@ private final class Issue690FlattenGate: @unchecked Sendable {
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         try context.key("\u{1b}", code: 53)
-        let sheet = try context.sheet()
-        #expect(await issue690Eventually { sheet.bodyField.stringValue.contains("a-annotated-2.png") },
-                "\(sheet.bodyField.stringValue)")
-        sheet.saveButton.performClick(nil)
+        context.answerAlert(.save)
         #expect(await issue690Eventually { !controller.session.isAnnotating })
         #expect(try context.names() == ["a-annotated-2.png", "a-annotated.png", "a.png", "b.png"])
     }
 
-    /// The name the sheet showed is taken before 存储: the write re-plans to the next free name and never touches
-    /// the other file; the written name is what is reported.
-    @Test(.timeLimit(.minutes(3))) func issue690SheetNameTakenBeforeSaveReplans() async throws {
+    /// A name taken while the alert is up: the write plans the next free name and never touches the other file; the
+    /// written name is what is reported.
+    @Test(.timeLimit(.minutes(3))) func issue690NameTakenWhileAskingReplans() async throws {
         let context = try await Issue690Context(size: page39Size)
         defer { context.close() }
         let controller = try await context.open(fakeUI: false)
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         try context.key("\u{1b}", code: 53)
-        let sheet = try context.sheet()
-        #expect(sheet.bodyField.stringValue.contains("a-annotated.png"))
+        try #require(context.alerts.count == 1)
         let other = context.folder.appendingPathComponent("a-annotated.png")
         try Data(contentsOf: context.second).write(to: other)
-        sheet.saveButton.performClick(nil)
+        context.answerAlert(.save)
         #expect(await issue690Eventually { !controller.session.isAnnotating })
         #expect(try context.names() == ["a-annotated-2.png", "a-annotated.png", "a.png", "b.png"])
         #expect(try Data(contentsOf: other) == Data(contentsOf: context.second), "the other app's file is untouched")
