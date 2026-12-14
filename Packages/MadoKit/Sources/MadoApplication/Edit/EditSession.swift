@@ -146,7 +146,15 @@ public struct EditSession {
     }
 
     /// Which parts differ from the last saved checkpoint (#1065).
-    public var unsavedParts: EditSessionUnsavedParts { [] }
+    public var unsavedParts: EditSessionUnsavedParts {
+        var parts: EditSessionUnsavedParts = []
+        if recipe != checkpoint.recipe { parts.insert(.recipe) }
+        if annotations.marks != checkpoint.marks || annotations.crop != checkpoint.annotationCrop {
+            parts.insert(.annotations)
+        }
+        if cropDraft != checkpoint.cropDraft { parts.insert(.cropDraft) }
+        return parts
+    }
 
     private var contents: Contents {
         Contents(recipe: recipe, marks: annotations.marks, annotationCrop: annotations.crop, cropDraft: cropDraft)

@@ -25,6 +25,11 @@ public enum EditDepartureSaveRoute: Equatable, Sendable {
     case unsupported
 
     public init(unsaved: EditSessionUnsavedParts) {
-        self = .unsupported
+        switch unsaved {
+        case []: self = .nothing
+        case .recipe: self = .editedCopy
+        case .annotations: self = .annotatedCopy
+        default: self = .unsupported
+        }
     }
 }
