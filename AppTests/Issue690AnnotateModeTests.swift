@@ -26,9 +26,12 @@ import MadoMacUI
         regrantPurposes.append(purpose)
         return regrant?(folder)
     }
-    func askToLeave(_ reason: AnnotateLeaveReason, window: NSWindow?,
+    /// #1065: what each departure alert named (the shown file and the reason).
+    var prompts: [EditDeparturePrompt] = []
+    func askToLeave(_ prompt: EditDeparturePrompt, window: NSWindow?,
                     answer reply: @escaping @MainActor (AnnotateLeaveChoice) -> Void) {
-        asked.append(reason)
+        asked.append(prompt.reason)
+        prompts.append(prompt)
         if let answer { reply(answer) } else { pending = reply }
     }
     func chooseSaveLocation(folder: URL, name: String, type: UTType, window: NSWindow?) async -> URL? {
