@@ -11,7 +11,7 @@ import MadoCore
         set { current = newValue }
     }
     /// The session as last reconciled.
-    fileprivate(set) var current: EditSession?
+    var current: EditSession?
     /// Takes in the window's image, recipe and marks (set by the window controller).
     var reconcile: (@MainActor () -> Void)?
     /// The image load the session belongs to; another load starts a new session.
@@ -20,6 +20,10 @@ import MadoCore
     var prompting = false
     /// Set while an approved departure re-runs its command, so the gate lets that one through.
     var bypassGate = false
+    /// A departure is asking or saving: other departures and browsing keys wait.
+    var departing = false
+    /// The Save Copy a departure's 保存副本 started, with the model's token, and what follows it.
+    var departureSave: (token: EditSessionSaveToken, finished: @MainActor (EditSessionDecision?) -> Void)?
     /// Runs the departure alert as a sheet on the window (tests answer it instead).
     var runAlert: @MainActor (NSAlert, NSWindow?, @escaping @MainActor (NSApplication.ModalResponse) -> Void) -> Void = {
         alert, window, answer in
@@ -59,7 +63,11 @@ extension CanvasWindowController {
 
     /// Keeps the session and the edited dot in step with the image, the recipe and the marks.
     func observeEditSessionInputs() {
-        if editState.reconcile == nil { editState.reconcile = { [weak self] in self?.reconcileEditSession() } }
+        if editState.reconcile == nil {
+            editState.reconcile = { [weak self] in self?.reconcileEditSession() }
+            // ←/→ from the chrome and 返回网格 reach the Session without passing through `route`.
+            session.departureGate = { [weak self] retry in self?.editDepartureGate(retry: retry) ?? true }
+        }
         withObservationTracking {
             _ = session.imageLoader.generation
             _ = session.imageLoader.fileURL
@@ -79,14 +87,21 @@ extension CanvasWindowController {
     func editedCopyTaskChanged(_ task: Task<SaveEditedCopyResult, Never>?, previous: Task<SaveEditedCopyResult, Never>?) {
         guard let task, task != previous else { return }
         reconcileEditSession()
-        guard case .save(let token)? = try? editState.current?.send(.beginSaveCopy) else { return }
+        let departure = editState.departureSave
+        editState.departureSave = nil
+        let token: EditSessionSaveToken
+        if let departure { token = departure.token } else {
+            guard case .save(let started)? = try? editState.current?.send(.beginSaveCopy) else { return }
+            token = started
+        }
         Task { @MainActor [weak self] in
             let result = await task.value
             guard let self else { return }
             var saved = false
             if case .saved = result { saved = true }
-            _ = try? self.editState.current?.send(.saveFinished(token, success: saved))
+            let decision = try? self.editState.current?.send(.saveFinished(token, success: saved))
             self.reconcileEditSession()
+            departure?.finished(decision)
         }
     }
 }

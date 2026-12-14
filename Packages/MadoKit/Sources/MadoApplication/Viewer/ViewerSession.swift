@@ -324,6 +324,7 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     }
     /// The return part of Esc, without its keyboard-focus step: 返回网格 returns even when a tool holds focus.
     public func returnToSource() {
+        if let departureGate, !departureGate({ [weak self] in self?.returnToSource() }) { return }
         if filePreviewSet == nil, let origin = previewSet?.origin {
             selection = origin.selection
             scrollAnchor = origin.scrollAnchor
@@ -397,6 +398,7 @@ public enum ViewerMode: Sendable { case browsing, viewing }
             host?.applyFocus(.canvas)
             if let id = previewSet?.currentItemID { host?.presentGridItem(id) }
         } else if command == .next || command == .previous {
+            if let departureGate, !departureGate({ [weak self] in self?.perform(command, from: entry) }) { return }
             inputNavigationIntent.invalidate()
             if filePreviewSet != nil {
                 moveInputFile(forward: command == .next)

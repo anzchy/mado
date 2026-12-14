@@ -393,6 +393,8 @@ extension CanvasWindowController {
     /// The close button and ⌘W: asks while marks are unsaved; 存储 closes the window once the copy is written.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         session.dropAnnotateOnShow(.windowClosed)
+        // #1065: the viewer's unsaved edits (with any marks) ask through the shared departure first.
+        if let decided = editShouldClose() { return decided }
         guard session.isAnnotating else { return true }
         let answer = AnnotateSyncAnswer()
         leaveAnnotateMode(.closeWindow, proceed: { [weak self] in
@@ -402,9 +404,11 @@ extension CanvasWindowController {
         return answer.value == true
     }
 
-    /// One leave at a time: a second request while a prompt or a save is pending is refused.
+    /// One leave at a time: a second request while a prompt or a save is pending is refused. `intercept` sees the
+    /// answer first; true turns it into 取消 (#1065: 保存副本 cannot write marks and a rotation together).
     func leaveAnnotateMode(_ reason: AnnotateLeaveReason, proceed: @escaping @MainActor () -> Void,
-                           refused: @escaping @MainActor () -> Void = {}) {
+                           refused: @escaping @MainActor () -> Void = {},
+                           intercept: (@MainActor (AnnotateLeaveChoice) -> Bool)? = nil) {
         guard annotatePendingLeave == nil, session.annotateMode?.isSaving != true else { refused(); return }
         commitAnnotateText()
         defer { syncAnnotateUI() }
@@ -415,6 +419,7 @@ extension CanvasWindowController {
             annotateUI.askToLeave(EditDeparturePrompt(fileName: session.imageLoader.fileURL?.lastPathComponent ?? "",
                                                       reason: reason), window: window) { [weak self] choice in
                 guard let self else { return }
+                let choice = intercept?(choice) == true ? .cancel : choice
                 self.finishAnnotateLeave(self.session.resolveAnnotatePrompt(choice))
             }
         case .saving, .refused: refused()

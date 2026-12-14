@@ -82,7 +82,7 @@ extension CanvasWindowController {
     static let annotateStripReserve: CGFloat = 64
 
     /// The departure alert is up: keys, menus and the canvas wait for its answer.
-    var departureAlertShown: Bool { editState.prompting }
+    var departureAlertShown: Bool { editState.prompting || editState.departing }
 
     /// Keeps page 39's views in step with the Session: installs them on entering, refreshes the strip and the
     /// marks, dismisses a confirmation whose marks changed, and tears everything down on leaving.

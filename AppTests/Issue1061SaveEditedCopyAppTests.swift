@@ -645,6 +645,8 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
         let pending = Task { try await controller.saveEditedCopy() }
         try await waitUntil("writer held", timeout: .seconds(30)) { await hold.entered }
         #expect(try await controller.saveEditedCopy() == .cancelled)
+        // #1065: leaving the unsaved rotation asks first; 不保存 moves on while the held copy is still writing.
+        context.ui.answer = .discard
         controller.openInput([context.second])
         try await waitUntil("second image shown", timeout: .seconds(30)) {
             controller.session.imageLoader.fileURL == context.second && controller.session.imageStatus == .showing

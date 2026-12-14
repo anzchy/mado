@@ -328,7 +328,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
             // A viewer page-22 tile has no grid root yet; the empty folder's scan root covers its children.
             guard let self, let rootID = self.gridFolderRoot ?? self.session.folderScan?.sourceSnapshot?.version.rootID
             else { return }
-            guard self.annotateAllowsImageChange(retry: { [weak self] in self?.gridShell.onSelectFolder?(folder) }) else { return }
+            guard self.editAllowsImageChange(retry: { [weak self] in self?.gridShell.onSelectFolder?(folder) }) else { return }
             self.openFolder(folder, rootID: rootID)
         }
         gridShell.session = session
@@ -1592,7 +1592,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func openRecent(_ folder: RecentFolder) {
-        guard annotateAllowsImageChange(retry: { [weak self] in self?.openRecent(folder) }) else { return }
+        guard editAllowsImageChange(retry: { [weak self] in self?.openRecent(folder) }) else { return }
         // A folder entry records the File Preview Set before ending it, so Cancel Reading can walk it again.
         inputIntent.invalidate()
         let operation = accessIntent.begin()
@@ -1611,6 +1611,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func openGrantedFolder(_ folder: URL) {
+        guard editAllowsImageChange(retry: { [weak self] in self?.openGrantedFolder(folder) }) else { return }
         inputIntent.invalidate()
         let operation = accessIntent.begin()
         showWindow(nil)
@@ -2697,7 +2698,10 @@ extension CanvasWindowController: AccessRecoveryHost {
 extension CanvasWindowController: ViewerInputHost {
     /// #694: `annotate` is a Capture from the thumbnail's 标注; it enters Annotate Mode once it shows.
     func openInput(_ urls: [URL], annotate: URL? = nil) {
-        guard annotateAllowsImageChange(retry: { [weak self] in self?.openInput(urls, annotate: annotate) }) else { return }
+        // #1065: the image already shown, with unsaved edits, is not opened again (that would drop them).
+        if annotate == nil, urls.count == 1, editState.session?.snapshot.isDirty == true,
+           urls[0].standardizedFileURL == session.imageLoader.fileURL?.standardizedFileURL { return }
+        guard editAllowsImageChange(retry: { [weak self] in self?.openInput(urls, annotate: annotate) }) else { return }
         if let annotate { requestAnnotateOnShow(annotate) }
         let operation = inputIntent.begin()
         Task { [weak self] in

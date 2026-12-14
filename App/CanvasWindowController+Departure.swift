@@ -35,6 +35,15 @@ enum EditDepartureAlert {
         }
     }
 
+    /// Marks and a rotation together: no single save writes both yet (UNCONFIRMED wording, #1065 OQ).
+    static func mixedRefusal(localize: (String) -> String) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = localize("These edits can't be saved together yet")
+        alert.informativeText = localize("Save the marks with ⌘S in Annotate Mode first, or choose Don't Save.")
+        alert.addButton(withTitle: localize("OK"))
+        return alert
+    }
+
     /// The app's catalog.
     static func localized(_ key: String) -> String { String(localized: String.LocalizationValue(key)) }
 }
@@ -57,6 +66,138 @@ extension CanvasWindowController {
     /// Every request that replaces the shown image asks here first; false holds it, and `retry` runs it again once
     /// the edits were saved or discarded.
     func editAllowsImageChange(retry: @escaping @MainActor () -> Void) -> Bool {
-        annotateAllowsImageChange(retry: retry)
+        if editState.bypassGate { return true }
+        guard !editState.departing else {
+            session.dropAnnotateOnShow()
+            return false
+        }
+        // Unsaved marks alone (or nothing): Annotate Mode's own leave asks through the same alert.
+        guard editRecipeUnsaved else { return annotateAllowsImageChange(retry: retry) }
+        session.dropAnnotateOnShow()
+        requestEditDeparture(.changeImage, proceed: retry)
+        return false
+    }
+
+    /// The Session's gate for ←/→ and 返回网格: silent (and leaves an annotate-on-show intent alone) unless the viewer's
+    /// edits are unsaved or a departure is pending.
+    func editDepartureGate(retry: @escaping @MainActor () -> Void) -> Bool {
+        guard !editState.bypassGate, editState.departing || editRecipeUnsaved else { return true }
+        return editAllowsImageChange(retry: retry)
+    }
+
+    /// The close button and ⌘W while the viewer's edits are unsaved; nil leaves the decision to Annotate Mode.
+    func editShouldClose() -> Bool? {
+        if editState.bypassGate { return true }
+        guard !editState.departing else { return false }
+        guard editRecipeUnsaved else { return nil }
+        let answer = AnnotateSyncAnswer()
+        requestEditDeparture(.closeWindow, proceed: { [weak self] in
+            if answer.waiting { answer.value = true } else { self?.window?.close() }
+        }, refused: {
+            if answer.waiting { answer.value = false }
+        })
+        answer.waiting = false
+        return answer.value == true
+    }
+
+    /// The viewer's recipe (or a crop draft) differs from the last saved copy.
+    private var editRecipeUnsaved: Bool {
+        !(editState.session?.unsavedParts ?? []).isDisjoint(with: [.recipe, .cropDraft])
+    }
+
+    @discardableResult private func sendEdit(_ event: EditSessionEvent) -> EditSessionDecision? {
+        reconcileEditSession()
+        return try? editState.current?.send(event)
+    }
+
+    /// One departure: asks once for everything unsaved, then saves or discards, then runs `proceed`.
+    func requestEditDeparture(_ reason: AnnotateLeaveReason, proceed: @escaping @MainActor () -> Void,
+                              refused: @escaping @MainActor () -> Void = {}) {
+        let destination: EditSessionDeparture = switch reason {
+        case .closeWindow: .close
+        case .quitApp: .quit
+        case .escape, .changeImage: .replace(UUID())
+        }
+        guard let decision = sendEdit(.requestDeparture(destination)) else { proceed(); return }
+        switch decision {
+        case .ask: break
+        case .proceed(let attempt):
+            completeEditDeparture(attempt, destination: destination, discard: false, proceed: proceed)
+            return
+        default:
+            refused()
+            return
+        }
+        editState.departing = true
+        let finish: @MainActor (EditSessionDecision?, Bool) -> Void = { [weak self] decision, discard in
+            guard let self else { return }
+            self.editState.departing = false
+            if case .proceed(let attempt)? = decision {
+                self.completeEditDeparture(attempt, destination: destination, discard: discard, proceed: proceed)
+            } else {
+                self.sendEdit(.cancelDeparture)
+                refused()
+            }
+            self.syncAnnotateUI()
+        }
+        if session.annotateMode?.needsPrompt == true {
+            // Marks and a rotation: Annotate Mode's leave asks once; 保存副本 cannot write both and keeps them.
+            leaveAnnotateMode(reason, proceed: { [weak self] in
+                finish(self?.sendEdit(.discardAndProceed), reason != .quitApp)
+            }, refused: {
+                finish(nil, false)
+            }, intercept: { [weak self] choice in
+                guard choice == .save, let self else { return false }
+                self.editState.runAlert(EditDepartureAlert.mixedRefusal(localize: EditDepartureAlert.localized),
+                                        self.window) { _ in }
+                return true
+            })
+            return
+        }
+        let prompt = EditDeparturePrompt(fileName: session.imageLoader.fileURL?.lastPathComponent ?? "", reason: reason)
+        annotateUI.askToLeave(prompt, window: window) { [weak self] choice in
+            guard let self else { return }
+            switch choice {
+            case .cancel: finish(nil, false)
+            case .discard: finish(self.sendEdit(.discardAndProceed), reason != .quitApp)
+            case .save:
+                guard case .save(let token)? = self.sendEdit(.saveAndProceed) else { finish(nil, false); return }
+                self.runDepartureSave(token) { decision in finish(decision, false) }
+            }
+        }
+    }
+
+    /// 保存副本: the viewer's ⌘S Save Copy, reported with the departure's token; the departure continues only when
+    /// that save succeeded for the approved edit revision.
+    private func runDepartureSave(_ token: EditSessionSaveToken,
+                                  finished: @escaping @MainActor (EditSessionDecision?) -> Void) {
+        editState.departureSave = (token, finished)
+        // After the alert's sheet has gone: Save Copy is not offered while a sheet is attached.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.session.isAnnotating { self.leaveAnnotateMode(.escape, proceed: {}) }
+            self.requestSaveEditedCopy()
+            // Save Copy refused to start: the departure ends here, keeping the edits.
+            if self.editState.departureSave?.token == token, self.editedCopyTask == nil {
+                self.editState.departureSave = nil
+                finished(self.sendEdit(.saveFinished(token, success: false)))
+            }
+        }
+    }
+
+    /// The departure was approved: the old session ends, the edits are dropped when discarded, and the command runs.
+    private func completeEditDeparture(_ attempt: EditSessionDepartureAttempt, destination: EditSessionDeparture,
+                                       discard: Bool, proceed: @escaping @MainActor () -> Void) {
+        var replacement: EditSessionImage?
+        if case .replace(let target) = destination, let location = session.imageLoader.fileURL {
+            replacement = EditSessionImage(id: target, pixelRevision: target, location: location)
+        }
+        sendEdit(.departureCompleted(attempt: attempt, replacement: replacement))
+        if discard { session.dropEditRecipe(undoManager: window?.undoManager) }
+        if session.isAnnotating, session.annotateMode?.needsPrompt != true { leaveAnnotateMode(.escape, proceed: {}) }
+        editState.bypassGate = true
+        proceed()
+        editState.bypassGate = false
+        reconcileEditSession()
     }
 }
