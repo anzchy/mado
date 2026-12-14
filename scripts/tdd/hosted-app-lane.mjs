@@ -24,6 +24,7 @@ function inheritedControlStdio(env){
 }
 export const hostedTestNames = [
   'issue393RunsInsideRealAppWithLiveDispatchAndActivation()',
+  'issue1060HostedMinimumFeedbackUsesCompiledLocaleAndVisibleText()',
   'issue521WindowDragPansFromCanvasAndTabFocusedTools(tabCount:)',
   'issue527InspectorCloseCanvasPressPans()',
   'issue527NonCanvasPressPreservesFocusAndImage(target:)',

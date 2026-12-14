@@ -256,6 +256,7 @@ const JOURNEYS = [
               { k: '重试成功或 [→] 下一张 → 13', to: 'viewer-quiet' },
               { k: '[Esc] → 11，错误后不回流旧图', to: 'grid-light' }] },
           { id: 'J2-tools', loop: true, p: 'viewer-controls', t: '移到边缘 / [Tab]', note: '更多浏览操作中可水平翻转或垂直翻转静态图片；显示菜单与快捷键也可操作。查看器文件菜单 [⌘S] 为「保存副本」，与标注模式「存储标注副本」共用第 36 页的一条快捷键。', outs: [{ k: '约 2.5 秒无操作后隐藏，回到 13', to: 'viewer-quiet' }] },
+          { id: 'J2-export', loop: true, p: 'components', q: 'case=export', t: '文件 › 导出…', note: '查看器中的当前图片打开第 30 页导出选项；取消返回查看器，确认后进入系统存储面板。无快捷键；网格和标注模式不可用。', to: '13 大图；取消或完成后返回查看器' },
           { id: 'J2-actual', loop: true, p: 'original-size', t: '[1] 原始尺寸', outs: [{ k: '[0] 适应窗口，回到 13', to: 'viewer-quiet' }] },
           { id: 'J2-film', loop: true, p: 'viewer-filmstrip', t: '展开胶片条（J2 加厚）', outs: [{ k: '收起胶片条，回到 13', to: 'viewer-quiet' }] },
         ] },
