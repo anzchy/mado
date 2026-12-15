@@ -71,7 +71,7 @@ import MadoApplication
 }
 
 /// #1065 fix round 1, finding 8: 返回网格 asks before it moves focus, so 取消 leaves focus where it was.
-@Test(.timeLimit(.minutes(2))) @MainActor func issue1065FixReturnToGridAsksBeforeFocusMoves() {
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1065FixReturnToGridAsksBeforeFocusMoves() throws {
     let (session, host, _, asked) = issue1065Preview(3, at: 1)
     session.setInspectorVisible(true)
     session.updateFocus(.textInput)
@@ -81,4 +81,19 @@ import MadoApplication
     #expect(session.inspectorFocus.focus == .textInput, "held: focus stays in the Inspector")
     #expect(host.focused.isEmpty)
     #expect(host.returned == 0)
+    // The answer arrives later: the retry the gate was handed now returns, moving focus to the canvas first.
+    var retry: (@MainActor () -> Void)?
+    var allow = false
+    session.departureGate = { [host] again in
+        _ = host
+        if allow { return true }
+        retry = again
+        return false
+    }
+    session.perform(intent: .returnToGrid)
+    allow = true
+    let answered = try #require(retry)
+    answered()
+    #expect(host.returned == 1)
+    #expect(host.focused == [.canvas])
 }
