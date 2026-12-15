@@ -372,7 +372,7 @@ public enum ViewerMode: Sendable { case browsing, viewing }
         probe.move(forward: forward, mayWrap: displayPreferences.loopThroughImages)
         return probe.currentItemID != before
     }
-        private var canReturnSingleImage: Bool {
+    private var canReturnSingleImage: Bool {
         mode == .viewing && previewSet == nil && filePreviewSet == nil
             && (host as? any ViewerSingleImageReturnHost)?.canReturnToFolder == true
     }
