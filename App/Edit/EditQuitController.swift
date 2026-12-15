@@ -4,8 +4,14 @@ import MadoApplication
 /// A window that may hold unsaved edits when the app quits (#1066). Production has 0 or 1; tests inject more.
 @MainActor protocol EditQuitParticipant: AnyObject {
     var hasUnsavedEdits: Bool { get }
+    /// Turns work still in progress (typed text, a drawn crop) into edits before the quit asks who is dirty.
+    func commitPendingEdits()
     /// Shows this window's own departure alert for quitting; `finished` reports how it ended.
     func reviewForQuit(_ finished: @escaping @MainActor (EditQuitWindowOutcome) -> Void)
+}
+
+extension EditQuitParticipant {
+    func commitPendingEdits() {}
 }
 
 /// The summary alert for two or more dirty windows (zh wording confirmed 2026-12-13; English unconfirmed).
