@@ -35,7 +35,6 @@ const BRANCH_PLAYS={
  'J6-header':[['table-flow?case=result','table-flow?case=result&header=off','table-flow?case=result']],
  'J6-edit':[['table-flow?case=result','table-flow?case=edited','table-flow?case=result']],
  'J6-more':[['table-flow?case=result','table-flow?case=more','table-flow?case=edited']],
- 'J5-unsaved':[['annotate','annotate?sheet=unsaved','viewer-quiet'],['annotate','annotate?sheet=unsaved','viewer-quiet'],['annotate','annotate?sheet=unsaved','annotate']],
  'J5-redact':[['annotate','annotate?tool=redact','annotate']],
 };
 // Settings window, layout B (#214, spec #212): sidebar sections in order, each reachable by ?section=.

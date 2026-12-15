@@ -333,10 +333,8 @@ const JOURNEYS = [
         ] },
       { p: 'annotate', t: '「标注」<br>或在大图按 [⌘E]', note: '工具条在右边竖排，图片适应左边区域；字母键切换工具 V A R T H P M C N',
         branches: [
-          { id: 'J5-unsaved', p: 'annotate', q: 'sheet=unsaved', title: '39 未存储的标注', t: '有未存储的标记时按 [Esc] 或「完成」', outs: [
-              { k: '「存储」→ 另存为 -annotated 副本，回到大图 13', to: 'viewer-quiet' },
-              { k: '「不存储」→ 丢弃标记，回到大图 13', to: 'viewer-quiet' },
-              { k: '「取消」→ 留在 39', to: 'annotate' }] },
+          { id: 'J5-unsaved', ph: ['系统提示 · 未保存的编辑', '没有状态稿，是系统提示，取代 39 页的「未存储的标注」表单（#1065）。有未存标记时按 [Esc] 或「完成」，问「要保存对“<文件名>”的编辑吗？」：保存副本 / 不保存 / 取消（EDIT-06、EDIT-07）。'],
+            t: '有未存储的标记时按 [Esc] 或「完成」', to: '保存副本（-annotated 副本）或不保存后回到大图 13；取消或保存失败留在 39，标记与撤销仍在' },
           { id: 'J5-redact', loop: true, p: 'annotate', q: 'tool=redact', title: '39 遮挡', t: '遮挡 [M]：马赛克或实色块', outs: [
               { k: '选别的工具，回到 39', to: 'annotate' }],
             variants: [['tool=redact&style=solid', '实色块']] },

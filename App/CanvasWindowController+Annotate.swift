@@ -280,7 +280,7 @@ extension CanvasWindowController {
     }
 
     /// Keys inside Annotate Mode: the tool letters V A R T H P N, ⌫/⌦, Esc, ⌘Z/⇧⌘Z, and ←/→/↑/↓ nudging the
-    /// selected mark (never changing images). While page 39's sheet is up it takes every key; while text is typed
+    /// selected mark (never changing images). While the departure alert is up it takes every key (#1065); while text is typed
     /// every plain key goes to the text and Esc only ends the typing; Esc during a drag only cancels it (#692).
     /// nil leaves the key to browsing.
     func consumeAnnotateKey(_ event: NSEvent) -> Bool? {
@@ -611,7 +611,7 @@ extension CanvasWindowController: AnnotateSaveHost {
 
 extension CanvasWindowController: NSMenuItemValidation {
     /// Edit › Undo/Redo/Copy reach the window controller only when no text field claims them.
-    /// Page 39's sheet blocks them like a native sheet would. Outside Annotate Mode they step the window's undo
+    /// The departure alert blocks them like a native sheet would (#1065). Outside Annotate Mode they step the window's undo
     /// manager, which holds the viewer's rotations (#1048 fix1); in Annotate Mode they step the marks.
     @objc func undo(_ sender: Any?) {
         guard !departureAlertShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
