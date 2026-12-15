@@ -22,6 +22,8 @@ import MadoCore
     var bypassGate = false
     /// A departure is asking or saving: other departures and browsing keys wait.
     var departing = false
+    /// A finished Save Copy's result still being reported to the session (#1065 fix1: a departure waits for it).
+    var saveSettling: Task<Void, Never>?
     /// The Save Copy a departure's 保存副本 started, with the model's token, and what follows it.
     var departureSave: (token: EditSessionSaveToken, finished: @MainActor (EditSessionDecision?) -> Void)?
     /// Runs the departure alert as a sheet on the window (tests answer it instead).
@@ -94,7 +96,7 @@ extension CanvasWindowController {
             guard case .save(let started)? = try? editState.current?.send(.beginSaveCopy) else { return }
             token = started
         }
-        Task { @MainActor [weak self] in
+        let settling = Task { @MainActor [weak self] in
             let result = await task.value
             guard let self else { return }
             var saved = false
@@ -103,5 +105,6 @@ extension CanvasWindowController {
             self.reconcileEditSession()
             departure?.finished(decision)
         }
+        editState.saveSettling = settling
     }
 }

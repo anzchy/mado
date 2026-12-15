@@ -188,29 +188,43 @@ extension CanvasWindowController {
             switch choice {
             case .cancel: finish(nil, false)
             case .discard: finish(self.sendEdit(.discardAndProceed), reason != .quitApp)
-            case .save:
-                guard case .save(let token)? = self.sendEdit(.saveAndProceed) else { finish(nil, false); return }
-                self.runDepartureSave(token) { decision in finish(decision, false) }
+            case .save: self.runDepartureSave { decision in finish(decision, false) }
             }
         }
     }
 
     /// 保存副本: the viewer's ⌘S Save Copy, reported with the departure's token; the departure continues only when
-    /// that save succeeded for the approved edit revision.
-    private func runDepartureSave(_ token: EditSessionSaveToken,
-                                  finished: @escaping @MainActor (EditSessionDecision?) -> Void) {
-        editState.departureSave = (token, finished)
+    /// that save succeeded for the approved edit revision. A Save Copy already running (this image's ⌘S, or one an
+    /// earlier image started) is waited for first: when it saved every edit the departure goes on without a second
+    /// copy (#1065 fix1).
+    private func runDepartureSave(finished: @escaping @MainActor (EditSessionDecision?) -> Void) {
         // After the alert's sheet has gone: Save Copy is not offered while a sheet is attached.
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self else { return finished(nil) }
+            await self.waitForRunningSaveCopy()
+            if self.editState.current?.snapshot.isDirty == false { return finished(self.sendEdit(.discardAndProceed)) }
+            guard case .save(let token)? = self.sendEdit(.saveAndProceed) else { return finished(nil) }
+            self.editState.departureSave = (token, finished)
             if self.session.isAnnotating { self.leaveAnnotateMode(.escape, proceed: {}) }
             self.requestSaveEditedCopy()
             // Save Copy refused to start: the departure ends here, keeping the edits.
-            if self.editState.departureSave?.token == token, self.editedCopyTask == nil {
+            if self.editState.departureSave?.token == token {
                 self.editState.departureSave = nil
                 finished(self.sendEdit(.saveFinished(token, success: false)))
             }
         }
+    }
+
+    /// Until no Save Copy runs and its result reached the session (each task is awaited once, so a finished one that
+    /// is still referenced cannot spin).
+    private func waitForRunningSaveCopy() async {
+        var awaited: Set<Task<SaveEditedCopyResult, Never>> = []
+        while let running = editedCopyTask, awaited.insert(running).inserted { _ = await running.value }
+        while let settling = editState.saveSettling {
+            editState.saveSettling = nil
+            await settling.value
+        }
+        reconcileEditSession()
     }
 
     /// The departure was approved: the old session ends, the edits are dropped when discarded, and the command runs.
