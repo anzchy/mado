@@ -136,6 +136,7 @@ extension CanvasWindowController {
     func requestEditDeparture(_ reason: AnnotateLeaveReason, proceed: @escaping @MainActor () -> Void,
                               refused: @escaping @MainActor () -> Void = {}) {
         commitPendingAnnotateWork()
+        endFailedLanding()
         let destination: EditSessionDeparture = switch reason {
         case .closeWindow: .close
         case .quitApp: .quit
@@ -227,26 +228,45 @@ extension CanvasWindowController {
         reconcileEditSession()
     }
 
-    /// The departure was approved: the old session ends, the edits are dropped when discarded, and the command runs.
-    /// An edit that reached the session after the answer keeps the window on the image and asks again (#1065 fix1).
+    /// The departure was approved: the command runs, and the edits end with the old session. Leaving the image ends
+    /// that session only once the replacement shows (the recipe belongs to the old load), so an open that fails keeps
+    /// every edit, or the saved revision, as it was (#1065 fix1); closing and quitting end it now. An edit that reached
+    /// the session after the answer keeps the window on the image and asks again (#1065 fix1).
     private func completeEditDeparture(_ attempt: EditSessionDepartureAttempt, reason: AnnotateLeaveReason,
                                        destination: EditSessionDeparture, discard: Bool,
                                        proceed: @escaping @MainActor () -> Void,
                                        refused: @escaping @MainActor () -> Void) {
-        var replacement: EditSessionImage?
-        if case .replace(let target) = destination, let location = session.imageLoader.fileURL {
-            replacement = EditSessionImage(id: target, pixelRevision: target, location: location)
+        let approved: Bool
+        if case .replace(let target) = destination {
+            // Asked on a copy: the real session stays until the replacement shows.
+            reconcileEditSession()
+            var probe = editState.current
+            let replacement = probe.map { EditSessionImage(id: target, pixelRevision: target,
+                                                           location: $0.snapshot.image.location) }
+            approved = (try? probe?.send(.departureCompleted(attempt: attempt, replacement: replacement))) != .ask
+            if approved { editState.landing = (attempt, session.imageLoader.generation) }
+        } else {
+            approved = sendEdit(.departureCompleted(attempt: attempt, replacement: nil)) != .ask
+            if approved, discard { session.dropEditRecipe(undoManager: window?.undoManager) }
         }
-        if sendEdit(.departureCompleted(attempt: attempt, replacement: replacement)) == .ask {
+        guard approved else {
             sendEdit(.cancelDeparture)
             requestEditDeparture(reason, proceed: proceed, refused: refused)
             return
         }
-        if discard { session.dropEditRecipe(undoManager: window?.undoManager) }
         if session.isAnnotating, session.annotateMode?.needsPrompt != true { leaveAnnotateMode(.escape, proceed: {}) }
         editState.bypassGate = true
         proceed()
         editState.bypassGate = false
         reconcileEditSession()
+    }
+
+    /// A departure that never showed its replacement (its open failed and the image stayed) ends here, so the edits
+    /// are asked about again (#1065 fix1).
+    private func endFailedLanding() {
+        reconcileEditSession()
+        guard let landing = editState.landing else { return }
+        editState.landing = nil
+        sendEdit(.departureFailed(attempt: landing.attempt))
     }
 }

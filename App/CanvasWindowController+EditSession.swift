@@ -22,6 +22,8 @@ import MadoCore
     var bypassGate = false
     /// A departure is asking or saving: other departures and browsing keys wait.
     var departing = false
+    /// An approved departure from this load whose replacement has not shown yet (#1065 fix1).
+    var landing: (attempt: EditSessionDepartureAttempt, generation: UUID)?
     /// A finished Save Copy's result still being reported to the session (#1065 fix1: a departure waits for it).
     var saveSettling: Task<Void, Never>?
     /// The Save Copy a departure's 保存副本 started, with the model's token, and what follows it.
@@ -43,6 +45,11 @@ extension CanvasWindowController {
 
     /// Brings the session up to date with the window; a new image starts a new, clean session.
     func reconcileEditSession() {
+        // The replacement shows: the approved departure's old session ends with it (#1065 fix1).
+        if let landing = editState.landing,
+           session.imageLoader.fileURL == nil || session.imageLoader.generation != landing.generation {
+            editState.landing = nil
+        }
         guard let location = session.imageLoader.fileURL else {
             editState.current = nil
             editState.generation = nil
