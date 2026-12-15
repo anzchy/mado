@@ -154,8 +154,9 @@ extension CanvasWindowController {
             return
         }
         editState.departing = true
+        // A window released while asking still answers: the departure did not happen (#1065 fix1).
         let finish: @MainActor (EditSessionDecision?, Bool) -> Void = { [weak self] decision, discard in
-            guard let self else { return }
+            guard let self else { return refused() }
             self.editState.departing = false
             if case .proceed(let attempt)? = decision {
                 self.completeEditDeparture(attempt, reason: reason, destination: destination, discard: discard,
@@ -185,7 +186,7 @@ extension CanvasWindowController {
         }
         let prompt = EditDeparturePrompt(fileName: session.imageLoader.fileURL?.lastPathComponent ?? "", reason: reason)
         annotateUI.askToLeave(prompt, window: window) { [weak self] choice in
-            guard let self else { return }
+            guard let self else { return refused() }
             switch choice {
             case .cancel: finish(nil, false)
             case .discard: finish(self.sendEdit(.discardAndProceed), reason != .quitApp)

@@ -105,7 +105,7 @@ extension CanvasWindowController {
         }
         let settling = Task { @MainActor [weak self] in
             let result = await task.value
-            guard let self else { return }
+            guard let self else { departure?.finished(nil); return }
             var saved = false
             if case .saved = result { saved = true }
             let decision = try? self.editState.current?.send(.saveFinished(token, success: saved))

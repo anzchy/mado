@@ -402,7 +402,7 @@ extension CanvasWindowController {
             annotatePendingLeave = AnnotatePendingLeave(proceed: proceed, refused: refused)
             annotateUI.askToLeave(EditDeparturePrompt(fileName: session.imageLoader.fileURL?.lastPathComponent ?? "",
                                                       reason: reason), window: window) { [weak self] choice in
-                guard let self else { return }
+                guard let self else { return refused() }
                 let choice = intercept?(choice) == true ? .cancel : choice
                 self.finishAnnotateLeave(self.session.resolveAnnotatePrompt(choice))
             }
