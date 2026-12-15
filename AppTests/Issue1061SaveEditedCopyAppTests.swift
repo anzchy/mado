@@ -391,7 +391,11 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
         }
         controller.rotate(.right, actionName: "Rotate Right")
         controller.requestSaveEditedCopy()
+        // #1065 fix1: the menu's rotate waits while a Save Copy runs; a recipe change reaching the session still
+        // abandons the queued command.
         controller.rotate(.left, actionName: "Rotate Left")
+        #expect(controller.session.editRecipe.orientation == Orientation(quarterTurns: 1))
+        controller.session.rotate(.left, undoManager: controller.window?.undoManager, actionName: "Rotate Left")
         let second = try #require(controller.editedCopyTask)
         #expect(await second.value == .cancelled)
         #expect(spy.options == nil)

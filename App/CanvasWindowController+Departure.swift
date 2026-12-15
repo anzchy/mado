@@ -109,6 +109,10 @@ extension CanvasWindowController {
         return answer.value == true
     }
 
+    /// A Save Copy or a departure is running: rotate, flip, Undo and Annotate entry wait, so no edit lands while its
+    /// copy is written (#1065 fix1).
+    var editsHeldForSave: Bool { departureAlertShown || editedCopyTask != nil || editedCopyInFlight != nil }
+
     /// The viewer's recipe (or a crop draft) differs from the last saved copy.
     var editRecipeUnsaved: Bool {
         !(editState.session?.unsavedParts ?? []).isDisjoint(with: [.recipe, .cropDraft])
@@ -131,7 +135,8 @@ extension CanvasWindowController {
         switch decision {
         case .ask: break
         case .proceed(let attempt):
-            completeEditDeparture(attempt, destination: destination, discard: false, proceed: proceed)
+            completeEditDeparture(attempt, reason: reason, destination: destination, discard: false, proceed: proceed,
+                                  refused: refused)
             return
         default:
             refused()
@@ -142,7 +147,8 @@ extension CanvasWindowController {
             guard let self else { return }
             self.editState.departing = false
             if case .proceed(let attempt)? = decision {
-                self.completeEditDeparture(attempt, destination: destination, discard: discard, proceed: proceed)
+                self.completeEditDeparture(attempt, reason: reason, destination: destination, discard: discard,
+                                           proceed: proceed, refused: refused)
             } else {
                 self.sendEdit(.cancelDeparture)
                 refused()
@@ -198,13 +204,20 @@ extension CanvasWindowController {
     }
 
     /// The departure was approved: the old session ends, the edits are dropped when discarded, and the command runs.
-    private func completeEditDeparture(_ attempt: EditSessionDepartureAttempt, destination: EditSessionDeparture,
-                                       discard: Bool, proceed: @escaping @MainActor () -> Void) {
+    /// An edit that reached the session after the answer keeps the window on the image and asks again (#1065 fix1).
+    private func completeEditDeparture(_ attempt: EditSessionDepartureAttempt, reason: AnnotateLeaveReason,
+                                       destination: EditSessionDeparture, discard: Bool,
+                                       proceed: @escaping @MainActor () -> Void,
+                                       refused: @escaping @MainActor () -> Void) {
         var replacement: EditSessionImage?
         if case .replace(let target) = destination, let location = session.imageLoader.fileURL {
             replacement = EditSessionImage(id: target, pixelRevision: target, location: location)
         }
-        sendEdit(.departureCompleted(attempt: attempt, replacement: replacement))
+        if sendEdit(.departureCompleted(attempt: attempt, replacement: replacement)) == .ask {
+            sendEdit(.cancelDeparture)
+            requestEditDeparture(reason, proceed: proceed, refused: refused)
+            return
+        }
         if discard { session.dropEditRecipe(undoManager: window?.undoManager) }
         if session.isAnnotating, session.annotateMode?.needsPrompt != true { leaveAnnotateMode(.escape, proceed: {}) }
         editState.bypassGate = true

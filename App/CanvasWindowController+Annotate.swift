@@ -149,7 +149,8 @@ extension CanvasWindowController {
         let responder = window?.firstResponder
         let fromOCREditor = recogniseTextAdapter.panelEditor.map { responder === $0 } ?? false
         let isOtherTextInput = responder is NSTextInputClient && !fromOCREditor
-        guard !session.isAnnotating, !isOtherTextInput, window?.attachedSheet == nil else { return false }
+        guard !session.isAnnotating, !isOtherTextInput, window?.attachedSheet == nil,
+              !editsHeldForSave else { return false }
         guard fromOCREditor else { return session.canEnterAnnotateMode }
         // #687 fix r5 (F5): a composition belongs to the input method; entry would drop it.
         if recogniseTextAdapter.isComposing { return false }
@@ -614,13 +615,14 @@ extension CanvasWindowController: NSMenuItemValidation {
     /// manager, which holds the viewer's rotations (#1048 fix1); in Annotate Mode they step the marks.
     @objc func undo(_ sender: Any?) {
         guard !departureAlertShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
-        guard session.isAnnotating else { window?.undoManager?.undo(); return }
+        // #1065 fix1: a rotation's Undo waits while its Save Copy or departure runs.
+        guard session.isAnnotating else { if !editsHeldForSave { window?.undoManager?.undo() }; return }
         session.undoAnnotation()
         syncAnnotateUI()
     }
     @objc func redo(_ sender: Any?) {
         guard !departureAlertShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
-        guard session.isAnnotating else { window?.undoManager?.redo(); return }
+        guard session.isAnnotating else { if !editsHeldForSave { window?.undoManager?.redo() }; return }
         session.redoAnnotation()
         syncAnnotateUI()
     }
@@ -637,8 +639,8 @@ extension CanvasWindowController: NSMenuItemValidation {
         if !blocked, !session.isAnnotating {
             // #1048 fix1: outside Annotate Mode, Undo/Redo follow the window's undo manager (the rotations).
             switch item.action {
-            case #selector(undo(_:)): return window?.undoManager?.canUndo == true
-            case #selector(redo(_:)): return window?.undoManager?.canRedo == true
+            case #selector(undo(_:)): return !editsHeldForSave && window?.undoManager?.canUndo == true
+            case #selector(redo(_:)): return !editsHeldForSave && window?.undoManager?.canRedo == true
             default: break
             }
         }
