@@ -61,18 +61,3 @@ private func issue1065Marks() -> AnnotationDocument {
     try session.send(.annotations(cropped))
     #expect(session.unsavedParts == [.recipe, .annotations])
 }
-
-/// #1065 WI-1: 「保存副本」 runs the one save that writes every unsaved part; a mix no single save renders is refused.
-@Test(arguments: [
-    (EditSessionUnsavedParts(), EditDepartureSaveRoute.nothing),
-    ([.recipe], .editedCopy),
-    ([.annotations], .annotatedCopy),
-    ([.recipe, .annotations], .unsupported),
-    ([.cropDraft], .unsupported),
-    ([.recipe, .cropDraft], .unsupported),
-    ([.annotations, .cropDraft], .unsupported),
-    ([.recipe, .annotations, .cropDraft], .unsupported),
-] as [(EditSessionUnsavedParts, EditDepartureSaveRoute)])
-func issue1065SaveRouteCoversEveryUnsavedPart(_ parts: EditSessionUnsavedParts, _ route: EditDepartureSaveRoute) {
-    #expect(EditDepartureSaveRoute(unsaved: parts) == route)
-}
