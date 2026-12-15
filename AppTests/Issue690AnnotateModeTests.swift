@@ -141,8 +141,9 @@ enum Issue690Frames {
 
     /// `fakeUI: false` keeps the window's own Annotate surfaces (the departure alert, recorded, and page 39's
     /// confirmation).
-    func open(fakeUI: Bool = true) async throws -> CanvasWindowController {
-        let controller = CanvasWindowController(pipeline: ImageIOPipeline(), preferencesStore: InMemoryDisplayPreferencesStore(),
+    /// `pipeline` replaces the uncached default (#1065 fix2: the App's pipeline has a disk thumbnail cache).
+    func open(fakeUI: Bool = true, pipeline: ImageIOPipeline = ImageIOPipeline()) async throws -> CanvasWindowController {
+        let controller = CanvasWindowController(pipeline: pipeline, preferencesStore: InMemoryDisplayPreferencesStore(),
             accessServices: Task { self.services }, motionPolicy: MotionPolicy(source: Issue349Motion()))
         self.controller = controller
         if fakeUI { controller.annotateUI = ui }
