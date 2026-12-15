@@ -5,11 +5,14 @@ import MadoApplication
 extension CanvasWindowController: EditQuitParticipant {
     var hasUnsavedEdits: Bool { editState.session?.snapshot.isDirty == true }
 
+    func commitPendingEdits() { commitPendingAnnotateWork() }
+
     /// 保存副本 saves and moves on; 不保存 moves on but discards nothing until the app ends, so a later 取消 keeps
     /// every edit; 取消 or a failed save stops the quit.
     func reviewForQuit(_ finished: @escaping @MainActor (EditQuitWindowOutcome) -> Void) {
         // One departure at a time: a quit while this window is already asking stops.
         guard !editState.departing, !editState.prompting, annotatePendingLeave == nil else { finished(.cancelled); return }
+        commitPendingAnnotateWork()
         let moveOn: @MainActor () -> Void = { [weak self] in
             finished(self?.editState.session?.snapshot.isDirty == false ? .saved : .discarded)
         }

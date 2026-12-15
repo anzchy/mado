@@ -64,7 +64,10 @@ enum EditQuitSummaryAlert {
     /// refused rather than asked twice.
     func shouldTerminate() -> NSApplication.TerminateReply {
         guard review == nil else { return .terminateCancel }
-        let dirty = participants().filter(\.hasUnsavedEdits)
+        let all = participants()
+        // Typed text and a drawn crop count as edits, as they do on close and on an image change (#1065 fix1).
+        all.forEach { $0.commitPendingEdits() }
+        let dirty = all.filter(\.hasUnsavedEdits)
         windows = Dictionary(uniqueKeysWithValues: dirty.map { (ObjectIdentifier($0), Weak(value: $0)) })
         review = EditQuitReview(dirty: dirty.map { ObjectIdentifier($0) })
         let sync = AnnotateSyncAnswer()

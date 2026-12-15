@@ -123,9 +123,19 @@ extension CanvasWindowController {
         return try? editState.current?.send(event)
     }
 
+    /// Typed text becomes a mark and a drawn crop is applied before anything decides what is unsaved, so one alert
+    /// covers them (#1065 fix1); leaving Annotate Mode did this already, but only after the alert was chosen.
+    func commitPendingAnnotateWork() {
+        guard session.isAnnotating, annotatePendingLeave == nil, session.annotateMode?.isSaving != true else { return }
+        commitAnnotateText()
+        session.applyPendingCrop()
+        syncAnnotateUI()
+    }
+
     /// One departure: asks once for everything unsaved, then saves or discards, then runs `proceed`.
     func requestEditDeparture(_ reason: AnnotateLeaveReason, proceed: @escaping @MainActor () -> Void,
                               refused: @escaping @MainActor () -> Void = {}) {
+        commitPendingAnnotateWork()
         let destination: EditSessionDeparture = switch reason {
         case .closeWindow: .close
         case .quitApp: .quit
