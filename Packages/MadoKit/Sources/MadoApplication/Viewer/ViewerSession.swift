@@ -310,8 +310,10 @@ public enum ViewerMode: Sendable { case browsing, viewing }
                         let enabled = folderScan?.canMove(command == .next ? .next : .previous, currentURL: imageLoader.fileURL,
                                                          mayWrap: displayPreferences.loopThroughImages) { enabled }
                 else {
+                    // #1065 fix1: a grid preview's edge without looping (or a one-image preview) cannot move.
                     mode == .viewing && (host?.hasImage == true || imageStatus != .empty)
-                        && (previewSet != nil || (host as? any ViewerSessionNavigationHost)?.canNavigate == true)
+                        && (previewSet.map { _ in previewMoves(forward: command == .next) }
+                            ?? ((host as? any ViewerSessionNavigationHost)?.canNavigate == true))
                 }
             }
         case .search: false
@@ -347,6 +349,8 @@ public enum ViewerMode: Sendable { case browsing, viewing }
         switch intent {
         case .returnToGrid:
             guard canReturnToSource else { return }
+            // #1065 fix1: ask before focus moves, so 取消 leaves it where it was.
+            if let departureGate, !departureGate({ [weak self] in self?.perform(intent: .returnToGrid) }) { return }
             activity()
             if inspectorFocus.focus != .canvas {
                 inspectorFocus.escape()
@@ -361,7 +365,14 @@ public enum ViewerMode: Sendable { case browsing, viewing }
             chromeHost?.performChromeIntent(.toggleSidebar)
         }
     }
-    private var canReturnSingleImage: Bool {
+    /// Whether ←/→ in a grid preview would show another image; true outside one (the folder or host decides there).
+    private func previewMoves(forward: Bool) -> Bool {
+        guard var probe = previewSet, filePreviewSet == nil else { return true }
+        let before = probe.currentItemID
+        probe.move(forward: forward, mayWrap: displayPreferences.loopThroughImages)
+        return probe.currentItemID != before
+    }
+        private var canReturnSingleImage: Bool {
         mode == .viewing && previewSet == nil && filePreviewSet == nil
             && (host as? any ViewerSingleImageReturnHost)?.canReturnToFolder == true
     }
@@ -398,7 +409,9 @@ public enum ViewerMode: Sendable { case browsing, viewing }
             host?.applyFocus(.canvas)
             if let id = previewSet?.currentItemID { host?.presentGridItem(id) }
         } else if command == .next || command == .previous {
-            if let departureGate, !departureGate({ [weak self] in self?.perform(command, from: entry) }) { return }
+            // #1065 fix1: only a move that shows another image asks.
+            if let departureGate, previewMoves(forward: command == .next),
+               !departureGate({ [weak self] in self?.perform(command, from: entry) }) { return }
             inputNavigationIntent.invalidate()
             if filePreviewSet != nil {
                 moveInputFile(forward: command == .next)
