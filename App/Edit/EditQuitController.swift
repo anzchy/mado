@@ -14,7 +14,7 @@ extension EditQuitParticipant {
     func commitPendingEdits() {}
 }
 
-/// The summary alert for two or more dirty windows (zh wording confirmed 2026-12-13; English unconfirmed).
+/// The summary alert for two or more dirty windows (zh and English wording owner-confirmed, 2026-12-13, #1066).
 /// It only shows for two or more windows, so the title needs no singular form.
 enum EditQuitSummaryAlert {
     static func make(count: Int, localize: (String) -> String) -> NSAlert {

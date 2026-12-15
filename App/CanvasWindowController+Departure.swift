@@ -28,7 +28,7 @@ enum EditDepartureAlert {
         return alert
     }
 
-    /// Quit, logout and restart only (#1066, UNCONFIRMED wording): nothing unsaved comes back on relaunch (ADR-0007).
+    /// Quit, logout and restart only (#1066, owner-confirmed wording, 2026-12-13): nothing unsaved comes back on relaunch (ADR-0007).
     static let notRestored = "Unsaved edits are not restored when you reopen Mado."
 
     /// Chinese sentences run on after 。; others take a space.
@@ -44,7 +44,7 @@ enum EditDepartureAlert {
         }
     }
 
-    /// Marks and a rotation together: no single save writes both yet (UNCONFIRMED wording, #1065 OQ).
+    /// Marks and a rotation together: no single save writes both yet (owner-confirmed wording, 2026-12-13, #1066).
     static func mixedRefusal(localize: (String) -> String) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = localize("These edits can't be saved together yet")
