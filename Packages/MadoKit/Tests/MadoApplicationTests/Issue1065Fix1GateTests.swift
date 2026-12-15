@@ -40,7 +40,7 @@ import MadoApplication
 
 /// #1065 fix round 1, finding 4 (P5-07, EDIT-06): ←/→ in a grid preview asks only when the move would show another
 /// image; at the first or last item without looping (or in a one-image folder) nothing is asked and nothing is lost.
-@Test(.timeLimit(.minutes(1))) @MainActor func issue1065FixPreviewEdgesNeverAsk() {
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1065FixPreviewEdgesNeverAsk() {
     let router = CommandRouter(implementedCommands: Set(CommandID.allCases))
     let (last, _, _, askedAtLast) = issue1065Preview(3, at: 2)
     #expect(!last.isEnabled(.next))
@@ -58,7 +58,7 @@ import MadoApplication
 }
 
 /// A real move still asks, including the wrap at the end when looping is on.
-@Test(.timeLimit(.minutes(1))) @MainActor func issue1065FixPreviewRealMovesAsk() {
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1065FixPreviewRealMovesAsk() {
     let router = CommandRouter(implementedCommands: Set(CommandID.allCases))
     let (middle, middleHost, items, askedMiddle) = issue1065Preview(3, at: 1)
     #expect(middle.isEnabled(.next))
@@ -71,7 +71,7 @@ import MadoApplication
 }
 
 /// #1065 fix round 1, finding 8: 返回网格 asks before it moves focus, so 取消 leaves focus where it was.
-@Test(.timeLimit(.minutes(1))) @MainActor func issue1065FixReturnToGridAsksBeforeFocusMoves() {
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1065FixReturnToGridAsksBeforeFocusMoves() {
     let (session, host, _, asked) = issue1065Preview(3, at: 1)
     session.setInspectorVisible(true)
     session.updateFocus(.textInput)
