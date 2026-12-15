@@ -1,5 +1,6 @@
 import AppKit
 import MadoApplication
+import OSLog
 
 /// A window that may hold unsaved edits when the app quits (#1066). Production has 0 or 1; tests inject more.
 @MainActor protocol EditQuitParticipant: AnyObject {
@@ -63,11 +64,15 @@ enum EditQuitSummaryAlert {
     /// `applicationShouldTerminate`: quits now when nothing is unsaved, otherwise asks; a quit already asking is
     /// refused rather than asked twice.
     func shouldTerminate() -> NSApplication.TerminateReply {
-        guard review == nil else { return .terminateCancel }
+        guard review == nil else {
+            editDepartureLogger.info("quit refused: a quit is already asking")
+            return .terminateCancel
+        }
         let all = participants()
         // Typed text and a drawn crop count as edits, as they do on close and on an image change (#1065 fix1).
         all.forEach { $0.commitPendingEdits() }
         let dirty = all.filter(\.hasUnsavedEdits)
+        editDepartureLogger.info("quit: \(dirty.count, privacy: .public) of \(all.count, privacy: .public) windows unsaved")
         windows = Dictionary(uniqueKeysWithValues: dirty.map { (ObjectIdentifier($0), Weak(value: $0)) })
         review = EditQuitReview(dirty: dirty.map { ObjectIdentifier($0) })
         let sync = AnnotateSyncAnswer()
@@ -104,6 +109,7 @@ enum EditQuitSummaryAlert {
     }
 
     private func end(quit: Bool) {
+        if !quit { editDepartureLogger.info("quit refused: cancelled or a save failed") }
         let answer = answer
         review = nil
         windows = [:]

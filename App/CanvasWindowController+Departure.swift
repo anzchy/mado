@@ -1,6 +1,10 @@
 import AppKit
 import MadoApplication
 import MadoCore
+import OSLog
+
+/// Departure decisions and quit refusals: reasons, counts and outcomes only, never file names (#1065 fix1).
+let editDepartureLogger = Logger(subsystem: "io.github.anzchy.mado", category: "edit")
 
 /// #1065 (P5-07, EDIT-06): what the one departure alert names: the shown file and why the window is leaving it.
 struct EditDeparturePrompt: Equatable {
@@ -158,6 +162,9 @@ extension CanvasWindowController {
         let finish: @MainActor (EditSessionDecision?, Bool) -> Void = { [weak self] decision, discard in
             guard let self else { return refused() }
             self.editState.departing = false
+            let left: Bool = if case .proceed? = decision { true } else { false }
+            editDepartureLogger.info(
+                "departure \(String(describing: reason), privacy: .public): \(left ? "left" : "stayed", privacy: .public)")
             if case .proceed(let attempt)? = decision {
                 self.completeEditDeparture(attempt, reason: reason, destination: destination, discard: discard,
                                            proceed: proceed, refused: refused)
