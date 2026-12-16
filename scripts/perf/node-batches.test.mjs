@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync, chmodSync, realpathSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync, chmodSync, realpathSync, symlinkSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { runBatches } from './node-batches.mjs';
 
 const HEAD = 'a'.repeat(40), BASE = 'b'.repeat(40);
+const lockHandoff = ['MADO_HEAVY_LOCK_HELD', 'MADO_HEAVY_CONTROL_FD', 'MADO_HEAVY_FLOCK_EXPECTED', 'MDPRO_HEAVY_LOCK_HELD'];
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 function fixture({ files = ['a.test.mjs', 'b.test.mjs', 'c.test.mjs'], exceptions = [], outcomes = [] } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'node-batches-'));
@@ -58,8 +59,17 @@ function fixture({ files = ['a.test.mjs', 'b.test.mjs', 'c.test.mjs'], exception
   return { dir, deps, calls, advance: ms => { tick += ms; }, dispose: () => rmSync(dir, { recursive: true, force: true }) };
 }
 async function run(f, overrides = {}) {
-  return runBatches({ root: '/fixture', head: HEAD, base: BASE, batchSize: 2, budgetMs: 30,
-    evidenceRoot: f.dir, deps: f.deps, ...overrides });
+  const prior = lockHandoff.map(name => process.env[name]);
+  for (const name of lockHandoff) delete process.env[name];
+  try {
+    return await runBatches({ root: '/fixture', head: HEAD, base: BASE, batchSize: 2, budgetMs: 30,
+      evidenceRoot: f.dir, deps: f.deps, ...overrides });
+  } finally {
+    lockHandoff.forEach((name, index) => {
+      if (prior[index] === undefined) delete process.env[name];
+      else process.env[name] = prior[index];
+    });
+  }
 }
 test('serial batches cover frozen order and write one complete candidate', async () => {
   const f = fixture();
@@ -122,6 +132,7 @@ test('WI-2 preserves real timing events, duplicate case identities and measured 
   try {
     const result = await run(f);
     assert.equal(result.outcome, 'candidate-success');
+    assert.ok(result.diagnostics, 'timing diagnostics must exist');
     assert.equal(result.diagnostics.complete, true);
     assert.deepEqual(result.diagnostics.cases.map(x => [x.name, x.file, x.occurrence]),
       [['same', 'a.test.mjs', 1], ['same', 'b.test.mjs', 1]]);
@@ -138,6 +149,7 @@ test('WI-2 timing corruption warns but cannot mask a completed test result or an
     try {
       const result = await run(f);
       assert.equal(result.outcome, expected);
+      assert.ok(result.diagnostics, 'timing diagnostics must exist');
       assert.equal(result.diagnostics.complete, false);
       assert(result.diagnostics.warnings.length > 0);
       if (expected === 'failed') assert.match(result.reason, /exit 75/);
@@ -153,6 +165,7 @@ test('WI-2b incomplete timing retains its last observed progress', async () => {
   try {
     const result = await run(f);
     assert.equal(result.outcome, 'candidate-success');
+    assert.ok(result.diagnostics, 'timing diagnostics must exist');
     assert.equal(result.diagnostics.complete, false);
     assert.deepEqual(result.diagnostics.lastProgress, { file: 'a.test.mjs', name: 'last observed', type: 'pass' });
     assert.equal(result.diagnostics.warnings.length, 1);
@@ -190,18 +203,28 @@ test('each attempt uses a fresh evidence directory', async () => {
   try { const a = await run(f), b = await run(f); assert.notEqual(a.attempt, b.attempt); assert.equal(readdirSync(f.dir).length, 2); } finally { f.dispose(); }
 });
 test('refuses inherited lock context before spawning a batch', async () => {
-  const f = fixture();
-  const prior = process.env.MADO_HEAVY_LOCK_HELD;
-  process.env.MADO_HEAVY_LOCK_HELD = '1';
+  const prior = lockHandoff.map(name => process.env[name]);
+  for (const name of lockHandoff) delete process.env[name];
   try {
-    const r = await run(f);
-    assert.equal(r.outcome, 'failed');
-    assert.match(r.reason, /inherited heavy-lock/);
-    assert.equal(f.calls.length, 0);
+    for (const name of lockHandoff) {
+      const f = fixture();
+      process.env[name] = '1';
+      try {
+        const r = await runBatches({ root: '/fixture', head: HEAD, base: BASE, batchSize: 2, budgetMs: 30,
+          evidenceRoot: f.dir, deps: f.deps });
+        assert.equal(r.outcome, 'failed', name);
+        assert.match(r.reason, /inherited heavy-lock/, name);
+        assert.equal(f.calls.length, 0, name);
+      } finally {
+        delete process.env[name];
+        f.dispose();
+      }
+    }
   } finally {
-    if (prior === undefined) delete process.env.MADO_HEAVY_LOCK_HELD;
-    else process.env.MADO_HEAVY_LOCK_HELD = prior;
-    f.dispose();
+    lockHandoff.forEach((name, index) => {
+      if (prior[index] === undefined) delete process.env[name];
+      else process.env[name] = prior[index];
+    });
   }
 });
 
@@ -300,7 +323,8 @@ function gitFixture() {
     '.agents/skills/mado-delegator/scripts/node-lane-exceptions.json',
     '.agents/skills/mado-verify/scripts/gate-policy.mjs',
   ]) copy(file);
-  for (const file of ['scripts/perf/node-timing.mjs', 'scripts/perf/node-timing-reporter.mjs']) copy(file);
+  for (const file of ['scripts/perf/node-timing.mjs', 'scripts/perf/node-timing-reporter.mjs'])
+    if (existsSync(path.join(sourceRoot, file))) copy(file);
   if (process.env.MADO_BATCHES_MUTANT_SOURCE)
     cpSync(process.env.MADO_BATCHES_MUTANT_SOURCE, path.join(dir, 'scripts/perf/node-batches.mjs'));
   const supervisor = path.join(dir, 'scripts/heavy-lock.sh');
@@ -450,6 +474,7 @@ test('WI-2 CLI accepts reversed file summaries while retaining frozen and observ
     const { run, result } = cliAttempt(f, { mode:'reverse-file-summaries', batchSize:2 });
     assert.equal(run.status, 0, JSON.stringify(result));
     assert.equal(result.outcome, 'candidate-success');
+    assert.ok(result.batches[0].filesCompleted, 'per-file completion must exist');
     assert.deepEqual(result.batches[0].filesCompleted.map(item => item.file),
       ['scripts/perf/one.test.mjs', 'scripts/perf/two.test.mjs']);
     assert.deepEqual(result.batches[0].observedFiles,
@@ -463,7 +488,10 @@ test('WI-2 canonical alias and suite totals succeed; alias duplicate refuses', (
       const { run, result } = cliAttempt(f, { mode, batchSize:2 });
       assert.equal(run.status, expected, `${mode}: ${JSON.stringify(result)}`);
       assert.equal(result.outcome, expected === 0 ? 'candidate-success' : 'failed');
-      if (mode === 'different-suites') assert.equal(result.batches[0].filesCompleted[0].counts.topLevel, 1);
+      if (mode === 'different-suites') {
+        assert.ok(result.batches[0].filesCompleted, 'per-file completion must exist');
+        assert.equal(result.batches[0].filesCompleted[0].counts.topLevel, 1);
+      }
     } finally { f.dispose(); }
   }
 });
@@ -518,6 +546,7 @@ test('WI-3 tiny real supervisor uses a private test lock and emits bound begin/e
     const result = JSON.parse(readFileSync(path.join(directory, 'result.json'), 'utf8'));
     assert.equal(result.outcome, 'candidate-success');
     assert.equal(result.batches.length, 2);
+    assert.ok(result.diagnostics, 'timing diagnostics must exist');
     assert.equal(result.diagnostics.complete, true);
     assert.equal(result.diagnostics.counts.tests, 2);
     assert.equal(result.diagnostics.cases.filter(item => item.kind === 'test' && item.result === 'pass').length, 2);
@@ -599,6 +628,7 @@ test('WI-2 real Node reporter writes independent timing events without changing 
     { cwd: dir, env, encoding: 'utf8', timeout: 5000 });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(readFileSync(summary, 'utf8').trimEnd().split('\n').length, 2);
+    assert.ok(existsSync(timing), 'timing artifact must exist');
     const rows = readFileSync(timing, 'utf8').trimEnd().split('\n').map(JSON.parse);
     assert.equal(rows.at(-1).type, 'summary');
     assert(rows.some(row => row.type === 'pass' && row.name === 'one'));
