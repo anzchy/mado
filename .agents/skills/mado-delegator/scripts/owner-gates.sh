@@ -26,20 +26,31 @@
 # nothing, so an earlier attempt's evidence is never overwritten; rerun with a new prefix such as <prefix>-a2.
 set -u
 here=${0:A:h}
-role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from=''
+role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from='' have_rebase=0 node_experiment='' seen_experiment=0
 # #930: --branch <name> (before <worktree>, with or after --role) refuses a worktree that is not on that branch.
-while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from ]]; do
+while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from || ${1:-} == --node-experiment ]]; do
   if [[ $1 == --role ]]; then
     role=${2:-} role_source=--role
   elif [[ $1 == --branch ]]; then
     expected_branch=${2:-} have_branch=1
+  elif [[ $1 == --node-experiment ]]; then
+    (( seen_experiment == 0 )) || { echo 'owner-gates: repeated --node-experiment' >&2; exit 2; }
+    node_experiment=${2:-} seen_experiment=1
   else
-    rebased_from=${2:-}
+    rebased_from=${2:-} have_rebase=1
   fi
   (( $# >= 2 )) && shift 2 || shift 1
 done
 (( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
+if (( seen_experiment )); then
+  (( $# <= 4 )) || { echo 'owner-gates: unexpected experiment arguments' >&2; exit 2; }
+  [[ $node_experiment == serial || $node_experiment == batches ]] || { echo 'owner-gates: --node-experiment requires serial or batches' >&2; exit 2; }
+  [[ $role_source == 'default (not passed)' && $have_rebase == 0 && $base == origin/main ]] ||
+    { echo 'owner-gates: incompatible Node experiment options or base' >&2; exit 2; }
+fi
+[[ $o == /* ]] || o=${o:A}
+[[ $wt == /* ]] || wt=${wt:A}
 # #944: the prefix is a file-name stem under the output directory, never a path; the directory is MADO_GATES_OUT.
 if [[ -z $p || $p == . || $p == .. || $p == */* ]]; then
   print -r -- "owner-gates: prefix '$p' is a bare name, not a path (e.g. i1119-r2); choose the directory with MADO_GATES_OUT=<dir>" >&2
@@ -49,12 +60,45 @@ fi
 # died included), so the run is refused before anything is written; use a new prefix (i1119 -> i1119-a2) for another attempt.
 for artifact in summary.txt diff.nul tdd-separation.json \
     {swift,lcov,xcodegen,xcodebuild,apptests-retained,apptests-hosted,source-scans,node,node-rerun,tdd-separation,design}.log; do
-  if [[ -f $o/$p-$artifact || -L $o/$p-$artifact ]]; then
+  if [[ -e $o/$p-$artifact || -L $o/$p-$artifact ]]; then
     print -r -- "owner-gates: refused: $o/$p-$artifact exists from an earlier run; nothing was overwritten. Rerun with a new prefix (e.g. $p-a2)" >&2
     exit 2
   fi
 done
+if [[ -e $o/$p-attempt || -L $o/$p-attempt || -e $o/.$p-claim || -L $o/.$p-claim ]]; then
+  print -r -- "owner-gates: refused: $o/$p-attempt exists from an earlier run; nothing was overwritten" >&2
+  exit 2
+fi
+if (( seen_experiment )); then
+  mkdir -p "$o" || { echo "owner-gates: cannot create $o" >&2; exit 2; }
+  claim="$o/.$p-claim"
+  mkdir "$claim" 2>/dev/null || { echo 'owner-gates: experiment prefix already claimed' >&2; exit 2; }
+  trap 'rmdir "$claim" 2>/dev/null || true' EXIT
+  mkdir "$o/$p-attempt" 2>/dev/null || { echo "owner-gates: refused: $o/$p-attempt already exists" >&2; exit 2; }
+  [[ -d $wt ]] || { echo "owner-gates: no worktree $wt" >&2; exit 2; }
+  [[ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" == "$sha" ]] || { echo 'owner-gates: head mismatch' >&2; exit 2; }
+  pre_args=()
+  (( have_branch )) && pre_args=(--branch "$expected_branch")
+  bash "$here/worktree-preconditions.sh" "$wt" "${pre_args[@]}" >/dev/null || { echo 'owner-gates: worktree preconditions failed' >&2; exit 2; }
+  [[ -z "$(git -C "$wt" status --porcelain --untracked-files=all)" ]] || { echo 'owner-gates: dirty worktree' >&2; exit 2; }
+  export PATH=${OWNER_GATES_TOOL_PATH:-$HOME/.mado/tools/xcodegen/bin:/opt/homebrew/bin}:$PATH
+  node "$here/owner-gates-tools.mjs" preflight "$wt" "$0" > "$o/$p-attempt/preflight.txt" 2>&1 || { echo 'owner-gates: experiment preflight failed' >&2; exit 2; }
+  node "$here/owner-gates-tools.mjs" load-preflight >> "$o/$p-attempt/preflight.txt" 2>&1 || { echo 'owner-gates: experiment load preflight failed' >&2; exit 2; }
+  experiment_base=$(git -C "$wt" merge-base origin/main HEAD) || { echo 'owner-gates: cannot resolve experiment base' >&2; exit 2; }
+  experiment_size=8
+  [[ $node_experiment == serial ]] && experiment_size=999999
+  ( cd "$wt" && node scripts/perf/node-batches.mjs --worktree "$wt" --head "$sha" --base "$experiment_base" \
+      --evidence-root "$o/$p-attempt" --batch-size "$experiment_size" --budget-ms 2400000 ) \
+    > "$o/$p-attempt/runner.log" 2>&1
+  experiment_code=$?
+  cat "$o/$p-attempt/runner.log"
+  exit $experiment_code
+fi
 s=$o/$p-summary.txt
+mkdir -p "$o" || { echo "owner-gates: cannot create $o" >&2; exit 1; }
+claim="$o/.$p-claim"
+mkdir "$claim" 2>/dev/null || { echo 'owner-gates: prefix already claimed' >&2; exit 2; }
+trap 'rmdir "$claim" 2>/dev/null || true' EXIT
 summary_error() { echo "owner-gates: cannot write summary $s" >&2; exit 1; }
 mkdir -p "$o" || summary_error
 # noclobber: a run started with the same prefix after the check above still cannot truncate the other run's summary.
