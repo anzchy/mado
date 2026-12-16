@@ -663,6 +663,33 @@
       "timeoutMs": 120000
     },
     {
+      "name": "node-timing-node",
+      "description": "Manual #1109 / #1130 P0-2 receipts: focused Node timing reporter and offline diagnosis tests.",
+      "command": "node scripts/tdd/node-lane.mjs scripts/perf/node-timing.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "node-batches-node",
+      "description": "Manual #1130 P0-1 receipts: focused Node batch planning and execution tests.",
+      "command": "node scripts/tdd/node-lane.mjs scripts/perf/node-batches.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "owner-gates-batches-node",
+      "description": "Manual #1130 P0-1 receipts: focused owner-gates Node batch integration tests.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates-batches.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
       "name": "owner-gates-attempts-node",
       "description": "Manual #1119 D / #944 receipts: owner-gates.sh refuses a path-like prefix and never overwrites an earlier run's summary or logs (owner-gates-attempts.test.mjs).",
       "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates-attempts.test.mjs",

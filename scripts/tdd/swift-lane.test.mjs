@@ -259,15 +259,24 @@ test('all discovery probes share the heavy lock and issue-specific integration s
   const manual1031=['fresh-codex-dialog-node','fresh-codex-residue-node'];
   // #1119: owner-gates attempt protection (node) and the device build pin check (Python, checked below); light, manual.
   const manual1119=['owner-gates-attempts-node'];
+  const manual1130=['node-timing-node','node-batches-node','owner-gates-batches-node'];
   const manual861=['release-contents-node','release-build-node','release-pr-job-node','native-inputs-standalone-node',
     'release-entitlements-node','release-recipe-node'];
-  const heavy=config.lanes.filter(l=>!['release-appcast-node','release-node','release-package-node','name-check-node','module-name-node','docs-node','ci-cache-node','ci-flaky-node','release-tag-ci-node','unit-watchdog-node','heavy-lock-node','trash-lane-node','rebase-docs-py','agy-listen-py','device-toolchain-py','reuse-check-node',...manual1005,...manual1119,...manualCI,...manual631,...manual758,...manual788,...manual759,...manual734,...manual898,...manual901,...manual861,...manual887,...manual889,...manual358,...manual912,...manual916,...manual930,...manual910,...manual1031].includes(l.name));
+  const heavy=config.lanes.filter(l=>!['release-appcast-node','release-node','release-package-node','name-check-node','module-name-node','docs-node','ci-cache-node','ci-flaky-node','release-tag-ci-node','unit-watchdog-node','heavy-lock-node','trash-lane-node','rebase-docs-py','agy-listen-py','device-toolchain-py','reuse-check-node',...manual1005,...manual1119,...manual1130,...manualCI,...manual631,...manual758,...manual788,...manual759,...manual734,...manual898,...manual901,...manual861,...manual887,...manual889,...manual358,...manual912,...manual916,...manual930,...manual910,...manual1031].includes(l.name));
   const probes=heavy.map(l=>l.probeCommand);
-  assert.deepEqual(config.lanes.map(l=>l.name).sort(), ['app-red', 'ci-642-hosted-build-node', 'ci-642-removal-node', ...manual788, 'ci-app-compare-node', 'ci-cache-node', 'ci-code-name-node', 'ci-crash-evidence-node', 'ci-flaky-node', 'ci-host-ownership-node', 'ci-host-owner-log-node', 'ci-host-register-node', 'ci-host-timeout-node', ...manual631, 'docs-node', ...manual758, 'heavy-lock-node', 'integration', ...manual759, 'module-name-node', 'name-check-node', 'release-appcast-node', 'release-node', 'release-package-node', 'rebase-docs-py', 'reuse-check-node', 'release-tag-ci-node', ...manual734, 'swift-red', ...manual898, ...manual901, ...manual861, ...manual887,...manual889,...manual930, ...manual358,...manual912,...manual916, ...manual1005, ...manual910, ...manual1031, ...manual1119, 'agy-listen-py', 'device-toolchain-py', 'trash-lane-node', 'unit', 'unit-watchdog-node'].sort());
-  for(const name of [...manual1005,...manualCI,...manual631,...manual758,...manual788,...manual759,...manual734,...manual898,...manual901,...manual861,...manual887,...manual889,...manual358,...manual912,...manual916,...manual930,...manual910,...manual1031,...manual1119]){
+  assert.deepEqual(config.lanes.map(l=>l.name).sort(), ['app-red', 'ci-642-hosted-build-node', 'ci-642-removal-node', ...manual788, 'ci-app-compare-node', 'ci-cache-node', 'ci-code-name-node', 'ci-crash-evidence-node', 'ci-flaky-node', 'ci-host-ownership-node', 'ci-host-owner-log-node', 'ci-host-register-node', 'ci-host-timeout-node', ...manual631, 'docs-node', ...manual758, 'heavy-lock-node', 'integration', ...manual759, 'module-name-node', 'name-check-node', 'release-appcast-node', 'release-node', 'release-package-node', 'rebase-docs-py', 'reuse-check-node', 'release-tag-ci-node', ...manual734, 'swift-red', ...manual898, ...manual901, ...manual861, ...manual887,...manual889,...manual930, ...manual358,...manual912,...manual916, ...manual1005, ...manual910, ...manual1031, ...manual1119, ...manual1130, 'agy-listen-py', 'device-toolchain-py', 'trash-lane-node', 'unit', 'unit-watchdog-node'].sort());
+  for(const name of [...manual1005,...manualCI,...manual631,...manual758,...manual788,...manual759,...manual734,...manual898,...manual901,...manual861,...manual887,...manual889,...manual358,...manual912,...manual916,...manual930,...manual910,...manual1031,...manual1119,...manual1130]){
     const lane=config.lanes.find(l=>l.name===name);
     assert.deepEqual(lane.gateOn,['manual']);
     assert.equal(lane.probeCommand,'node --version');
+  }
+  for(const [name,file] of [['node-timing-node','scripts/perf/node-timing.test.mjs'],
+      ['node-batches-node','scripts/perf/node-batches.test.mjs'],
+      ['owner-gates-batches-node','.agents/skills/mado-delegator/scripts/owner-gates-batches.test.mjs']]){
+    const lane=config.lanes.find(l=>l.name===name);
+    assert.equal(lane.command,`node scripts/tdd/node-lane.mjs ${file}`);
+    assert.equal(lane.coverage,'none');
+    assert.equal(lane.timeoutMs,120000);
   }
   // #733: the Python rebase receipts are light, manual and never discover native tests.
   const rebaseDocs=config.lanes.find(l=>l.name==='rebase-docs-py');
