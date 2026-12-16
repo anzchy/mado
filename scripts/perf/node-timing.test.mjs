@@ -163,6 +163,18 @@ test('historical spec rejects duplicate, contradictory, and cut footers', () => 
   }
 });
 
+test('historical spec requires result rows and preserves known suite and skip totals', () => {
+  const footer = 'ℹ tests 2\nℹ suites 1\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 1\nℹ todo 0\nℹ duration_ms 10\n';
+  const rows = '  ✔ child (1ms)\n﹣ skipped (0ms) # SKIP\n✔ suite (3ms)\n';
+  assert.equal(summarizeSpecLog(rows + footer).complete, true);
+  for (const damaged of [footer, '✔ child (1ms)\n' + footer, rows + footer + 'arbitrary trailer\n',
+      rows.replace('﹣ skipped (0ms) # SKIP', '✔ skipped (0ms)') + footer]) {
+    const report = summarizeSpecLog(damaged);
+    assert.equal(report.complete, false, damaged);
+    assert.equal(report.duration_ms, null);
+  }
+});
+
 test('one real Node command writes compatible spec and timing reports for nested, skip, and same-name files', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-dual-reporter-'));
   try {
@@ -206,6 +218,9 @@ test('real cancellation keeps the tested process failure and terminal reports', 
       `--test-reporter-destination=${timing}`, fixture], { encoding: 'utf8', env: childEnv(), timeout: 3000 });
     assert.equal(run.status, 1, run.stderr);
     assert.match(readFileSync(spec, 'utf8'), /AbortError/);
+    const specReport = summarizeSpecLog(readFileSync(spec, 'utf8'));
+    assert.equal(specReport.complete, true);
+    assert.equal(specReport.failed, true);
     const report = summarize(parseEvents(readFileSync(timing, 'utf8')));
     assert.equal(report.complete, true);
     assert.equal(report.failed, true);

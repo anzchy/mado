@@ -99,7 +99,24 @@ export function summarizeSpecLog(text, { budgetMs = 1800000 } = {}) {
     totals[key] = Number(values[0][1]);
   }
   valid &&= totals.tests > 0 && totals.pass + totals.fail + totals.cancelled + totals.skipped + totals.todo === totals.tests;
-  valid &&= text.trimEnd().split('\n').at(-1) === `ℹ duration_ms ${totals.duration_ms}`;
+  const footerStart = text.indexOf('ℹ tests ');
+  const durationLine = `ℹ duration_ms ${totals.duration_ms}`;
+  const durationStart = text.indexOf(durationLine, footerStart);
+  if (footerStart < 0 || durationStart < 0) valid = false;
+  const rows = footerStart < 0 ? [] : [...text.slice(0, footerStart).matchAll(/^ *([✔✖﹣⚠]) (.+) \([0-9]+(?:\.[0-9]+)?ms\)(?: # (.*))?$/gm)];
+  const rowCount = kind => rows.filter(match => {
+    const mark = match[1], todo = mark === '⚠' || match[3]?.startsWith('TODO');
+    if (kind === 'todo') return todo;
+    if (kind === 'skip') return mark === '﹣' && !todo;
+    if (kind === 'fail') return mark === '✖' && !todo;
+    return mark === '✔' && !todo;
+  }).length;
+  valid &&= rows.length === totals.tests + totals.suites && rowCount('pass') === totals.pass + totals.suites &&
+    rowCount('fail') === totals.fail + totals.cancelled && rowCount('skip') === totals.skipped && rowCount('todo') === totals.todo;
+  const trailing = durationStart < 0 ? '' : text.slice(durationStart + durationLine.length);
+  const failureDetails = /^\n✖ failing tests:\n\n[\s\S]*^test at .+\n[✖⚠] .+ \([0-9]+(?:\.[0-9]+)?ms\)(?: # TODO)?\n/m.test(trailing);
+  valid &&= trailing === '\n' || trailing === '\n\n' ||
+    ((totals.fail > 0 || totals.cancelled > 0 || totals.todo > 0) && trailing.endsWith('\n') && failureDetails);
   const progress = [...text.matchAll(/^[✔✖﹣] (.+?) \([0-9.]+ms\)$/gm)].at(-1);
   const complete = Boolean(valid);
   const duration_ms = complete ? totals.duration_ms : null;
