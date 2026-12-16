@@ -563,10 +563,11 @@ test('PR-body workflow isolates PR tests from the trusted body-gates runner', as
   const ci = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   assert.match(workflow, /on:\n  pull_request:\n    types: \[opened, edited, synchronize, reopened\]/);
   assert.match(workflow, /permissions:\n  contents: read/);
-  assert.match(workflow, /concurrency:\n  group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: false/);
-  assert.match(gatesWorkflow, /concurrency:\n  group: pr-body-gates-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true/);
+  assert.match(workflow, /concurrency:\n  group: agent-tooling-\$\{\{ github\.event\.pull_request\.number \}\}-\$\{\{ github\.run_id \}\}\n  cancel-in-progress: false/);
+  assert.match(gatesWorkflow, /concurrency:\n  group: pr-body-gates-\$\{\{ github\.event\.pull_request\.number \}\}-\$\{\{ github\.run_id \}\}\n  cancel-in-progress: false/);
   assert.doesNotMatch(ci, /^  pr-body-lint:/m);
-  assert.doesNotMatch(workflow, /^\s+needs:/m);
+  assert.match(workflow, /^    needs: tooling-decision$/m);
+  assert.match(workflow, /^    needs: \[tooling-decision, agent-tests\]$/m);
   const agentJob = workflow.match(/^  agent-tests:\n([\s\S]*?)(?=^  [a-z][a-z-]*:\n|$(?![\s\S]))/m)?.[1];
   const gatesJob = gatesWorkflow.match(/^  pr-body-gates:\n([\s\S]*?)(?=^  [a-z][a-z-]*:\n|$(?![\s\S]))/m)?.[1];
   assert.ok(agentJob, 'missing agent-tests job');
@@ -594,7 +595,7 @@ test('PR-body workflow isolates PR tests from the trusted body-gates runner', as
   assert.match(gatesJob, /grep -q '\^export function checkGates' \.\.\/trusted\/scripts\/agents\/ui-parity-pr-body-lint\.mjs/);
   assert.match(gatesJob, /trusted PR-body lint lacks checkGates/);
   assert.match(gatesJob, /writeFileSync\(`\$\{process\.env\.RUNNER_TEMP\}\/pr-body\.md`, pr\.body\)/);
-  assert.match(gatesJob, /node \.\.\/trusted\/scripts\/agents\/ui-parity-pr-body-lint\.mjs --base origin\/main --body-file "\$RUNNER_TEMP\/pr-body\.md"/);
+  assert.match(gatesJob, /node \.\.\/trusted\/scripts\/agents\/ui-parity-pr-body-lint\.mjs --base "\$EXPECTED_BASE" --body-file "\$RUNNER_TEMP\/pr-body\.md"/);
   const shell = [...gatesJob.matchAll(/run: \|\n((?:        .*\n?)+)/g)].map(match => match[1]).join('\n');
   assert.doesNotMatch(shell, /\$\{\{\s*github\.event\.pull_request\.body/);
   assert.doesNotMatch(gatesJob, /xcode/i);

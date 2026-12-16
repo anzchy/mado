@@ -43,6 +43,8 @@ test('required checks retain their public names', () => {
   const prBody = readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url), 'utf8');
   const prGates = readFileSync(new URL('../../.github/workflows/pr-body-gates.yml', import.meta.url), 'utf8');
   assert.ok(prBody.split('\n').includes('    name: Agent tooling'));
+  assert.ok(prBody.split('\n').includes('    name: Agent tooling tests'));
+  assert.equal(prBody.split('\n').filter(line => line === '    name: Agent tooling').length, 1);
   assert.ok(prGates.split('\n').includes('    name: PR body Gates'));
 });
 

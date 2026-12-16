@@ -7,8 +7,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-body-gates-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: pr-body-gates-${{ github.event.pull_request.number }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   pr-body-gates:
@@ -75,4 +75,5 @@ jobs:
           }
           writeFileSync(`${process.env.RUNNER_TEMP}/pr-body.md`, pr.body);
           NODE
-          node ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs --base origin/main --body-file "$RUNNER_TEMP/pr-body.md"
+          git cat-file -e "$EXPECTED_BASE^{commit}" 2>/dev/null || git fetch origin "$EXPECTED_BASE"
+          node ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs --base "$EXPECTED_BASE" --body-file "$RUNNER_TEMP/pr-body.md"
