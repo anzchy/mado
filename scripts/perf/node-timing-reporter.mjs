@@ -9,11 +9,10 @@ export function normalizeFile(file, root = process.cwd()) {
 }
 
 
-// Node --test custom reporter. One JSON record per test event; stdout is append-only evidence.
-export default async function* nodeTimingReporter(source) {
-  for await (const { type, data } of source) {
+// Shared mapping for the standalone reporter and the optional batch sidecar.
+export function timingRecord({ type, data }) {
     const kind = type.replace(/^test:/, '');
-    if (!['start', 'pass', 'fail', 'skip', 'todo', 'summary'].includes(kind)) continue;
+    if (!['start', 'pass', 'fail', 'skip', 'todo', 'summary'].includes(kind)) return null;
     const result = (kind === 'pass' || kind === 'fail') && data?.todo ? 'todo' : kind === 'pass' && data?.skip ? 'skip' : kind;
     const record = { type: result };
     if (result === 'todo' && kind === 'fail') record.todoFailed = true;
@@ -37,6 +36,13 @@ export default async function* nodeTimingReporter(source) {
         }
       }
     }
-    yield `${JSON.stringify(record)}\n`;
+    return record;
+}
+
+// Node --test custom reporter. One JSON record per test event; stdout is append-only evidence.
+export default async function* nodeTimingReporter(source) {
+  for await (const event of source) {
+    const record = timingRecord(event);
+    if (record) yield `${JSON.stringify(record)}\n`;
   }
 }

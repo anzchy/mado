@@ -144,6 +144,20 @@ test('WI-2 timing corruption warns but cannot mask a completed test result or an
     } finally { f.dispose(); }
   }
 });
+test('WI-2b incomplete timing retains its last observed progress', async () => {
+  const timingText = [
+    { type: 'start', file: 'a.test.mjs', name: 'started', nesting: 0, kind: 'test' },
+    { type: 'pass', file: 'a.test.mjs', name: 'last observed', nesting: 0, kind: 'test', duration_ms: 2 },
+  ].map(x => JSON.stringify(x)).join('\n') + '\n';
+  const f = fixture({ files: ['a.test.mjs'], outcomes: [{ timingText }] });
+  try {
+    const result = await run(f);
+    assert.equal(result.outcome, 'candidate-success');
+    assert.equal(result.diagnostics.complete, false);
+    assert.deepEqual(result.diagnostics.lastProgress, { file: 'a.test.mjs', name: 'last observed', type: 'pass' });
+    assert.equal(result.diagnostics.warnings.length, 1);
+  } finally { f.dispose(); }
+});
 test('cancellation, incomplete cleanup and contradictory supervisor records refuse success', async () => {
   for (const outcome of [{ exitCode: 130 }, { cleanup: 'incomplete' }, { noStatus: true },
     { statusText: '{"id":"fixture","supervisor":123,"cleanup":"incomplete","cleanup":"complete","commandExit":0,"timedOut":false,"drainExpired":false}\n' },
@@ -201,6 +215,12 @@ const mode = process.env.FAKE_BATCH_MODE || 'ok';
 const files = process.argv.slice(2).filter(arg => arg.endsWith('.test.mjs'));
 fs.appendFileSync(path.join(root, '.build', 'invocations.jsonl'), JSON.stringify({ mode, files, args: process.argv.slice(2) }) + '\n');
 const index = fs.readFileSync(path.join(root, '.build', 'invocations.jsonl'), 'utf8').trim().split('\n').length;
+if (mode === 'split-utf8') {
+  const bytes = Buffer.from('进度 UTF8\n');
+  fs.writeSync(1, bytes.subarray(0, 1));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  fs.writeSync(1, bytes.subarray(1));
+}
 if (mode === 'mutate-tree' && index === 1) fs.appendFileSync(path.join(root, files[0]), '\n// changed between batches\n');
 const status = {
   id: mode === 'wrong-identity' ? 'foreign-run' : 'fixture-' + index,
@@ -333,6 +353,16 @@ test('CLI fixture: official selector executes both files in separate fake-superv
     assert.deepEqual(calls.map(call => call.files), [['scripts/perf/one.test.mjs'], ['scripts/perf/two.test.mjs']]);
     assert.equal(result.batches.length, 2);
     assert(result.batches.every(batch => batch.commandExit === 0 && batch.cleanup === 'complete'));
+  } finally { f.dispose(); }
+});
+test('WI-2b CLI preserves split UTF-8 bytes in the original spec log', () => {
+  const f = gitFixture();
+  try {
+    const { run, result } = cliAttempt(f, { mode: 'split-utf8', batchSize: 2 });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    const log = readFileSync(path.join(f.dir, '.build', 'evidence', result.attempt, result.batches[0].log), 'utf8');
+    assert.match(log, /进度 UTF8\n/);
+    assert.doesNotMatch(log, /\uFFFD/);
   } finally { f.dispose(); }
 });
 test('CLI fixture: HEAD, base and dirty tree refuse before fake supervisor runs', () => {

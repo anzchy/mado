@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { isDeepStrictEqual } from 'node:util';
-import { normalizeFile } from './node-timing-reporter.mjs';
+import { timingRecord } from './node-timing-reporter.mjs';
 import { parseEvents, summarize } from './node-timing.mjs';
 import { nodeLaneFiles, readExceptions, NODE_LANE_EXCEPTIONS } from '../../.agents/skills/mado-delegator/scripts/owner-gates-tools.mjs';
 
@@ -74,33 +74,8 @@ export default async function* nodeBatchReporter(source) {
   for await (const event of source) {
     if (timingFD !== null) {
       try {
-        const kind = event.type.replace(/^test:/, '');
-        if (['start', 'pass', 'fail', 'skip', 'todo', 'summary'].includes(kind)) {
-          const data = event.data ?? {};
-          const type = (kind === 'pass' || kind === 'fail') && data.todo ? 'todo' :
-            kind === 'pass' && data.skip ? 'skip' : kind;
-          const row = { type };
-          if (type === 'todo' && kind === 'fail') row.todoFailed = true;
-          if (type === 'skip' || type === 'todo') {
-            const reason = type === 'skip' ? data.skip : data.todo;
-            row.reason = typeof reason === 'string' && reason.length ? reason : null;
-          }
-          if (typeof data.file === 'string') row.file = normalizeFile(data.file);
-          if (typeof data.name === 'string') row.name = data.name;
-          if (Number.isInteger(data.nesting)) row.nesting = data.nesting;
-          if (Number.isFinite(data.details?.duration_ms)) row.duration_ms = data.details.duration_ms;
-          if (['test', 'suite'].includes(data.details?.type)) row.kind = data.details.type;
-          if (kind === 'summary') {
-            if (Number.isFinite(data.duration_ms)) row.duration_ms = data.duration_ms;
-            if (typeof data.success === 'boolean') row.success = data.success;
-            if (data.counts && typeof data.counts === 'object') {
-              row.counts = {};
-              for (const key of ['tests', 'suites', 'passed', 'failed', 'cancelled', 'skipped', 'todo', 'topLevel'])
-                if (Number.isInteger(data.counts[key]) && data.counts[key] >= 0) row.counts[key] = data.counts[key];
-            }
-          }
-          fs.writeSync(timingFD, JSON.stringify(row) + '\n');
-        }
+        const row = timingRecord(event);
+        if (row) fs.writeSync(timingFD, JSON.stringify(row) + '\n');
       } catch { try { fs.closeSync(timingFD); } catch {} timingFD = null; }
     }
     if (event.type === 'test:summary') yield JSON.stringify({ type: event.type, data: {
@@ -188,8 +163,12 @@ async function runLock({ root, command, timeoutMs, env, signal }) {
     const stop = () => { cancelled = true; child.kill('SIGTERM'); };
     signal?.addEventListener('abort', stop, { once: true });
     const timer = setTimeout(() => { deadline = true; child.kill('SIGTERM'); }, Math.max(1, timeoutMs));
-    for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk.toString(); });
-    child.stdio[3].on('data', chunk => { attestation += chunk.toString(); });
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding('utf8');
+      stream.on('data', chunk => { output += chunk; });
+    }
+    child.stdio[3].setEncoding('utf8');
+    child.stdio[3].on('data', chunk => { attestation += chunk; });
     const finish = (code, error) => {
       if (settled) return;
       settled = true;
@@ -326,6 +305,7 @@ export async function runBatches({ root, head, base, batchSize = 8, budgetMs = 2
   for (const batch of result.batches) {
     try {
       const report = summarize(parseEvents(fs.readFileSync(path.join(directory, batch.timing), 'utf8')));
+      if (report.lastProgress) result.diagnostics.lastProgress = report.lastProgress;
       if (!report.complete) throw new Error('incomplete timing events');
       batch.timingComplete = true;
       result.diagnostics.cases.push(...report.cases);

@@ -17,6 +17,8 @@ function fixture(t) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(source, name), dest);
   }
+  if (process.env.MADO_OWNER_MUTANT_SOURCE) fs.copyFileSync(process.env.MADO_OWNER_MUTANT_SOURCE,
+    path.join(wt, '.agents/skills/mado-delegator/scripts/owner-gates.sh'));
   const runner = path.join(wt, 'scripts/perf/node-batches.mjs');
   fs.mkdirSync(path.dirname(runner), { recursive: true });
   fs.writeFileSync(runner, '// fixture runner is intercepted by the fake node executable\n');
@@ -99,4 +101,21 @@ test('WI-1b both entry directions refuse evidence created between first check an
     assert.equal(fs.existsSync(path.join(f.out, `${prefix}-attempt`)), injected === 'attempt');
     if (injected === 'summary') assert.equal(fs.readFileSync(conflict, 'utf8'), 'old\n');
   }
+});
+test('relative worktree and output resolve before entering the worktree; branch and empty rebase are checked', t => {
+  const f = fixture(t);
+  const script = path.join(f.wt, '.agents/skills/mado-delegator/scripts/owner-gates.sh');
+  const env = { ...f.env, MADO_GATES_OUT: '../evidence' };
+  const good = spawnSync('/bin/zsh', [script, '--node-experiment', 'serial', '--branch', 'main', '.', f.head, 'relative'],
+    { cwd: f.wt, env, encoding: 'utf8', timeout: 10000 });
+  assert.equal(good.status, 0, good.stdout + good.stderr);
+  const args = fs.readFileSync(f.env.EXPERIMENT_ARGS, 'utf8').trim().split('\n');
+  assert.equal(fs.realpathSync(args[args.indexOf('--evidence-root') + 1]),
+    fs.realpathSync(path.join(f.out, 'relative-attempt')));
+  const wrongBranch = spawnSync('/bin/zsh', [script, '--node-experiment', 'batches', '--branch', 'other', '.', f.head, 'wrong-branch'],
+    { cwd: f.wt, env, encoding: 'utf8', timeout: 10000 });
+  assert.equal(wrongBranch.status, 2);
+  const emptyRebase = spawnSync('/bin/zsh', [script, '--node-experiment', 'batches', '--rebased-from', '', '.', f.head, 'empty-rebase'],
+    { cwd: f.wt, env, encoding: 'utf8', timeout: 10000 });
+  assert.equal(emptyRebase.status, 2);
 });
