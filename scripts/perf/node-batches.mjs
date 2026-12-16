@@ -287,7 +287,7 @@ function cli(args) {
     batchSize: opts['--batch-size'] === undefined ? undefined : Number(opts['--batch-size']),
     budgetMs: opts['--budget-ms'] === undefined ? undefined : Number(opts['--budget-ms']) };
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   try {
     const options = cli(process.argv.slice(2));
     const controller = new AbortController();

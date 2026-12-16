@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync, chmodSync, realpathSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync, chmodSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -259,13 +259,14 @@ function gitFixture() {
   gitCall('update-ref', 'refs/remotes/origin/main', head);
   return { dir, head, gitCall, dispose: () => rmSync(dir, { recursive: true, force: true }) };
 }
-function cliAttempt(f, { mode = 'ok', batchSize = 1, head = f.head, base = f.head } = {}) {
+function cliAttempt(f, { mode = 'ok', batchSize = 1, head = f.head, base = f.head,
+  scriptPath = path.join(f.dir, 'scripts/perf/node-batches.mjs') } = {}) {
   const evidenceRoot = path.join(f.dir, '.build', 'evidence');
   const before = new Set(readdirSync(evidenceRoot));
   const env = { ...process.env, FAKE_BATCH_MODE: mode };
   delete env.NODE_TEST_CONTEXT;
   for (const name of ['MADO_HEAVY_LOCK_HELD', 'MADO_HEAVY_CONTROL_FD', 'MADO_HEAVY_FLOCK_EXPECTED', 'MDPRO_HEAVY_LOCK_HELD']) delete env[name];
-  const run = spawnSync(process.execPath, [path.join(f.dir, 'scripts/perf/node-batches.mjs'),
+  const run = spawnSync(process.execPath, [scriptPath,
     '--worktree', f.dir, '--head', head, '--base', base,
     '--evidence-root', evidenceRoot, '--batch-size', String(batchSize), '--budget-ms', '5000'],
   { cwd: f.dir, env, encoding: 'utf8', timeout: 3000 });
@@ -453,4 +454,56 @@ test('WI-3 tiny real supervisor uses a private test lock and emits bound begin/e
     }
     assert.equal(ids.size, 2);
   } finally { f.dispose(); }
+});
+test('WI-4 symlinked CLI entry executes and creates a verified attempt', () => {
+  const f = gitFixture();
+  try {
+    const scriptPath = path.join(f.dir, '.build', 'batch-entry-link.mjs');
+    symlinkSync(path.join(f.dir, 'scripts/perf/node-batches.mjs'), scriptPath);
+    const { run, result } = cliAttempt(f, { scriptPath });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.equal(result.outcome, 'candidate-success');
+    assert.equal(result.batches.length, 2);
+  } finally { f.dispose(); }
+});
+test('WI-4 relative evidence root resolves from invoker cwd, not child worktree', () => {
+  const f = gitFixture(), outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'node-batches-output-')));
+  try {
+    mkdirSync(path.join(outside, 'evidence'));
+    const env = { ...process.env, FAKE_BATCH_MODE:'ok' };
+    delete env.NODE_TEST_CONTEXT;
+    for (const name of ['MADO_HEAVY_LOCK_HELD', 'MADO_HEAVY_CONTROL_FD', 'MADO_HEAVY_FLOCK_EXPECTED', 'MDPRO_HEAVY_LOCK_HELD']) delete env[name];
+    const run = spawnSync(process.execPath, [path.join(f.dir, 'scripts/perf/node-batches.mjs'),
+      '--worktree', f.dir, '--head', f.head, '--base', f.head, '--evidence-root', 'evidence',
+      '--batch-size', '1', '--budget-ms', '5000'], { cwd:outside, env, encoding:'utf8', timeout:3000 });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    const attempts = readdirSync(path.join(outside, 'evidence'));
+    assert.equal(attempts.length, 1);
+    const result = JSON.parse(readFileSync(path.join(outside, 'evidence', attempts[0], 'result.json'), 'utf8'));
+    assert.equal(result.outcome, 'candidate-success');
+  } finally { f.dispose(); rmSync(outside, { recursive:true, force:true }); }
+});
+test('WI-2 real Node reporter keeps per-file suite and topLevel counts distinct', () => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'node-batches-suites-')));
+  try {
+    const first = path.join(dir, 'suite.test.mjs'), second = path.join(dir, 'plain.test.mjs');
+    writeFileSync(first, "import {describe,it} from 'node:test';\ndescribe('group', () => it('nested', () => {}));\n");
+    writeFileSync(second, "import test from 'node:test';\ntest('plain', () => {});\n");
+    const outputFile = path.join(dir, 'summary.jsonl');
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const run = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
+      `--test-reporter=${path.join(sourceRoot, 'scripts/perf/node-batches.mjs')}`,
+      '--test-reporter-destination=stdout', `--test-reporter-destination=${outputFile}`, first, second],
+    { cwd:dir, env, encoding:'utf8', timeout:5000 });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    const records = readFileSync(outputFile, 'utf8').trimEnd().split('\n').map(JSON.parse);
+    const fileSummaries = records.filter(item => item.data.file !== null);
+    const total = records.find(item => item.data.file === null);
+    assert.equal(fileSummaries.length, 2);
+    assert.equal(total.data.counts.suites, fileSummaries.reduce((sum, item) => sum + item.data.counts.suites, 0));
+    assert.equal(total.data.counts.topLevel, fileSummaries.reduce((sum, item) => sum + item.data.counts.topLevel, 0));
+    assert.equal(total.data.counts.tests, 2);
+    assert.equal(total.data.counts.suites, 1);
+  } finally { rmSync(dir, { recursive:true, force:true }); }
 });
