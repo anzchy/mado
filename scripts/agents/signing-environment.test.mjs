@@ -284,7 +284,7 @@ test('fix1 (L3): a CRLF workflow is read like an LF one', () => {
 });
 
 test('fix1: release.yml and ci.yml have no anchor, alias or open expression and still pass', () => {
-  for (const name of ['release.yml', 'ci.yml', 'pages.yml', 'pr-body.yml']) {
+  for (const name of ['release.yml', 'ci.yml', 'pages.yml', 'pr-body.yml', 'pr-body-gates.yml']) {
     assert.deepEqual(checkWorkflow(read(join(workflows, name)), name), [], name);
   }
 });

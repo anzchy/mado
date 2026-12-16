@@ -9,6 +9,21 @@ import { fixtureEnv } from '../../../../scripts/tdd/fixture-env.mjs';
 
 const root = fileURLToPath(new URL('../../../..', import.meta.url));
 const owner = fileURLToPath(new URL('./owner-gates.sh', import.meta.url));
+let executableCacheDir;
+const executableCache = new Map();
+function immutableExecutable(name, body) {
+  const key = JSON.stringify([name, body]);
+  if (executableCache.has(key)) return executableCache.get(key);
+  executableCacheDir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'owner-gates-executables-'));
+  const source = path.join(executableCacheDir, `${name}-${executableCache.size}`);
+  fs.writeFileSync(source, body, { flag: 'wx', mode: 0o755 });
+  fs.chmodSync(source, 0o555);
+  executableCache.set(key, source);
+  return source;
+}
+process.on('exit', () => {
+  if (executableCacheDir) fs.rmSync(executableCacheDir, { recursive: true, force: true });
+});
 function fixture(t, mode = 'pass', covered = 2, npmInstalled = true, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-bound-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -45,7 +60,7 @@ function fixture(t, mode = 'pass', covered = 2, npmInstalled = true, options = {
   fs.mkdirSync(path.join(build, 'MadoKitPackageTests.xctest/Contents/MacOS'), { recursive: true });
   fs.writeFileSync(path.join(build, 'codecov/default.profdata'), 'old profile');
   fs.mkdirSync(path.join(dir, 'coverage')); fs.writeFileSync(path.join(dir, 'coverage/lcov.info'), 'old passing report');
-  const exe = (name, body) => fs.writeFileSync(path.join(bin, name), body, { mode: 0o755 });
+  const exe = (name, body) => fs.symlinkSync(immutableExecutable(name, body), path.join(bin, name));
   exe('swift', `#!${process.execPath}
 const fs=require('node:fs');
 if(process.argv[2]==='build'){fs.appendFileSync(process.env.EXPORT_MARKER,'discovery\\n');console.log(process.env.BUILD);}
@@ -132,7 +147,8 @@ source "$OWNER" \${=OWNER_ARGS} "$FIXTURE_DIR" fixture-sha run fixture-base
     COMPETITOR_LOCK: path.join(dir, 'scripts/heavy-lock.sh'), COMPETITOR_SCRIPT: path.join(dir, 'competitor.test.mjs'), COMPETITOR_MARKER: path.join(dir, 'competitor-ran'),
     MADO_HEAVY_LOCK: path.join(dir, 'heavy.lock'), MADO_MDPRO_LOCK: path.join(dir, 'shared.lock'),
     OWNER_GATES_MAX_LOAD: '', OWNER_GATES_MIN_MEM_FREE: '', OWNER_GATES_MAX_PRESSURE: '', MADO_GATES_PREFLIGHT: '',
-    INJECT_AT: options.injectAt ?? '', INJECT_PATH: path.join(out, `run-${options.injectArtifact ?? 'xcodegen.log'}`) });
+    INJECT_AT: options.injectAt ?? '', INJECT_PATH: path.join(out, `run-${options.injectArtifact ?? 'xcodegen.log'}`),
+    OWNER_GATES_ACCEPT_REPLAYS: undefined, OWNER_GATES_ACCEPT_WAIVERS: undefined });
   // The fake tools must win over the real xcodegen/Homebrew directories owner-gates.sh puts in front of PATH.
   env.OWNER_GATES_TOOL_PATH = bin;
   env.OWNER_GATES_SYSCTL = path.join(bin, 'sysctl');
@@ -227,14 +243,39 @@ test('missing npm dependencies fail preflight before lanes', t => {
 });
 
 test('owner normal pass keeps full-suite evidence and applies the strict shared coverage verdict', t => {
+  const fixtures = [];
   for (const covered of [2, 1]) {
     const f = fixture(t, 'pass', covered);
+    fixtures.push(f);
     assert.equal(f.result.status, covered === 2 ? 0 : 1, f.result.stderr);
     assert.match(f.summary, /^swift=0$/m);
     assert.match(f.summary, new RegExp(`^lcov=${covered === 2 ? 0 : 1}$`, 'm'));
     assert.match(f.summary, new RegExp(`lines ${covered}/2; functions ${covered}/2`));
     assert.match(f.summary, /Test run with 7 tests/); assert.match(f.summary, /^DONE$/m);
     assert.equal(fs.readFileSync(f.marker, 'utf8'), 'evaluate\n');
+  }
+  const [high, low] = fixtures;
+  assert.notEqual(high.dir, low.dir);
+  assert.notEqual(high.env.MADO_HEAVY_LOCK, low.env.MADO_HEAVY_LOCK);
+  assert.notEqual(high.marker, low.marker);
+  for (const name of ['swift', 'node', 'xcrun', 'npm', 'xcodegen', 'xcodebuild']) {
+    const a = path.join(high.dir, 'bin', name), b = path.join(low.dir, 'bin', name);
+    const highBody = fs.readFileSync(a, 'utf8'), lowBody = fs.readFileSync(b, 'utf8');
+    assert.notEqual(a, b, `${name} keeps a scenario-local command path`);
+    assert.ok(fs.lstatSync(a).isSymbolicLink(), `${name} should link to one assessed body`);
+    assert.ok(fs.lstatSync(b).isSymbolicLink(), `${name} should link to one assessed body`);
+    assert.equal(fs.realpathSync(a), fs.realpathSync(immutableExecutable(name, highBody)));
+    assert.equal(fs.realpathSync(b), fs.realpathSync(immutableExecutable(name, lowBody)));
+    assert.equal(fs.statSync(a).mode & 0o111, 0o111, `${name} stays executable`);
+    assert.equal(fs.statSync(a).mode & 0o222, 0, `${name} shared body is read-only`);
+    assert.equal(fs.statSync(b).mode & 0o222, 0, `${name} coverage variant is read-only`);
+    if (name === 'node' || name === 'xcrun') {
+      assert.notEqual(highBody, lowBody, `${name} 2/2 and 1/2 contents differ`);
+      assert.notEqual(fs.realpathSync(a), fs.realpathSync(b), `${name} coverage variants stay separate`);
+    } else {
+      assert.equal(highBody, lowBody, `${name} contents match`);
+      assert.equal(fs.realpathSync(a), fs.realpathSync(b), `${name} shares one body`);
+    }
   }
 });
 
@@ -716,6 +757,27 @@ test('898 fix2 WI-2 OWNER_GATES_ACCEPT_REPLAYS reaches the lane only in the dele
 
 // #898 fix2 WI-2 (opus L-new-1): the default role stays delegator (#892), but the summary says whether --role was passed,
 // so an implementer's run without --role cannot pass for the delegator's own run.
+test('fixture isolates both inherited acceptance lists while explicit overrides still reach the lane', t => {
+  const priorReplay = process.env.OWNER_GATES_ACCEPT_REPLAYS;
+  const priorWaiver = process.env.OWNER_GATES_ACCEPT_WAIVERS;
+  process.env.OWNER_GATES_ACCEPT_REPLAYS = 'parent-replay@aaaaaaaaaaaa';
+  process.env.OWNER_GATES_ACCEPT_WAIVERS = 'parent-waiver@bbbbbbbbbbbb';
+  try {
+    const marker = path.join(os.tmpdir(), `sep-inherited-${process.pid}`);
+    t.after(() => fs.rmSync(marker, { force: true }));
+    const f = fixture(t, 'pass', 2, true, { env: { SEP_MARKER: marker } });
+    assert.equal(f.result.status, 0, f.result.stderr + f.summary);
+    assert.deepEqual(fs.readFileSync(marker, 'utf8').split('\n').slice(9).filter(Boolean), []);
+    assert.equal(process.env.OWNER_GATES_ACCEPT_REPLAYS, 'parent-replay@aaaaaaaaaaaa');
+    assert.equal(process.env.OWNER_GATES_ACCEPT_WAIVERS, 'parent-waiver@bbbbbbbbbbbb');
+  } finally {
+    if (priorReplay === undefined) delete process.env.OWNER_GATES_ACCEPT_REPLAYS;
+    else process.env.OWNER_GATES_ACCEPT_REPLAYS = priorReplay;
+    if (priorWaiver === undefined) delete process.env.OWNER_GATES_ACCEPT_WAIVERS;
+    else process.env.OWNER_GATES_ACCEPT_WAIVERS = priorWaiver;
+  }
+});
+
 test('898 fix2 WI-2 the summary records whether the role was passed or defaulted', t => {
   for (const [args, source] of [[[], 'default (not passed)'], [['--role', 'delegator'], '--role'], [['--role', 'implementer'], '--role']]) {
     const f = fixture(t, 'pass', 2, true, { args });
