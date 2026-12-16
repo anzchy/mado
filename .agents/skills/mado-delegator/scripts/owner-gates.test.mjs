@@ -9,6 +9,21 @@ import { fixtureEnv } from '../../../../scripts/tdd/fixture-env.mjs';
 
 const root = fileURLToPath(new URL('../../../..', import.meta.url));
 const owner = fileURLToPath(new URL('./owner-gates.sh', import.meta.url));
+let executableCacheDir;
+const executableCache = new Map();
+function immutableExecutable(name, body) {
+  const key = JSON.stringify([name, body]);
+  if (executableCache.has(key)) return executableCache.get(key);
+  executableCacheDir ??= fs.mkdtempSync(path.join(os.tmpdir(), 'owner-gates-executables-'));
+  const source = path.join(executableCacheDir, `${name}-${executableCache.size}`);
+  fs.writeFileSync(source, body, { flag: 'wx', mode: 0o755 });
+  fs.chmodSync(source, 0o555);
+  executableCache.set(key, source);
+  return source;
+}
+process.on('exit', () => {
+  if (executableCacheDir) fs.rmSync(executableCacheDir, { recursive: true, force: true });
+});
 function fixture(t, mode = 'pass', covered = 2, npmInstalled = true, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-bound-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -45,7 +60,7 @@ function fixture(t, mode = 'pass', covered = 2, npmInstalled = true, options = {
   fs.mkdirSync(path.join(build, 'MadoKitPackageTests.xctest/Contents/MacOS'), { recursive: true });
   fs.writeFileSync(path.join(build, 'codecov/default.profdata'), 'old profile');
   fs.mkdirSync(path.join(dir, 'coverage')); fs.writeFileSync(path.join(dir, 'coverage/lcov.info'), 'old passing report');
-  const exe = (name, body) => fs.writeFileSync(path.join(bin, name), body, { mode: 0o755 });
+  const exe = (name, body) => fs.symlinkSync(immutableExecutable(name, body), path.join(bin, name));
   exe('swift', `#!${process.execPath}
 const fs=require('node:fs');
 if(process.argv[2]==='build'){fs.appendFileSync(process.env.EXPORT_MARKER,'discovery\\n');console.log(process.env.BUILD);}
@@ -227,14 +242,39 @@ test('missing npm dependencies fail preflight before lanes', t => {
 });
 
 test('owner normal pass keeps full-suite evidence and applies the strict shared coverage verdict', t => {
+  const fixtures = [];
   for (const covered of [2, 1]) {
     const f = fixture(t, 'pass', covered);
+    fixtures.push(f);
     assert.equal(f.result.status, covered === 2 ? 0 : 1, f.result.stderr);
     assert.match(f.summary, /^swift=0$/m);
     assert.match(f.summary, new RegExp(`^lcov=${covered === 2 ? 0 : 1}$`, 'm'));
     assert.match(f.summary, new RegExp(`lines ${covered}/2; functions ${covered}/2`));
     assert.match(f.summary, /Test run with 7 tests/); assert.match(f.summary, /^DONE$/m);
     assert.equal(fs.readFileSync(f.marker, 'utf8'), 'evaluate\n');
+  }
+  const [high, low] = fixtures;
+  assert.notEqual(high.dir, low.dir);
+  assert.notEqual(high.env.MADO_HEAVY_LOCK, low.env.MADO_HEAVY_LOCK);
+  assert.notEqual(high.marker, low.marker);
+  for (const name of ['swift', 'node', 'xcrun', 'npm', 'xcodegen', 'xcodebuild']) {
+    const a = path.join(high.dir, 'bin', name), b = path.join(low.dir, 'bin', name);
+    const highBody = fs.readFileSync(a, 'utf8'), lowBody = fs.readFileSync(b, 'utf8');
+    assert.notEqual(a, b, `${name} keeps a scenario-local command path`);
+    assert.ok(fs.lstatSync(a).isSymbolicLink(), `${name} should link to one assessed body`);
+    assert.ok(fs.lstatSync(b).isSymbolicLink(), `${name} should link to one assessed body`);
+    assert.equal(fs.realpathSync(a), fs.realpathSync(immutableExecutable(name, highBody)));
+    assert.equal(fs.realpathSync(b), fs.realpathSync(immutableExecutable(name, lowBody)));
+    assert.equal(fs.statSync(a).mode & 0o111, 0o111, `${name} stays executable`);
+    assert.equal(fs.statSync(a).mode & 0o222, 0, `${name} shared body is read-only`);
+    assert.equal(fs.statSync(b).mode & 0o222, 0, `${name} coverage variant is read-only`);
+    if (name === 'node' || name === 'xcrun') {
+      assert.notEqual(highBody, lowBody, `${name} 2/2 and 1/2 contents differ`);
+      assert.notEqual(fs.realpathSync(a), fs.realpathSync(b), `${name} coverage variants stay separate`);
+    } else {
+      assert.equal(highBody, lowBody, `${name} contents match`);
+      assert.equal(fs.realpathSync(a), fs.realpathSync(b), `${name} shares one body`);
+    }
   }
 });
 
