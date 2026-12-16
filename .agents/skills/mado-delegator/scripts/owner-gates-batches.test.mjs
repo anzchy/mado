@@ -76,3 +76,27 @@ test('invalid options and stale formal or symlink evidence refuse without runnin
   assert.equal(f.run('serial', 'alias').status, 2);
   assert.equal(fs.existsSync(f.env.EXPERIMENT_ARGS), false);
 });
+
+test('WI-1b both entry directions refuse evidence created between first check and claim', t => {
+  const f = fixture(t);
+  const owner = path.join(f.wt, '.agents/skills/mado-delegator/scripts/owner-gates.sh');
+  for (const [entry, injected] of [['experiment', 'summary'], ['formal', 'attempt']]) {
+    const prefix = `race-${entry}`;
+    const conflict = path.join(f.out, `${prefix}-${injected === 'summary' ? 'summary.txt' : 'attempt'}`);
+    const script = `mkdir() {
+      if [[ "$1" == "$MADO_GATES_OUT/.${prefix}-claim" ]]; then
+        if [[ "$RACE_KIND" == summary ]]; then print -r -- old > "$RACE_CONFLICT";
+        else command mkdir "$RACE_CONFLICT"; fi
+      fi
+      command mkdir "$@"
+    }
+    source "$OWNER_PATH" "$@"`;
+    const args = entry === 'experiment' ? ['--node-experiment', 'serial', f.wt, f.head, prefix] : [f.wt, f.head, prefix];
+    const result = spawnSync('/bin/zsh', ['-c', script, 'race', ...args], { encoding: 'utf8', timeout: 10000,
+      env: { ...f.env, OWNER_PATH: owner, RACE_KIND: injected, RACE_CONFLICT: conflict } });
+    assert.equal(result.status, 2, `${entry}: ${result.stdout}${result.stderr}`);
+    assert.equal(fs.existsSync(path.join(f.out, `${prefix}-summary.txt`)), injected === 'summary');
+    assert.equal(fs.existsSync(path.join(f.out, `${prefix}-attempt`)), injected === 'attempt');
+    if (injected === 'summary') assert.equal(fs.readFileSync(conflict, 'utf8'), 'old\n');
+  }
+});

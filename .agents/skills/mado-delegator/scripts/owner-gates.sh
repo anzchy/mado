@@ -69,11 +69,24 @@ if [[ -e $o/$p-attempt || -L $o/$p-attempt || -e $o/.$p-claim || -L $o/.$p-claim
   print -r -- "owner-gates: refused: $o/$p-attempt exists from an earlier run; nothing was overwritten" >&2
   exit 2
 fi
+# The first scan protects old evidence. A competing invocation can finish between
+# that scan and mkdir claim, so repeat it after the exclusive claim is ours.
+check_claimed_prefix() {
+  local artifact
+  for artifact in summary.txt diff.nul tdd-separation.json \
+      {swift,lcov,xcodegen,xcodebuild,apptests-retained,apptests-hosted,source-scans,node,node-rerun,tdd-separation,design}.log attempt; do
+    if [[ -e $o/$p-$artifact || -L $o/$p-$artifact ]]; then
+      print -r -- "owner-gates: refused: $o/$p-$artifact appeared before claim; nothing was overwritten" >&2
+      return 2
+    fi
+  done
+}
 if (( seen_experiment )); then
   mkdir -p "$o" || { echo "owner-gates: cannot create $o" >&2; exit 2; }
   claim="$o/.$p-claim"
   mkdir "$claim" 2>/dev/null || { echo 'owner-gates: experiment prefix already claimed' >&2; exit 2; }
   trap 'rmdir "$claim" 2>/dev/null || true' EXIT
+  check_claimed_prefix || exit 2
   mkdir "$o/$p-attempt" 2>/dev/null || { echo "owner-gates: refused: $o/$p-attempt already exists" >&2; exit 2; }
   [[ -d $wt ]] || { echo "owner-gates: no worktree $wt" >&2; exit 2; }
   [[ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" == "$sha" ]] || { echo 'owner-gates: head mismatch' >&2; exit 2; }
@@ -99,6 +112,7 @@ mkdir -p "$o" || { echo "owner-gates: cannot create $o" >&2; exit 1; }
 claim="$o/.$p-claim"
 mkdir "$claim" 2>/dev/null || { echo 'owner-gates: prefix already claimed' >&2; exit 2; }
 trap 'rmdir "$claim" 2>/dev/null || true' EXIT
+check_claimed_prefix || exit 2
 summary_error() { echo "owner-gates: cannot write summary $s" >&2; exit 1; }
 mkdir -p "$o" || summary_error
 # noclobber: a run started with the same prefix after the check above still cannot truncate the other run's summary.
