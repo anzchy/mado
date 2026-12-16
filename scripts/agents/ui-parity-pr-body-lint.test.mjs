@@ -338,10 +338,26 @@ test('i766h2 linked comment without the mado-verify head marker fails', () => {
 });
 
 test('i766h2 PR-body workflow gives the trusted lint a read-only issue token', () => {
-  const workflow=readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url),'utf8');
+  const gatesURL=new URL('../../.github/workflows/pr-body-gates.yml', import.meta.url);
+  const workflow=existsSync(gatesURL)?readFileSync(gatesURL,'utf8'):'';
   const job=workflow.split('  pr-body-gates:')[1];
   assert.match(job,/permissions:\n\s+contents: read\n\s+issues: read/);
   assert.match(job,/GH_TOKEN: \$\{\{ github\.token \}\}/);
+});
+
+test('PR body Gates fetches and binds the current PR before trusted lint', () => {
+  const gatesURL=new URL('../../.github/workflows/pr-body-gates.yml',import.meta.url);
+  const workflow=existsSync(gatesURL)?readFileSync(gatesURL,'utf8'):'';
+  assert.match(workflow,/name: PR body Gates/);
+  assert.match(workflow,/types: \[opened, edited, synchronize, reopened\]/);
+  assert.match(workflow,/pull-requests: read/);
+  assert.match(workflow,/GET.*pulls|gh api.*pulls/);
+  assert.match(workflow,/github\.event\.pull_request\.head\.sha/);
+  assert.match(workflow,/github\.event\.pull_request\.base\.sha/);
+  assert.match(workflow,/github\.event\.pull_request\.head\.ref/);
+  assert.match(workflow,/github\.event\.pull_request\.base\.ref/);
+  assert.doesNotMatch(workflow,/PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/);
+  assert.match(workflow,/node \.\.\/trusted\/scripts\/agents\/ui-parity-pr-body-lint\.mjs/);
 });
 
 test('i766h2 CLI fetches the comment for --expect and fails closed on lookup errors', t => {

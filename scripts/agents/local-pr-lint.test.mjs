@@ -55,7 +55,7 @@ test('fix1 CI trusted-base preflight has the same migration and malformed-module
   const trusted=join(root,'trusted','scripts','agents'), prHead=join(root,'pr-head');
   mkdirSync(trusted,{recursive:true});mkdirSync(prHead);
   writeFileSync(join(trusted,'ui-parity-pr-body-lint.mjs'),'export function checkGates() {}\n');
-  const workflow=readFileSync(new URL('../../.github/workflows/pr-body.yml',import.meta.url),'utf8');
+  const workflow=readFileSync(new URL('../../.github/workflows/pr-body-gates.yml',import.meta.url),'utf8');
   const step=workflow.split('      - name: Check PR body gates\n')[1];
   assert.ok(step,'missing CI step');
   const preflight=step.split('        run: |\n')[1].split('          printf ')[0]

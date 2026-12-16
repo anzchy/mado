@@ -559,14 +559,16 @@ test('CI design-check job uses pinned actions and runs the design gate', async (
 test('PR-body workflow isolates PR tests from the trusted body-gates runner', async () => {
   const { readFileSync } = await import('node:fs');
   const workflow = readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url), 'utf8');
+  const gatesWorkflow = readFileSync(new URL('../../.github/workflows/pr-body-gates.yml', import.meta.url), 'utf8');
   const ci = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   assert.match(workflow, /on:\n  pull_request:\n    types: \[opened, edited, synchronize, reopened\]/);
   assert.match(workflow, /permissions:\n  contents: read/);
-  assert.match(workflow, /concurrency:\n  group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true/);
+  assert.match(workflow, /concurrency:\n  group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: false/);
+  assert.match(gatesWorkflow, /concurrency:\n  group: pr-body-gates-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true/);
   assert.doesNotMatch(ci, /^  pr-body-lint:/m);
   assert.doesNotMatch(workflow, /^\s+needs:/m);
   const agentJob = workflow.match(/^  agent-tests:\n([\s\S]*?)(?=^  [a-z][a-z-]*:\n|$(?![\s\S]))/m)?.[1];
-  const gatesJob = workflow.match(/^  pr-body-gates:\n([\s\S]*?)(?=^  [a-z][a-z-]*:\n|$(?![\s\S]))/m)?.[1];
+  const gatesJob = gatesWorkflow.match(/^  pr-body-gates:\n([\s\S]*?)(?=^  [a-z][a-z-]*:\n|$(?![\s\S]))/m)?.[1];
   assert.ok(agentJob, 'missing agent-tests job');
   assert.ok(gatesJob, 'missing independent pr-body-gates job');
   assert.match(agentJob, /- name: Checkout PR head[\s\S]*?ref: \$\{\{ github\.event\.pull_request\.head\.sha \}\}[\s\S]*?path: pr-head/);
@@ -584,13 +586,14 @@ test('PR-body workflow isolates PR tests from the trusted body-gates runner', as
   assert.match(gatesJob, /actions\/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4\.4\.0/);
   assert.doesNotMatch(gatesJob, /node --test/);
   for (const line of gatesJob.split('\n').filter(line => /\bnode\s+/.test(line))) {
-    assert.match(line, /\bnode\s+(?:\.\.\/)?trusted\//, line);
+    assert.match(line, /\bnode\s+(?:\.\.\/)?trusted\/|\bnode --input-type=module <<'NODE'/, line);
   }
   assert.match(gatesJob, /- name: Check PR body gates\n        working-directory: pr-head/);
-  assert.match(gatesJob, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/);
+  assert.match(gatesJob, /gh api "repos\/\$\{GITHUB_REPOSITORY\}\/pulls\/\$\{EXPECTED_PR\}"/);
+  assert.doesNotMatch(gatesJob, /PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/);
   assert.match(gatesJob, /grep -q '\^export function checkGates' \.\.\/trusted\/scripts\/agents\/ui-parity-pr-body-lint\.mjs/);
   assert.match(gatesJob, /trusted PR-body lint lacks checkGates/);
-  assert.match(gatesJob, /printf '%s' "\$PR_BODY" > "\$RUNNER_TEMP\/pr-body\.md"/);
+  assert.match(gatesJob, /writeFileSync\(`\$\{process\.env\.RUNNER_TEMP\}\/pr-body\.md`, pr\.body\)/);
   assert.match(gatesJob, /node \.\.\/trusted\/scripts\/agents\/ui-parity-pr-body-lint\.mjs --base origin\/main --body-file "\$RUNNER_TEMP\/pr-body\.md"/);
   const shell = [...gatesJob.matchAll(/run: \|\n((?:        .*\n?)+)/g)].map(match => match[1]).join('\n');
   assert.doesNotMatch(shell, /\$\{\{\s*github\.event\.pull_request\.body/);
@@ -602,7 +605,7 @@ test('pre-Gates baseline lint fails the trusted guard', async t => {
   const { execFileSync } = await import('node:child_process');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const workflow = readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url), 'utf8');
+  const workflow = readFileSync(new URL('../../.github/workflows/pr-body-gates.yml', import.meta.url), 'utf8');
   const checkStep = workflow.match(/- name: Check PR body gates\n([\s\S]*)$/)?.[1];
   assert.ok(checkStep, 'missing Check PR body gates step');
   const indentedShell = checkStep.match(/run: \|\n((?:          .*\n?)+)/)?.[1];
