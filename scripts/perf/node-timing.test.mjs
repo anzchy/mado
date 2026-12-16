@@ -354,6 +354,9 @@ test('real suite events retain reasons, duplicate occurrences, nesting and verif
     const incomplete = summarize(removed);
     assert.equal(incomplete.complete, false, 'terminal counts must detect a missing matched pair');
     assert.equal(incomplete.duration_ms, null);
+    const terminal = events.find(x => x.type === 'summary' && !x.file);
+    assert.ok(terminal && terminal.counts && Number.isInteger(terminal.counts.passed),
+      'the terminal event must provide a passed count before it can be varied');
     const inconsistent = events.map(x => x.type === 'summary' && !x.file
       ? { ...x, counts: { ...x.counts, passed: x.counts.passed + 1 } } : x);
     assert.equal(summarize(inconsistent).complete, false);
@@ -375,6 +378,8 @@ test('real imported tests belong to their entry summary, retaining definition fi
     assert.equal(run.status, 0, run.stderr);
     const events = parseEvents(run.stdout), report = summarize(events);
     assert.equal(report.complete, true, JSON.stringify({ events, report }));
+    assert.ok(report.counts && typeof report.counts === 'object',
+      'the imported-test report must retain terminal counts');
     assert.equal(report.counts.tests, 4);
     assert.deepEqual(report.files.map(x => x.file).sort(), [realpathSync.native(first), realpathSync.native(second)].sort());
     assert.equal(report.cases.length, 4);
@@ -383,6 +388,8 @@ test('real imported tests belong to their entry summary, retaining definition fi
       assert.deepEqual(rows.map(x => x.file).sort(), [realpathSync.native(entry), realpathSync.native(helper)].sort());
       assert.deepEqual(rows.map(x => x.occurrence), [1, 1]);
       const summary = events.find(x => x.type === 'summary' && x.file === realpathSync.native(entry));
+      assert.ok(summary && Number.isFinite(summary.duration_ms),
+        'the entry must have a measured file summary');
       assert.equal(report.files.find(x => x.file === realpathSync.native(entry)).duration_ms, summary.duration_ms);
     }
     const duplicate = [...events];
@@ -395,6 +402,9 @@ test('real imported tests belong to their entry summary, retaining definition fi
     const [movedStart] = crossed.splice(crossed.findIndex(x => x.type === 'start' && x.file === realpathSync.native(helper)), 1);
     crossed.splice(crossed.findIndex(x => x.type === 'summary' && x.file === realpathSync.native(first)) + 1, 0, movedStart);
     assert.equal(summarize(crossed).complete, false, 'a start in another entry cannot cover this result');
+    const firstSummary = events.find(x => x.type === 'summary' && x.file === realpathSync.native(first));
+    assert.ok(firstSummary && firstSummary.counts && Number.isInteger(firstSummary.counts.passed),
+      'the entry summary must provide a passed count before it can be varied');
     const contradictory = events.map(x => x.type === 'summary' && x.file === realpathSync.native(first)
       ? { ...x, counts: { ...x.counts, passed: x.counts.passed + 1 } } : x);
     assert.equal(summarize(contradictory).complete, false, 'per-entry counts must match the enclosed results');
