@@ -21,6 +21,9 @@
 # A node failure outside the diff gets one serial rerun of only the failed files under the
 # heavy lock; both attempts go to the summary, and the run stays exit 1 whatever the rerun says.
 # #898: a tdd-separation= line (report-only today) and <prefix>-tdd-separation.json follow the node lane.
+# #944 / #1119 D: <prefix> is a bare name (a '/' exits 2 before anything is written; the directory is MADO_GATES_OUT). One
+# prefix is one run: when <prefix>-summary.txt or any lane log of that prefix already exists, the run exits 2 and writes
+# nothing, so an earlier attempt's evidence is never overwritten; rerun with a new prefix such as <prefix>-a2.
 set -u
 here=${0:A:h}
 role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from=''
@@ -37,18 +40,36 @@ while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from ]]; 
 done
 (( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
+# #944: the prefix is a file-name stem under the output directory, never a path; the directory is MADO_GATES_OUT.
+if [[ -z $p || $p == . || $p == .. || $p == */* ]]; then
+  print -r -- "owner-gates: prefix '$p' is a bare name, not a path (e.g. i1119-r2); choose the directory with MADO_GATES_OUT=<dir>" >&2
+  exit 2
+fi
+# #1119 D: one prefix is one run. An earlier run's summary or log under this prefix is evidence (a refusal or a run that
+# died included), so the run is refused before anything is written; use a new prefix (i1119 -> i1119-a2) for another attempt.
+for artifact in summary.txt diff.nul tdd-separation.json \
+    {swift,lcov,xcodegen,xcodebuild,apptests-retained,apptests-hosted,source-scans,node,node-rerun,tdd-separation,design}.log; do
+  if [[ -f $o/$p-$artifact || -L $o/$p-$artifact ]]; then
+    print -r -- "owner-gates: refused: $o/$p-$artifact exists from an earlier run; nothing was overwritten. Rerun with a new prefix (e.g. $p-a2)" >&2
+    exit 2
+  fi
+done
 s=$o/$p-summary.txt
 summary_error() { echo "owner-gates: cannot write summary $s" >&2; exit 1; }
 mkdir -p "$o" || summary_error
-: > "$s" || summary_error
+# noclobber: a run started with the same prefix after the check above still cannot truncate the other run's summary.
+( set -o noclobber; : > "$s" ) 2>/dev/null || summary_error
+# Every later shell artifact open is exclusive, including stderr-only lane setup and rerun logs. Summary
+# is this run's own admitted file; its deliberate replacements below use >| explicitly.
+set -o noclobber
 # OWNER_GATES_TOOL_PATH replaces the tool directories put in front of PATH (tests point it at their fakes).
 export PATH=${OWNER_GATES_TOOL_PATH:-$HOME/.mado/tools/xcodegen/bin:/opt/homebrew/bin}:$PATH
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
-cd $wt 2>/dev/null || { echo "no worktree $wt" > $s || summary_error; exit 2; }
-[[ "$(git rev-parse HEAD 2>/dev/null)" == "$(git rev-parse "$sha" 2>/dev/null)" ]] || { echo "head mismatch" > $s || summary_error; exit 2; }
+cd $wt 2>/dev/null || { echo "no worktree $wt" >| $s || summary_error; exit 2; }
+[[ "$(git rev-parse HEAD 2>/dev/null)" == "$(git rev-parse "$sha" 2>/dev/null)" ]] || { echo "head mismatch" >| $s || summary_error; exit 2; }
 # Gates read the working tree, so refuse anything that is not exactly the committed head (#687a run i687b
 # gated a conflict marker mid-rebase). Untracked files (.build, node_modules) are allowed.
-refuse() { echo "owner-gates: refused: $1" > $s || summary_error; echo "owner-gates: refused: $1" >&2; exit 2; }
+refuse() { echo "owner-gates: refused: $1" >| $s || summary_error; echo "owner-gates: refused: $1" >&2; exit 2; }
 # #930: the shared preconditions check (worktree-preconditions.sh): a rebase, merge, cherry-pick or revert in progress,
 # and with --branch a worktree on another branch or a detached HEAD, are refused before any lane.
 pre_args=()
@@ -75,7 +96,7 @@ tdd=${${(M)${(f)selection}:#tdd=*}#tdd=}
 node_selected=${selection_lines[4]#node=}
 preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0")
 if (( $? != 0 )); then
-  echo "refused: $preflight" > "$s" || summary_error
+  echo "refused: $preflight" >| "$s" || summary_error
   exit 2
 fi
 # #760: machine facts before any lane. Over a threshold (OWNER_GATES_MAX_LOAD, OWNER_GATES_MIN_MEM_FREE,
@@ -84,7 +105,7 @@ fi
 load_facts=$(node "$here/owner-gates-tools.mjs" load-preflight)
 if (( $? != 0 )); then
   load_reason=${${(M)${(f)load_facts}:#refuse: *}#refuse: }
-  { echo "refused: preflight: ${load_reason:-load preflight failed}"; echo 'result=no evidence'; print -r -- "$load_facts" | grep -v '^refuse: '; } > "$s" || summary_error
+  { echo "refused: preflight: ${load_reason:-load preflight failed}"; echo 'result=no evidence'; print -r -- "$load_facts" | grep -v '^refuse: '; } >| "$s" || summary_error
   echo "owner-gates: refused: preflight: ${load_reason:-load preflight failed}" >&2
   exit 2
 fi
@@ -98,7 +119,7 @@ lane_result() {
     [[ -f "$log" ]] && node "$here/owner-gates-tools.mjs" fact "$lane" "$code" "$log" "$diff_file" >> "$s" || true
   fi
 }
-echo "head=$(git rev-parse HEAD)" > $s || summary_error
+echo "head=$(git rev-parse HEAD)" >| $s || summary_error
 echo "role=$role" >> $s || summary_error
 # #898 fix2 (opus L-new-1): the default stays delegator (#892); this line says whether --role was passed, so a run without
 # --role (anyone's) is visibly not a `--role delegator` run. Only the delegator's own run is binding.
@@ -117,8 +138,9 @@ node scripts/tdd/unit-lane.mjs > $o/$p-swift.log 2>&1
   # Re-evaluate the fresh local unit artifact with the same strict evaluator as CI.
   # lcov= is that check's exit code; the next line holds raw and eligible totals.
   if (( swift_code == 65 )); then
-    echo 'coverage failed after Swift tests passed; reevaluating retained evidence' > $o/$p-lcov.log
-    node scripts/ci/package-coverage-local.mjs --reuse >> $o/$p-lcov.log 2>&1
+    if echo 'coverage failed after Swift tests passed; reevaluating retained evidence' > $o/$p-lcov.log; then
+      node scripts/ci/package-coverage-local.mjs --reuse >> $o/$p-lcov.log 2>&1
+    fi
     lane_result lcov 1
   elif (( swift_code == 0 )); then
     node scripts/ci/package-coverage-local.mjs --reuse > $o/$p-lcov.log 2>&1
@@ -157,7 +179,7 @@ if tr '\0' '\n' < "$diff_file" | grep -Eq "$app_facing"; then
     retained_code=1
   fi
   permission_skips=''
-  if grep -q '^skipped-permission=' "$o/$p-apptests-retained.log"; then
+  if (( retained_code == 0 )) && grep -q '^skipped-permission=' "$o/$p-apptests-retained.log"; then
     if (( retained_code == 0 )) &&
        [[ $(grep -c '^skipped-permission=' "$o/$p-apptests-retained.log") == 1 ]] &&
        grep -q '^skipped-permission=2$' "$o/$p-apptests-retained.log" &&
@@ -208,14 +230,23 @@ if [[ $role == implementer ]] && (( ! node_selected )); then
   # #916 WI-4 (item 6, #909): the Swift-source scans (owner-gates-tools.mjs SOURCE_SCANS: the #358 for … where ban, the
   # code-identity scan) still run, so a banned pattern fails the implementer's gate, not only the delegator's node lane.
   # They are light (about 2 s together), so they run outside the heavy lock. A missing scan file fails closed (70).
-  if scan_list=$(node "$here/owner-gates-tools.mjs" source-scans "$wt" 2> "$o/$p-source-scans.log"); then
+  scan_setup=$(mktemp "$o/.${p}-source-scans.XXXXXXXX") || summary_error
+  if scan_list=$(node "$here/owner-gates-tools.mjs" source-scans "$wt" 2>| "$scan_setup"); then
+    rm -f "$scan_setup"
     scan_files=("${(@f)scan_list}")
     node --test --test-concurrency=1 --test-reporter=spec "${scan_files[@]}" > "$o/$p-source-scans.log" 2>&1
     lane_result source-scans $? "files=${(j:,:)scan_files}"
   else
+    ln "$scan_setup" "$o/$p-source-scans.log" 2>/dev/null || true
+    rm -f "$scan_setup"
     lane_result source-scans 70 "files=unavailable"
   fi
-elif node_list=$(node "$here/owner-gates-tools.mjs" node-suites "$wt" 2> "$o/$p-node.log"); then
+else
+  node_setup=$(mktemp "$o/.${p}-node-suites.XXXXXXXX") || summary_error
+  node_list=$(node "$here/owner-gates-tools.mjs" node-suites "$wt" 2>| "$node_setup")
+  node_setup_code=$?
+  if (( node_setup_code == 0 )); then
+    rm -f "$node_setup"
   node_suites=("${(@f)node_list}")
   echo "node-${node_suites[1]}" >> "$s" || summary_error
   # #891: one node lane at a time on the shared heavy lock, one test file at a time. Fresh executables written
@@ -260,9 +291,13 @@ elif node_list=$(node "$here/owner-gates-tools.mjs" node-suites "$wt" 2> "$o/$p-
       echo "node-verdict=failed (attempt1=$node_code; no rerun)" >> "$s" || summary_error
     fi
   fi
-else
-  echo "node: cannot list the node lane (owner-gates-tools.mjs node-suites failed)" >> "$o/$p-node.log"
-  lane_result node 70
+  else
+    node_log_owned=0
+    ln "$node_setup" "$o/$p-node.log" 2>/dev/null && node_log_owned=1
+    rm -f "$node_setup"
+    (( node_log_owned )) && echo "node: cannot list the node lane (owner-gates-tools.mjs node-suites failed)" >> "$o/$p-node.log"
+    lane_result node 70
+  fi
 fi
 # #898: the tdd-separation lane (RED recorded on a clean committed tree). Report-only (gate-policy.mjs TDD_SEPARATION_MODE):
 # the lane exits 0 whatever its verdict; once the delegator makes it mandatory, refused, unknown or error exits 1 and the run
@@ -288,9 +323,17 @@ if [[ -n ${OWNER_GATES_ACCEPT_WAIVERS:-} ]]; then
 fi
 sep_rebase=()
 [[ -n $rebased_from ]] && sep_rebase=(--rebased-from "$rebased_from")
+sep_tmp=$(mktemp "$o/.${p}-tdd-separation.XXXXXXXX") || summary_error
 sep_line=$(node "$here/../../mado-verify/scripts/tdd-separation.mjs" gate --worktree "$wt" --base "$mb" --head "$(git rev-parse HEAD)" \
-  --out "$o/$p-tdd-separation.json" "${sep_rebase[@]}" "${sep_accept[@]}" 2> "$o/$p-tdd-separation.log")
+  --out "$sep_tmp" "${sep_rebase[@]}" "${sep_accept[@]}" 2> "$o/$p-tdd-separation.log")
 sep_code=$?
+if [[ -s $sep_tmp ]]; then
+  if ! ln "$sep_tmp" "$o/$p-tdd-separation.json"; then
+    sep_code=1
+    sep_line='tdd-separation=error (artifact already exists; earlier evidence preserved)'
+  fi
+fi
+rm -f "$sep_tmp"
 sep_line=${sep_line%%$'\n'*}
 [[ $sep_line == tdd-separation=* ]] || sep_line="tdd-separation=error (no result line; exit $sep_code; see $p-tdd-separation.log)"
 print -r -- "$sep_line" >> "$s" || summary_error

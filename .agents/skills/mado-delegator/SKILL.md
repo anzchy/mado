@@ -196,7 +196,7 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    `final <round> @ <head7>: <COUNT line>` and `verdict: <VERDICT line>`. An invalid or missing agy report (`NOT DONE`):
    retry once with a new `dispatch-agy-audit.sh` run, then stop and ask the owner; never use a stage-1 report instead.
    Neither stage-1 auditor runs Swift tests, so the delegator
-   supplies and reruns owner gate evidence with `$SK/scripts/owner-gates.sh <worktree> <sha> <prefix>`: run it as the harness's background job itself (#930): the Bash tool with `run_in_background: true` and the bare command, no `&`, `nohup` or `setsid` (a trailing `&` died with the calling shell); each heavy lane still takes `scripts/heavy-lock.sh` in the foreground, one at a time; start no other heavy job until the harness reports it finished, then read the summary, which must end with `DONE`;
+   supplies and reruns owner gate evidence with `$SK/scripts/owner-gates.sh <worktree> <sha> <prefix>` (`<prefix>` a bare name, output in `MADO_GATES_OUT` or `~/.mado/herdr/delegator`; an existing `<prefix>-*` file exits 2 untouched, so each rerun takes a new prefix, #944/#1119 D): run it as the harness's background job itself (#930): the Bash tool with `run_in_background: true` and the bare command, no `&`, `nohup` or `setsid` (a trailing `&` died with the calling shell); each heavy lane still takes `scripts/heavy-lock.sh` in the foreground, one at a time; start no other heavy job until the harness reports it finished, then read the summary, which must end with `DONE`;
    `design:check` needs `npm ci --ignore-scripts` and Playwright Chromium in the gated worktree; without them it
    fails closed (`design≠0`). A summary without `DONE` is no evidence. Exit 1 means a lane failed even with `DONE`;
    inspect the lane exit codes printed to stdout and the summary file, fix failures and rerun before pushing.
@@ -272,7 +272,8 @@ if needed."); keep each pane on one item at a time. Never touch mdpro or its tmu
    it cannot compute fails closed. The lint does not check `run=` against the run record (follow-up ticket): before
    merging an App PR, open the run's `build.json` and check by hand that its `fullSHA` (or `sha`) is the Device-Smoke
    SHA, else redo the smoke. Build and record with the pinned XcodeGen first on PATH (`--verify-host`'s refusal
-   prints the install command). On a PR that changes App inputs a PASS without `inputs=` is
+   prints the install command); `scripts/device/build.sh` runs the same check before compiling and refuses with no
+   build on a mismatch, and its `build.json` `toolchain` records the xcodegen version, path and App-inputs hash (#1119 C). On a PR that changes App inputs a PASS without `inputs=` is
    refused; the head-SHA-only form stays only for tooling-only PRs (n/a and NOT VERIFIED unchanged). The smoke
    promotes no ledger row; full parity stays batched (step 9).
    Before merge, rerun `node .agents/skills/mado-verify/scripts/evidence.mjs check --head <audited-sha> --issue <n> --worktree <wt>`
