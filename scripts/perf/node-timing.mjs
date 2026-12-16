@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const finished = new Set(['pass', 'fail', 'skip', 'todo']);
+const allowed = new Set(['start', ...finished, 'summary']);
 const nonnegative = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 export function parseEvents(text) {
@@ -12,7 +13,7 @@ export function parseEvents(text) {
     if (!line.trim()) continue;
     try {
       const value = JSON.parse(line);
-      if (!value || typeof value !== 'object' || typeof value.type !== 'string') throw new Error('invalid event');
+      if (!value || typeof value !== 'object' || !allowed.has(value.type)) throw new Error('invalid event');
       events.push(value);
     } catch { parseError = true; break; }
   }
@@ -27,8 +28,19 @@ export function summarize(events, { baseline, budgetMs = 1800000, warningMs = 0,
   const terminal = summaryEvents.length === 1 && events.at(-1) === summaryEvents[0] && !events.parseError;
   const summary = terminal ? summaryEvents[0] : null;
   const fileSummaries = new Map(events.filter(e => e.type === 'summary' && typeof e.file === 'string' && nonnegative(e.duration_ms)).map(e => [e.file, e.duration_ms]));
-  let lastProgress = null, failed = false;
+  let lastProgress = null, failed = false, valid = true, resultCount = 0;
+  const starts = new Map(), results = new Map();
   for (const e of events) {
+    if (!e || !allowed.has(e.type)) { valid = false; continue; }
+    if (e.type === 'summary') {
+      if (!nonnegative(e.duration_ms) || typeof e.success !== 'boolean' || (e.file !== undefined && typeof e.file !== 'string')) valid = false;
+      continue;
+    }
+    if (typeof e.file !== 'string' || !e.file || typeof e.name !== 'string' || !e.name ||
+        !Number.isInteger(e.nesting) || e.nesting < 0 || (finished.has(e.type) && !nonnegative(e.duration_ms))) valid = false;
+    const key = JSON.stringify([e.file, e.name, e.nesting]);
+    if (e.type === 'start') starts.set(key, (starts.get(key) ?? 0) + 1);
+    if (finished.has(e.type)) { results.set(key, (results.get(key) ?? 0) + 1); resultCount++; }
     if (e.type === 'start' || finished.has(e.type)) {
       if (typeof e.file === 'string' && typeof e.name === 'string') lastProgress = { file: e.file, name: e.name, type: e.type };
     }
@@ -41,6 +53,9 @@ export function summarize(events, { baseline, budgetMs = 1800000, warningMs = 0,
     if (!fileMap.has(e.file)) fileMap.set(e.file, []);
     fileMap.get(e.file).push(row);
   }
+  if (starts.size && [...starts].some(([key, count]) => results.get(key) !== count)) valid = false;
+  if (starts.size && [...results].some(([key, count]) => starts.get(key) !== count)) valid = false;
+  if (summary?.success === true && failed) valid = false;
   // Node emits child results before parent results. A parent owns the child wall time;
   // subtract only direct children for exclusive case timing, never sum parent and child.
   for (const rows of fileMap.values()) {
@@ -62,7 +77,7 @@ export function summarize(events, { baseline, budgetMs = 1800000, warningMs = 0,
     return { file, duration_ms, delta_ms: duration_ms !== null && nonnegative(prior) ? duration_ms - prior : null,
       warning: duration_ms !== null && nonnegative(prior) && duration_ms - prior > warningMs };
   }).sort((a, b) => (b.duration_ms ?? -1) - (a.duration_ms ?? -1));
-  const complete = Boolean(summary && nonnegative(summary.duration_ms) && typeof summary.success === 'boolean');
+  const complete = Boolean(summary && valid && resultCount > 0 && nonnegative(summary.duration_ms) && typeof summary.success === 'boolean');
   const duration_ms = complete ? summary.duration_ms : null;
   const known = key => nonnegative(observations[key]) && (key !== 'processStarts' || Number.isInteger(observations[key])) ? observations[key] : null;
   return { schemaVersion: 1, complete, failed: failed || summary?.success === false,
@@ -123,7 +138,7 @@ function command(argv) {
   if (report.budgetWarning) process.stderr.write('WARNING: budget exceeded\n');
   // This offline diagnostic never stands in for the tested command's exit status.
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync.native(process.argv[1])).href) {
   try { command(process.argv.slice(2)); }
   catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 2; }
 }

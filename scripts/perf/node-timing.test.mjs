@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -172,7 +172,7 @@ test('one real Node command writes compatible spec and timing reports for nested
     const two = path.join(dir, 'two', 'same.test.mjs');
     const spec = path.join(dir, 'spec.log');
     const timing = path.join(dir, 'timing.ndjson');
-    writeFileSync(one, "import test from 'node:test'; test('parent', async t => { await t.test('same', () => {}); await t.test('skipped', { skip: true }, () => {}); });\n");
+    writeFileSync(one, "import test from 'node:test'; test('parent', async t => { await t.test('same', () => {}); await t.test('skipped', { skip: true }, () => {}); await t.test('pending', { todo: true }, () => {}); });\n");
     writeFileSync(two, "import test from 'node:test'; test('same', () => {});\n");
     const run = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
       `--test-reporter-destination=${spec}`, `--test-reporter=${path.join(here, 'node-timing-reporter.mjs')}`,
@@ -182,12 +182,14 @@ test('one real Node command writes compatible spec and timing reports for nested
     const timingReport = summarize(parseEvents(readFileSync(timing, 'utf8')));
     assert.equal(specReport.complete, true);
     assert.match(readFileSync(spec, 'utf8'), /ℹ skipped 1/);
+    assert.match(readFileSync(spec, 'utf8'), /ℹ todo 1/);
     assert.equal(timingReport.complete, true);
     assert.ok(Math.abs(specReport.duration_ms - timingReport.duration_ms) < 1);
     assert.equal(timingReport.files.length, 2);
     assert.notEqual(timingReport.files[0].file, timingReport.files[1].file);
     assert.equal(timingReport.cases.filter(x => x.name === 'same').length, 2);
-    assert.ok(timingReport.cases.some(x => x.name === 'skipped'));
+    assert.equal(timingReport.cases.find(x => x.name === 'skipped').result, 'skip');
+    assert.equal(timingReport.cases.find(x => x.name === 'pending').result, 'todo');
     assert.equal(timingReport.cases.find(x => x.name === 'parent').nesting, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -248,5 +250,40 @@ test('CLI reads a complete spec log and leaves per-file measurements unknown', (
     assert.equal(report.complete, true);
     assert.equal(report.headroom_ms, 10);
     assert.deepEqual(report.files, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('unsupported or contradictory NDJSON cannot claim a complete successful run', () => {
+  const file = 'scripts/a.test.mjs';
+  const pass = event('pass', file, 'case', 0, 2);
+  const summary = { type: 'summary', duration_ms: 3, success: true };
+  for (const records of [
+    [{ type: 'invalid', file, name: 'case', nesting: 0, duration_ms: 2 }, summary],
+    [summary],
+    [event('start', file, 'case', 0), summary],
+    [event('fail', file, 'case', 0, 2), summary],
+    [{ ...pass, duration_ms: '2' }, summary],
+  ]) {
+    const result = summarize(parseEvents(records.map(JSON.stringify).join('\n') + '\n'));
+    assert.equal(result.complete, false, JSON.stringify(records));
+    assert.equal(result.duration_ms, null);
+    assert.equal(result.headroom_ms, null);
+  }
+  assert.equal(summarize(parseEvents([pass, summary].map(JSON.stringify).join('\n') + '\n')).complete, true);
+});
+
+test('CLI runs through a symlink and writes the requested report', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-cli-alias-'));
+  try {
+    const alias = path.join(dir, 'timing-alias.mjs');
+    const input = path.join(dir, 'events.ndjson');
+    const output = path.join(dir, 'report.json');
+    symlinkSync(path.join(here, 'node-timing.mjs'), alias);
+    writeFileSync(input, [event('pass', 'scripts/a.test.mjs', 'case', 0, 2),
+      { type: 'summary', duration_ms: 3, success: true }].map(JSON.stringify).join('\n') + '\n');
+    const run = spawnSync(process.execPath, [alias, input, '--out', output], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(existsSync(output), true, 'the symlinked CLI must write the requested report');
+    assert.equal(JSON.parse(readFileSync(output, 'utf8')).duration_ms, 3);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
