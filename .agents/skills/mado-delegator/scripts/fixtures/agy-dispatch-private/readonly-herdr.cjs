@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-// A faster CLI runtime for this test's unchanged offline Herdr simulator.
+// Private Bun launcher for this test's unchanged offline Herdr simulator.
+// The name means that calls to the shared simulator are imported in-process, not that the simulator avoids state writes.
 // Each invocation still starts an independent process and reads its own state file.
 const fs = require('node:fs');
 const path = require('node:path');

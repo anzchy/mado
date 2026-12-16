@@ -16,7 +16,7 @@ import { createAgy1005RepoFixture } from './fixtures/dispatch-repo.mjs';
 // and requests, diff, a snapshot of the head's tracked files), clears the conversation with /clear and checks that it
 // is empty, types the prompt, presses Enter only when the input box holds exactly that prompt, and acknowledges only
 // when herdr shows `working` and the conversation shows the prompt. Two attempts per head, then the owner is asked.
-// Never the real herdr or agy: bin/herdr is fake-herdr-pane.cjs, a simulated interactive agy pane.
+// Never the real herdr or agy: bin/herdr links to the simulated pane, through the private Bun launcher when available.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skill = path.resolve(here, '..');
 const helper = path.join(here, 'dispatch-agy-audit.sh');
@@ -37,7 +37,19 @@ const READ_ONLY = new Set(['agent list', 'agent get', 'pane get', 'pane read', '
 
 const env0 = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') && !key.startsWith('MADO_')));
 Object.assign(env0, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' });
-const bunAvailable = spawnSync('bun', ['--version'], { env: env0, encoding: 'utf8' }).status === 0;
+// MADO_AGY_FIXTURE_RUNTIME=node is an explicit diagnostic path; the ordinary path probes Bun once.
+const runtimeSelection = process.env.MADO_AGY_FIXTURE_RUNTIME ?? 'auto';
+assert.ok(['auto', 'node'].includes(runtimeSelection), `unknown agy fixture runtime: ${runtimeSelection}`);
+const bunProbe = runtimeSelection === 'node' ? null : spawnSync('bun', ['--version'],
+  { env: env0, encoding: 'utf8', timeout: 1000 });
+if (bunProbe?.error && bunProbe.error.code !== 'ENOENT') {
+  throw new Error(bunProbe.error.code === 'ETIMEDOUT' ? 'Bun version probe timed out' : `Bun version probe failed: ${bunProbe.error.message}`);
+}
+if (bunProbe && !bunProbe.error && bunProbe.status !== 0) {
+  throw new Error(`Bun version probe exited ${bunProbe.status}${bunProbe.signal ? ` (${bunProbe.signal})` : ''}: ${bunProbe.stderr.trim()}`);
+}
+const bunAvailable = bunProbe?.status === 0;
+console.error(`agy fixture runtime: ${bunAvailable ? `Bun ${bunProbe.stdout.trim()}` : `Node ${process.version}`}${runtimeSelection === 'node' ? ' (explicit diagnostic)' : ''}`);
 let gitLaunches = 0;
 const git = (cwd, ...args) => {
   gitLaunches++;
@@ -167,7 +179,7 @@ function scenario(t, opts = {}) {
     'w1:p6': { cwd: path.join(dir, 'picsee-wt', 'opus-auditor'), agent: { agent: 'claude', name: 'opus-auditor', status: 'idle' }, argv: ['claude'], mode: '', input: '', conversation: [], prompt: null },
   } }));
   const env = { ...env0, HOME: home, PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_AGY_STATE: statePath,
-    MADO_FIXTURE_AGY_TRACE: path.join(dir, 'herdr-processes.jsonl'),
+    ...(opts.traceHerdr ? { MADO_FIXTURE_AGY_TRACE: path.join(dir, 'herdr-processes.jsonl') } : {}),
     MADO_DISPATCH_START_SECS: START_SECS, MADO_DISPATCH_CLEAR_SECS: START_SECS, MADO_DISPATCH_POLL_SECS: '0.02' };
   const herdrState = () => JSON.parse(fs.readFileSync(statePath, 'utf8'));
   const editState = fn => { const st = herdrState(); fn(st); fs.writeFileSync(statePath, JSON.stringify(st, null, 1)); };
@@ -251,7 +263,7 @@ test('agy fixture copies preserve base to c1 to head and isolation after mutatio
   assert.ok(fs.readFileSync(path.join(b.wt, '.git'), 'utf8').includes(b.repo));
 });
 
-test('agy Herdr fixtures isolate simultaneous calls and malformed state', async t => {
+test('agy Herdr fixtures isolate states across concurrent launches and malformed input', async t => {
   const a = scenario(t);
   const b = scenario(t);
   const command = ['pane', 'read', PANE, '--source', 'visible'];
@@ -284,7 +296,7 @@ test('agy Herdr fixtures isolate simultaneous calls and malformed state', async 
 });
 
 test('agy Herdr launcher keeps a real child for each CLI call', t => {
-  const s = scenario(t);
+  const s = scenario(t, { traceHerdr: true });
   const before = s.herdrState().calls.length;
   const r = spawnSync(path.join(s.bin, 'herdr'), ['pane', 'read', PANE], { env: s.env, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
@@ -312,7 +324,7 @@ test('agy Herdr Node fallback keeps the same CLI state transition', t => {
     ['pane', 'send-text', PANE, promptFor(s, 1)], ['pane', 'send-keys', PANE, 'Enter']]);
 });
 
-test('agy Herdr child timeout terminates a slow simulator call', t => {
+test('agy Herdr child timeout terminates its direct child', t => {
   const s = scenario(t);
   s.editPane(p => { p.input = '/clear'; });
   s.setScenario({ slowClearGuardGet: 2 });
@@ -321,6 +333,27 @@ test('agy Herdr child timeout terminates a slow simulator call', t => {
   assert.equal(r.error?.code, 'ETIMEDOUT');
   assert.equal(r.signal, 'SIGTERM');
   assert.throws(() => process.kill(r.pid, 0), { code: 'ESRCH' });
+});
+
+test('agy Bun probe is bounded and reports a hung executable', t => {
+  const dir = realTmpDir('mado-i1132-probe-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bun = path.join(dir, 'bun');
+  fs.writeFileSync(bun, '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 });
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(import.meta.url)}); process.exit(0)`],
+    { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8', timeout: 4000 });
+  assert.equal(r.error, undefined, `module load hung: ${out(r)}`);
+  assert.notEqual(r.status, 0, 'a hung Bun probe silently selected Node');
+  assert.match(r.stderr, /Bun version probe timed out/);
+});
+
+test('agy Node diagnostic selection names its runtime', t => {
+  const dir = realTmpDir('mado-i1132-node-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(import.meta.url)}); process.exit(0)`],
+    { env: { ...process.env, MADO_AGY_FIXTURE_RUNTIME: 'node', PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8', timeout: 4000 });
+  assert.equal(r.status, 0, out(r));
+  assert.match(r.stderr, /agy fixture runtime: Node v\d+/);
 });
 
 const promptFor = (s, n, dirOf = s.agyDir) => {
