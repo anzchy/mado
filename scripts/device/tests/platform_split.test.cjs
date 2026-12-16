@@ -8,7 +8,7 @@ const {spawnSync} = require('node:child_process');
 const root = path.resolve(__dirname, '../../..');
 const lanes = {
   portablePython: ['fix1_test.py', 'fix2_test.py', 'launch_contract_test.py',
-    'panel_choose_test.py', 'process_query_test.py', 'xcode_selection_test.py'],
+    'panel_choose_test.py', 'process_query_test.py', 'toolchain_pin_test.py', 'xcode_selection_test.py'],
   portableNode: ['device.test.cjs', 'platform_split.test.cjs'],
   macosNode: ['macos.test.cjs'],
 };

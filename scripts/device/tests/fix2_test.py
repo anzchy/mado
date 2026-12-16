@@ -81,7 +81,7 @@ class RoundTwo(unittest.TestCase):
                         if mode=='dirty-failure': raise RuntimeError('fake re-sign failed')
                         return ''
                     raise AssertionError(argv)
-                with patch.object(d,'ROOT',self.root), patch.object(d,'running',return_value=[]), patch.object(d,'assert_clean_inputs',return_value={'App/main.swift':'hash'}), patch.object(d,'checked',side_effect=fake_checked), patch.object(d.subprocess,'run',side_effect=fake_build), patch.object(d,'machine',return_value={'scale':2}), patch.object(sys,'argv',['device.py','build',str(run)]), patch.dict(d.os.environ,{},clear=False), contextlib.redirect_stdout(io.StringIO()) as output:
+                with patch.object(d,'ROOT',self.root), patch.object(d,'running',return_value=[]), patch.object(d,'assert_clean_inputs',return_value={'App/main.swift':'hash'}), patch.object(d,'checked',side_effect=fake_checked), patch.object(d.subprocess,'run',side_effect=fake_build), patch.object(d,'verify_toolchain',return_value=dict(xcodegen='2.44.1',xcodegenPath='xcodegen',appInputsHash='a'*64)), patch.object(d,'machine',return_value={'scale':2}), patch.object(sys,'argv',['device.py','build',str(run)]), patch.dict(d.os.environ,{},clear=False), contextlib.redirect_stdout(io.StringIO()) as output:
                     result = d.main()
                 signing = [a for a in calls if a[0].endswith('codesign') and '--sign' in a]
                 stamping = [a for a in calls if a[0].endswith('PlistBuddy')]
