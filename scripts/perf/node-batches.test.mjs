@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync, chmodSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { runBatches } from './node-batches.mjs';
 
 const HEAD = 'a'.repeat(40), BASE = 'b'.repeat(40);
+const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 function fixture({ files = ['a.test.mjs', 'b.test.mjs', 'c.test.mjs'], exceptions = [], outcomes = [] } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'node-batches-'));
   let tick = 0, identity = { head: HEAD, base: BASE, clean: true };
@@ -118,4 +121,140 @@ test('refuses inherited lock context before spawning a batch', async () => {
     else process.env.MADO_HEAVY_LOCK_HELD = prior;
     f.dispose();
   }
+});
+
+// The CLI tests use the real selector and Git checks, but replace only the
+// heavy-lock executable in an isolated repository. They never enter a shared lock.
+const fakeSupervisor = String.raw`#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const root = process.cwd();
+const mode = process.env.FAKE_BATCH_MODE || 'ok';
+const files = process.argv.slice(2).filter(arg => arg.endsWith('.test.mjs'));
+fs.appendFileSync(path.join(root, '.build', 'invocations.jsonl'), JSON.stringify({ mode, files, args: process.argv.slice(2) }) + '\n');
+const index = fs.readFileSync(path.join(root, '.build', 'invocations.jsonl'), 'utf8').trim().split('\n').length;
+if (mode === 'mutate-tree' && index === 1) fs.appendFileSync(path.join(root, files[0]), '\n// changed between batches\n');
+const status = {
+  id: mode === 'wrong-identity' ? 'foreign-run' : 'fixture-' + index,
+  supervisor: mode === 'wrong-identity' ? process.pid + 10000 : process.pid,
+  cleanup: 'complete', commandExit: mode === 'fail' ? 1 : 0,
+  timedOut: false, drainExpired: false,
+};
+if (mode !== 'missing-status') {
+  let source = JSON.stringify(status) + '\n';
+  if (mode === 'duplicate-status') source = source.replace('"cleanup":"complete"', '"cleanup":"incomplete","cleanup":"complete"');
+  if (mode === 'extra-status') source = source.replace('"drainExpired":false', '"drainExpired":false,"extra":1');
+  fs.writeFileSync(process.env.MADO_HEAVY_STATUS_PATH, source);
+}
+const executed = mode === 'omit-second' ? files.slice(0, 1) : files;
+for (const file of executed) process.stdout.write('✔ ' + path.basename(file) + ' (1ms)\n');
+const count = mode === 'omit-second' ? files.length : executed.length;
+process.stdout.write('ℹ tests ' + count + '\n');
+if (mode === 'duplicate-count') process.stdout.write('ℹ tests ' + count + '\n');
+process.stdout.write('ℹ suites 0\nℹ pass ' + (mode === 'bad-count' ? count - 1 : count) + '\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1\n');
+process.exitCode = mode === 'fail' ? 1 : 0;
+`;
+function gitFixture() {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'node-batches-cli-')));
+  const copy = file => {
+    const target = path.join(dir, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    cpSync(path.join(sourceRoot, file), target);
+  };
+  for (const file of [
+    'scripts/perf/node-batches.mjs',
+    'scripts/ci/native-inputs.mjs',
+    '.agents/skills/mado-delegator/scripts/owner-gates-tools.mjs',
+    '.agents/skills/mado-delegator/scripts/node-lane-exceptions.json',
+    '.agents/skills/mado-verify/scripts/gate-policy.mjs',
+  ]) copy(file);
+  if (process.env.MADO_BATCHES_MUTANT_SOURCE)
+    cpSync(process.env.MADO_BATCHES_MUTANT_SOURCE, path.join(dir, 'scripts/perf/node-batches.mjs'));
+  const supervisor = path.join(dir, 'scripts/heavy-lock.sh');
+  writeFileSync(supervisor, fakeSupervisor);
+  chmodSync(supervisor, 0o755);
+  for (const name of ['one', 'two']) writeFileSync(path.join(dir, `scripts/perf/${name}.test.mjs`),
+    `import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('${name}', () => assert.equal(1, 1));\n`);
+  writeFileSync(path.join(dir, '.gitignore'), '.build/\n');
+  mkdirSync(path.join(dir, '.build', 'evidence'), { recursive: true });
+  const gitCall = (...args) => {
+    const out = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+    assert.equal(out.status, 0, `git ${args.join(' ')}: ${out.stderr}`);
+    return out.stdout.trim();
+  };
+  gitCall('init', '-q', '-b', 'main');
+  gitCall('config', 'user.name', 'Fixture');
+  gitCall('config', 'user.email', 'fixture@example.test');
+  gitCall('add', '.gitignore', 'scripts', '.agents');
+  gitCall('commit', '-qm', 'tiny node fixture');
+  const head = gitCall('rev-parse', 'HEAD');
+  gitCall('update-ref', 'refs/remotes/origin/main', head);
+  return { dir, head, gitCall, dispose: () => rmSync(dir, { recursive: true, force: true }) };
+}
+function cliAttempt(f, { mode = 'ok', batchSize = 1, head = f.head, base = f.head } = {}) {
+  const evidenceRoot = path.join(f.dir, '.build', 'evidence');
+  const before = new Set(readdirSync(evidenceRoot));
+  const env = { ...process.env, FAKE_BATCH_MODE: mode };
+  delete env.NODE_TEST_CONTEXT;
+  for (const name of ['MADO_HEAVY_LOCK_HELD', 'MADO_HEAVY_CONTROL_FD', 'MADO_HEAVY_FLOCK_EXPECTED', 'MDPRO_HEAVY_LOCK_HELD']) delete env[name];
+  const run = spawnSync(process.execPath, [path.join(f.dir, 'scripts/perf/node-batches.mjs'),
+    '--worktree', f.dir, '--head', head, '--base', base,
+    '--evidence-root', evidenceRoot, '--batch-size', String(batchSize), '--budget-ms', '5000'],
+  { cwd: f.dir, env, encoding: 'utf8', timeout: 3000 });
+  assert.equal(run.error, undefined, run.error?.message);
+  const added = readdirSync(evidenceRoot).filter(name => !before.has(name));
+  assert.equal(added.length, 1, `attempt directory count: dir=${f.dir} status=${run.status} signal=${run.signal} stdout=${run.stdout} stderr=${run.stderr}`);
+  const result = JSON.parse(readFileSync(path.join(evidenceRoot, added[0], 'result.json'), 'utf8'));
+  const invocations = path.join(f.dir, '.build', 'invocations.jsonl');
+  const calls = readdirSync(path.join(f.dir, '.build')).includes('invocations.jsonl')
+    ? readFileSync(invocations, 'utf8').trim().split('\n').map(JSON.parse) : [];
+  return { run, result, calls };
+}
+test('CLI fixture: official selector executes both files in separate fake-supervisor batches', () => {
+  const f = gitFixture();
+  try {
+    const { run, result, calls } = cliAttempt(f);
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.equal(result.outcome, 'candidate-success');
+    assert.deepEqual(calls.map(call => call.files), [['scripts/perf/one.test.mjs'], ['scripts/perf/two.test.mjs']]);
+    assert.equal(result.batches.length, 2);
+    assert(result.batches.every(batch => batch.commandExit === 0 && batch.cleanup === 'complete'));
+  } finally { f.dispose(); }
+});
+test('CLI fixture: HEAD, base and dirty tree refuse before fake supervisor runs', () => {
+  const f = gitFixture();
+  try {
+    for (const kind of ['head', 'base', 'dirty']) {
+      if (kind === 'dirty') writeFileSync(path.join(f.dir, 'scripts/perf/one.test.mjs'), '// dirty\n');
+      const opts = kind === 'head' ? { head: 'f'.repeat(40) } : kind === 'base' ? { base: 'f'.repeat(40) } : {};
+      const { run, result, calls } = cliAttempt(f, opts);
+      assert.equal(run.status, 1, kind);
+      assert.match(result.reason, /identity changed/);
+      assert.equal(calls.length, 0, kind);
+    }
+  } finally { f.dispose(); }
+});
+test('CLI fixture: tracked change between batches preserves first batch and refuses second', () => {
+  const f = gitFixture();
+  try {
+    const { run, result, calls } = cliAttempt(f, { mode: 'mutate-tree' });
+    assert.equal(run.status, 1);
+    assert.equal(result.outcome, 'failed');
+    assert.match(result.reason, /identity changed/);
+    assert.equal(result.batches.length, 1);
+    assert.deepEqual(calls.map(call => call.files), [['scripts/perf/one.test.mjs']]);
+  } finally { f.dispose(); }
+});
+test('CLI fixture: failed process, absent or malformed status, and corrupt counts refuse success', () => {
+  const f = gitFixture();
+  try {
+    for (const [index, mode] of ['fail', 'missing-status', 'duplicate-status', 'extra-status', 'duplicate-count', 'bad-count'].entries()) {
+      const { run, result, calls } = cliAttempt(f, { mode });
+      assert.equal(run.status, 1, `${mode}: ${run.stdout} ${run.stderr}`);
+      assert.equal(result.outcome, 'failed', mode);
+      assert.equal(calls.length, index + 1, mode);
+      assert.equal(result.batches.length, 1, mode);
+      assert(result.reason, mode);
+    }
+  } finally { f.dispose(); }
 });
