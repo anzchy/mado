@@ -41,9 +41,11 @@ for (const name of ['Build App tests', 'Run App tests']) {
 test('required checks retain their public names', () => {
   assert.match(jobBlock('walking-skeleton'), /^    name: Walking skeleton$/m);
   const prBody = readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url), 'utf8');
-  for (const name of ['Agent tooling', 'PR body Gates']) {
-    assert.ok(prBody.split('\n').includes(`    name: ${name}`), name);
-  }
+  const prGates = readFileSync(new URL('../../.github/workflows/pr-body-gates.yml', import.meta.url), 'utf8');
+  assert.ok(prBody.split('\n').includes('    name: Agent tooling'));
+  assert.ok(prBody.split('\n').includes('    name: Agent tooling tests'));
+  assert.equal(prBody.split('\n').filter(line => line === '    name: Agent tooling').length, 1);
+  assert.ok(prGates.split('\n').includes('    name: PR body Gates'));
 });
 
 test('the App tests job keeps the exact unsigned build as its own step, and Walking skeleton reads that step', () => {

@@ -360,6 +360,47 @@ test('real suite events retain reasons, duplicate occurrences, nesting and verif
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('real imported tests belong to their entry summary, retaining definition files and same-name occurrences', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-import-'));
+  try {
+    const helper = path.join(dir, 'helper.mjs');
+    const first = path.join(dir, 'a.test.mjs'), second = path.join(dir, 'b.test.mjs');
+    writeFileSync(helper, "import test from 'node:test'; test('duplicate', () => {});\n");
+    for (const file of [first, second]) writeFileSync(file,
+      "import test from 'node:test'; import './helper.mjs'; test('duplicate', () => {});\n");
+    const nodeBin = process.env.MADO_NODE_COMPARE_BIN || process.execPath;
+    const run = spawnSync(nodeBin, ['--test', '--test-concurrency=1',
+      `--test-reporter=${path.join(here, 'node-timing-reporter.mjs')}`, first, second],
+    { encoding: 'utf8', env: childEnv(), timeout: 5000 });
+    assert.equal(run.status, 0, run.stderr);
+    const events = parseEvents(run.stdout), report = summarize(events);
+    assert.equal(report.complete, true, JSON.stringify({ events, report }));
+    assert.equal(report.counts.tests, 4);
+    assert.deepEqual(report.files.map(x => x.file).sort(), [realpathSync.native(first), realpathSync.native(second)].sort());
+    assert.equal(report.cases.length, 4);
+    for (const entry of [first, second]) {
+      const rows = report.cases.filter(x => x.entryFile === realpathSync.native(entry));
+      assert.deepEqual(rows.map(x => x.file).sort(), [realpathSync.native(entry), realpathSync.native(helper)].sort());
+      assert.deepEqual(rows.map(x => x.occurrence), [1, 1]);
+      const summary = events.find(x => x.type === 'summary' && x.file === realpathSync.native(entry));
+      assert.equal(report.files.find(x => x.file === realpathSync.native(entry)).duration_ms, summary.duration_ms);
+    }
+    const duplicate = [...events];
+    duplicate.splice(duplicate.findIndex(x => x.type === 'summary' && x.file === realpathSync.native(first)), 0,
+      events.find(x => x.type === 'summary' && x.file === realpathSync.native(first)));
+    assert.equal(summarize(duplicate).complete, false, 'duplicate entry summary cannot count one run twice');
+    const missing = events.filter(x => !(x.type === 'summary' && x.file === realpathSync.native(first)));
+    assert.equal(summarize(missing).complete, false, 'unclosed entry results cannot be assigned to another run');
+    const crossed = [...events];
+    const [movedStart] = crossed.splice(crossed.findIndex(x => x.type === 'start' && x.file === realpathSync.native(helper)), 1);
+    crossed.splice(crossed.findIndex(x => x.type === 'summary' && x.file === realpathSync.native(first)) + 1, 0, movedStart);
+    assert.equal(summarize(crossed).complete, false, 'a start in another entry cannot cover this result');
+    const contradictory = events.map(x => x.type === 'summary' && x.file === realpathSync.native(first)
+      ? { ...x, counts: { ...x.counts, passed: x.counts.passed + 1 } } : x);
+    assert.equal(summarize(contradictory).complete, false, 'per-entry counts must match the enclosed results');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('CLI --out refuses an existing file and its own input without changing bytes', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-out-existing-'));
   try {

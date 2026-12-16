@@ -1,4 +1,5 @@
-name: PR body
+name: Agent tooling
+run-name: tooling:${{ github.event.pull_request.number }}:${{ github.event.pull_request.head.sha }}:${{ github.event.pull_request.base.sha }}:${{ github.event.pull_request.head.ref }}:${{ github.event.pull_request.base.ref }}
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
@@ -7,14 +8,53 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: agent-tooling-${{ github.event.pull_request.number }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
+  tooling-decision:
+    name: Agent tooling decision
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.reuse.outputs.run }}
+      proof: ${{ steps.reuse.outputs.proof }}
+    steps:
+      - name: Checkout trusted base
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          fetch-depth: 0
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Check prior tooling evidence
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f trusted/scripts/agents/agent-tooling-reuse.mjs ]; then
+            node trusted/scripts/agents/agent-tooling-reuse.mjs
+          else
+            echo 'agent-tooling-reuse: trusted base has no decision script; running all tests'
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            echo 'proof=false' >> "$GITHUB_OUTPUT"
+          fi
+
   agent-tests:
-    name: Agent tooling
+    name: Agent tooling tests
+    needs: tooling-decision
+    if: needs.tooling-decision.result == 'success' && needs.tooling-decision.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: Checkout PR head
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -42,49 +82,26 @@ jobs:
         working-directory: pr-head
         run: node --test scripts/agents/*.test.mjs scripts/perf/*.test.mjs scripts/ledger/*.test.mjs scripts/tdd/*.test.mjs scripts/hooks/*.test.mjs
 
-  pr-body-gates:
-    name: PR body Gates
-    if: github.event_name == 'pull_request'
+  agent-tooling:
+    name: Agent tooling
+    needs: [tooling-decision, agent-tests]
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      issues: read
+    permissions: {}
     steps:
-      - name: Checkout trusted base
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: trusted
-          fetch-depth: 0
-      - name: Checkout PR head
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          path: pr-head
-          fetch-depth: 0
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-      - name: Check PR body gates
-        working-directory: pr-head
+      - name: Report Agent tooling outcome
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          GH_TOKEN: ${{ github.token }}
+          DECISION: ${{ needs.tooling-decision.result }}
+          RUN: ${{ needs.tooling-decision.outputs.run }}
+          PROOF: ${{ needs.tooling-decision.outputs.proof }}
+          TESTS: ${{ needs.agent-tests.result }}
         run: |
-          if ! grep -q '^export function checkGates' ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs; then
-            echo 'trusted PR-body lint lacks checkGates; refusing to use a pre-Gates validator' >&2
+          if [ "$DECISION" = success ] && [ "$RUN" = true ] && [ "$TESTS" = success ]; then
+            echo 'Agent tooling: tests completed successfully'
+          elif [ "$DECISION" = success ] && [ "$RUN" = false ] && [ "$PROOF" = true ] && [ "$TESTS" = skipped ]; then
+            echo 'Agent tooling: verified prior full test run'
+          else
+            echo "Agent tooling: invalid outcome decision=$DECISION run=$RUN proof=$PROOF tests=$TESTS" >&2
             exit 1
           fi
-          if [ -e ../trusted/scripts/agents/pr-kind-lint.mjs ] &&
-             ! grep -q '^export function checkPRKind' ../trusted/scripts/agents/pr-kind-lint.mjs; then
-            echo 'trusted scripts/agents/pr-kind-lint.mjs lacks export function checkPRKind' >&2
-            exit 1
-          fi
-          if [ ! -e ../trusted/scripts/agents/pr-kind-lint.mjs ] &&
-             ! grep -q 'predatesKindClassifier' ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs; then
-            echo 'pr-kind-lint: trusted base predates the classifier; kind check skipped for this migration PR'
-          fi
-          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
-          node ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs --base origin/main --body-file "$RUNNER_TEMP/pr-body.md"

@@ -338,10 +338,89 @@ test('i766h2 linked comment without the mado-verify head marker fails', () => {
 });
 
 test('i766h2 PR-body workflow gives the trusted lint a read-only issue token', () => {
-  const workflow=readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url),'utf8');
+  const gatesURL=new URL('../../.github/workflows/pr-body-gates.yml', import.meta.url);
+  const workflow=existsSync(gatesURL)?readFileSync(gatesURL,'utf8'):'';
   const job=workflow.split('  pr-body-gates:')[1];
   assert.match(job,/permissions:\n\s+contents: read\n\s+issues: read/);
   assert.match(job,/GH_TOKEN: \$\{\{ github\.token \}\}/);
+});
+
+test('PR body Gates fetches and binds the current PR before trusted lint', () => {
+  const gatesURL=new URL('../../.github/workflows/pr-body-gates.yml',import.meta.url);
+  const workflow=existsSync(gatesURL)?readFileSync(gatesURL,'utf8'):'';
+  assert.match(workflow,/name: PR body Gates/);
+  assert.match(workflow,/types: \[opened, edited, synchronize, reopened\]/);
+  assert.match(workflow,/pull-requests: read/);
+  assert.match(workflow,/GET.*pulls|gh api.*pulls/);
+  assert.match(workflow,/github\.event\.pull_request\.head\.sha/);
+  assert.match(workflow,/github\.event\.pull_request\.base\.sha/);
+  assert.match(workflow,/github\.event\.pull_request\.head\.ref/);
+  assert.match(workflow,/github\.event\.pull_request\.base\.ref/);
+  assert.doesNotMatch(workflow,/PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}/);
+  assert.match(workflow,/node \.\.\/trusted\/scripts\/agents\/ui-parity-pr-body-lint\.mjs/);
+});
+
+test('Agent tooling uses trusted decision, unchanged test steps and an explicit required summary', () => {
+  const workflow=readFileSync(new URL('../../.github/workflows/pr-body.yml',import.meta.url),'utf8');
+  assert.match(workflow,/run-name: tooling:/);
+  assert.match(workflow,/tooling-decision:\n    name: Agent tooling decision/);
+  assert.match(workflow,/actions: read/);
+  assert.match(workflow,/pull-requests: read/);
+  assert.match(workflow,/trusted\/scripts\/agents\/agent-tooling-reuse\.mjs/);
+  assert.match(workflow,/agent-tests:\n    name: Agent tooling tests\n    needs: tooling-decision/);
+  assert.match(workflow,/agent-tooling:\n    name: Agent tooling\n    needs: \[tooling-decision, agent-tests\]\n    if: always\(\)/);
+  assert.match(workflow,/run: node --test scripts\/agents\/\*\.test\.mjs scripts\/perf\/\*\.test\.mjs scripts\/ledger\/\*\.test\.mjs scripts\/tdd\/\*\.test\.mjs scripts\/hooks\/\*\.test\.mjs/);
+  assert.match(workflow,/cancel-in-progress: false/);
+});
+
+test('PR body lint uses the checked out current target commit as its diff base', () => {
+  const workflow=readFileSync(new URL('../../.github/workflows/pr-body-gates.yml',import.meta.url),'utf8');
+  assert.match(workflow,/git cat-file -e "\$EXPECTED_BASE\^\{commit\}"/);
+  assert.match(workflow,/git fetch origin "\$EXPECTED_BASE"/);
+  assert.match(workflow,/--base "\$EXPECTED_BASE" --body-file/);
+  assert.doesNotMatch(workflow,/--base origin\/main/);
+});
+
+test('PR body CI shell validates latest identity and resolves the exact target SHA from its working directory', t => {
+  const root=mkdtempSync(join(tmpdir(),'pr-body-current-ci-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const prHead=join(root,'pr-head'), origin=join(root,'origin'), bin=join(root,'bin');
+  mkdirSync(prHead);mkdirSync(origin);mkdirSync(bin);
+  const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8'}).trim();
+  git(prHead,'init','-q','-b','topic');git(prHead,'config','user.email','test@example.invalid');
+  git(prHead,'config','user.name','Test');writeFileSync(join(prHead,'README.md'),'head\n');
+  git(prHead,'add','README.md');git(prHead,'commit','-qm','head');const head=git(prHead,'rev-parse','HEAD');
+  git(origin,'init','-q','-b','release');git(origin,'config','user.email','test@example.invalid');
+  git(origin,'config','user.name','Test');writeFileSync(join(origin,'README.md'),'base\n');
+  git(origin,'add','README.md');git(origin,'commit','-qm','base');const base=git(origin,'rev-parse','HEAD');
+  git(prHead,'remote','add','origin',origin);
+  const trusted=join(root,'trusted','scripts','agents');mkdirSync(trusted,{recursive:true});
+  writeFileSync(join(trusted,'ui-parity-pr-body-lint.mjs'),
+    "export function checkGates() {}\nimport {readFileSync,writeFileSync} from 'node:fs';\nimport {execFileSync} from 'node:child_process';\nconst a=process.argv;execFileSync('git',['cat-file','-e',a[a.indexOf('--base')+1]+'^{commit}']);writeFileSync(process.env.LINT_CALLED,readFileSync(a[a.indexOf('--body-file')+1],'utf8'));\n");
+  writeFileSync(join(bin,'gh'),'#!/bin/sh\nprintf "%s" "$MOCK_PR"\n',{mode:0o755});
+  const workflow=readFileSync(new URL('../../.github/workflows/pr-body-gates.yml',import.meta.url),'utf8');
+  const step=workflow.split('      - name: Check PR body gates\n')[1];
+  const shell=step.match(/        run: \|\n((?:          .*\n)+)/)?.[1]
+    .split('\n').filter(Boolean).map(line=>line.slice(10)).join('\n');
+  assert.ok(shell,'missing body gate shell');
+  const called=join(root,'lint-called');
+  const payload=(sha=head,target=base)=>JSON.stringify({number:7,state:'open',body:'latest body',
+    head:{sha,ref:'topic'},base:{sha:target,ref:'release'}});
+  const env={...process.env,PATH:`${bin}:${process.env.PATH}`,RUNNER_TEMP:root,GITHUB_REPOSITORY:'anzchy/mado',
+    EXPECTED_PR:'7',EXPECTED_HEAD:head,EXPECTED_BASE:base,EXPECTED_HEAD_REF:'topic',EXPECTED_BASE_REF:'release',
+    MOCK_PR:payload(),LINT_CALLED:called};
+  const run=extra=>spawnSync('bash',['-eu','-c',shell],{cwd:prHead,env:{...env,...extra},encoding:'utf8'});
+  const fetched=run();assert.equal(fetched.status,0,fetched.stdout+fetched.stderr);
+  assert.equal(readFileSync(called,'utf8'),'latest body');
+  git(prHead,'remote','set-url','origin',join(root,'missing-origin'));
+  unlinkSync(called);
+  const local=run();assert.equal(local.status,0,local.stdout+local.stderr);
+  assert.equal(readFileSync(called,'utf8'),'latest body');
+  unlinkSync(called);
+  const stale=run({MOCK_PR:payload('c'.repeat(40))});
+  assert.equal(stale.status,1,stale.stdout+stale.stderr);assert.equal(existsSync(called),false);
+  const missing=run({EXPECTED_BASE:'d'.repeat(40),MOCK_PR:payload(head,'d'.repeat(40))});
+  assert.notEqual(missing.status,0,missing.stdout+missing.stderr);assert.equal(existsSync(called),false);
 });
 
 test('i766h2 CLI fetches the comment for --expect and fails closed on lookup errors', t => {

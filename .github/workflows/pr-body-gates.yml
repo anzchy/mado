@@ -1,0 +1,79 @@
+name: PR body Gates
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-body-gates-${{ github.event.pull_request.number }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  pr-body-gates:
+    name: PR body Gates
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Checkout trusted base
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          fetch-depth: 0
+      - name: Checkout PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr-head
+          fetch-depth: 0
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Check PR body gates
+        working-directory: pr-head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_PR: ${{ github.event.pull_request.number }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          EXPECTED_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if ! grep -q '^export function checkGates' ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs; then
+            echo 'trusted PR-body lint lacks checkGates; refusing to use a pre-Gates validator' >&2
+            exit 1
+          fi
+          if [ -e ../trusted/scripts/agents/pr-kind-lint.mjs ] &&
+             ! grep -q '^export function checkPRKind' ../trusted/scripts/agents/pr-kind-lint.mjs; then
+            echo 'trusted scripts/agents/pr-kind-lint.mjs lacks export function checkPRKind' >&2
+            exit 1
+          fi
+          if [ ! -e ../trusted/scripts/agents/pr-kind-lint.mjs ] &&
+             ! grep -q 'predatesKindClassifier' ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs; then
+            echo 'pr-kind-lint: trusted base predates the classifier; kind check skipped for this migration PR'
+          fi
+          printf '%s' '' > "$RUNNER_TEMP/pr-body.md"
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${EXPECTED_PR}" > "$RUNNER_TEMP/pr-current.json"
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const pr = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/pr-current.json`, 'utf8'));
+          const matches = pr.number === Number(process.env.EXPECTED_PR) &&
+            pr.head?.sha === process.env.EXPECTED_HEAD && pr.base?.sha === process.env.EXPECTED_BASE &&
+            pr.head?.ref === process.env.EXPECTED_HEAD_REF && pr.base?.ref === process.env.EXPECTED_BASE_REF &&
+            pr.state === 'open' && typeof pr.body === 'string';
+          if (!matches) {
+            console.error('PR body Gates: event identity differs from current PR; rerun latest event');
+            process.exit(1);
+          }
+          writeFileSync(`${process.env.RUNNER_TEMP}/pr-body.md`, pr.body);
+          NODE
+          git cat-file -e "$EXPECTED_BASE^{commit}" 2>/dev/null || git fetch origin "$EXPECTED_BASE"
+          node ../trusted/scripts/agents/ui-parity-pr-body-lint.mjs --base "$EXPECTED_BASE" --body-file "$RUNNER_TEMP/pr-body.md"

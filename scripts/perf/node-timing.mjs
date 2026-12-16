@@ -41,22 +41,43 @@ export function parseEvents(text) {
 export function summarize(events, { baseline, budgetMs = 1800000, warningMs = 0, observations = {} } = {}) {
   if (!Array.isArray(events)) throw new Error('events must be an array');
   const fileMap = new Map(), cases = [];
-  const summaryEvents = events.filter(e => e.type === 'summary' && !e.file);
+  const summaryEvents = events.filter(e => e.type === 'summary' && e.file === undefined);
   const terminal = summaryEvents.length === 1 && events.at(-1) === summaryEvents[0] && !events.parseError;
   const summary = terminal ? summaryEvents[0] : null;
-  const fileSummaries = new Map(events.filter(e => e.type === 'summary' && typeof e.file === 'string' && nonnegative(e.duration_ms)).map(e => [e.file, e.duration_ms]));
+  const fileSummaries = new Map();
+  const entryByIndex = new Map(), segments = [];
+  let pending = [], hasFileSummaries = false;
   let lastProgress = null, failed = false, valid = true, resultCount = 0;
   const starts = new Map(), results = new Map();
   const occurrences = new Map();
-  for (const e of events) {
+  // With --test-concurrency=1, each file summary closes precisely one test-entry run.
+  // Its preceding results may name imported definition files; they still belong to that entry.
+  for (const [index, e] of events.entries()) {
+    if (e?.type === 'summary' && typeof e.file === 'string') {
+      hasFileSummaries = true;
+      if (!e.file || fileSummaries.has(e.file) || !Object.hasOwn(e, 'counts')) valid = false;
+      fileSummaries.set(e.file, e.duration_ms);
+      for (const pendingIndex of pending) entryByIndex.set(pendingIndex, e.file);
+      segments.push({ summary: e, indices: pending });
+      pending = [];
+    } else if (e?.type === 'start' || finished.has(e?.type)) {
+      pending.push(index);
+    }
+  }
+  if (hasFileSummaries && pending.length) valid = false;
+  const rowsByIndex = new Map();
+  for (const [index, e] of events.entries()) {
     if (!e || !allowed.has(e.type)) { valid = false; continue; }
     if (e.type === 'summary') {
-      if (!nonnegative(e.duration_ms) || typeof e.success !== 'boolean' || (e.file !== undefined && typeof e.file !== 'string')) valid = false;
+      if (!nonnegative(e.duration_ms) || typeof e.success !== 'boolean' ||
+          (e.file !== undefined && (typeof e.file !== 'string' || !e.file))) valid = false;
       continue;
     }
     if (typeof e.file !== 'string' || !e.file || typeof e.name !== 'string' || !e.name ||
         !Number.isInteger(e.nesting) || e.nesting < 0 || (finished.has(e.type) && !nonnegative(e.duration_ms))) valid = false;
-    const key = JSON.stringify([e.file, e.name, e.nesting]);
+    const entryFile = hasFileSummaries ? entryByIndex.get(index) : e.file;
+    if (hasFileSummaries && !entryFile) valid = false;
+    const key = JSON.stringify([entryFile, e.file, e.name, e.nesting]);
     if (e.type === 'start') starts.set(key, (starts.get(key) ?? 0) + 1);
     if (finished.has(e.type)) { results.set(key, (results.get(key) ?? 0) + 1); resultCount++; }
     if (e.type === 'start' || finished.has(e.type)) {
@@ -67,23 +88,25 @@ export function summarize(events, { baseline, budgetMs = 1800000, warningMs = 0,
     if (typeof e.file !== 'string' || typeof e.name !== 'string' || !Number.isInteger(e.nesting) || e.nesting < 0) continue;
     const duration = nonnegative(e.duration_ms) ? e.duration_ms : null;
     if (e.kind !== undefined && e.kind !== 'test' && e.kind !== 'suite') valid = false;
-    const occurrenceKey = JSON.stringify([e.file, e.name, e.nesting, e.kind ?? null]);
+    const occurrenceKey = JSON.stringify([entryFile, e.file, e.name, e.nesting, e.kind ?? null]);
     const occurrence = (occurrences.get(occurrenceKey) ?? 0) + 1;
     occurrences.set(occurrenceKey, occurrence);
-    const row = { file: e.file, name: e.name, nesting: e.nesting, duration_ms: duration, exclusive_ms: duration,
+    const row = { file: e.file, entryFile, name: e.name, nesting: e.nesting, duration_ms: duration, exclusive_ms: duration,
       result: e.type, kind: e.kind ?? null, occurrence };
     if (e.type === 'skip' || e.type === 'todo') row.reason = typeof e.reason === 'string' && e.reason.length ? e.reason : null;
     if (e.type === 'todo' && e.todoFailed === true) row.todoFailed = true;
     cases.push(row);
-    if (!fileMap.has(e.file)) fileMap.set(e.file, []);
-    fileMap.get(e.file).push(row);
+    rowsByIndex.set(index, row);
+    if (!fileMap.has(entryFile)) fileMap.set(entryFile, []);
+    fileMap.get(entryFile).push(row);
   }
   if (starts.size && [...starts].some(([key, count]) => results.get(key) !== count)) valid = false;
   if (starts.size && [...results].some(([key, count]) => starts.get(key) !== count)) valid = false;
   if (summary?.success === true && failed) valid = false;
   if (!matchesCounts(summary, cases)) valid = false;
-  for (const fileSummary of events.filter(e => e?.type === 'summary' && typeof e.file === 'string')) {
-    if (!matchesCounts(fileSummary, fileMap.get(fileSummary.file) ?? [])) valid = false;
+  for (const segment of segments) {
+    const rows = segment.indices.map(index => rowsByIndex.get(index)).filter(Boolean);
+    if (!matchesCounts(segment.summary, rows)) valid = false;
   }
   // Node emits child results before parent results. A parent owns the child wall time;
   // subtract only direct children for exclusive case timing, never sum parent and child.
