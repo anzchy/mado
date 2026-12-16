@@ -22,6 +22,7 @@ const skill = path.resolve(here, '..');
 const helper = path.join(here, 'dispatch-agy-audit.sh');
 const starter = path.join(here, 'start-agy-auditor.sh');
 const fakeDir = path.join(here, 'fixtures', 'dispatch-agy-audit');
+const privateHerdr = path.join(here, 'fixtures', 'agy-dispatch-private', 'readonly-herdr.cjs');
 const templatePath = path.join(skill, 'references', 'templates', 'agy-synthesis-request.md');
 // The flag is built from two parts so this file never carries it.
 const SKIP_FLAG = '--dangerously-' + 'skip-permissions';
@@ -36,6 +37,7 @@ const READ_ONLY = new Set(['agent list', 'agent get', 'pane get', 'pane read', '
 
 const env0 = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') && !key.startsWith('MADO_')));
 Object.assign(env0, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' });
+const bunAvailable = spawnSync('bun', ['--version'], { env: env0, encoding: 'utf8' }).status === 0;
 let gitLaunches = 0;
 const git = (cwd, ...args) => {
   gitLaunches++;
@@ -121,7 +123,7 @@ function scenario(t, opts = {}) {
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
   // Issue 891: link the checked-in fake (mode 100755); a fresh copy pays the macOS first-exec assessment.
-  fs.symlinkSync(path.join(fakeDir, 'fake-herdr-pane.cjs'), path.join(bin, 'herdr'));
+  fs.symlinkSync(bunAvailable && opts.herdrRuntime !== 'node' ? privateHerdr : path.join(fakeDir, 'fake-herdr-pane.cjs'), path.join(bin, 'herdr'));
   const home = path.join(dir, 'home');
   fs.mkdirSync(home);
   const repo = path.join(dir, 'opus-imple-9');
@@ -165,6 +167,7 @@ function scenario(t, opts = {}) {
     'w1:p6': { cwd: path.join(dir, 'picsee-wt', 'opus-auditor'), agent: { agent: 'claude', name: 'opus-auditor', status: 'idle' }, argv: ['claude'], mode: '', input: '', conversation: [], prompt: null },
   } }));
   const env = { ...env0, HOME: home, PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_AGY_STATE: statePath,
+    MADO_FIXTURE_AGY_TRACE: path.join(dir, 'herdr-processes.jsonl'),
     MADO_DISPATCH_START_SECS: START_SECS, MADO_DISPATCH_CLEAR_SECS: START_SECS, MADO_DISPATCH_POLL_SECS: '0.02' };
   const herdrState = () => JSON.parse(fs.readFileSync(statePath, 'utf8'));
   const editState = fn => { const st = herdrState(); fn(st); fs.writeFileSync(statePath, JSON.stringify(st, null, 1)); };
@@ -278,6 +281,46 @@ test('agy Herdr fixtures isolate simultaneous calls and malformed state', async 
   const again = await launch(b);
   assert.equal(again.status, 0, again.stderr);
   assert.match(again.stdout, /only-b/);
+});
+
+test('agy Herdr launcher keeps a real child for each CLI call', t => {
+  const s = scenario(t);
+  const before = s.herdrState().calls.length;
+  const r = spawnSync(path.join(s.bin, 'herdr'), ['pane', 'read', PANE], { env: s.env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(s.herdrState().calls.length, before + 1);
+  const trace = path.join(s.dir, 'herdr-processes.jsonl');
+  if (bunAvailable) {
+    assert.ok(fs.existsSync(trace), 'fixture CLI did not record its real child process');
+    const rows = fs.readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.equal(rows.length, before + 1);
+    assert.equal(rows.at(-1).pid, r.pid);
+    assert.deepEqual(rows.at(-1).argv, ['pane', 'read', PANE]);
+    assert.match(rows.at(-1).runtime, /bun/);
+  } else {
+    assert.equal(fs.realpathSync(path.join(s.bin, 'herdr')), path.join(fakeDir, 'fake-herdr-pane.cjs'));
+    assert.ok(r.pid > 0);
+  }
+});
+
+test('agy Herdr Node fallback keeps the same CLI state transition', t => {
+  const s = scenario(t, { herdrRuntime: 'node' });
+  assert.equal(fs.realpathSync(path.join(s.bin, 'herdr')), path.join(fakeDir, 'fake-herdr-pane.cjs'));
+  const r = s.run();
+  assertDispatched(s, r, 1);
+  assert.deepEqual(s.changing(), [['pane', 'send-text', PANE, '/clear'], ['pane', 'send-keys', PANE, 'Enter'],
+    ['pane', 'send-text', PANE, promptFor(s, 1)], ['pane', 'send-keys', PANE, 'Enter']]);
+});
+
+test('agy Herdr child timeout terminates a slow simulator call', t => {
+  const s = scenario(t);
+  s.editPane(p => { p.input = '/clear'; });
+  s.setScenario({ slowClearGuardGet: 2 });
+  const r = spawnSync(path.join(s.bin, 'herdr'), ['agent', 'get', 'agy-auditor'],
+    { env: s.env, encoding: 'utf8', timeout: 100 });
+  assert.equal(r.error?.code, 'ETIMEDOUT');
+  assert.equal(r.signal, 'SIGTERM');
+  assert.throws(() => process.kill(r.pid, 0), { code: 'ESRCH' });
 });
 
 const promptFor = (s, n, dirOf = s.agyDir) => {
