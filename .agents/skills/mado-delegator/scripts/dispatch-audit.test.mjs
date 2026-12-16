@@ -40,6 +40,10 @@ const assertObjectAbsent = (cwd, oid) => {
 };
 const repoFixture = createDispatch930RepoFixture(git);
 test.after(() => repoFixture.cleanup());
+const listFakeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i930-list-fake-'));
+const listFake = path.join(listFakeDir, 'herdr');
+fs.writeFileSync(listFake, '#!/bin/bash\ncat "$MADO_FIXTURE_AGENT_LIST_FILE"\n', { mode: 0o555 });
+test.after(() => fs.rmSync(listFakeDir, { recursive: true, force: true }));
 
 function specialParentScenario(t, parent) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i930-special-')));
@@ -1283,11 +1287,15 @@ test('i1020 R8 (coverage) a malformed agent list refuses; a corrupt record is re
   for (const [label, body] of [['agents not a list', '{"result":{"agents":{}}}'], ['not JSON', 'agent list'], ['no result', '{"id":1}']]) {
     const bin = path.join(s.dir, `bin-${label.replace(/\W+/g, '-')}`);
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, 'herdr'), `#!/bin/bash\nprintf '%s\\n' '${body}'\n`, { mode: 0o755 });
+    const input = path.join(bin, 'agents.txt');
+    fs.writeFileSync(input, `${body}\n`);
+    fs.symlinkSync(listFake, path.join(bin, 'herdr'));
     s.env.PATH = `${bin}:${path0}`;
+    s.env.MADO_FIXTURE_AGENT_LIST_FILE = input;
     assertAdoptRefused(s, () => adopt(s), [/herdr agent list did not return an agent list/], { label });
   }
   s.env.PATH = path0;
+  delete s.env.MADO_FIXTURE_AGENT_LIST_FILE;
   fs.mkdirSync(s.records, { recursive: true });
   fs.writeFileSync(recordPath(s), '{ "task": "i930-r1", "auditors": {"gpt-auditor": {"acked": true');
   const r = adopt(s, { only: 'gpt' });
@@ -1402,9 +1410,11 @@ test('i1020 fix1 R12 an entry found by name without a valid pane_id refuses, not
       const agents = [gpt, { agent: 'claude', name: 'opus-auditor', pane_id: 'w1:p6', agent_status: 'working' }];
       const bin = path.join(s.dir, 'bin-list');
       fs.mkdirSync(bin);
-      fs.writeFileSync(path.join(bin, 'agents.json'), JSON.stringify({ result: { agents } }));
-      fs.writeFileSync(path.join(bin, 'herdr'), `#!/bin/bash\ncat '${path.join(bin, 'agents.json')}'\n`, { mode: 0o755 });
+      const input = path.join(bin, 'agents.json');
+      fs.writeFileSync(input, JSON.stringify({ result: { agents } }));
+      fs.symlinkSync(listFake, path.join(bin, 'herdr'));
       s.env.PATH = `${bin}:${s.env.PATH}`;
+      s.env.MADO_FIXTURE_AGENT_LIST_FILE = input;
       const r = assertAdoptRefused(s, () => adopt(s, both ? {} : { only: 'gpt' }), [/gpt-auditor/, /pane id/i],
         { label: `${label}${both ? ' (both)' : ''}` });
       assert.doesNotMatch(r.stderr, /^report: /m, label);
@@ -1416,9 +1426,12 @@ test('i1020 fix1 R12 an entry found by name without a valid pane_id refuses, not
   const s = scenario(t);
   const bin = path.join(s.dir, 'bin-ok');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'herdr'), `#!/bin/bash\nprintf '%s\\n' '${JSON.stringify({ result: { agents: [
-    { agent: 'codex', name: 'gpt-auditor', pane_id: 'w1:p5', agent_status: 'working' }] } })}'\n`, { mode: 0o755 });
+  const input = path.join(bin, 'agents.json');
+  fs.writeFileSync(input, `${JSON.stringify({ result: { agents: [
+    { agent: 'codex', name: 'gpt-auditor', pane_id: 'w1:p5', agent_status: 'working' }] } })}\n`);
+  fs.symlinkSync(listFake, path.join(bin, 'herdr'));
   s.env.PATH = `${bin}:${s.env.PATH}`;
+  s.env.MADO_FIXTURE_AGENT_LIST_FILE = input;
   const ok = adopt(s, { only: 'gpt' });
   assert.equal(ok.status, 1, ok.stderr + ok.stdout);
   assert.equal(s.record().auditors['gpt-auditor'].pane, 'w1:p5');
