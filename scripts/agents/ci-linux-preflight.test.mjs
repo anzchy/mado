@@ -1,9 +1,10 @@
-import test, { describe } from 'node:test';
+import test, { after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, readdirSync, readlinkSync, statSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, readdirSync, readlinkSync, realpathSync, lstatSync, statSync, existsSync, chmodSync, symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { checkGates } from './ui-parity-pr-body-lint.mjs';
 import { parseWorkflow, workflowAt } from '../../.agents/skills/ci-linux-preflight/scripts/workflow.mjs';
 import { checkSummary } from '../../.agents/skills/ci-linux-preflight/scripts/summary.mjs';
@@ -26,7 +27,22 @@ const footer = (tests, pass, fail = 0, skipped = 0, todo = 0, cancelled = 0) =>
 const tapStep = lines => `printf '%s\\n' ${lines.map(line => `'${line}'`).join(' ')} && : 'node --test'`;
 const tap = `test "$CI" = true && test "$GITHUB_ACTIONS" = true && test "$LANG" = C.UTF-8 && test "$PATH" = /opt/node/bin:/usr/local/bin:/usr/bin:/bin && test -z "\${FAKE_SECRET:-}" && ${tapStep(footer(1, 1))}`;
 
-function fixture(first = `python3 -m unittest sample_test.py && ${tapStep(footer(1, 1))}`, second = tap, failingPython = false) {
+let toolCacheRoot;
+const toolBodies = new Map();
+function immutableTool(name, body) {
+  const key = `${name}\0${body}`;
+  if (toolBodies.has(key)) return toolBodies.get(key);
+  toolCacheRoot ??= mkdtempSync(join(tmpdir(), 'ci-preflight-tools-'));
+  const hash = createHash('sha256').update(key).digest('hex');
+  const target = join(toolCacheRoot, `${name}-${hash}`);
+  writeFileSync(target, body, { mode: 0o755, flag: 'wx' });
+  chmodSync(target, 0o555);
+  toolBodies.set(key, target);
+  return target;
+}
+after(() => { if (toolCacheRoot) rmSync(toolCacheRoot, { recursive: true, force: true }); });
+
+function fixture(first = `python3 -m unittest sample_test.py && ${tapStep(footer(1, 1))}`, second = tap, failingPython = false, toolOverrides = {}) {
   const base = mkdtempSync(join(tmpdir(), 'ci-preflight-'));
   const repo = join(base, 'repo');
   const hostHome = join(base, 'host');
@@ -55,7 +71,11 @@ function fixture(first = `python3 -m unittest sample_test.py && ${tapStep(footer
     timeout: `#!/usr/bin/env node\nconst {spawnSync}=require('node:child_process');const fs=require('node:fs');const a=process.argv.slice(2);if(process.env.FAKE_TIMEOUT_CALLS)fs.appendFileSync(process.env.FAKE_TIMEOUT_CALLS,a.join(' ')+'\\n');if(process.env.FAKE_SETUP_TIMEOUT==='1'&&a.includes('clone'))process.exit(124);if(a.includes('/usr/bin/env')&&process.env.FAKE_STEP_RESULT){if(process.env.FAKE_STEP_RESULT==='signal')process.kill(process.pid,'SIGTERM');process.exit(Number(process.env.FAKE_STEP_RESULT));}a.shift();const seconds=Number(a.shift());const cmd=a.shift();const r=spawnSync(cmd,a,{stdio:'inherit',timeout:seconds*1000});process.exit(r.error?.code==='ETIMEDOUT'?124:r.status??75);\n`,
     rsync: `#!/bin/sh\nif [ "$FAKE_RSYNC_FAIL" = 1 ]; then echo 'transfer failed' >&2; exit 1; fi\ncp "$3" "\${4#*:}"\n`,
     ssh: `#!/bin/bash\nset -o pipefail\nprintf '%s\\n' "$*" >> "$FAKE_CALLS"\ntmp=$(mktemp)\ncat > "$tmp"\ncat "$tmp" >> "$FAKE_INPUTS"\nif [ "$FAKE_SSH_FAIL" = 1 ]; then echo unreachable >&2; exit 1; fi\nif [ "$FAKE_CLEANUP_FAIL" = 1 ] && grep -Fq 'rm -rf -- "$1"' "$tmp"; then echo 'cleanup unreachable' >&2; exit 1; fi\nif [ "$FAKE_NO_BIN_ZSH" = 1 ]; then sed 's#/bin/zsh#/missing-zsh#g' "$tmp" > "$tmp.nozsh"; mv "$tmp.nozsh" "$tmp"; fi\nfor item in "$@"; do last=$item; done\nsed "s#export PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin#export PATH=$FAKE_BIN:/usr/local/bin:/usr/bin:/bin#g" "$tmp" | HOME="$FAKE_HOST_HOME" PATH="$FAKE_BIN:$PATH" /bin/bash -c "$last"\nstatus=$?\nrm -f "$tmp"\nexit $status\n`,
-  })) writeFileSync(join(bin, name), body, { mode: 0o755 });
+  })) {
+    const content = Object.hasOwn(toolOverrides, name) ? toolOverrides[name] : body;
+    if (name === 'sudo') writeFileSync(join(bin, name), content, { mode: 0o755 });
+    else symlinkSync(immutableTool(name, content), join(bin, name));
+  }
   for (const args of [['init', '-q'], ['config', 'user.name', 'Fixture'], ['config', 'user.email', 'fixture@example.test'], ['add', '.github/workflows/pr-body.yml', '.agents/skills/ci-linux-preflight/scripts', 'sample_test.py'], ['commit', '-qm', 'fixture']]) {
     const result = exec(realGit, args, { cwd: repo });
     assert.equal(result.status, 0, result.stderr);
@@ -70,6 +90,35 @@ function fixture(first = `python3 -m unittest sample_test.py && ${tapStep(footer
 function summaryPath(result) { return result.stdout.match(/^Summary: (.+)$/m)?.[1]; }
 function runFixture(f, args = [], env = {}) { return run(['run', f.sha, '--repo', f.repo, ...args], { env: { ...f.env, ...env } }); }
 function runFixtureAsync(f, args = [], env = {}) { return runAsync(['run', f.sha, '--repo', f.repo, ...args], { env: { ...f.env, ...env } }); }
+
+test('fixture tools share immutable bodies while sudo rewrites and same-name variants stay isolated', () => {
+  const a = fixture(), b = fixture();
+  const shared = ['node', 'git', 'python3', 'zsh', 'ps', 'flock', 'timeout', 'rsync', 'ssh'];
+  for (const name of shared) {
+    const left = join(a.bin, name), right = join(b.bin, name);
+    assert.equal(lstatSync(left).isSymbolicLink(), true, name);
+    assert.equal(readlinkSync(left), readlinkSync(right), `${name} must reuse one body`);
+    assert.equal(statSync(left).mode & 0o222, 0, `${name} target must be immutable`);
+  }
+  assert.equal(new Set([a, b].flatMap(f => [...shared, 'sudo'].map(name => realpathSync(join(f.bin, name))))).size,
+    shared.length + 2, 'two fixtures create nine shared executables and two private sudo files');
+  assert.notEqual(a.repo, b.repo);
+  assert.notEqual(a.hostHome, b.hostHome);
+  assert.notEqual(a.calls, b.calls);
+  assert.equal(lstatSync(join(a.bin, 'sudo')).isSymbolicLink(), false);
+  assert.equal(lstatSync(join(b.bin, 'sudo')).isSymbolicLink(), false);
+  const original = readFileSync(join(b.bin, 'sudo'), 'utf8');
+  writeFileSync(join(a.bin, 'sudo'), '#!/bin/sh\nexit 42\n', { mode: 0o755 });
+  assert.equal(readFileSync(join(b.bin, 'sudo'), 'utf8'), original, 'sudo rewrite cannot affect another fixture');
+  assert.equal(exec(join(a.bin, 'sudo'), []).status, 42);
+  assert.equal(exec(join(b.bin, 'sudo'), []).status, 1);
+  const variant = fixture(undefined, undefined, false, { git: '#!/bin/sh\nexit 43\n' });
+  assert.notEqual(readlinkSync(join(variant.bin, 'git')), readlinkSync(join(a.bin, 'git')),
+    'same tool name with different bytes must not share a target');
+  assert.equal(readFileSync(join(variant.bin, 'git'), 'utf8'), '#!/bin/sh\nexit 43\n');
+  assert.equal(exec(join(variant.bin, 'git'), ['--version']).status, 43);
+  assert.equal(exec(join(a.bin, 'git'), ['--version'], { env: a.env }).status, 0);
+});
 
 test('repro rejects unsafe commands before SSH and captures each commit outcome', async () => {
   const f = fixture();
