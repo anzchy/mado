@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createAgy1005RepoFixture } from './fixtures/dispatch-repo.mjs';
 
@@ -246,6 +246,38 @@ test('agy fixture copies preserve base to c1 to head and isolation after mutatio
   assert.equal(b.head, a.head);
   assert.ok(fs.readFileSync(path.join(a.wt, '.git'), 'utf8').includes(a.repo));
   assert.ok(fs.readFileSync(path.join(b.wt, '.git'), 'utf8').includes(b.repo));
+});
+
+test('agy Herdr fixtures isolate simultaneous calls and malformed state', async t => {
+  const a = scenario(t);
+  const b = scenario(t);
+  const command = ['pane', 'read', PANE, '--source', 'visible'];
+  const launch = s => new Promise((resolve, reject) => {
+    const child = spawn(path.join(s.bin, 'herdr'), command, { env: s.env });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr, pid: child.pid }));
+  });
+  a.editPane(p => { p.input = 'only-a'; });
+  b.editPane(p => { p.input = 'only-b'; });
+  const [ar, br] = await Promise.all([launch(a), launch(b)]);
+  assert.equal(ar.status, 0, ar.stderr);
+  assert.equal(br.status, 0, br.stderr);
+  assert.notEqual(ar.pid, br.pid);
+  assert.match(ar.stdout, /only-a/);
+  assert.doesNotMatch(ar.stdout, /only-b/);
+  assert.match(br.stdout, /only-b/);
+  assert.doesNotMatch(br.stdout, /only-a/);
+  fs.writeFileSync(a.statePath, '{malformed');
+  const broken = await launch(a);
+  assert.notEqual(broken.status, 0);
+  assert.equal(broken.signal, null);
+  const again = await launch(b);
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /only-b/);
 });
 
 const promptFor = (s, n, dirOf = s.agyDir) => {
