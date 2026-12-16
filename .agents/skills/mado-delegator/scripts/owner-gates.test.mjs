@@ -147,7 +147,8 @@ source "$OWNER" \${=OWNER_ARGS} "$FIXTURE_DIR" fixture-sha run fixture-base
     COMPETITOR_LOCK: path.join(dir, 'scripts/heavy-lock.sh'), COMPETITOR_SCRIPT: path.join(dir, 'competitor.test.mjs'), COMPETITOR_MARKER: path.join(dir, 'competitor-ran'),
     MADO_HEAVY_LOCK: path.join(dir, 'heavy.lock'), MADO_MDPRO_LOCK: path.join(dir, 'shared.lock'),
     OWNER_GATES_MAX_LOAD: '', OWNER_GATES_MIN_MEM_FREE: '', OWNER_GATES_MAX_PRESSURE: '', MADO_GATES_PREFLIGHT: '',
-    INJECT_AT: options.injectAt ?? '', INJECT_PATH: path.join(out, `run-${options.injectArtifact ?? 'xcodegen.log'}`) });
+    INJECT_AT: options.injectAt ?? '', INJECT_PATH: path.join(out, `run-${options.injectArtifact ?? 'xcodegen.log'}`),
+    OWNER_GATES_ACCEPT_REPLAYS: undefined, OWNER_GATES_ACCEPT_WAIVERS: undefined });
   // The fake tools must win over the real xcodegen/Homebrew directories owner-gates.sh puts in front of PATH.
   env.OWNER_GATES_TOOL_PATH = bin;
   env.OWNER_GATES_SYSCTL = path.join(bin, 'sysctl');
@@ -756,6 +757,27 @@ test('898 fix2 WI-2 OWNER_GATES_ACCEPT_REPLAYS reaches the lane only in the dele
 
 // #898 fix2 WI-2 (opus L-new-1): the default role stays delegator (#892), but the summary says whether --role was passed,
 // so an implementer's run without --role cannot pass for the delegator's own run.
+test('fixture isolates both inherited acceptance lists while explicit overrides still reach the lane', t => {
+  const priorReplay = process.env.OWNER_GATES_ACCEPT_REPLAYS;
+  const priorWaiver = process.env.OWNER_GATES_ACCEPT_WAIVERS;
+  process.env.OWNER_GATES_ACCEPT_REPLAYS = 'parent-replay@aaaaaaaaaaaa';
+  process.env.OWNER_GATES_ACCEPT_WAIVERS = 'parent-waiver@bbbbbbbbbbbb';
+  try {
+    const marker = path.join(os.tmpdir(), `sep-inherited-${process.pid}`);
+    t.after(() => fs.rmSync(marker, { force: true }));
+    const f = fixture(t, 'pass', 2, true, { env: { SEP_MARKER: marker } });
+    assert.equal(f.result.status, 0, f.result.stderr + f.summary);
+    assert.deepEqual(fs.readFileSync(marker, 'utf8').split('\n').slice(9).filter(Boolean), []);
+    assert.equal(process.env.OWNER_GATES_ACCEPT_REPLAYS, 'parent-replay@aaaaaaaaaaaa');
+    assert.equal(process.env.OWNER_GATES_ACCEPT_WAIVERS, 'parent-waiver@bbbbbbbbbbbb');
+  } finally {
+    if (priorReplay === undefined) delete process.env.OWNER_GATES_ACCEPT_REPLAYS;
+    else process.env.OWNER_GATES_ACCEPT_REPLAYS = priorReplay;
+    if (priorWaiver === undefined) delete process.env.OWNER_GATES_ACCEPT_WAIVERS;
+    else process.env.OWNER_GATES_ACCEPT_WAIVERS = priorWaiver;
+  }
+});
+
 test('898 fix2 WI-2 the summary records whether the role was passed or defaulted', t => {
   for (const [args, source] of [[[], 'default (not passed)'], [['--role', 'delegator'], '--role'], [['--role', 'implementer'], '--role']]) {
     const f = fixture(t, 'pass', 2, true, { args });
