@@ -49,6 +49,7 @@ export function summarize(events, { baseline, budgetMs = 1800000, warningMs = 0,
     if (typeof e.file !== 'string' || typeof e.name !== 'string' || !Number.isInteger(e.nesting) || e.nesting < 0) continue;
     const duration = nonnegative(e.duration_ms) ? e.duration_ms : null;
     const row = { file: e.file, name: e.name, nesting: e.nesting, duration_ms: duration, exclusive_ms: duration, result: e.type };
+    if (e.type === 'todo' && e.todoFailed === true) row.todoFailed = true;
     cases.push(row);
     if (!fileMap.has(e.file)) fileMap.set(e.file, []);
     fileMap.get(e.file).push(row);

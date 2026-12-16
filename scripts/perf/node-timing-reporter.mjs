@@ -14,8 +14,9 @@ export default async function* nodeTimingReporter(source) {
   for await (const { type, data } of source) {
     const kind = type.replace(/^test:/, '');
     if (!['start', 'pass', 'fail', 'skip', 'todo', 'summary'].includes(kind)) continue;
-    const result = kind === 'pass' && data?.skip ? 'skip' : kind === 'pass' && data?.todo ? 'todo' : kind;
+    const result = (kind === 'pass' || kind === 'fail') && data?.todo ? 'todo' : kind === 'pass' && data?.skip ? 'skip' : kind;
     const record = { type: result };
+    if (result === 'todo' && kind === 'fail') record.todoFailed = true;
     if (typeof data?.file === 'string') record.file = normalizeFile(data.file);
     if (typeof data?.name === 'string') record.name = data.name;
     if (Number.isInteger(data?.nesting)) record.nesting = data.nesting;

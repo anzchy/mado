@@ -213,6 +213,27 @@ test('real cancellation keeps the tested process failure and terminal reports', 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a failing test.todo remains todo and does not turn the original success into failure', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-todo-fail-'));
+  try {
+    const fixture = path.join(dir, 'todo.test.mjs');
+    const spec = path.join(dir, 'spec.log');
+    const timing = path.join(dir, 'timing.ndjson');
+    writeFileSync(fixture, "import test from 'node:test'; test('expected failure', { todo: true }, () => { throw new Error('expected'); });\n");
+    const run = spawnSync(process.execPath, ['--test', '--test-reporter=spec',
+      `--test-reporter-destination=${spec}`, `--test-reporter=${path.join(here, 'node-timing-reporter.mjs')}`,
+      `--test-reporter-destination=${timing}`, fixture], { encoding: 'utf8', env: childEnv(), timeout: 3000 });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(readFileSync(spec, 'utf8'), /ℹ fail 0\n/);
+    assert.match(readFileSync(spec, 'utf8'), /ℹ todo 1\n/);
+    const report = summarize(parseEvents(readFileSync(timing, 'utf8')));
+    assert.equal(report.complete, true);
+    assert.equal(report.failed, false);
+    assert.equal(report.cases.find(x => x.name === 'expected failure').result, 'todo');
+    assert.equal(report.cases.find(x => x.name === 'expected failure').todoFailed, true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('CLI accepts explicit observations and baseline, writes output, and rejects bad arguments', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-cli-options-'));
   try {
