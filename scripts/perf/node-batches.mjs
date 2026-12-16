@@ -48,21 +48,73 @@ function validSelection(selection) {
   for (const file of selection.exceptions) if (selection.files.includes(file)) throw new Error(`selected exception: ${file}`);
 }
 function completeSpec(output) {
-  if (typeof output !== 'string' || !output.endsWith('\n')) return false;
+  if (typeof output !== 'string' || !output.endsWith('\n')) return null;
   const lines = output.trimEnd().split(/\r?\n/);
   const fields = ['tests', 'suites', 'pass', 'fail', 'cancelled', 'skipped', 'todo', 'duration_ms'];
   const values = {};
   for (const key of fields) {
     const matches = lines.filter(line => line.startsWith(`ℹ ${key} `));
-    if (matches.length !== 1 || !/^\d+(?:\.\d+)?$/.test(matches[0].slice(key.length + 3))) return false;
+    if (matches.length !== 1 || !/^\d+(?:\.\d+)?$/.test(matches[0].slice(key.length + 3))) return null;
     values[key] = Number(matches[0].slice(key.length + 3));
   }
-  return lines.at(-1) === `ℹ duration_ms ${values.duration_ms}` && values.tests > 0 && values.fail === 0 &&
-    values.cancelled === 0 && values.todo === 0 && values.tests === values.pass + values.skipped;
+  return lines.at(-1) === `ℹ duration_ms ${values.duration_ms}` && values.tests > 0 && values.pass > 0 &&
+    values.fail === 0 && values.cancelled === 0 && values.todo === 0 &&
+    values.tests === values.pass + values.skipped ? values : null;
 }
-function lockCommand(files) {
+// Node emits one file-scoped test:summary per process-isolated input, then one
+// cumulative summary. Keep the human spec reporter on stdout in parallel.
+export default async function* nodeBatchReporter(source) {
+  for await (const event of source) {
+    if (event.type === 'test:summary') yield JSON.stringify({ type: event.type, data: {
+      file: event.data.file ?? null, success: event.data.success, counts: event.data.counts,
+      duration_ms: event.data.duration_ms,
+    } }) + '\n';
+  }
+}
+function readFileSummaries(file, root, files, spec) {
+  const raw = fs.readFileSync(file, 'utf8');
+  if (!raw.endsWith('\n')) throw new Error('truncated per-file summary');
+  const lines = raw.trimEnd().split('\n');
+  if (lines.length !== files.length + 1) throw new Error('missing or duplicate per-file/global summary');
+  const records = lines.map(line => {
+    const item = JSON.parse(line);
+    if (JSON.stringify(item) !== line || Object.keys(item).sort().join(',') !== 'data,type' ||
+        item.type !== 'test:summary' || !item.data ||
+        Object.keys(item.data).sort().join(',') !== 'counts,duration_ms,file,success' ||
+        typeof item.data.success !== 'boolean' || !Number.isFinite(item.data.duration_ms) || item.data.duration_ms < 0)
+      throw new Error('invalid or duplicate-key test summary');
+    const counts = item.data.counts;
+    const keys = ['cancelled', 'failed', 'passed', 'skipped', 'suites', 'tests', 'todo', 'topLevel'];
+    if (!counts || Object.keys(counts).sort().join(',') !== keys.join(',') ||
+        keys.some(key => !Number.isSafeInteger(counts[key]) || counts[key] < 0) ||
+        counts.tests !== counts.passed + counts.skipped + counts.failed + counts.cancelled + counts.todo)
+      throw new Error('invalid test summary counts');
+    return item.data;
+  });
+  const perFile = records.slice(0, -1), total = records.at(-1);
+  for (let i = 0; i < files.length; i++) {
+    const item = perFile[i];
+    if (item.file !== path.resolve(root, files[i]) || !item.success ||
+        item.counts.tests === 0 || item.counts.passed === 0 ||
+        item.counts.failed || item.counts.cancelled || item.counts.todo)
+      throw new Error(`file summary mismatch: ${files[i]}`);
+  }
+  if (total.file !== null || !total.success || total.counts.tests === 0 || total.counts.passed === 0)
+    throw new Error('missing or unsuccessful cumulative summary');
+  for (const key of Object.keys(total.counts))
+    if (total.counts[key] !== perFile.reduce((sum, item) => sum + item.counts[key], 0))
+      throw new Error(`cumulative ${key} differs from file summaries`);
+  for (const [key, label] of [['tests','tests'], ['suites','suites'], ['passed','pass'], ['failed','fail'],
+    ['cancelled','cancelled'], ['skipped','skipped'], ['todo','todo']])
+    if (total.counts[key] !== spec[label]) throw new Error(`spec ${label} differs from cumulative summary`);
+  if (total.duration_ms !== spec.duration_ms) throw new Error('spec duration differs from cumulative summary');
+  return perFile.map((item, index) => ({ file: files[index], counts: item.counts, durationMs: item.duration_ms }));
+}
+function lockCommand(files, summaryPath) {
   return ['scripts/heavy-lock.sh', 'env', ...UNSET.flatMap(name => ['-u', name]),
-    'node', '--test', '--test-concurrency=1', '--test-reporter=spec', ...files];
+    'node', '--test', '--test-concurrency=1', '--test-reporter=spec',
+    `--test-reporter=${fileURLToPath(import.meta.url)}`,
+    '--test-reporter-destination=stdout', `--test-reporter-destination=${summaryPath}`, ...files];
 }
 async function runLock({ root, command, timeoutMs, env, signal }) {
   return new Promise(resolve => {
@@ -108,7 +160,7 @@ export async function runBatches({ root, head, base, batchSize = 8, budgetMs = 2
       !Number.isSafeInteger(batchSize) || batchSize < 1 || !Number.isSafeInteger(budgetMs) || budgetMs < 1)
     throw new Error('root, evidenceRoot, full head/base and positive batchSize/budgetMs required');
   const attempt = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID()}`;
-  const directory = path.join(evidenceRoot, attempt);
+  const directory = path.resolve(evidenceRoot, attempt);
   fs.mkdirSync(directory, { recursive: false });
   const now = deps.now ?? DEFAULT.now;
   const started = now(), deadline = started + budgetMs;
@@ -135,10 +187,13 @@ export async function runBatches({ root, head, base, batchSize = 8, budgetMs = 2
       if (remaining <= 0) throw new Error('whole-round budget exhausted');
       if (signal?.aborted) throw new Error('cancelled between batches');
       const files = frozen.files.slice(index, index + batchSize);
-      const command = lockCommand(files);
+      const summaryPath = path.join(directory, `batch-${result.batches.length}-summary.jsonl`);
+      if (fs.existsSync(summaryPath)) throw new Error('refusing to overwrite test summary');
+      const command = lockCommand(files, summaryPath);
       const batch = { index: result.batches.length, files, command, timeoutMs: remaining, exitCode: null,
         wallMs: null, queueMs: null, executionMs: null, cleanupMs: null, cleanup: 'unknown',
-        log: `batch-${result.batches.length}.log`, status: `batch-${result.batches.length}-status.json` };
+        log: `batch-${result.batches.length}.log`, status: `batch-${result.batches.length}-status.json`,
+        summary: path.basename(summaryPath) };
       result.batches.push(batch);
       save();
       const batchStart = now();
@@ -163,7 +218,10 @@ export async function runBatches({ root, head, base, batchSize = 8, budgetMs = 2
       if (run.exitCode !== 0 || batch.cleanup !== 'complete' || batch.commandExit !== 0 ||
           batch.timedOut !== false || batch.drainExpired !== false || batch.statusError)
         throw new Error(`batch ${batch.index} exit ${run.exitCode}; cleanup ${batch.cleanup}; status ${batch.statusError ?? 'recorded'}`);
-      if (!completeSpec(run.output)) throw new Error(`batch ${batch.index} incomplete or failed test footer`);
+      const spec = completeSpec(run.output);
+      if (!spec) throw new Error(`batch ${batch.index} incomplete or failed test footer`);
+      batch.filesCompleted = readFileSummaries(summaryPath, root, files, spec);
+      save();
       if (now() > deadline) throw new Error('whole-round budget exhausted');
     }
     await boundary();

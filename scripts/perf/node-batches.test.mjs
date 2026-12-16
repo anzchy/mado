@@ -23,6 +23,17 @@ function fixture({ files = ['a.test.mjs', 'b.test.mjs', 'c.test.mjs'], exception
       const outcome = outcomes.shift() ?? {};
       tick += outcome.elapsed ?? 5;
       if (outcome.mutate) outcome.mutate({ setIdentity: value => identity = value, setSelection: value => selected = value });
+      if (outcome.output === undefined) {
+        const n = batch.files.length;
+        outcome.output = `✔ fixture (1ms)\nℹ tests ${n}\nℹ suites 0\nℹ pass ${n}\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1\n`;
+      }
+      const summaryPath = command.find(arg => arg.startsWith('--test-reporter-destination=') && !arg.endsWith('stdout'))?.split('=').slice(1).join('=');
+      if (summaryPath) {
+        const counts = n => ({ tests:n, failed:0, passed:n, cancelled:0, skipped:0, todo:0, topLevel:n, suites:0 });
+        const records = batch.files.map(file => ({ type:'test:summary', data:{ file:path.resolve('/fixture', file), success:true, counts:counts(1), duration_ms:1 } }));
+        records.push({ type:'test:summary', data:{ file:null, success:true, counts:counts(batch.files.length), duration_ms:1 } });
+        writeFileSync(summaryPath, records.map(item => JSON.stringify(item)).join('\n') + '\n');
+      }
       if (!outcome.noStatus) writeFileSync(env.MADO_HEAVY_STATUS_PATH, outcome.statusText ?? JSON.stringify(outcome.status ?? {
         id: 'fixture', supervisor: 123, cleanup: outcome.cleanup ?? 'complete',
         commandExit: outcome.exitCode ?? 0, timedOut: false, drainExpired: false,
@@ -147,11 +158,29 @@ if (mode !== 'missing-status') {
   fs.writeFileSync(process.env.MADO_HEAVY_STATUS_PATH, source);
 }
 const executed = mode === 'omit-second' ? files.slice(0, 1) : files;
+const destinations = process.argv.slice(2).filter(arg => arg.startsWith('--test-reporter-destination='));
+const summaryPath = destinations.at(-1)?.slice('--test-reporter-destination='.length);
+const counts = n => ({tests:n,failed:0,passed:n,cancelled:0,skipped:0,todo:0,topLevel:n,suites:0});
+let summaries = executed.map(file => ({type:'test:summary',data:{success:true,counts:counts(1),duration_ms:1,file:path.resolve(root,file)}}));
+if (mode === 'missing-file-summary') summaries = summaries.slice(0, 1);
+if (mode === 'extra-file-summary') summaries.push({type:'test:summary',data:{success:true,counts:counts(1),duration_ms:1,file:path.resolve(root,'scripts/perf/extra.test.mjs')}});
+if (mode === 'duplicate-file-summary') summaries.push(summaries[0]);
+if (mode === 'wrong-file-summary') summaries[0] = {...summaries[0],data:{...summaries[0].data,file:path.resolve(root,'scripts/perf/wrong.test.mjs')}};
+let count = mode === 'omit-second' ? files.length : executed.length;
+if (mode === 'zero-tests') count = 0;
+let total = {type:'test:summary',data:{success:true,counts:counts(mode === 'total-mismatch' ? count + 1 : count),duration_ms:1}};
+total = {...total, data:{file:null, ...total.data}};
+if (mode === 'all-skipped') {
+  summaries = summaries.map(item => ({...item,data:{...item.data,counts:{...item.data.counts,passed:0,skipped:1}}}));
+  total = {...total,data:{...total.data,counts:{...total.data.counts,passed:0,skipped:count}}};
+}
+if (mode !== 'missing-global') summaries.push(total);
+if (mode === 'duplicate-global') summaries.push(total);
+if (summaryPath) fs.writeFileSync(summaryPath, summaries.map(item => JSON.stringify(item)).join('\n') + '\n');
 for (const file of executed) process.stdout.write('✔ ' + path.basename(file) + ' (1ms)\n');
-const count = mode === 'omit-second' ? files.length : executed.length;
 process.stdout.write('ℹ tests ' + count + '\n');
 if (mode === 'duplicate-count') process.stdout.write('ℹ tests ' + count + '\n');
-process.stdout.write('ℹ suites 0\nℹ pass ' + (mode === 'bad-count' ? count - 1 : count) + '\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1\n');
+process.stdout.write('ℹ suites 0\nℹ pass ' + (mode === 'bad-count' ? count - 1 : mode === 'all-skipped' ? 0 : count) + '\nℹ fail 0\nℹ cancelled 0\nℹ skipped ' + (mode === 'all-skipped' ? count : 0) + '\nℹ todo 0\nℹ duration_ms 1\n');
 process.exitCode = mode === 'fail' ? 1 : 0;
 `;
 function gitFixture() {
@@ -257,4 +286,46 @@ test('CLI fixture: failed process, absent or malformed status, and corrupt count
       assert(result.reason, mode);
     }
   } finally { f.dispose(); }
+});
+test('WI-1 CLI refuses one of two selected files omitted behind forged complete totals', () => {
+  const f = gitFixture();
+  try {
+    const { run, result, calls } = cliAttempt(f, { mode: 'omit-second', batchSize: 2 });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].files, ['scripts/perf/one.test.mjs', 'scripts/perf/two.test.mjs']);
+    assert.equal(run.status, 1, JSON.stringify(result));
+    assert.equal(result.outcome, 'failed');
+  } finally { f.dispose(); }
+});
+test('WI-1 CLI rejects missing, extra, duplicate, wrong and contradictory file summaries', () => {
+  const f = gitFixture();
+  try {
+    for (const mode of ['missing-file-summary', 'extra-file-summary', 'duplicate-file-summary',
+      'wrong-file-summary', 'missing-global', 'duplicate-global', 'total-mismatch', 'zero-tests', 'all-skipped']) {
+      const { run, result } = cliAttempt(f, { mode, batchSize: 2 });
+      assert.equal(run.status, 1, `${mode}: ${JSON.stringify(result)}`);
+      assert.equal(result.outcome, 'failed', mode);
+    }
+  } finally { f.dispose(); }
+});
+test('WI-1 Node reporter emits one file summary per input and one cumulative summary', () => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'node-batches-reporter-')));
+  try {
+    const files = ['one.test.mjs', 'two.test.mjs'].map(name => path.join(dir, name));
+    for (const [index, file] of files.entries()) writeFileSync(file,
+      `import test from 'node:test';\ntest('small-${index}', () => {});\n`);
+    const destination = path.join(dir, 'summaries.jsonl');
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const output = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
+      `--test-reporter=${path.join(sourceRoot, 'scripts/perf/node-batches.mjs')}`,
+      '--test-reporter-destination=stdout', `--test-reporter-destination=${destination}`, ...files],
+    { cwd: dir, env, encoding: 'utf8', timeout: 5000 });
+    assert.equal(output.status, 0, output.stderr);
+    assert.match(output.stdout, /ℹ tests 2/);
+    const summaries = readFileSync(destination, 'utf8').trimEnd().split('\n').map(JSON.parse);
+    assert.deepEqual(summaries.map(item => item.data.file), [...files, null]);
+    assert.deepEqual(summaries.map(item => item.data.counts.tests), [1, 1, 2]);
+    assert(summaries.every(item => item.type === 'test:summary' && item.data.success));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
