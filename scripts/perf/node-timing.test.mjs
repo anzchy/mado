@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,11 @@ import nodeTimingReporter, { normalizeFile } from './node-timing-reporter.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const event = (type, file, name, nesting, duration_ms) => ({ type, file, name, nesting, duration_ms });
+const childEnv = () => {
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  return env;
+};
 
 test('file-qualified cases and nested suite time do not double count', () => {
   const events = [
@@ -64,9 +69,7 @@ test('real Node fixture: reporter captures file and case time; failed test exit 
     writeFileSync(passing, "import test from 'node:test'; import assert from 'node:assert/strict'; test('outer', async t => { await t.test('same', () => assert.ok(true)); });\n");
     writeFileSync(failing, "import test from 'node:test'; test('same', () => { throw new Error('expected failure'); });\n");
     for (const [file, code] of [[passing, 0], [failing, 1]]) {
-      const env = { ...process.env };
-      delete env.NODE_TEST_CONTEXT;
-      const run = spawnSync(process.execPath, ['--test', `--test-reporter=${path.join(here, 'node-timing-reporter.mjs')}`, file], { encoding: 'utf8', env });
+      const run = spawnSync(process.execPath, ['--test', `--test-reporter=${path.join(here, 'node-timing-reporter.mjs')}`, file], { encoding: 'utf8', env: childEnv() });
       assert.equal(run.status, code, run.stderr);
       const summary = summarize(parseEvents(run.stdout));
       assert.equal(summary.complete, true, JSON.stringify({stdout: run.stdout, stderr: run.stderr, summary}));
@@ -128,4 +131,122 @@ test('reporter emits one line per supported event and preserves summary state', 
   assert.deepEqual(lines.map(x => x.type), ['start', 'pass', 'summary']);
   assert.equal(lines[1].duration_ms, 3);
   assert.equal(lines[2].success, true);
+});
+
+test('valid and damaged NDJSON require one terminal newline-closed summary', () => {
+  const file = 'scripts/a.test.mjs';
+  const complete = [event('start', file, 'case', 0), event('pass', file, 'case', 0, 3),
+    { type: 'summary', duration_ms: 5, success: true }].map(JSON.stringify).join('\n') + '\n';
+  assert.equal(summarize(parseEvents(complete)).complete, true);
+  for (const damaged of [
+    complete.trimEnd(),
+    complete + '{',
+    complete + JSON.stringify({ type: 'summary', duration_ms: 5, success: true }) + '\n',
+    complete.replace('{"type":"summary"', '{broken:"summary"'),
+  ]) {
+    const result = summarize(parseEvents(damaged));
+    assert.equal(result.complete, false, damaged);
+    assert.equal(result.duration_ms, null);
+    assert.equal(result.headroom_ms, null);
+  }
+});
+
+test('historical spec rejects duplicate, contradictory, and cut footers', () => {
+  const footer = 'ℹ tests 2\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 1\nℹ todo 0\nℹ duration_ms 10\n';
+  assert.equal(summarizeSpecLog('✔ passed (1ms)\n﹣ skipped (0ms) # SKIP\n' + footer).complete, true);
+  for (const damaged of [footer.slice(0, -1), footer + footer,
+    footer.replace('ℹ tests 2', 'ℹ tests 3'), footer + 'trailing output\n',
+    footer.replace('ℹ duration_ms 10', 'ℹ duration_ms NaN')]) {
+    const report = summarizeSpecLog(damaged);
+    assert.equal(report.complete, false, damaged);
+    assert.equal(report.duration_ms, null);
+  }
+});
+
+test('one real Node command writes compatible spec and timing reports for nested, skip, and same-name files', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-dual-reporter-'));
+  try {
+    mkdirSync(path.join(dir, 'one'));
+    mkdirSync(path.join(dir, 'two'));
+    const one = path.join(dir, 'one', 'same.test.mjs');
+    const two = path.join(dir, 'two', 'same.test.mjs');
+    const spec = path.join(dir, 'spec.log');
+    const timing = path.join(dir, 'timing.ndjson');
+    writeFileSync(one, "import test from 'node:test'; test('parent', async t => { await t.test('same', () => {}); await t.test('skipped', { skip: true }, () => {}); });\n");
+    writeFileSync(two, "import test from 'node:test'; test('same', () => {});\n");
+    const run = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
+      `--test-reporter-destination=${spec}`, `--test-reporter=${path.join(here, 'node-timing-reporter.mjs')}`,
+      `--test-reporter-destination=${timing}`, one, two], { encoding: 'utf8', env: childEnv() });
+    assert.equal(run.status, 0, run.stderr);
+    const specReport = summarizeSpecLog(readFileSync(spec, 'utf8'));
+    const timingReport = summarize(parseEvents(readFileSync(timing, 'utf8')));
+    assert.equal(specReport.complete, true);
+    assert.match(readFileSync(spec, 'utf8'), /ℹ skipped 1/);
+    assert.equal(timingReport.complete, true);
+    assert.ok(Math.abs(specReport.duration_ms - timingReport.duration_ms) < 1);
+    assert.equal(timingReport.files.length, 2);
+    assert.notEqual(timingReport.files[0].file, timingReport.files[1].file);
+    assert.equal(timingReport.cases.filter(x => x.name === 'same').length, 2);
+    assert.ok(timingReport.cases.some(x => x.name === 'skipped'));
+    assert.equal(timingReport.cases.find(x => x.name === 'parent').nesting, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('real cancellation keeps the tested process failure and terminal reports', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-cancel-'));
+  try {
+    const fixture = path.join(dir, 'cancel.test.mjs');
+    const spec = path.join(dir, 'spec.log');
+    const timing = path.join(dir, 'timing.ndjson');
+    writeFileSync(fixture, "import test from 'node:test'; const controller = new AbortController(); controller.abort(); test('cancelled', { signal: controller.signal }, () => {});\n");
+    const run = spawnSync(process.execPath, ['--test', '--test-reporter=spec',
+      `--test-reporter-destination=${spec}`, `--test-reporter=${path.join(here, 'node-timing-reporter.mjs')}`,
+      `--test-reporter-destination=${timing}`, fixture], { encoding: 'utf8', env: childEnv(), timeout: 3000 });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(readFileSync(spec, 'utf8'), /AbortError/);
+    const report = summarize(parseEvents(readFileSync(timing, 'utf8')));
+    assert.equal(report.complete, true);
+    assert.equal(report.failed, true);
+    assert.ok(report.cases.some(x => x.name === 'cancelled' && x.result === 'fail'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CLI accepts explicit observations and baseline, writes output, and rejects bad arguments', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-cli-options-'));
+  try {
+    const input = path.join(dir, 'events.ndjson');
+    const baseline = path.join(dir, 'baseline.json');
+    const observations = path.join(dir, 'observations.json');
+    const output = path.join(dir, 'report.json');
+    writeFileSync(input, [event('pass', 'scripts/a.test.mjs', 'case', 0, 12),
+      { type: 'summary', duration_ms: 13, success: true }].map(JSON.stringify).join('\n') + '\n');
+    writeFileSync(baseline, JSON.stringify({ files: [{ file: 'scripts/a.test.mjs', duration_ms: 10 }] }));
+    writeFileSync(observations, JSON.stringify({ processStarts: 2, activeWaitMs: 5, lockWaitMs: 1 }));
+    const args = [path.join(here, 'node-timing.mjs'), input, '--baseline', baseline, '--observations', observations,
+      '--warning-ms', '1', '--budget-ms', '12', '--out', output];
+    const run = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, '');
+    const report = JSON.parse(readFileSync(output, 'utf8'));
+    assert.equal(report.files[0].delta_ms, 2);
+    assert.equal(report.files[0].warning, true);
+    assert.equal(report.observations.processStarts, 2);
+    assert.equal(report.observations.lockWaitMs, 1);
+    assert.equal(report.budgetWarning, true);
+    assert.equal(spawnSync(process.execPath, [path.join(here, 'node-timing.mjs'), input, '--budget-ms', '-1']).status, 2);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CLI reads a complete spec log and leaves per-file measurements unknown', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-cli-spec-'));
+  try {
+    const file = path.join(dir, 'node.log');
+    writeFileSync(file, '✔ passed (1ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 10\n');
+    const run = spawnSync(process.execPath, [path.join(here, 'node-timing.mjs'), file, '--spec-log', '--budget-ms', '20'], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const report = JSON.parse(run.stdout);
+    assert.equal(report.complete, true);
+    assert.equal(report.headroom_ms, 10);
+    assert.deepEqual(report.files, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -13,6 +13,20 @@ exit "$status"
 
 Capture the tested command's status immediately. The offline diagnostic exits zero for a parsed report, even when tests failed or a budget warning fired; its own input/usage errors exit 2. It never authorizes a gate pass. Use a fresh evidence path for each attempt and retain failed and interrupted event streams. Do not run the full Node lane just to populate this diagnostic.
 
+For a short local comparison, Node can emit both formats in one test command:
+
+```sh
+node --test --test-concurrency=1 \
+  --test-reporter=spec --test-reporter-destination=.build/sample-spec.log \
+  --test-reporter=./scripts/perf/node-timing-reporter.mjs --test-reporter-destination=.build/sample-timing.ndjson \
+  scripts/perf/node-timing.test.mjs
+status=$?
+node scripts/perf/node-timing.mjs .build/sample-timing.ndjson --out .build/sample-timing-report.json
+exit "$status"
+```
+
+The focused regression exercises this two-reporter invocation with real nested and skipped tests and two same-named files in different directories. This command is only a local sample; the existing owner-gates command still uses its original spec reporter.
+
 The report lists each file and case with Node's measured duration. The command prints the slowest 15 files to stderr. Each file uses its Node file summary duration when present; otherwise it sums only top-level tests. Case `exclusive_ms` subtracts direct child durations from the parent. This prevents counting suite parents and children twice. Results with no measured duration remain `null`. A final overall Node summary is required for `complete: true`; a truncated or malformed stream retains `lastProgress` and has unknown total duration and headroom. The actual tested process status remains the shell's `status`, not the report's inferred `exitCode`.
 
 Use a previous JSON report to compare the same repository-relative file identities:
@@ -31,6 +45,8 @@ node scripts/perf/node-timing.mjs /path/to/owner-gates-node.log --spec-log --bud
 
 The historical mode requires exactly one complete set of Node footer totals and a terminal `ℹ duration_ms` line. It can report the measured total and remaining budget, or the last visible result for an interrupted log. The spec log has no reliable per-file identity or process/wait observations, so file and case rankings stay empty and those observations stay unknown. A truncated 1,800-second run is a lower bound on elapsed time, not a completed 1,800-second suite. This tool never edits the original log.
 
+Current limitations found by the focused two-reporter check: a skipped Node test is labeled `pass` in timing events because skip metadata is dropped; the spec reader calls a complete failing spec log incomplete when Node appends failure details after its footer; an unknown NDJSON event before an otherwise valid summary is not rejected. An isolated footer with no result rows can also be accepted as complete. Treat these as reasons to review raw evidence before wiring this into any gate. No production code change for these cases is included in this local test supplement.
+
 ## Local evidence and limits
 
-The focused fixture runs a real Node test process with a nested passing case and a separate failing case. On this worktree, the direct focused suite passed 9/9 tests, including the fixture and offline CLI warning regression. In-process V8 coverage for these two modules was 98.10% lines, 77.34% branches, and 95.00% functions; the subprocess fixture also exercises the reporter and is not included in those in-process percentages. A read-only analysis of historical `i967-r5-node.log` yielded 1,228,081.0435 ms and 571,918.9565 ms against an 1,800,000 ms budget for that historical completed run. The referenced `i1060-fix1-da1a3a21-delegator-gates-node.log` is incomplete: its duration and headroom are unknown. These observations do not establish current full-suite performance or resolve the 1,800-second timeout.
+The focused fixtures run real Node test processes for nested passes, skips, ordinary failures, and an immediately aborted test. On this worktree, the focused suite passed 15/15 tests in 903.207125 ms. In-process V8 coverage for these two modules was 100.00% lines, 87.10% branches, and 100.00% functions; subprocess execution is not merged into those percentages. Uncovered branches include malformed option combinations and unusual event shapes; high line coverage does not validate the semantic gaps above. A read-only analysis of historical `i967-r5-node.log` yielded 1,228,081.0435 ms and 571,918.9565 ms against an 1,800,000 ms budget for that historical completed run. The referenced `i1060-fix1-da1a3a21-delegator-gates-node.log` is incomplete: its duration and headroom are unknown. These observations do not establish current full-suite performance or resolve the 1,800-second timeout.
