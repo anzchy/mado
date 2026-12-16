@@ -4,6 +4,23 @@ import { pathToFileURL } from 'node:url';
 const finished = new Set(['pass', 'fail', 'skip', 'todo']);
 const allowed = new Set(['start', ...finished, 'summary']);
 const nonnegative = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const countKeys = ['tests', 'suites', 'passed', 'failed', 'cancelled', 'skipped', 'todo'];
+
+function matchesCounts(summary, rows) {
+  if (!summary || !Object.hasOwn(summary, 'counts')) return true;
+  const counts = summary.counts;
+  if (!counts || typeof counts !== 'object' || countKeys.some(key => !Number.isSafeInteger(counts[key]) || counts[key] < 0)) return false;
+  if (counts.tests !== counts.passed + counts.failed + counts.cancelled + counts.skipped + counts.todo) return false;
+  const tests = rows.filter(row => row.kind === 'test');
+  const suites = rows.filter(row => row.kind === 'suite');
+  if (tests.length !== counts.tests || suites.length !== counts.suites || rows.length !== tests.length + suites.length) return false;
+  if (counts.topLevel !== undefined && (!Number.isSafeInteger(counts.topLevel) || counts.topLevel !== rows.filter(row => row.nesting === 0).length)) return false;
+  return tests.filter(row => row.result === 'pass').length === counts.passed &&
+    tests.filter(row => row.result === 'fail').length === counts.failed + counts.cancelled &&
+    tests.filter(row => row.result === 'skip').length === counts.skipped &&
+    tests.filter(row => row.result === 'todo').length === counts.todo &&
+    summary.success === (counts.failed + counts.cancelled === 0);
+}
 
 export function parseEvents(text) {
   const events = [];
@@ -30,6 +47,7 @@ export function summarize(events, { baseline, budgetMs = 1800000, warningMs = 0,
   const fileSummaries = new Map(events.filter(e => e.type === 'summary' && typeof e.file === 'string' && nonnegative(e.duration_ms)).map(e => [e.file, e.duration_ms]));
   let lastProgress = null, failed = false, valid = true, resultCount = 0;
   const starts = new Map(), results = new Map();
+  const occurrences = new Map();
   for (const e of events) {
     if (!e || !allowed.has(e.type)) { valid = false; continue; }
     if (e.type === 'summary') {
@@ -48,7 +66,13 @@ export function summarize(events, { baseline, budgetMs = 1800000, warningMs = 0,
     if (e.type === 'fail') failed = true;
     if (typeof e.file !== 'string' || typeof e.name !== 'string' || !Number.isInteger(e.nesting) || e.nesting < 0) continue;
     const duration = nonnegative(e.duration_ms) ? e.duration_ms : null;
-    const row = { file: e.file, name: e.name, nesting: e.nesting, duration_ms: duration, exclusive_ms: duration, result: e.type };
+    if (e.kind !== undefined && e.kind !== 'test' && e.kind !== 'suite') valid = false;
+    const occurrenceKey = JSON.stringify([e.file, e.name, e.nesting, e.kind ?? null]);
+    const occurrence = (occurrences.get(occurrenceKey) ?? 0) + 1;
+    occurrences.set(occurrenceKey, occurrence);
+    const row = { file: e.file, name: e.name, nesting: e.nesting, duration_ms: duration, exclusive_ms: duration,
+      result: e.type, kind: e.kind ?? null, occurrence };
+    if (e.type === 'skip' || e.type === 'todo') row.reason = typeof e.reason === 'string' && e.reason.length ? e.reason : null;
     if (e.type === 'todo' && e.todoFailed === true) row.todoFailed = true;
     cases.push(row);
     if (!fileMap.has(e.file)) fileMap.set(e.file, []);
@@ -57,6 +81,10 @@ export function summarize(events, { baseline, budgetMs = 1800000, warningMs = 0,
   if (starts.size && [...starts].some(([key, count]) => results.get(key) !== count)) valid = false;
   if (starts.size && [...results].some(([key, count]) => starts.get(key) !== count)) valid = false;
   if (summary?.success === true && failed) valid = false;
+  if (!matchesCounts(summary, cases)) valid = false;
+  for (const fileSummary of events.filter(e => e?.type === 'summary' && typeof e.file === 'string')) {
+    if (!matchesCounts(fileSummary, fileMap.get(fileSummary.file) ?? [])) valid = false;
+  }
   // Node emits child results before parent results. A parent owns the child wall time;
   // subtract only direct children for exclusive case timing, never sum parent and child.
   for (const rows of fileMap.values()) {
@@ -84,7 +112,7 @@ export function summarize(events, { baseline, budgetMs = 1800000, warningMs = 0,
   return { schemaVersion: 1, complete, failed: failed || summary?.success === false,
     exitCode: failed || summary?.success === false ? 1 : complete ? 0 : null,
     parseError: Boolean(events.parseError), duration_ms, headroom_ms: duration_ms === null ? null : budgetMs - duration_ms,
-    budgetWarning: duration_ms !== null && duration_ms > budgetMs,
+    budgetWarning: duration_ms !== null && duration_ms > budgetMs, counts: complete ? summary.counts ?? null : null,
     lastProgress, files, cases, observations: { processStarts: known('processStarts'), activeWaitMs: known('activeWaitMs'), lockWaitMs: known('lockWaitMs') } };
 }
 

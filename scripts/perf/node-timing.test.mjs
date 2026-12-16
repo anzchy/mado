@@ -323,3 +323,39 @@ test('CLI runs through a symlink and writes the requested report', () => {
     assert.equal(JSON.parse(readFileSync(output, 'utf8')).duration_ms, 3);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('real suite events retain reasons, duplicate occurrences, nesting and verified terminal counts', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-counts-'));
+  try {
+    const fixture = path.join(dir, 'suite.test.mjs');
+    writeFileSync(fixture, "import { describe, it } from 'node:test'; describe('group', () => { it('same', () => {}); it('same', () => {}); it('skip reason', { skip: 'later' }, () => {}); it('skip bare', { skip: true }, () => {}); it('todo reason', { todo: 'pending' }, () => {}); it('todo bare', { todo: true }, () => {}); describe('nested', () => { it('inner', () => {}); }); });\n");
+    const nodeBin = process.env.MADO_NODE_COMPARE_BIN || process.execPath;
+    const run = spawnSync(nodeBin, ['--test', `--test-reporter=${path.join(here, 'node-timing-reporter.mjs')}`, fixture],
+      { encoding: 'utf8', env: childEnv(), timeout: 3000 });
+    assert.equal(run.status, 0, run.stderr);
+    const events = parseEvents(run.stdout);
+    const report = summarize(events);
+    assert.equal(report.complete, true, run.stdout);
+    assert.ok(report.counts, 'the observed Node terminal counts must be retained');
+    assert.deepEqual([report.counts.tests, report.counts.suites, report.counts.passed,
+      report.counts.skipped, report.counts.todo, report.counts.topLevel], [7, 2, 3, 2, 2, 1]);
+    assert.equal(report.cases.filter(x => x.kind === 'test').length, 7);
+    assert.equal(report.cases.filter(x => x.kind === 'suite').length, 2);
+    assert.deepEqual(report.cases.filter(x => x.name === 'same').map(x => x.occurrence), [1, 2]);
+    assert.equal(report.cases.find(x => x.name === 'nested').nesting, 1);
+    assert.equal(report.cases.find(x => x.name === 'inner').nesting, 2);
+    for (const [name, reason] of [['skip reason', 'later'], ['skip bare', null],
+      ['todo reason', 'pending'], ['todo bare', null]]) {
+      assert.equal(report.cases.find(x => x.name === name).reason, reason);
+    }
+    const removed = [...events];
+    removed.splice(removed.findIndex(x => x.type === 'start' && x.name === 'same'), 1);
+    removed.splice(removed.findIndex(x => x.type === 'pass' && x.name === 'same'), 1);
+    const incomplete = summarize(removed);
+    assert.equal(incomplete.complete, false, 'terminal counts must detect a missing matched pair');
+    assert.equal(incomplete.duration_ms, null);
+    const inconsistent = events.map(x => x.type === 'summary' && !x.file
+      ? { ...x, counts: { ...x.counts, passed: x.counts.passed + 1 } } : x);
+    assert.equal(summarize(inconsistent).complete, false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
