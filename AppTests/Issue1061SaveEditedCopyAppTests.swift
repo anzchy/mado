@@ -391,7 +391,11 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
         }
         controller.rotate(.right, actionName: "Rotate Right")
         controller.requestSaveEditedCopy()
+        // #1065 fix1: the menu's rotate waits while a Save Copy runs; a recipe change reaching the session still
+        // abandons the queued command.
         controller.rotate(.left, actionName: "Rotate Left")
+        #expect(controller.session.editRecipe.orientation == Orientation(quarterTurns: 1))
+        controller.session.rotate(.left, undoManager: controller.window?.undoManager, actionName: "Rotate Left")
         let second = try #require(controller.editedCopyTask)
         #expect(await second.value == .cancelled)
         #expect(spy.options == nil)
@@ -645,6 +649,8 @@ private final class Issue1061FirstWriteRefusal: @unchecked Sendable {
         let pending = Task { try await controller.saveEditedCopy() }
         try await waitUntil("writer held", timeout: .seconds(30)) { await hold.entered }
         #expect(try await controller.saveEditedCopy() == .cancelled)
+        // #1065: leaving the unsaved rotation asks first; 不保存 moves on while the held copy is still writing.
+        context.ui.answer = .discard
         controller.openInput([context.second])
         try await waitUntil("second image shown", timeout: .seconds(30)) {
             controller.session.imageLoader.fileURL == context.second && controller.session.imageStatus == .showing

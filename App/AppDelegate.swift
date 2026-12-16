@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var diagnosticsWindow: DiagnosticsWindow?
     private(set) var shortcutWindow: ShortcutWindow?
     private var windowController: CanvasWindowController?
+    private lazy var editQuit = EditQuitController { [weak self] in self?.windowController.map { [$0] } ?? [] }
     #if DEBUG && PICSEE_UI_TEST_FIXTURE
     private var uiTestFixtureRoot: URL?
     #endif
@@ -185,9 +186,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowController?.reconcileStandaloneImage()
     }
 
-    /// #690: quitting with unsaved Annotate Mode marks asks 存储/不存储/取消 first.
+    /// #1066: ⌘Q, logout and restart ask once over every window with unsaved edits (today at most one).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        windowController?.annotateShouldTerminate() ?? .terminateNow
+        editQuit.shouldTerminate()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

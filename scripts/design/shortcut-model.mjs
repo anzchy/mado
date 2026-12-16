@@ -67,7 +67,6 @@ const DISPLAY_PANEL_ESC = 'Esc closes the open Display panel, a popover dismissa
 // enters it, and V and R, its tools (key:annotate-*).
 const ANNOTATE_ONLY = 'only in Annotate Mode';
 const RECORDER = 'Esc cancels and Delete clears the Capture shortcut recorder in Settings › 截图 (#685), not a Mado command';
-const ANNOTATE_SHEET = 'Esc and Return answer the unsaved-marks sheet (取消 / 存储), a sheet\'s own buttons, not a command';
 const HELPER_EDIT_KEYS = 'the positions of ⌘A/C/X/V/Z in the Capture helper\'s text panel on a non-Latin layout (#687c fix r2), not a Mado command';
 export const KEY_SITES = {
   'Packages/MadoKit/Sources/MadoMacUI/Grid/GridBrowserView.swift': {
@@ -101,8 +100,6 @@ export const KEY_SITES = {
     124: { excluded: ANNOTATE_ONLY }, 125: { excluded: ANNOTATE_ONLY }, 126: { excluded: ANNOTATE_ONLY },
     51: { excluded: ANNOTATE_ONLY }, 117: { excluded: ANNOTATE_ONLY }, 36: { excluded: ANNOTATE_ONLY },
     76: { excluded: ANNOTATE_ONLY } },
-  'App/CanvasWindowController+AnnotateUI.swift': { 53: { excluded: ANNOTATE_SHEET }, 36: { excluded: ANNOTATE_SHEET },
-    76: { excluded: ANNOTATE_SHEET } },
   'App/CaptureHelper/CaptureRecogniseText.swift': { 0: { excluded: HELPER_EDIT_KEYS }, 8: { excluded: HELPER_EDIT_KEYS },
     7: { excluded: HELPER_EDIT_KEYS }, 9: { excluded: HELPER_EDIT_KEYS }, 6: { excluded: HELPER_EDIT_KEYS } },
   'App/CaptureHelper/CaptureSelectionPanel.swift': { 53: { excluded: 'Esc cancels a transient helper Capture selection, not a Mado command' } },

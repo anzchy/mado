@@ -343,9 +343,15 @@ public actor ThumbnailDiskCache: ThumbnailCaching, CacheMaintenance {
               resident == nil || ticket.generation == CacheIndexLocks.shared.generation(for: directory) else { return nil }
         try Task.checkCancellation()
         touch(ticket.key.filename)
+        // The source's own type, not the cached PNG payload's: the viewer decides from it whether the image can be
+        // rotated or saved as an edited copy (#1065 fix2, EDIT-01). A resident image already knows it; otherwise only
+        // the source's header is read, after the fingerprint above has read the whole file.
+        let sourceType = resident?.formatIdentifier ?? CGImageSourceCreateWithURL(ticket.request.fileURL as CFURL,
+            [kCGImageSourceShouldCache: false] as CFDictionary).flatMap { CGImageSourceGetType($0) as String? }
         return DecodedImage(image: image,
             sourcePixelSize: CGSize(width: row.sourceWidth, height: row.sourceHeight),
-            revision: render.revision, itemID: render.itemID, accessPermit: ticket.request.accessPermit)
+            formatIdentifier: sourceType, revision: render.revision, itemID: render.itemID,
+            accessPermit: ticket.request.accessPermit)
     }
 
     public func store(_ image: DecodedImage, for ticket: ThumbnailCacheTicket) async throws {

@@ -232,9 +232,12 @@ test('i690 a changed R key in the Annotate policy fails its anchor', () => {
     /key:annotate-rectangle: .*AnnotateMode\.swift no longer matches/);
 });
 
-test('i690 the unsaved-marks sheet keys are declared exclusions', () => {
-  fails(withChange('App/CanvasWindowController+AnnotateUI.swift', replaceOnce('case 36, 76:', 'case 36, 76, 49:')),
-    /CanvasWindowController\+AnnotateUI\.swift handles key code 49/);
+// #1065: the page-39 sheet is gone (the native departure alert owns Return and Esc), so the Annotate UI file declares
+// no key site and a key handler added there fails.
+test('i1065 the Annotate UI file handles no keys after the sheet was removed', () => {
+  fails(withChange('App/CanvasWindowController+AnnotateUI.swift',
+    s => `${s}\nfunc extra(_ event: NSEvent) -> Bool { event.keyCode == 36 }\n`),
+    /CanvasWindowController\+AnnotateUI\.swift handles key code 36/);
   assert.equal(check().filter(p => /AnnotateUI/.test(p)).length, 0);
 });
 
