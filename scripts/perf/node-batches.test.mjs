@@ -162,14 +162,24 @@ const destinations = process.argv.slice(2).filter(arg => arg.startsWith('--test-
 const summaryPath = destinations.at(-1)?.slice('--test-reporter-destination='.length);
 const counts = n => ({tests:n,failed:0,passed:n,cancelled:0,skipped:0,todo:0,topLevel:n,suites:0});
 let summaries = executed.map(file => ({type:'test:summary',data:{success:true,counts:counts(1),duration_ms:1,file:path.resolve(root,file)}}));
+if (mode === 'reverse-file-summaries') summaries.reverse();
+if (mode === 'alias-file-summary' || mode === 'alias-duplicate-summary') {
+  const alias = path.join(root, '.build', 'root-alias');
+  fs.symlinkSync(root, alias);
+  summaries[0] = {...summaries[0], data:{...summaries[0].data,file:path.join(alias,files[0])}};
+  if (mode === 'alias-duplicate-summary') summaries[1] = {...summaries[1],data:{...summaries[1].data,file:path.resolve(root,files[0])}};
+}
+if (mode === 'different-suites') summaries[0] = {...summaries[0],data:{...summaries[0].data,counts:{...counts(2),suites:1,topLevel:1}}};
 if (mode === 'missing-file-summary') summaries = summaries.slice(0, 1);
 if (mode === 'extra-file-summary') summaries.push({type:'test:summary',data:{success:true,counts:counts(1),duration_ms:1,file:path.resolve(root,'scripts/perf/extra.test.mjs')}});
 if (mode === 'duplicate-file-summary') summaries.push(summaries[0]);
 if (mode === 'wrong-file-summary') summaries[0] = {...summaries[0],data:{...summaries[0].data,file:path.resolve(root,'scripts/perf/wrong.test.mjs')}};
 let count = mode === 'omit-second' ? files.length : executed.length;
+if (mode === 'different-suites') count = 3;
 if (mode === 'zero-tests') count = 0;
 let total = {type:'test:summary',data:{success:true,counts:counts(mode === 'total-mismatch' ? count + 1 : count),duration_ms:1}};
 total = {...total, data:{file:null, ...total.data}};
+if (mode === 'different-suites') total = {...total,data:{...total.data,counts:{...counts(3),suites:1,topLevel:2}}};
 if (mode === 'all-skipped') {
   summaries = summaries.map(item => ({...item,data:{...item.data,counts:{...item.data.counts,passed:0,skipped:1}}}));
   total = {...total,data:{...total.data,counts:{...total.data.counts,passed:0,skipped:count}}};
@@ -180,7 +190,7 @@ if (summaryPath) fs.writeFileSync(summaryPath, summaries.map(item => JSON.string
 for (const file of executed) process.stdout.write('✔ ' + path.basename(file) + ' (1ms)\n');
 process.stdout.write('ℹ tests ' + count + '\n');
 if (mode === 'duplicate-count') process.stdout.write('ℹ tests ' + count + '\n');
-process.stdout.write('ℹ suites 0\nℹ pass ' + (mode === 'bad-count' ? count - 1 : mode === 'all-skipped' ? 0 : count) + '\nℹ fail 0\nℹ cancelled 0\nℹ skipped ' + (mode === 'all-skipped' ? count : 0) + '\nℹ todo 0\nℹ duration_ms 1\n');
+process.stdout.write('ℹ suites ' + (mode === 'different-suites' ? 1 : 0) + '\nℹ pass ' + (mode === 'bad-count' ? count - 1 : mode === 'all-skipped' ? 0 : count) + '\nℹ fail 0\nℹ cancelled 0\nℹ skipped ' + (mode === 'all-skipped' ? count : 0) + '\nℹ todo 0\nℹ duration_ms 1\n');
 process.exitCode = mode === 'fail' ? 1 : 0;
 `;
 function gitFixture() {
@@ -328,4 +338,27 @@ test('WI-1 Node reporter emits one file summary per input and one cumulative sum
     assert.deepEqual(summaries.map(item => item.data.counts.tests), [1, 1, 2]);
     assert(summaries.every(item => item.type === 'test:summary' && item.data.success));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('WI-2 CLI accepts reversed file summaries while retaining frozen and observed orders', () => {
+  const f = gitFixture();
+  try {
+    const { run, result } = cliAttempt(f, { mode:'reverse-file-summaries', batchSize:2 });
+    assert.equal(run.status, 0, JSON.stringify(result));
+    assert.equal(result.outcome, 'candidate-success');
+    assert.deepEqual(result.batches[0].filesCompleted.map(item => item.file),
+      ['scripts/perf/one.test.mjs', 'scripts/perf/two.test.mjs']);
+    assert.deepEqual(result.batches[0].observedFiles,
+      ['scripts/perf/two.test.mjs', 'scripts/perf/one.test.mjs']);
+  } finally { f.dispose(); }
+});
+test('WI-2 canonical alias and suite totals succeed; alias duplicate refuses', () => {
+  for (const [mode, expected] of [['alias-file-summary', 0], ['different-suites', 0], ['alias-duplicate-summary', 1]]) {
+    const f = gitFixture();
+    try {
+      const { run, result } = cliAttempt(f, { mode, batchSize:2 });
+      assert.equal(run.status, expected, `${mode}: ${JSON.stringify(result)}`);
+      assert.equal(result.outcome, expected === 0 ? 'candidate-success' : 'failed');
+      if (mode === 'different-suites') assert.equal(result.batches[0].filesCompleted[0].counts.topLevel, 1);
+    } finally { f.dispose(); }
+  }
 });

@@ -91,11 +91,32 @@ function readFileSummaries(file, root, files, spec) {
       throw new Error('invalid test summary counts');
     return item.data;
   });
-  const perFile = records.slice(0, -1), total = records.at(-1);
+  const observed = records.slice(0, -1), total = records.at(-1);
+  const canonical = value => {
+    const absolute = path.resolve(value);
+    try { return fs.realpathSync(absolute); }
+    catch (error) {
+      // The injected in-memory selection in focused unit tests has no files.
+      // A real CLI selection has already required every path to be tracked.
+      if (error.code === 'ENOENT') return absolute;
+      throw error;
+    }
+  };
+  const frozen = new Map(files.map((name, index) => [canonical(path.resolve(root, name)), index]));
+  if (frozen.size !== files.length) throw new Error('duplicate canonical input file');
+  const byFile = new Map(), observedFiles = [];
+  for (const item of observed) {
+    if (typeof item.file !== 'string' || !path.isAbsolute(item.file)) throw new Error('summary file path is not absolute');
+    const key = canonical(item.file), index = frozen.get(key);
+    if (index === undefined || byFile.has(key)) throw new Error('extra, duplicate or wrong file summary');
+    byFile.set(key, item);
+    observedFiles.push(files[index]);
+  }
+  if (byFile.size !== files.length) throw new Error('missing file summary');
+  const perFile = files.map(name => byFile.get(canonical(path.resolve(root, name))));
   for (let i = 0; i < files.length; i++) {
     const item = perFile[i];
-    if (item.file !== path.resolve(root, files[i]) || !item.success ||
-        item.counts.tests === 0 || item.counts.passed === 0 ||
+    if (!item.success || item.counts.tests === 0 || item.counts.passed === 0 ||
         item.counts.failed || item.counts.cancelled || item.counts.todo)
       throw new Error(`file summary mismatch: ${files[i]}`);
   }
@@ -108,7 +129,8 @@ function readFileSummaries(file, root, files, spec) {
     ['cancelled','cancelled'], ['skipped','skipped'], ['todo','todo']])
     if (total.counts[key] !== spec[label]) throw new Error(`spec ${label} differs from cumulative summary`);
   if (total.duration_ms !== spec.duration_ms) throw new Error('spec duration differs from cumulative summary');
-  return perFile.map((item, index) => ({ file: files[index], counts: item.counts, durationMs: item.duration_ms }));
+  return { filesCompleted: perFile.map((item, index) => ({ file: files[index], counts: item.counts, durationMs: item.duration_ms })),
+    observedFiles };
 }
 function lockCommand(files, summaryPath) {
   return ['scripts/heavy-lock.sh', 'env', ...UNSET.flatMap(name => ['-u', name]),
@@ -220,7 +242,7 @@ export async function runBatches({ root, head, base, batchSize = 8, budgetMs = 2
         throw new Error(`batch ${batch.index} exit ${run.exitCode}; cleanup ${batch.cleanup}; status ${batch.statusError ?? 'recorded'}`);
       const spec = completeSpec(run.output);
       if (!spec) throw new Error(`batch ${batch.index} incomplete or failed test footer`);
-      batch.filesCompleted = readFileSummaries(summaryPath, root, files, spec);
+      Object.assign(batch, readFileSummaries(summaryPath, root, files, spec));
       save();
       if (now() > deadline) throw new Error('whole-round budget exhausted');
     }
