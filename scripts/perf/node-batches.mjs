@@ -140,18 +140,24 @@ function lockCommand(files, summaryPath) {
 }
 async function runLock({ root, command, timeoutMs, env, signal }) {
   return new Promise(resolve => {
-    let output = '', cancelled = false, deadline = false, settled = false;
-    const child = spawn(command[0], command.slice(1), { cwd: root, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '', attestation = '', cancelled = false, deadline = false, settled = false;
+    const childEnv = { ...process.env, ...env, MADO_HEAVY_ATTEST_FD: '3' };
+    delete childEnv.MADO_HEAVY_STATUS_PATH;
+    delete childEnv.MADO_HEAVY_STATUS_DIR;
+    const child = spawn(command[0], command.slice(1), { cwd: root, env: childEnv,
+      stdio: ['ignore', 'pipe', 'pipe', 'pipe'] });
     const stop = () => { cancelled = true; child.kill('SIGTERM'); };
     signal?.addEventListener('abort', stop, { once: true });
     const timer = setTimeout(() => { deadline = true; child.kill('SIGTERM'); }, Math.max(1, timeoutMs));
     for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk.toString(); });
+    child.stdio[3].on('data', chunk => { attestation += chunk.toString(); });
     const finish = (code, error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', stop);
-      resolve({ exitCode: deadline ? 124 : cancelled ? 130 : code ?? 70, output,
+      resolve({ exitCode: deadline ? 124 : cancelled ? 130 : code ?? 70, output, attestation,
+        supervisorPid: child.pid ?? null,
         note: error?.message ?? (deadline ? 'round deadline' : cancelled ? 'cancelled' : null) });
     };
     child.on('error', error => finish(70, error));
@@ -159,20 +165,30 @@ async function runLock({ root, command, timeoutMs, env, signal }) {
     if (signal?.aborted) stop();
   });
 }
-function readSupervisorStatus(file) {
-  const source = fs.readFileSync(file, 'utf8');
-  const keys = [...source.matchAll(/"([^"\\]+)"\s*:/g)].map(match => match[1]);
-  const expected = ['id', 'supervisor', 'cleanup', 'commandExit', 'timedOut', 'drainExpired'];
-  if (keys.length !== expected.length || new Set(keys).size !== expected.length ||
-      keys.some(key => !expected.includes(key))) throw new Error('duplicate, missing or unknown supervisor status field');
-  const record = JSON.parse(source);
-  if (!record || typeof record.id !== 'string' || !record.id ||
-      !Number.isSafeInteger(record.supervisor) || record.supervisor <= 0 ||
-      !['complete', 'incomplete'].includes(record.cleanup) ||
-      !(record.commandExit === null || Number.isInteger(record.commandExit)) ||
-      typeof record.timedOut !== 'boolean' || typeof record.drainExpired !== 'boolean')
-    throw new Error('invalid supervisor status');
-  return record;
+function readPrivateStatus(source, supervisorPid, seenIDs) {
+  if (typeof source !== 'string' || !source.endsWith('\n')) throw new Error('missing private cleanup status');
+  const lines = source.trimEnd().split('\n');
+  if (lines.length !== 2) throw new Error('private status needs exactly one begin and one end');
+  const parse = (line, expected) => {
+    const keys = [...line.matchAll(/"((?:[^"\\]|\\.)*)"\s*:/g)].map(match => JSON.parse(`"${match[1]}"`));
+    if (keys.length !== expected.length || new Set(keys).size !== expected.length ||
+        keys.some(key => !expected.includes(key))) throw new Error('duplicate, missing or unknown private field');
+    const value = JSON.parse(line);
+    if (!value || Array.isArray(value) || Object.keys(value).length !== expected.length)
+      throw new Error('invalid private record');
+    return value;
+  };
+  const begin = parse(lines[0], ['kind', 'id', 'supervisor']);
+  const end = parse(lines[1], ['kind', 'id', 'supervisor', 'cleanup', 'commandExit', 'timedOut', 'drainExpired']);
+  if (begin.kind !== 'begin' || end.kind !== 'status' || !/^[a-f0-9]{32}$/.test(begin.id) ||
+      begin.id !== end.id || seenIDs.has(begin.id) ||
+      !Number.isSafeInteger(supervisorPid) || supervisorPid <= 0 ||
+      begin.supervisor !== supervisorPid || end.supervisor !== supervisorPid)
+    throw new Error('foreign or repeated private supervisor identity');
+  if (end.cleanup !== 'complete' || end.commandExit !== 0 || end.timedOut !== false || end.drainExpired !== false)
+    throw new Error('incomplete or contradictory private cleanup status');
+  seenIDs.add(begin.id);
+  return end;
 }
 const DEFAULT = { now: () => performance.now(), inspect, select, runBatch: runLock };
 
@@ -191,6 +207,7 @@ export async function runBatches({ root, head, base, batchSize = 8, budgetMs = 2
     elapsedMs: null, note: 'Candidate only; owner-gates and GitHub CI remain binding.' };
   const save = () => fs.writeFileSync(path.join(directory, 'result.json'), JSON.stringify(result, null, 2) + '\n');
   let frozen;
+  const seenSupervisorIDs = new Set();
   const boundary = async () => {
     const identity = await (deps.inspect ?? inspect)(root);
     if (identity.head !== head || identity.base !== base || identity.clean !== true) throw new Error('HEAD, base or clean-tree identity changed');
@@ -214,26 +231,27 @@ export async function runBatches({ root, head, base, batchSize = 8, budgetMs = 2
       const command = lockCommand(files, summaryPath);
       const batch = { index: result.batches.length, files, command, timeoutMs: remaining, exitCode: null,
         wallMs: null, queueMs: null, executionMs: null, cleanupMs: null, cleanup: 'unknown',
-        log: `batch-${result.batches.length}.log`, status: `batch-${result.batches.length}-status.json`,
+        log: `batch-${result.batches.length}.log`, privateStatus: `batch-${result.batches.length}-private.jsonl`,
         summary: path.basename(summaryPath) };
       result.batches.push(batch);
       save();
       const batchStart = now();
       const run = await (deps.runBatch ?? runLock)({ root, batch, command, timeoutMs: remaining, signal,
         env: { MADO_HEAVY_LOCK_WAIT_SECS: String(Math.max(1, Math.ceil(remaining / 1000))),
-          MADO_HEAVY_LOCK_EXEC_SECS: String(Math.max(1, Math.ceil(remaining / 1000))),
-          MADO_HEAVY_STATUS_PATH: path.join(directory, batch.status) } });
+          MADO_HEAVY_LOCK_EXEC_SECS: String(Math.max(1, Math.ceil(remaining / 1000))) } });
       batch.wallMs = now() - batchStart;
       batch.exitCode = run.exitCode;
       if (run.note) batch.note = run.note;
       fs.writeFileSync(path.join(directory, batch.log), run.output ?? '', { flag: 'wx' });
+      fs.writeFileSync(path.join(directory, batch.privateStatus), run.attestation ?? '', { flag: 'wx', mode: 0o600 });
       try {
-        const status = readSupervisorStatus(path.join(directory, batch.status));
+        const status = readPrivateStatus(run.attestation, run.supervisorPid, seenSupervisorIDs);
         batch.cleanup = status.cleanup;
         batch.commandExit = status.commandExit;
         batch.timedOut = status.timedOut;
         batch.drainExpired = status.drainExpired;
         batch.supervisor = status.supervisor;
+        batch.invocationID = status.id;
       } catch (error) { batch.statusError = error.message; }
       save();
       await boundary();

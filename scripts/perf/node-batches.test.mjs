@@ -34,11 +34,24 @@ function fixture({ files = ['a.test.mjs', 'b.test.mjs', 'c.test.mjs'], exception
         records.push({ type:'test:summary', data:{ file:null, success:true, counts:counts(batch.files.length), duration_ms:1 } });
         writeFileSync(summaryPath, records.map(item => JSON.stringify(item)).join('\n') + '\n');
       }
+      if (env.MADO_HEAVY_STATUS_PATH) {
       if (!outcome.noStatus) writeFileSync(env.MADO_HEAVY_STATUS_PATH, outcome.statusText ?? JSON.stringify(outcome.status ?? {
         id: 'fixture', supervisor: 123, cleanup: outcome.cleanup ?? 'complete',
         commandExit: outcome.exitCode ?? 0, timedOut: false, drainExpired: false,
       }) + '\n');
-      return { exitCode: outcome.exitCode ?? 0, output: outcome.output ?? `✔ fixture (${1}ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1\n`, cleanup: outcome.cleanup ?? 'complete' };
+      }
+      const privateID = '1'.repeat(32), supervisorPid = 123;
+      const privateBegin = { kind:'begin', id:privateID, supervisor:supervisorPid };
+      const privateEnd = { kind:'status', id:privateID, supervisor:supervisorPid,
+        cleanup:outcome.status?.cleanup ?? outcome.cleanup ?? 'complete',
+        commandExit:outcome.status?.commandExit ?? outcome.exitCode ?? 0,
+        timedOut:outcome.status?.timedOut ?? false, drainExpired:outcome.status?.drainExpired ?? false };
+      privateBegin.id = privateEnd.id = calls.length.toString(16).padStart(32, '0');
+      if (outcome.status && Object.hasOwn(outcome.status, 'commandExit')) privateEnd.commandExit = outcome.status.commandExit;
+      const attestation = outcome.noStatus ? '' : JSON.stringify(privateBegin) + '\n' +
+        (outcome.statusText ?? JSON.stringify(privateEnd) + '\n');
+      return { exitCode: outcome.exitCode ?? 0, output: outcome.output ?? `✔ fixture (${1}ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1\n`, cleanup: outcome.cleanup ?? 'complete',
+        attestation, supervisorPid };
     },
   };
   return { dir, deps, calls, advance: ms => { tick += ms; }, dispose: () => rmSync(dir, { recursive: true, force: true }) };
@@ -151,11 +164,25 @@ const status = {
   cleanup: 'complete', commandExit: mode === 'fail' ? 1 : 0,
   timedOut: false, drainExpired: false,
 };
-if (mode !== 'missing-status') {
+if (process.env.MADO_HEAVY_STATUS_PATH && mode !== 'missing-status') {
   let source = JSON.stringify(status) + '\n';
   if (mode === 'duplicate-status') source = source.replace('"cleanup":"complete"', '"cleanup":"incomplete","cleanup":"complete"');
   if (mode === 'extra-status') source = source.replace('"drainExpired":false', '"drainExpired":false,"extra":1');
   fs.writeFileSync(process.env.MADO_HEAVY_STATUS_PATH, source);
+}
+if (process.env.MADO_HEAVY_ATTEST_FD && mode !== 'missing-private') {
+  const id = index.toString(16).padStart(32, '0');
+  const pid = mode === 'wrong-identity' ? process.pid + 10000 : process.pid;
+  const begin = {kind:'begin',id,supervisor:pid};
+  const end = {kind:'status',id:mode === 'wrong-private-id' ? 'f'.repeat(32) : id,supervisor:pid,
+    cleanup:mode === 'incomplete-private' ? 'incomplete' : 'complete',
+    commandExit:mode === 'contradict-exit' ? 1 : mode === 'fail' ? 1 : 0,
+    timedOut:mode === 'timeout-private',drainExpired:mode === 'drain-private'};
+  if (mode === 'repeat-private-id') begin.id = end.id = 'a'.repeat(32);
+  let source = JSON.stringify(begin) + '\n' + JSON.stringify(end) + '\n';
+  if (mode === 'duplicate-private') source += JSON.stringify(end) + '\n';
+  if (mode === 'extra-private') source = source.replace('"drainExpired":false', '"drainExpired":false,"extra":1');
+  fs.writeSync(Number(process.env.MADO_HEAVY_ATTEST_FD), source);
 }
 const executed = mode === 'omit-second' ? files.slice(0, 1) : files;
 const destinations = process.argv.slice(2).filter(arg => arg.startsWith('--test-reporter-destination='));
@@ -192,6 +219,8 @@ process.stdout.write('ℹ tests ' + count + '\n');
 if (mode === 'duplicate-count') process.stdout.write('ℹ tests ' + count + '\n');
 process.stdout.write('ℹ suites ' + (mode === 'different-suites' ? 1 : 0) + '\nℹ pass ' + (mode === 'bad-count' ? count - 1 : mode === 'all-skipped' ? 0 : count) + '\nℹ fail 0\nℹ cancelled 0\nℹ skipped ' + (mode === 'all-skipped' ? count : 0) + '\nℹ todo 0\nℹ duration_ms 1\n');
 process.exitCode = mode === 'fail' ? 1 : 0;
+if (mode === 'exit75') process.exitCode = 75;
+if (mode === 'exit124') process.exitCode = 124;
 `;
 function gitFixture() {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'node-batches-cli-')));
@@ -284,10 +313,10 @@ test('CLI fixture: tracked change between batches preserves first batch and refu
     assert.deepEqual(calls.map(call => call.files), [['scripts/perf/one.test.mjs']]);
   } finally { f.dispose(); }
 });
-test('CLI fixture: failed process, absent or malformed status, and corrupt counts refuse success', () => {
+test('CLI fixture: failed process, absent or malformed private status, and corrupt counts refuse success', () => {
   const f = gitFixture();
   try {
-    for (const [index, mode] of ['fail', 'missing-status', 'duplicate-status', 'extra-status', 'duplicate-count', 'bad-count'].entries()) {
+    for (const [index, mode] of ['fail', 'missing-private', 'duplicate-private', 'extra-private', 'duplicate-count', 'bad-count'].entries()) {
       const { run, result, calls } = cliAttempt(f, { mode });
       assert.equal(run.status, 1, `${mode}: ${run.stdout} ${run.stderr}`);
       assert.equal(result.outcome, 'failed', mode);
@@ -361,4 +390,67 @@ test('WI-2 canonical alias and suite totals succeed; alias duplicate refuses', (
       if (mode === 'different-suites') assert.equal(result.batches[0].filesCompleted[0].counts.topLevel, 1);
     } finally { f.dispose(); }
   }
+});
+test('WI-3 CLI rejects private begin/status with foreign ID or PID and contradictory cleanup', () => {
+  const f = gitFixture();
+  try {
+    for (const mode of ['wrong-identity', 'wrong-private-id', 'missing-private', 'duplicate-private',
+      'extra-private', 'drain-private', 'timeout-private', 'incomplete-private', 'contradict-exit']) {
+      const { run, result } = cliAttempt(f, { mode });
+      assert.equal(run.status, 1, `${mode}: ${JSON.stringify(result)}`);
+      assert.equal(result.outcome, 'failed', mode);
+      assert.equal(result.batches.length, 1, mode);
+    }
+  } finally { f.dispose(); }
+});
+test('WI-3 preserves lock wait and execution exits and rejects repeated private invocation ID', () => {
+  const f = gitFixture();
+  try {
+    for (const [mode, code] of [['exit75',75], ['exit124',124]]) {
+      const { run, result } = cliAttempt(f, { mode });
+      assert.equal(run.status, 1, mode);
+      assert.equal(result.batches[0].exitCode, code, mode);
+      assert.equal(result.batches.length, 1, mode);
+    }
+    const { run, result } = cliAttempt(f, { mode:'repeat-private-id' });
+    assert.equal(run.status, 1, JSON.stringify(result));
+    assert.equal(result.batches.length, 2);
+    assert.match(result.reason, /repeated private supervisor identity/);
+  } finally { f.dispose(); }
+});
+test('WI-3 tiny real supervisor uses a private test lock and emits bound begin/end records', () => {
+  const f = gitFixture();
+  try {
+    cpSync(path.join(sourceRoot, 'scripts/heavy-lock.sh'), path.join(f.dir, 'scripts/heavy-lock.sh'));
+    mkdirSync(path.join(f.dir, 'scripts/tdd'), { recursive:true });
+    cpSync(path.join(sourceRoot, 'scripts/tdd/heavy-lock.py'), path.join(f.dir, 'scripts/tdd/heavy-lock.py'));
+    f.gitCall('add', 'scripts/heavy-lock.sh', 'scripts/tdd/heavy-lock.py');
+    f.gitCall('commit', '-qm', 'real supervisor tiny fixture');
+    const head = f.gitCall('rev-parse', 'HEAD');
+    f.gitCall('update-ref', 'refs/remotes/origin/main', head);
+    const env = { ...process.env, MADO_HEAVY_LOCK:path.join(f.dir, '.build', 'private-fixture.lock'), MADO_MDPRO_LOCK:'off' };
+    delete env.NODE_TEST_CONTEXT;
+    for (const name of ['MADO_HEAVY_LOCK_HELD', 'MADO_HEAVY_CONTROL_FD', 'MADO_HEAVY_FLOCK_EXPECTED', 'MDPRO_HEAVY_LOCK_HELD']) delete env[name];
+    const evidenceRoot = path.join(f.dir, '.build', 'evidence');
+    const run = spawnSync(process.execPath, [path.join(f.dir, 'scripts/perf/node-batches.mjs'),
+      '--worktree', f.dir, '--head', head, '--base', head, '--evidence-root', evidenceRoot,
+      '--batch-size', '1', '--budget-ms', '10000'], { cwd:f.dir, env, encoding:'utf8', timeout:5000 });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    const attempts = readdirSync(evidenceRoot);
+    assert.equal(attempts.length, 1);
+    const directory = path.join(evidenceRoot, attempts[0]);
+    const result = JSON.parse(readFileSync(path.join(directory, 'result.json'), 'utf8'));
+    assert.equal(result.outcome, 'candidate-success');
+    assert.equal(result.batches.length, 2);
+    const ids = new Set();
+    for (const batch of result.batches) {
+      const records = readFileSync(path.join(directory, batch.privateStatus), 'utf8').trimEnd().split('\n').map(JSON.parse);
+      assert.deepEqual(records.map(item => item.kind), ['begin', 'status']);
+      assert.equal(records[0].id, records[1].id);
+      assert.equal(records[0].supervisor, batch.supervisor);
+      assert.equal(records[1].cleanup, 'complete');
+      ids.add(records[0].id);
+    }
+    assert.equal(ids.size, 2);
+  } finally { f.dispose(); }
 });
