@@ -11,7 +11,7 @@ node scripts/perf/node-timing.mjs .build/node-timing-events.ndjson --budget-ms 1
 exit "$status"
 ```
 
-Capture the tested command's status immediately. The offline diagnostic exits zero for a parsed report, even when tests failed or a budget warning fired; its own input/usage errors exit 2. It never authorizes a gate pass. Use a fresh evidence path for each attempt and retain failed and interrupted event streams. Do not run the full Node lane just to populate this diagnostic.
+Capture the tested command's status immediately. The offline diagnostic exits zero for a parsed report, even when tests failed or a budget warning fired; its own input/usage errors exit 2. `--out` exclusively creates a fresh file: an existing regular file, the input path, or an existing symlink/hardlink is refused without changing its bytes. Use a new output path for every attempt. The diagnostic never authorizes a gate pass. Retain failed and interrupted event streams. Do not run the full Node lane just to populate this diagnostic.
 
 For a short local comparison, Node can emit both formats in one test command:
 
@@ -27,7 +27,7 @@ exit "$status"
 
 The focused regression exercises this two-reporter invocation with real nested, skipped, todo, and failed tests and two same-named files in different directories. This command is only a local sample; the existing owner-gates command still uses its original spec reporter.
 
-The report lists each file and case with Node's measured duration. The command prints the slowest 15 files to stderr. Each file uses its Node file summary duration when present; otherwise it sums only top-level tests. Case `exclusive_ms` subtracts direct child durations from the parent. This prevents counting suite parents and children twice. A failing `test.todo` stays `todo` with `todoFailed: true`; it does not count as a failed command. Results with no measured duration remain `null`. A final consistent overall Node summary is required for `complete: true`; a truncated, unsupported, or malformed stream retains `lastProgress` and has unknown total duration and headroom. The actual tested process status remains the shell's `status`, not the report's inferred `exitCode`.
+The report lists each file and case with Node's measured duration. The command prints the slowest 15 files to stderr. Each file uses its Node file summary duration when present; otherwise it sums only top-level tests. A `cases` row retains the observed `kind` (`test` or `suite`), nesting, and occurrence number for repeated names at the same file/depth/kind. A skipped or todo row carries its exact string `reason`, or `null` when Node supplied no text. Case `exclusive_ms` subtracts direct child durations from the parent. This prevents counting suite parents and children twice. The validated terminal `counts.tests` excludes `counts.suites`. A failing `test.todo` stays `todo` with `todoFailed: true`; it does not count as a failed command. Results with no measured duration remain `null`. When Node provides terminal counts, the summary and all observed result rows must agree; older synthetic streams without counts remain accepted under the original checks. A truncated, unsupported, or malformed stream retains `lastProgress` and has unknown total duration and headroom. The actual tested process status remains the shell's `status`, not the report's inferred `exitCode`.
 
 Use a previous JSON report to compare the same repository-relative file identities:
 

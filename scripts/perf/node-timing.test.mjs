@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -357,5 +357,55 @@ test('real suite events retain reasons, duplicate occurrences, nesting and verif
     const inconsistent = events.map(x => x.type === 'summary' && !x.file
       ? { ...x, counts: { ...x.counts, passed: x.counts.passed + 1 } } : x);
     assert.equal(summarize(inconsistent).complete, false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CLI --out refuses an existing file and its own input without changing bytes', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-out-existing-'));
+  try {
+    const input = path.join(dir, 'events.ndjson');
+    const existing = path.join(dir, 'existing.json');
+    writeFileSync(input, [event('pass', 'a.test.mjs', 'case', 0, 2),
+      { type: 'summary', duration_ms: 3, success: true }].map(JSON.stringify).join('\n') + '\n');
+    writeFileSync(existing, 'original evidence\n');
+    const inputBytes = readFileSync(input), existingBytes = readFileSync(existing);
+    for (const output of [existing, input]) {
+      const run = spawnSync(process.execPath, [path.join(here, 'node-timing.mjs'), input, '--out', output],
+        { encoding: 'utf8', env: childEnv() });
+      assert.equal(run.status, 2, `must refuse existing path ${output}`);
+      assert.equal(run.stdout, '');
+      assert.deepEqual(readFileSync(input), inputBytes);
+      assert.deepEqual(readFileSync(existing), existingBytes);
+    }
+    const fresh = path.join(dir, 'fresh-report.json');
+    const created = spawnSync(process.execPath, [path.join(here, 'node-timing.mjs'), input, '--out', fresh],
+      { encoding: 'utf8', env: childEnv() });
+    assert.equal(created.status, 0, created.stderr);
+    assert.equal(JSON.parse(readFileSync(fresh, 'utf8')).complete, true);
+    assert.deepEqual(readFileSync(input), inputBytes);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CLI --out refuses symlink and hardlink aliases of input or other evidence', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mado-node-out-alias-'));
+  try {
+    const input = path.join(dir, 'events.ndjson');
+    const existing = path.join(dir, 'existing.json');
+    writeFileSync(input, [event('pass', 'a.test.mjs', 'case', 0, 2),
+      { type: 'summary', duration_ms: 3, success: true }].map(JSON.stringify).join('\n') + '\n');
+    writeFileSync(existing, 'original evidence\n');
+    const inputBytes = readFileSync(input), existingBytes = readFileSync(existing);
+    for (const [kind, target] of [['symlink', input], ['symlink', existing], ['hardlink', input], ['hardlink', existing]]) {
+      const alias = path.join(dir, `${kind}-${path.basename(target)}`);
+      if (kind === 'symlink') symlinkSync(target, alias);
+      else linkSync(target, alias);
+      const run = spawnSync(process.execPath, [path.join(here, 'node-timing.mjs'), input, '--out', alias],
+        { encoding: 'utf8', env: childEnv() });
+      assert.equal(run.status, 2, `must refuse ${kind} alias to ${target}`);
+      assert.equal(run.stdout, '');
+      assert.deepEqual(readFileSync(input), inputBytes);
+      assert.deepEqual(readFileSync(existing), existingBytes);
+      if (kind === 'symlink') assert.equal(lstatSync(alias).isSymbolicLink(), true);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

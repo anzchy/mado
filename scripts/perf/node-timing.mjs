@@ -177,7 +177,7 @@ function command(argv) {
     budgetMs, warningMs, observations: args['--observations'] ? JSON.parse(fs.readFileSync(args['--observations'], 'utf8')) : undefined,
   });
   const output = JSON.stringify(report, null, 2) + '\n';
-  if (args['--out']) fs.writeFileSync(args['--out'], output);
+  if (args['--out']) fs.writeFileSync(args['--out'], output, { flag: 'wx' });
   else process.stdout.write(output);
   process.stderr.write(`Node timing: ${report.complete ? `${report.duration_ms} ms` : 'incomplete'}, ${report.files.length} files; top ${Math.min(report.files.length, 15)}:\n`);
   for (const row of report.files.slice(0, 15)) process.stderr.write(`  ${row.duration_ms ?? 'unknown'} ms ${row.file}${row.delta_ms === null ? '' : ` (${row.delta_ms >= 0 ? '+' : ''}${row.delta_ms} ms)`}${row.warning ? ' WARNING' : ''}\n`);
