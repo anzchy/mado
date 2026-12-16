@@ -9,9 +9,11 @@ import MadoMacUI
 /// ⌘Z / ⇧⌘Z), and the source file is never written. Untested native wiring; the recipe, its undo steps and the
 /// transform are package-tested.
 extension CanvasWindowController {
-    /// Enabled only while viewing a shown, still image outside Annotate Mode, with no sheet open.
+    /// Enabled only while viewing a shown, still image outside Annotate Mode, with no sheet open and no Save Copy or
+    /// departure running (#1065 fix1).
     var canRotateFromMenu: Bool {
-        guard !gridShellVisible, !canvas.isHidden, canvas.hasImage, window?.attachedSheet == nil else { return false }
+        guard !gridShellVisible, !canvas.isHidden, canvas.hasImage, window?.attachedSheet == nil,
+              !editsHeldForSave else { return false }
         return session.canEditRecipe(formatIdentifier: canvas.formatIdentifier)
     }
 

@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { DIFF_NAME_ARGS, failingTestInDiff, nodeLaneRequired, NODE_LANE_PREFIXES } from '../../mado-verify/scripts/gate-policy.mjs';
 import { rerunPlan, selectSuites, failureFact, preflight, inspectLock, workflowNodeTests, expandPattern, readExceptions, nodeLaneFiles, uncoveredWorkflowTests, NODE_LANE_EXCEPTIONS, loadThresholds, parseFacts, loadVerdict, competingHeavyProcesses } from './owner-gates-tools.mjs';
+import { buildPlan } from '../../../../scripts/perf/node-split.mjs';
 
 const fixture = name => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 test('WI-1 skips both optional suites only for reviewed native-only paths', () => {
@@ -434,4 +435,44 @@ test('916 WI-4 SOURCE_SCANS are node-lane files that scan the Swift sources, and
     assert.equal(missing.status, 2);
     assert.match(missing.stderr, /missing source scan: scripts\/ci\/for-where-ban\.test\.mjs/);
   } finally { fs.rmSync(empty, {recursive: true, force: true}); }
+});
+
+// Exercise the selector contract with controlled inputs, independent of the optional reviewed list.
+test('1123 selector partition keeps newly selected files on the locked serial Mac command', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-selector-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const reviewed = 'scripts/ci/known.test.mjs';
+  const fresh = 'scripts/ci/new.test.mjs';
+  const excluded = 'scripts/ci/integration/excepted.test.mjs';
+  fs.mkdirSync(path.join(root, 'scripts/ci/integration'), { recursive: true });
+  for (const file of [fresh, excluded, reviewed]) fs.writeFileSync(path.join(root, file), '');
+  const selection = nodeLaneFiles(root, null, readExceptions(NODE_LANE_EXCEPTIONS));
+  const plan = buildPlan({ head: 'a'.repeat(40), ...selection, linuxAllowlist: [reviewed] });
+  assert.deepEqual(plan.files, [reviewed, fresh]);
+  assert.deepEqual(plan.mac, [fresh]);
+  assert.deepEqual(plan.linux, [reviewed]);
+  assert.deepEqual(plan.exceptions, [excluded]);
+  assert.equal(plan.commands.mac.slice(0, 2).join(' '), 'scripts/heavy-lock.sh env');
+  assert.deepEqual(plan.commands.mac.slice(-5), ['node', '--test', '--test-concurrency=1', '--test-reporter=spec', fresh]);
+  assert.deepEqual(plan.macEnv, { MADO_HEAVY_LOCK_WAIT_SECS: process.env.MADO_HEAVY_LOCK_WAIT_SECS || '3600' });
+});
+
+test('1123 duplicate mac fields cannot hide a selector result in a saved plan', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'selector-evidence-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'scripts/ci'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'scripts/ci/selected.test.mjs'), '');
+  const selection = nodeLaneFiles(root, null, readExceptions(NODE_LANE_EXCEPTIONS));
+  const plan = buildPlan({ head: 'a'.repeat(40), ...selection, linuxAllowlist: [] });
+  assert.deepEqual(plan.mac, ['scripts/ci/selected.test.mjs']);
+  const filename = path.join(root, 'plan.json'), out = path.join(root, 'result.json');
+  fs.writeFileSync(filename, JSON.stringify(plan).replace('{', '{"mac":[],'));
+  const cli = new URL('../../../../scripts/perf/node-split.mjs', import.meta.url).pathname;
+  const result = spawnSync(process.execPath, [cli, 'record-linux', '--worktree', root, '--plan', filename,
+    '--batch', 'other', '--summary', 'unused.txt', '--tap', 'unused.log',
+    '--start', '1', '--end', '2', '--exit', '0', '--out', out], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /duplicate.*mac/i);
+  assert.equal(fs.existsSync(out), false);
 });

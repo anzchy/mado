@@ -1,0 +1,7 @@
+{
+  "source": "PR1110 run 48928540705 hosted-40vUp7 xcresult",
+  "head": "e206f8249b970f7c0c2902e675a27c7c41432c7a",
+  "extraction": "xcrun xcresulttool get test-results summary/tests --format json",
+  "completion": "app-tests.log: ** TEST EXECUTE SUCCEEDED **",
+  "sanitization": "removed device, host, time, duration and insight metadata; preserved test hierarchy, identifiers, states and counts"
+}

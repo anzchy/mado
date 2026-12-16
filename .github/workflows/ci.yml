@@ -363,11 +363,9 @@ jobs:
       - name: Check generated feature ledger HTML
         run: node scripts/ledger/build.mjs --check
 
-  # One macOS job builds the unsigned app and then the App tests: build-for-testing builds MadoApp as well, so a
-  # separate unsigned-build job duplicated that work and took a fourth macOS slot. The unsigned build runs in its own
-  # step, using incremental-file-hashing to detect changed files, followed by the built-product identity check.
-  # Walking skeleton requires the build, App run step and entire App job to succeed.
-  # A dispatch with app_tests=false runs only the Build unsigned app step.
+  # One unsigned build with incremental hashing and a product identity check. Build-for-testing supplies
+  # both the app and the test bundles. Only a dispatch with app_tests=false uses build and skips tests.
+  # Walking skeleton checks the unsigned step, App run outcome and entire App job.
   app-tests:
     name: App tests
     needs: changes
@@ -411,13 +409,19 @@ jobs:
           restore-keys: ${{ steps.dd-key.outputs.prefix }}
       - name: Build unsigned app
         id: unsigned-build
+        env:
+          BUILD_ACTION: ${{ (github.event_name != 'workflow_dispatch' || inputs.app_tests) && 'build-for-testing' || 'build' }}
         # Keep product identity in this outcome as well as the complete App job result.
         run: |
-          xcodebuild build -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath .build/dd-ci 'OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing'
+          xcodebuild "$BUILD_ACTION" -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath .build/dd-ci 'OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing'
           node scripts/name-checks/built-product.mjs .build/dd-ci/Build/Products/Debug/Mado.app --entitlements App/Resources/Mado.entitlements
       - name: Build App tests
         if: github.event_name != 'workflow_dispatch' || inputs.app_tests
-        run: xcodebuild build-for-testing -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath .build/dd-ci 'OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing'
+        # The unsigned build also built both bundles. Keep this step for build-only dispatch evidence.
+        run: |
+          products=.build/dd-ci/Build/Products/Debug
+          test -x "$products/MadoAppTests.xctest/Contents/MacOS/MadoAppTests"
+          test -x "$products/Mado.app/Contents/PlugIns/MadoHostedFocusTests.xctest/Contents/MacOS/MadoHostedFocusTests"
       - name: Run App tests
         id: app-run
         if: github.event_name != 'workflow_dispatch' || inputs.app_tests

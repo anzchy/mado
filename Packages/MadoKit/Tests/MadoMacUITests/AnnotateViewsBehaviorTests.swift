@@ -45,7 +45,6 @@ import MadoApplication
     #expect(AnnotateStripView(coder: archive) == nil)
     #expect(AnnotationOverlayView(coder: archive) == nil)
     #expect(AnnotateSaveConfirmationView(coder: archive) == nil)
-    #expect(AnnotateLeaveSheetView(coder: archive) == nil)
     #expect(AnnotateButton(coder: archive) == nil)
 }
 
@@ -87,20 +86,6 @@ import MadoApplication
     #expect(log == [])
 }
 
-@Test(.timeLimit(.minutes(2))) @MainActor func issue690SheetScrimSwallowsInput() throws {
-    let (container, window) = host()
-    defer { window.close() }
-    let sheet = AnnotateLeaveSheetView(originalName: "a.jpg", plannedName: "a-annotated.jpg")
-    container.addSubview(sheet)
-    let corner = CGPoint(x: 20, y: 700)
-    #expect(container.hitTest(corner) === sheet.scrim)
-    sheet.scrim.mouseDown(with: try event(sheet.scrim, .leftMouseDown, corner))
-    sheet.scrim.rightMouseDown(with: try event(sheet.scrim, .rightMouseDown, corner))
-    let scroll = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 5, wheel2: 0, wheel3: 0))
-    sheet.scrim.scrollWheel(with: try #require(NSEvent(cgEvent: scroll)))
-    #expect(container.received == [], "nothing behind the sheet sees the input")
-}
-
 @Test(.timeLimit(.minutes(2))) @MainActor func issue690ConfirmationHasPanelBackground() throws {
     let (container, window) = host()
     defer { window.close() }
@@ -117,15 +102,13 @@ import MadoApplication
     defer { window.close() }
     let strip = AnnotateStripView(frame: .zero)
     let confirmation = AnnotateSaveConfirmationView(fileName: "a-annotated.png")
-    let sheet = AnnotateLeaveSheetView(originalName: "a.jpg", plannedName: "a-annotated.jpg")
-    for view in [strip, confirmation, sheet] as [NSView] { container.addSubview(view) }
+    for view in [strip, confirmation] as [NSView] { container.addSubview(view) }
     container.postsFrameChangedNotifications = false
     container.autoresizesSubviews = false
     let old = container.frame.size
     container.setFrameSize(NSSize(width: 1440, height: 900))
     #expect(strip.frame.minX == 1220, "nothing moved yet")
-    for view in [strip, confirmation, sheet] as [NSView] { view.resize(withOldSuperviewSize: old) }
+    for view in [strip, confirmation] as [NSView] { view.resize(withOldSuperviewSize: old) }
     #expect(strip.frame == CGRect(x: 1380, y: 196, width: 48, height: 508))
     #expect(abs(confirmation.frame.midX - 688) <= 1)
-    #expect(sheet.frame == container.bounds)
 }

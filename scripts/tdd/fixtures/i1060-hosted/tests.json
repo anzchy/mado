@@ -1,0 +1,144 @@
+{
+  "testNodes": [
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "duration": "0.12s",
+              "durationInSeconds": 0.1249089241027832,
+              "name": "issue393RunsInsideRealAppWithLiveDispatchAndActivation()",
+              "nodeIdentifier": "issue393RunsInsideRealAppWithLiveDispatchAndActivation()",
+              "nodeIdentifierURL": "test://com.apple.xcode/Mado/MadoHostedFocusTests/issue393RunsInsideRealAppWithLiveDispatchAndActivation()",
+              "nodeType": "Test Case",
+              "result": "Passed"
+            },
+            {
+              "duration": "0.079s",
+              "durationInSeconds": 0.0787358283996582,
+              "name": "issue1060HostedMinimumFeedbackUsesCompiledLocaleAndVisibleText()",
+              "nodeIdentifier": "issue1060HostedMinimumFeedbackUsesCompiledLocaleAndVisibleText()",
+              "nodeIdentifierURL": "test://com.apple.xcode/Mado/MadoHostedFocusTests/issue1060HostedMinimumFeedbackUsesCompiledLocaleAndVisibleText()",
+              "nodeType": "Test Case",
+              "result": "Passed"
+            },
+            {
+              "children": [
+                {
+                  "duration": "2s",
+                  "durationInSeconds": 2.7988359928131104,
+                  "name": "0",
+                  "nodeType": "Arguments",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "2s",
+                  "durationInSeconds": 2.75046706199646,
+                  "name": "1",
+                  "nodeType": "Arguments",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "2s",
+                  "durationInSeconds": 2.8231430053710938,
+                  "name": "2",
+                  "nodeType": "Arguments",
+                  "result": "Passed"
+                }
+              ],
+              "duration": "2s",
+              "durationInSeconds": 2.7908153533935547,
+              "name": "issue521WindowDragPansFromCanvasAndTabFocusedTools(tabCount:)",
+              "nodeIdentifier": "issue521WindowDragPansFromCanvasAndTabFocusedTools(tabCount:)",
+              "nodeIdentifierURL": "test://com.apple.xcode/Mado/MadoHostedFocusTests/issue521WindowDragPansFromCanvasAndTabFocusedTools(tabCount:)",
+              "nodeType": "Test Case",
+              "result": "Passed"
+            },
+            {
+              "children": [
+                {
+                  "duration": "1s",
+                  "durationInSeconds": 1.6125388145446777,
+                  "name": "\"chromeGap\"",
+                  "nodeType": "Arguments",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "2s",
+                  "durationInSeconds": 2.584501028060913,
+                  "name": "\"inspector\"",
+                  "nodeType": "Arguments",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "1s",
+                  "durationInSeconds": 1.5621938705444336,
+                  "name": "\"overlay\"",
+                  "nodeType": "Arguments",
+                  "result": "Passed"
+                },
+                {
+                  "duration": "1s",
+                  "durationInSeconds": 1.6735939979553223,
+                  "name": "\"sidebar\"",
+                  "nodeType": "Arguments",
+                  "result": "Passed"
+                }
+              ],
+              "duration": "1s",
+              "durationInSeconds": 1.8582069277763367,
+              "name": "issue527NonCanvasPressPreservesFocusAndImage(target:)",
+              "nodeIdentifier": "issue527NonCanvasPressPreservesFocusAndImage(target:)",
+              "nodeIdentifierURL": "test://com.apple.xcode/Mado/MadoHostedFocusTests/issue527NonCanvasPressPreservesFocusAndImage(target:)",
+              "nodeType": "Test Case",
+              "result": "Passed"
+            },
+            {
+              "duration": "0.83s",
+              "durationInSeconds": 0.8341538906097412,
+              "name": "issue527InactiveFirstClickKeepsFocusConsistent()",
+              "nodeIdentifier": "issue527InactiveFirstClickKeepsFocusConsistent()",
+              "nodeIdentifierURL": "test://com.apple.xcode/Mado/MadoHostedFocusTests/issue527InactiveFirstClickKeepsFocusConsistent()",
+              "nodeType": "Test Case",
+              "result": "Passed"
+            },
+            {
+              "duration": "2s",
+              "durationInSeconds": 2.026961088180542,
+              "name": "issue527InspectorCloseCanvasPressPans()",
+              "nodeIdentifier": "issue527InspectorCloseCanvasPressPans()",
+              "nodeIdentifierURL": "test://com.apple.xcode/Mado/MadoHostedFocusTests/issue527InspectorCloseCanvasPressPans()",
+              "nodeType": "Test Case",
+              "result": "Passed"
+            },
+            {
+              "duration": "11s",
+              "durationInSeconds": 11.689130067825317,
+              "name": "issue564KeyWindowFixtureHandlesDelayedAndNeverKey()",
+              "nodeIdentifier": "issue564KeyWindowFixtureHandlesDelayedAndNeverKey()",
+              "nodeIdentifierURL": "test://com.apple.xcode/Mado/MadoHostedFocusTests/issue564KeyWindowFixtureHandlesDelayedAndNeverKey()",
+              "nodeType": "Test Case",
+              "result": "Passed"
+            },
+            {
+              "duration": "2s",
+              "durationInSeconds": 2.4770820140838623,
+              "name": "retry442NativeKeyboardMatrix()",
+              "nodeIdentifier": "retry442NativeKeyboardMatrix()",
+              "nodeIdentifierURL": "test://com.apple.xcode/Mado/MadoHostedFocusTests/retry442NativeKeyboardMatrix()",
+              "nodeType": "Test Case",
+              "result": "Passed"
+            }
+          ],
+          "name": "MadoHostedFocusTests",
+          "nodeIdentifierURL": "test://com.apple.xcode/Mado/MadoHostedFocusTests",
+          "nodeType": "Unit test bundle",
+          "result": "Passed"
+        }
+      ],
+      "name": "Mado",
+      "nodeType": "Test Plan",
+      "result": "Passed"
+    }
+  ]
+}

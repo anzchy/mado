@@ -56,6 +56,9 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     var editRecipeState: EditRecipeState?
     /// P5-03 (#1048): told after the EditRecipe changes, including by Undo and Redo (the host redraws).
     @ObservationIgnored public var onEditRecipeChange: (() -> Void)?
+    /// #1065 (P5-07): asked before ←/→ or a return to the grid leaves the shown image, wherever the command came from
+    /// (key, menu or chrome button). False holds the command; the host runs `retry` once the user has answered.
+    @ObservationIgnored public var departureGate: (@MainActor (_ retry: @escaping @MainActor () -> Void) -> Bool)?
     private var orderedItemIDs: [ItemID] = []
     var folderEntryRestore: FolderEntryRestorePoint?
     private var sourceVersion = PreviewSourceVersion(0)
@@ -307,8 +310,10 @@ public enum ViewerMode: Sendable { case browsing, viewing }
                         let enabled = folderScan?.canMove(command == .next ? .next : .previous, currentURL: imageLoader.fileURL,
                                                          mayWrap: displayPreferences.loopThroughImages) { enabled }
                 else {
+                    // #1065 fix1: a grid preview's edge without looping (or a one-image preview) cannot move.
                     mode == .viewing && (host?.hasImage == true || imageStatus != .empty)
-                        && (previewSet != nil || (host as? any ViewerSessionNavigationHost)?.canNavigate == true)
+                        && (previewSet.map { _ in previewMoves(forward: command == .next) }
+                            ?? ((host as? any ViewerSessionNavigationHost)?.canNavigate == true))
                 }
             }
         case .search: false
@@ -321,6 +326,7 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     }
     /// The return part of Esc, without its keyboard-focus step: 返回网格 returns even when a tool holds focus.
     public func returnToSource() {
+        if let departureGate, !departureGate({ [weak self] in self?.returnToSource() }) { return }
         if filePreviewSet == nil, let origin = previewSet?.origin {
             selection = origin.selection
             scrollAnchor = origin.scrollAnchor
@@ -343,6 +349,8 @@ public enum ViewerMode: Sendable { case browsing, viewing }
         switch intent {
         case .returnToGrid:
             guard canReturnToSource else { return }
+            // #1065 fix1: ask before focus moves, so 取消 leaves it where it was.
+            if let departureGate, !departureGate({ [weak self] in self?.perform(intent: .returnToGrid) }) { return }
             activity()
             if inspectorFocus.focus != .canvas {
                 inspectorFocus.escape()
@@ -356,6 +364,13 @@ public enum ViewerMode: Sendable { case browsing, viewing }
             viewerSidebarVisible.toggle()
             chromeHost?.performChromeIntent(.toggleSidebar)
         }
+    }
+    /// Whether ←/→ in a grid preview would show another image; true outside one (the folder or host decides there).
+    private func previewMoves(forward: Bool) -> Bool {
+        guard var probe = previewSet, filePreviewSet == nil else { return true }
+        let before = probe.currentItemID
+        probe.move(forward: forward, mayWrap: displayPreferences.loopThroughImages)
+        return probe.currentItemID != before
     }
     private var canReturnSingleImage: Bool {
         mode == .viewing && previewSet == nil && filePreviewSet == nil
@@ -394,6 +409,9 @@ public enum ViewerMode: Sendable { case browsing, viewing }
             host?.applyFocus(.canvas)
             if let id = previewSet?.currentItemID { host?.presentGridItem(id) }
         } else if command == .next || command == .previous {
+            // #1065 fix1: only a move that shows another image asks.
+            if let departureGate, previewMoves(forward: command == .next),
+               !departureGate({ [weak self] in self?.perform(command, from: entry) }) { return }
             inputNavigationIntent.invalidate()
             if filePreviewSet != nil {
                 moveInputFile(forward: command == .next)

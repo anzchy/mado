@@ -234,6 +234,8 @@ private func issue1049NativeRows(_ image: CGImage?) throws -> [String] {
         try context.perform("viewer.flip-horizontal.menu")
         #expect(controller.session.editRecipe.orientation.isMirrored)
         #expect(controller.validateMenuItem(undo))
+        // #1065: leaving the unsaved flip asks first; 不保存 moves on.
+        context.ui.answer = .discard
         controller.openInput([context.second])
         try await waitUntil("replacement image and identity recipe", timeout: .seconds(60)) {
             controller.session.imageLoader.fileURL == context.second && controller.session.imageStatus == .showing
