@@ -7,6 +7,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { isDeepStrictEqual } from 'node:util';
+import { normalizeFile } from './node-timing-reporter.mjs';
+import { parseEvents, summarize } from './node-timing.mjs';
 import { nodeLaneFiles, readExceptions, NODE_LANE_EXCEPTIONS } from '../../.agents/skills/mado-delegator/scripts/owner-gates-tools.mjs';
 
 const SHA = /^[a-f0-9]{40}$/;
@@ -21,6 +23,7 @@ async function inspect(root) {
   return {
     head: git(root, 'rev-parse', 'HEAD'),
     base: git(root, 'merge-base', 'origin/main', 'HEAD'),
+    originMain: git(root, 'rev-parse', 'refs/remotes/origin/main'),
     clean: git(root, 'status', '--porcelain', '--untracked-files=all') === '',
   };
 }
@@ -64,12 +67,48 @@ function completeSpec(output) {
 // Node emits one file-scoped test:summary per process-isolated input, then one
 // cumulative summary. Keep the human spec reporter on stdout in parallel.
 export default async function* nodeBatchReporter(source) {
+  let timingFD = null;
+  try {
+    if (process.env.MADO_NODE_TIMING_PATH) timingFD = fs.openSync(process.env.MADO_NODE_TIMING_PATH, 'wx', 0o600);
+  } catch { /* Timing is advisory; the file summaries below remain authoritative. */ }
   for await (const event of source) {
+    if (timingFD !== null) {
+      try {
+        const kind = event.type.replace(/^test:/, '');
+        if (['start', 'pass', 'fail', 'skip', 'todo', 'summary'].includes(kind)) {
+          const data = event.data ?? {};
+          const type = (kind === 'pass' || kind === 'fail') && data.todo ? 'todo' :
+            kind === 'pass' && data.skip ? 'skip' : kind;
+          const row = { type };
+          if (type === 'todo' && kind === 'fail') row.todoFailed = true;
+          if (type === 'skip' || type === 'todo') {
+            const reason = type === 'skip' ? data.skip : data.todo;
+            row.reason = typeof reason === 'string' && reason.length ? reason : null;
+          }
+          if (typeof data.file === 'string') row.file = normalizeFile(data.file);
+          if (typeof data.name === 'string') row.name = data.name;
+          if (Number.isInteger(data.nesting)) row.nesting = data.nesting;
+          if (Number.isFinite(data.details?.duration_ms)) row.duration_ms = data.details.duration_ms;
+          if (['test', 'suite'].includes(data.details?.type)) row.kind = data.details.type;
+          if (kind === 'summary') {
+            if (Number.isFinite(data.duration_ms)) row.duration_ms = data.duration_ms;
+            if (typeof data.success === 'boolean') row.success = data.success;
+            if (data.counts && typeof data.counts === 'object') {
+              row.counts = {};
+              for (const key of ['tests', 'suites', 'passed', 'failed', 'cancelled', 'skipped', 'todo', 'topLevel'])
+                if (Number.isInteger(data.counts[key]) && data.counts[key] >= 0) row.counts[key] = data.counts[key];
+            }
+          }
+          fs.writeSync(timingFD, JSON.stringify(row) + '\n');
+        }
+      } catch { try { fs.closeSync(timingFD); } catch {} timingFD = null; }
+    }
     if (event.type === 'test:summary') yield JSON.stringify({ type: event.type, data: {
       file: event.data.file ?? null, success: event.data.success, counts: event.data.counts,
       duration_ms: event.data.duration_ms,
     } }) + '\n';
   }
+  if (timingFD !== null) try { fs.closeSync(timingFD); } catch {}
 }
 function readFileSummaries(file, root, files, spec) {
   const raw = fs.readFileSync(file, 'utf8');
@@ -204,13 +243,22 @@ export async function runBatches({ root, head, base, batchSize = 8, budgetMs = 2
   const started = now(), deadline = started + budgetMs;
   const result = { schemaVersion: 1, kind: 'supplementary-node-batches', attempt, head, base, batchSize,
     budgetMs, outcome: 'failed', reason: null, batches: [], queueMs: null, cleanupMs: null,
-    elapsedMs: null, note: 'Candidate only; owner-gates and GitHub CI remain binding.' };
+    elapsedMs: null, diagnostics: { complete: false, warnings: [], cases: [], files: [], top15: [], counts: null,
+      lastProgress: null, observations: { processStarts: null, activeWaitMs: null, lockWaitMs: null } },
+    note: 'Supplementary only; owner-gates and GitHub CI remain binding.' };
   const save = () => fs.writeFileSync(path.join(directory, 'result.json'), JSON.stringify(result, null, 2) + '\n');
   let frozen;
+  let originMain;
+  let lastBatchEnd = null;
   const seenSupervisorIDs = new Set();
   const boundary = async () => {
     const identity = await (deps.inspect ?? inspect)(root);
-    if (identity.head !== head || identity.base !== base || identity.clean !== true) throw new Error('HEAD, base or clean-tree identity changed');
+    if (identity.head !== head || identity.base !== base || identity.clean !== true ||
+        (identity.originMain !== undefined && originMain !== undefined && identity.originMain !== originMain))
+      throw new Error('HEAD, base, origin/main or clean-tree identity changed');
+    if (identity.originMain !== undefined && (!SHA.test(identity.originMain) || !identity.originMain))
+      throw new Error('invalid origin/main identity');
+    originMain ??= identity.originMain;
     const selected = await (deps.select ?? select)(root);
     validSelection(selected);
     if (frozen && !isDeepStrictEqual(selected, frozen)) throw new Error('Node selection or exceptions changed');
@@ -227,19 +275,23 @@ export async function runBatches({ root, head, base, batchSize = 8, budgetMs = 2
       if (signal?.aborted) throw new Error('cancelled between batches');
       const files = frozen.files.slice(index, index + batchSize);
       const summaryPath = path.join(directory, `batch-${result.batches.length}-summary.jsonl`);
+      const timingPath = path.join(directory, `batch-${result.batches.length}-timing.jsonl`);
       if (fs.existsSync(summaryPath)) throw new Error('refusing to overwrite test summary');
       const command = lockCommand(files, summaryPath);
       const batch = { index: result.batches.length, files, command, timeoutMs: remaining, exitCode: null,
         wallMs: null, queueMs: null, executionMs: null, cleanupMs: null, cleanup: 'unknown',
         log: `batch-${result.batches.length}.log`, privateStatus: `batch-${result.batches.length}-private.jsonl`,
+        timing: path.basename(timingPath), betweenMs: lastBatchEnd === null ? 0 : now() - lastBatchEnd,
         summary: path.basename(summaryPath) };
       result.batches.push(batch);
       save();
       const batchStart = now();
       const run = await (deps.runBatch ?? runLock)({ root, batch, command, timeoutMs: remaining, signal,
-        env: { MADO_HEAVY_LOCK_WAIT_SECS: String(Math.max(1, Math.ceil(remaining / 1000))),
+        env: { MADO_NODE_TIMING_PATH: timingPath,
+          MADO_HEAVY_LOCK_WAIT_SECS: String(Math.max(1, Math.ceil(remaining / 1000))),
           MADO_HEAVY_LOCK_EXEC_SECS: String(Math.max(1, Math.ceil(remaining / 1000))) } });
       batch.wallMs = now() - batchStart;
+      lastBatchEnd = now();
       batch.exitCode = run.exitCode;
       if (run.note) batch.note = run.note;
       fs.writeFileSync(path.join(directory, batch.log), run.output ?? '', { flag: 'wx' });
@@ -271,6 +323,27 @@ export async function runBatches({ root, head, base, batchSize = 8, budgetMs = 2
     result.outcome = 'candidate-success';
   } catch (error) { result.reason = error.message; }
   result.elapsedMs = now() - started;
+  for (const batch of result.batches) {
+    try {
+      const report = summarize(parseEvents(fs.readFileSync(path.join(directory, batch.timing), 'utf8')));
+      if (!report.complete) throw new Error('incomplete timing events');
+      batch.timingComplete = true;
+      result.diagnostics.cases.push(...report.cases);
+      result.diagnostics.files.push(...report.files);
+      result.diagnostics.lastProgress = report.lastProgress;
+    } catch (error) {
+      batch.timingComplete = false;
+      result.diagnostics.warnings.push(`batch ${batch.index}: ${error.message}`);
+    }
+  }
+  result.diagnostics.top15 = [...result.diagnostics.files].sort((a, b) =>
+    (b.duration_ms ?? -1) - (a.duration_ms ?? -1)).slice(0, 15);
+  result.diagnostics.complete = result.outcome === 'candidate-success' && result.batches.every(batch => batch.timingComplete);
+  if (result.outcome === 'candidate-success') {
+    const keys = ['tests', 'suites', 'passed', 'failed', 'cancelled', 'skipped', 'todo', 'topLevel'];
+    result.diagnostics.counts = Object.fromEntries(keys.map(key => [key,
+      result.batches.flatMap(batch => batch.filesCompleted).reduce((sum, item) => sum + item.counts[key], 0)]));
+  }
   save();
   return result;
 }
@@ -296,6 +369,12 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
     options.signal = controller.signal;
     const result = await runBatches(options);
     process.stdout.write(`${result.outcome} attempt=${result.attempt} batches=${result.batches.length} reason=${result.reason ?? 'none'}\n`);
+    process.stdout.write(`supplementary Node wall=${result.elapsedMs}ms tests=${result.diagnostics.counts?.tests ?? 'unknown'} timing=${result.diagnostics.complete ? 'complete' : 'incomplete'}\n`);
+    for (const batch of result.batches)
+      process.stdout.write(`batch ${batch.index}: wall=${batch.wallMs ?? 'unknown'}ms between=${batch.betweenMs}ms files=${batch.files.length} exit=${batch.exitCode ?? 'unknown'}\n`);
+    for (const row of result.diagnostics.top15)
+      process.stdout.write(`top ${row.duration_ms ?? 'unknown'}ms ${row.file}\n`);
+    for (const warning of result.diagnostics.warnings) process.stderr.write(`timing warning: ${warning}\n`);
     process.exitCode = result.outcome === 'candidate-success' ? 0 : 1;
   } catch (error) { process.stderr.write(`node-batches: ${error.message}\n`); process.exitCode = 2; }
 }

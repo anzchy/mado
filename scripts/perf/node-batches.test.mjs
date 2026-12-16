@@ -11,7 +11,7 @@ const HEAD = 'a'.repeat(40), BASE = 'b'.repeat(40);
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 function fixture({ files = ['a.test.mjs', 'b.test.mjs', 'c.test.mjs'], exceptions = [], outcomes = [] } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'node-batches-'));
-  let tick = 0, identity = { head: HEAD, base: BASE, clean: true };
+  let tick = 0, identity = { head: HEAD, base: BASE, originMain: BASE, clean: true };
   let selected = { files, exceptions };
   const calls = [];
   const deps = {
@@ -28,6 +28,7 @@ function fixture({ files = ['a.test.mjs', 'b.test.mjs', 'c.test.mjs'], exception
         outcome.output = `✔ fixture (1ms)\nℹ tests ${n}\nℹ suites 0\nℹ pass ${n}\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1\n`;
       }
       const summaryPath = command.find(arg => arg.startsWith('--test-reporter-destination=') && !arg.endsWith('stdout'))?.split('=').slice(1).join('=');
+      if (outcome.timingText !== undefined) writeFileSync(env.MADO_NODE_TIMING_PATH, outcome.timingText);
       if (summaryPath) {
         const counts = n => ({ tests:n, failed:0, passed:n, cancelled:0, skipped:0, todo:0, topLevel:n, suites:0 });
         const records = batch.files.map(file => ({ type:'test:summary', data:{ file:path.resolve('/fixture', file), success:true, counts:counts(1), duration_ms:1 } }));
@@ -99,6 +100,49 @@ test('keeps first batch failure, lock wait 75, execution 124, and truncated outp
 test('whole-round budget does not reset for second batch', async () => {
   const f = fixture({ outcomes: [{ elapsed: 31 }] });
   try { const r = await run(f); assert.equal(r.outcome, 'failed'); assert.equal(f.calls.length, 1); } finally { f.dispose(); }
+});
+test('WI-2 rejects origin/main tip drift even when the merge base stays fixed', async () => {
+  const f = fixture({ outcomes: [{ mutate: ({ setIdentity }) => setIdentity({
+    head: HEAD, base: BASE, originMain: 'c'.repeat(40), clean: true,
+  }) }] });
+  try {
+    const result = await run(f);
+    assert.equal(result.outcome, 'failed');
+    assert.match(result.reason, /identity changed/);
+    assert.equal(f.calls.length, 1);
+  } finally { f.dispose(); }
+});
+test('WI-2 preserves real timing events, duplicate case identities and measured intervals', async () => {
+  const counts = { tests: 2, suites: 0, passed: 2, failed: 0, cancelled: 0, skipped: 0, todo: 0, topLevel: 2 };
+  const event = (type, file, duration_ms) => ({ type, file, name: 'same', nesting: 0, kind: 'test', ...(duration_ms === undefined ? {} : { duration_ms }) });
+  const timingText = [event('start', 'a.test.mjs'), event('pass', 'a.test.mjs', 3),
+    event('start', 'b.test.mjs'), event('pass', 'b.test.mjs', 4),
+    { type: 'summary', success: true, duration_ms: 7, counts }].map(x => JSON.stringify(x)).join('\n') + '\n';
+  const f = fixture({ files: ['a.test.mjs', 'b.test.mjs'], outcomes: [{ timingText }] });
+  try {
+    const result = await run(f);
+    assert.equal(result.outcome, 'candidate-success');
+    assert.equal(result.diagnostics.complete, true);
+    assert.deepEqual(result.diagnostics.cases.map(x => [x.name, x.file, x.occurrence]),
+      [['same', 'a.test.mjs', 1], ['same', 'b.test.mjs', 1]]);
+    assert.deepEqual(result.diagnostics.top15.map(x => x.file), ['b.test.mjs', 'a.test.mjs']);
+    assert.equal(result.batches[0].wallMs, 5);
+    assert.equal(result.batches[0].betweenMs, 0);
+    assert.equal(result.diagnostics.lastProgress.name, 'same');
+  } finally { f.dispose(); }
+});
+test('WI-2 timing corruption warns but cannot mask a completed test result or an actual failure', async () => {
+  for (const [outcome, expected] of [[{ timingText: '{corrupt\n' }, 'candidate-success'],
+    [{ timingText: '{corrupt\n', exitCode: 75 }, 'failed']]) {
+    const f = fixture({ files: ['a.test.mjs'], outcomes: [outcome] });
+    try {
+      const result = await run(f);
+      assert.equal(result.outcome, expected);
+      assert.equal(result.diagnostics.complete, false);
+      assert(result.diagnostics.warnings.length > 0);
+      if (expected === 'failed') assert.match(result.reason, /exit 75/);
+    } finally { f.dispose(); }
+  }
 });
 test('cancellation, incomplete cleanup and contradictory supervisor records refuse success', async () => {
   for (const outcome of [{ exitCode: 130 }, { cleanup: 'incomplete' }, { noStatus: true },
@@ -236,6 +280,7 @@ function gitFixture() {
     '.agents/skills/mado-delegator/scripts/node-lane-exceptions.json',
     '.agents/skills/mado-verify/scripts/gate-policy.mjs',
   ]) copy(file);
+  for (const file of ['scripts/perf/node-timing.mjs', 'scripts/perf/node-timing-reporter.mjs']) copy(file);
   if (process.env.MADO_BATCHES_MUTANT_SOURCE)
     cpSync(process.env.MADO_BATCHES_MUTANT_SOURCE, path.join(dir, 'scripts/perf/node-batches.mjs'));
   const supervisor = path.join(dir, 'scripts/heavy-lock.sh');
@@ -443,6 +488,9 @@ test('WI-3 tiny real supervisor uses a private test lock and emits bound begin/e
     const result = JSON.parse(readFileSync(path.join(directory, 'result.json'), 'utf8'));
     assert.equal(result.outcome, 'candidate-success');
     assert.equal(result.batches.length, 2);
+    assert.equal(result.diagnostics.complete, true);
+    assert.equal(result.diagnostics.counts.tests, 2);
+    assert.equal(result.diagnostics.cases.filter(item => item.kind === 'test' && item.result === 'pass').length, 2);
     const ids = new Set();
     for (const batch of result.batches) {
       const records = readFileSync(path.join(directory, batch.privateStatus), 'utf8').trimEnd().split('\n').map(JSON.parse);
@@ -506,4 +554,23 @@ test('WI-2 real Node reporter keeps per-file suite and topLevel counts distinct'
     assert.equal(total.data.counts.tests, 2);
     assert.equal(total.data.counts.suites, 1);
   } finally { rmSync(dir, { recursive:true, force:true }); }
+});
+test('WI-2 real Node reporter writes independent timing events without changing file summaries', () => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'node-batches-timing-')));
+  try {
+    const file = path.join(dir, 'tiny.test.mjs');
+    const summary = path.join(dir, 'summary.jsonl'), timing = path.join(dir, 'timing.jsonl');
+    const env = { ...process.env, MADO_NODE_TIMING_PATH: timing };
+    delete env.NODE_TEST_CONTEXT;
+    writeFileSync(file, "import test from 'node:test'; test('one', () => {});\n");
+    const run = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
+      `--test-reporter=${path.join(sourceRoot, 'scripts/perf/node-batches.mjs')}`,
+      '--test-reporter-destination=stdout', `--test-reporter-destination=${summary}`, file],
+    { cwd: dir, env, encoding: 'utf8', timeout: 5000 });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(readFileSync(summary, 'utf8').trimEnd().split('\n').length, 2);
+    const rows = readFileSync(timing, 'utf8').trimEnd().split('\n').map(JSON.parse);
+    assert.equal(rows.at(-1).type, 'summary');
+    assert(rows.some(row => row.type === 'pass' && row.name === 'one'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
