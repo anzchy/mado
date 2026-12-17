@@ -356,6 +356,8 @@ test('agy Node diagnostic selection names its runtime', t => {
     { env: { ...process.env, MADO_AGY_FIXTURE_RUNTIME: 'node', PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8', timeout: 4000 });
   assert.equal(r.status, 0, out(r));
   assert.match(r.stderr, /agy fixture runtime: Node v\d+/);
+  assert.deepEqual(r.validation, { accepted: true, reason: null }, 'the real diagnostic call accepted no selected inner test');
+  assert.deepEqual(r.inner, { identity: 'i1132 replacement inner context sentinel', pass: 1, fail: 0, skipped: false, complete: true });
 });
 
 // The inner test exists only in the selected child. Its diagnostic is emitted by the body, not module loading.
@@ -398,6 +400,210 @@ test('i1132 replacement private hook cleans nonce directories on success and fai
     assert.deepEqual({ ...process.env }, before, 'a child run changed the parent environment');
   }
   assert.deepEqual(fs.readdirSync(root), [], 'private hook left a nonce or temporary file');
+});
+
+const INNER_ID = 'i1132 replacement inner context sentinel';
+const privateProbe = createRequire(import.meta.url)(privateHerdr);
+const hookChild = (hookDir, nonce, body) => spawnSync(process.execPath,
+  ['--require', privateHerdr, '-e', body],
+  { env: { ...process.env, MADO_FIXTURE_AGY_HOOK_DIR: hookDir, MADO_FIXTURE_AGY_HOOK_NONCE: nonce }, encoding: 'utf8', timeout: 4000 });
+
+test('i1132 replacement hung Bun helper probes despite inherited explicit Node mode', t => {
+  const dir = realTmpDir('mado-i1132-hung-child-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'bun'), '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 });
+  const before = { ...process.env };
+  const r = runHungBunProbe(import.meta.url,
+    { env: { ...process.env, MADO_AGY_FIXTURE_RUNTIME: 'node', PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8', timeout: 4000 });
+  assert.equal(r.error, undefined, out(r));
+  assert.equal(r.signal, null, out(r));
+  assert.notEqual(r.status, 0, 'the hung Bun probe inherited explicit Node selection');
+  assert.match(r.stderr, /Bun version probe timed out/);
+  assert.deepEqual({ ...process.env }, before, 'hung probe changed the parent environment');
+});
+
+test('i1132 replacement diagnostic executes exact innermost child once with a real hook', t => {
+  const root = realTmpDir('mado-i1132-inner-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const nonce = crypto.randomUUID();
+  const hookDir = path.join(root, `nonce-${nonce}`);
+  const before = { ...process.env };
+  const r = runNodeDiagnostic(import.meta.url, { env: { ...process.env, NODE_TEST_CONTEXT: 'inherited-parent-context',
+    MADO_FIXTURE_AGY_HOOK_DIR: hookDir, MADO_FIXTURE_AGY_HOOK_NONCE: nonce }, encoding: 'utf8', timeout: 4000 });
+  assert.equal(r.error, undefined, out(r));
+  assert.equal(r.status, 0, out(r));
+  assert.deepEqual(r.inner, { identity: INNER_ID, pass: 1, fail: 0, skipped: false, complete: true }, 'the innermost selected result was not verified');
+  assert.deepEqual(r.validation, { accepted: true, reason: null });
+  assert.match(r.stdout, new RegExp(`^ok 1 - ${esc(INNER_ID)}$`, 'm'));
+  assert.match(r.stderr, /agy fixture runtime: Node v\d+/);
+  assert.match(r.stderr, new RegExp(`agy-inner-selected ${esc(nonce)}`));
+  assert.match(r.stderr, new RegExp(`agy-private-hook-cleaned ${esc(nonce)}`));
+  assert.equal(fs.existsSync(hookDir), false, 'the selected child left its hook directory');
+  assert.deepEqual({ ...process.env }, before, 'diagnostic child changed the parent environment');
+});
+
+test('i1132 replacement wrong innermost name is rejected despite child exit zero', t => {
+  const root = realTmpDir('mado-i1132-wrong-name-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const nonce = crypto.randomUUID();
+  const hookDir = path.join(root, `nonce-${nonce}`);
+  const wrong = 'i1132 replacement nonexistent inner identity';
+  const before = { ...process.env };
+  const r = runNodeDiagnostic(import.meta.url, { env: { ...process.env, NODE_TEST_CONTEXT: 'inherited-parent-context',
+    MADO_FIXTURE_AGY_HOOK_DIR: hookDir, MADO_FIXTURE_AGY_HOOK_NONCE: nonce }, encoding: 'utf8', timeout: 4000 }, wrong);
+  assert.equal(r.status, 0, `the negative control did not expose Node's zero-exit skip: ${out(r)}`);
+  assert.deepEqual(r.validation, { accepted: false, reason: 'identity' });
+  assert.equal(r.inner?.pass, 0);
+  assert.doesNotMatch(r.stdout, new RegExp(`^ok 1 - ${esc(wrong)}$`, 'm'));
+  assert.equal(fs.existsSync(hookDir), false);
+  assert.deepEqual({ ...process.env }, before);
+});
+
+test('i1132 replacement inner validator rejects each missing fact', () => {
+  assert.equal(typeof privateProbe.validateSelectedNodeResult, 'function', 'private inner-result validator is absent');
+  const exact = { identity: INNER_ID, pass: 1, fail: 0, skipped: false, complete: true };
+  assert.deepEqual(privateProbe.validateSelectedNodeResult(exact, INNER_ID), { accepted: true, reason: null });
+  for (const [field, value, reason] of [
+    ['identity', 'other test', 'identity'], ['pass', 0, 'pass'], ['fail', 1, 'fail'],
+    ['skipped', true, 'skipped'], ['complete', false, 'complete'],
+  ]) {
+    assert.deepEqual(privateProbe.validateSelectedNodeResult({ ...exact, [field]: value }, INNER_ID),
+      { accepted: false, reason }, `${field} was not required`);
+  }
+  assert.deepEqual(privateProbe.validateSelectedNodeResult({}, INNER_ID), { accepted: false, reason: 'complete' });
+});
+
+test('i1132 replacement inner TAP parser rejects contradictory status and ordinal', () => {
+  assert.equal(typeof privateProbe.parseSelectedTap, 'function', 'private inner TAP parser is absent');
+  const exact = ['TAP version 13', `# Subtest: ${INNER_ID}`, `ok 1 - ${INNER_ID}`,
+    '1..1', '# tests 1', '# pass 1', '# fail 0', '# cancelled 0', '# skipped 0', '# todo 0', ''].join('\n');
+  assert.deepEqual(privateProbe.validateSelectedNodeResult(privateProbe.parseSelectedTap(exact), INNER_ID),
+    { accepted: true, reason: null });
+  for (const mutated of [exact.replace(`ok 1 - ${INNER_ID}`, `not ok 1 - ${INNER_ID}`),
+    exact.replace(`ok 1 - ${INNER_ID}`, `ok 2 - ${INNER_ID}`),
+    exact.replace(`# Subtest: ${INNER_ID}`, '# Subtest: wrong identity')]) {
+    assert.deepEqual(privateProbe.validateSelectedNodeResult(privateProbe.parseSelectedTap(mutated), INNER_ID),
+      { accepted: false, reason: 'complete' }, 'contradictory inner TAP was accepted');
+  }
+});
+
+test('i1132 replacement normal Herdr CLI ignores private hook environment', t => {
+  const s = scenario(t, { traceHerdr: true });
+  const root = realTmpDir('mado-i1132-cli-hook-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const hookDir = path.join(root, 'nonce-cli');
+  const args = ['pane', 'read', PANE, '--source', 'visible'];
+  const before = s.herdrState().calls.length;
+  const ordinary = spawnSync(path.join(s.bin, 'herdr'), args, { env: s.env, encoding: 'utf8', timeout: 4000 });
+  assert.equal(ordinary.status, 0, out(ordinary));
+  const withFlags = spawnSync(path.join(s.bin, 'herdr'), args, { env: { ...s.env, MADO_FIXTURE_AGY_HOOK_DIR: hookDir,
+    MADO_FIXTURE_AGY_HOOK_NONCE: 'cli' }, encoding: 'utf8', timeout: 4000 });
+  assert.equal(withFlags.status, 0, out(withFlags));
+  assert.equal(withFlags.stdout, ordinary.stdout, 'hook flags changed the fake pane response');
+  assert.equal(s.herdrState().calls.length, before + 2, 'hook flags bypassed the fake pane');
+  assert.doesNotMatch(withFlags.stderr, /agy-private-hook-cleaned/);
+  assert.equal(fs.existsSync(hookDir), false);
+  if (bunAvailable) {
+    const rows = fs.readFileSync(path.join(s.dir, 'herdr-processes.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+    assert.equal(rows.length, before + 2);
+    assert.deepEqual(rows.at(-1).argv, args);
+  }
+});
+
+test('i1132 replacement hook cleans only its owned nonce and preserves a sibling', t => {
+  const root = realTmpDir('mado-i1132-owned-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sibling = path.join(root, 'nonce-sibling');
+  fs.mkdirSync(sibling);
+  const siblingFile = path.join(sibling, 'keep');
+  fs.writeFileSync(siblingFile, 'keep-sibling-bytes');
+  const before = { ...process.env };
+  for (const throws of [false, true]) {
+    const nonce = crypto.randomUUID();
+    const hookDir = path.join(root, `nonce-${nonce}`);
+    const r = hookChild(hookDir, nonce, throws ? 'throw new Error("owned child failure")' : 'process.stdout.write("owned child success")');
+    assert.equal(r.status, throws ? 1 : 0, out(r));
+    assert.match(r.stderr, new RegExp(`agy-private-hook-cleaned ${esc(nonce)}`));
+    assert.equal(fs.existsSync(hookDir), false);
+    assert.equal(fs.readFileSync(siblingFile, 'utf8'), 'keep-sibling-bytes');
+    assert.deepEqual({ ...process.env }, before);
+  }
+});
+
+test('i1132 replacement preexisting hook target is refused without deletion', t => {
+  const root = realTmpDir('mado-i1132-preexisting-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const nonce = crypto.randomUUID();
+  const hookDir = path.join(root, `nonce-${nonce}`);
+  fs.mkdirSync(hookDir);
+  const sentinel = path.join(hookDir, 'keep');
+  fs.writeFileSync(sentinel, 'preexisting-bytes');
+  const before = fs.lstatSync(hookDir);
+  const r = hookChild(hookDir, nonce, 'process.stdout.write("should not run")');
+  assert.notEqual(r.status, 0, out(r));
+  assert.match(r.stderr, /hook target already exists/);
+  assert.doesNotMatch(r.stderr, /agy-private-hook-cleaned/);
+  assert.equal(r.stdout, '');
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'preexisting-bytes');
+  const after = fs.lstatSync(hookDir);
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.mode, before.mode);
+});
+
+test('i1132 replacement wrong nonce and invalid parent preserve neighboring content', t => {
+  const root = realTmpDir('mado-i1132-bad-hook-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const neighbor = path.join(root, 'neighbor');
+  fs.writeFileSync(neighbor, 'neighbor-bytes');
+  const wrong = path.join(root, 'nonce-A');
+  const mismatch = hookChild(wrong, 'B', 'process.stdout.write("should not run")');
+  assert.notEqual(mismatch.status, 0, out(mismatch));
+  assert.match(mismatch.stderr, /hook nonce does not match directory/);
+  assert.doesNotMatch(mismatch.stderr, /agy-private-hook-cleaned/);
+  assert.equal(fs.existsSync(wrong), false);
+  const parentFile = path.join(root, 'ordinary-file');
+  fs.writeFileSync(parentFile, 'parent-bytes');
+  const badPath = path.join(parentFile, 'nonce-C');
+  const invalid = hookChild(badPath, 'C', 'process.stdout.write("should not run")');
+  assert.notEqual(invalid.status, 0, out(invalid));
+  assert.match(invalid.stderr, /hook parent is not a directory/);
+  assert.doesNotMatch(invalid.stderr, /agy-private-hook-cleaned/);
+  assert.equal(fs.readFileSync(neighbor, 'utf8'), 'neighbor-bytes');
+  assert.equal(fs.readFileSync(parentFile, 'utf8'), 'parent-bytes');
+  assert.deepEqual(fs.readdirSync(root).sort(), ['neighbor', 'ordinary-file']);
+});
+
+test('i1132 replacement hook refuses a replacement directory at exit', t => {
+  const root = realTmpDir('mado-i1132-replaced-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const nonce = crypto.randomUUID();
+  const hookDir = path.join(root, `nonce-${nonce}`);
+  const moved = path.join(root, 'owned-moved');
+  const body = `const fs=require('node:fs');fs.renameSync(${JSON.stringify(hookDir)},${JSON.stringify(moved)});`
+    + `fs.mkdirSync(${JSON.stringify(hookDir)});fs.writeFileSync(${JSON.stringify(path.join(hookDir, 'keep'))},'replacement-bytes');`;
+  const r = hookChild(hookDir, nonce, body);
+  assert.doesNotMatch(r.stderr, new RegExp(`agy-private-hook-cleaned ${esc(nonce)}`));
+  assert.match(r.stderr, /hook ownership lost/);
+  assert.equal(fs.readFileSync(path.join(hookDir, 'keep'), 'utf8'), 'replacement-bytes');
+  assert.equal(fs.readFileSync(path.join(moved, 'nonce'), 'utf8'), nonce);
+  assert.notEqual(fs.lstatSync(hookDir).ino, fs.lstatSync(moved).ino);
+});
+
+test('i1132 replacement hook refuses a symlink to its moved original', t => {
+  const root = realTmpDir('mado-i1132-symlink-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const nonce = crypto.randomUUID();
+  const hookDir = path.join(root, `nonce-${nonce}`);
+  const moved = path.join(root, 'owned-moved');
+  const body = `const fs=require('node:fs');fs.renameSync(${JSON.stringify(hookDir)},${JSON.stringify(moved)});`
+    + `fs.writeFileSync(${JSON.stringify(path.join(moved, 'keep'))},'target-bytes');`
+    + `fs.symlinkSync(${JSON.stringify(moved)},${JSON.stringify(hookDir)});`;
+  const r = hookChild(hookDir, nonce, body);
+  assert.doesNotMatch(r.stderr, new RegExp(`agy-private-hook-cleaned ${esc(nonce)}`));
+  assert.match(r.stderr, /hook ownership lost/);
+  assert.equal(fs.lstatSync(hookDir).isSymbolicLink(), true);
+  assert.equal(fs.readFileSync(path.join(moved, 'keep'), 'utf8'), 'target-bytes');
+  assert.equal(fs.readFileSync(path.join(moved, 'nonce'), 'utf8'), nonce);
 });
 
 const promptFor = (s, n, dirOf = s.agyDir) => {
