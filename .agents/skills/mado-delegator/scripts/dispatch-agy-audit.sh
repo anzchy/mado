@@ -464,25 +464,30 @@ def check_pane(pane, directory):
 
 
 def wait(pane, deadline, done):
+    """Return the newest completed screen and last observed status for diagnostics only.
+    They can come from different moments; status can be stale and never proves current state.
+    A deadline always refuses, even if those observations would otherwise satisfy done.
+    """
     def left():
         return deadline - time.monotonic()
 
-    last = (Screen(""), None)
+    last_view, last_status = Screen(""), None
     while True:
         if left() <= 0:
-            return *last, False
+            return last_view, last_status, False
         try:
             view = screen(pane, NotAcked, timeout=min(20, left()))
+            last_view = view
             if left() <= 0:
-                return view, None, False
+                return last_view, last_status, False
             status = herdr_json(["agent", "get", AGENT], NotAcked, timeout=min(20, left())).get("agent", {}).get("agent_status")
+            last_status = status
         except NotAcked:
             if left() <= 0:
-                return *last, False
+                return last_view, last_status, False
             raise
-        last = (view, status)
         if left() <= 0:
-            return view, status, False
+            return last_view, last_status, False
         if done(view, status):
             return view, status, True
         time.sleep(min(POLL, max(0, left())))
