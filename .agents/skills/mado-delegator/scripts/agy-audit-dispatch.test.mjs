@@ -356,6 +356,48 @@ test('agy Node diagnostic selection names its runtime', t => {
   assert.match(r.stderr, /agy fixture runtime: Node v\d+/);
 });
 
+// The inner test exists only in the selected child. Its diagnostic is emitted by the body, not module loading.
+if (process.env.MADO_AGY_REPLACEMENT_INNER_NONCE) {
+  test('i1132 replacement inner context sentinel', () => {
+    console.error(`agy-inner-selected ${process.env.MADO_AGY_REPLACEMENT_INNER_NONCE}`);
+  });
+}
+
+test('i1132 replacement child test runs with an isolated Node environment', t => {
+  const nonce = crypto.randomUUID();
+  const inherited = { ...process.env, NODE_TEST_CONTEXT: 'inherited-parent-context' };
+  const childEnv = { ...inherited, MADO_AGY_FIXTURE_RUNTIME: 'node', MADO_AGY_REPLACEMENT_INNER_NONCE: nonce };
+  delete childEnv.NODE_TEST_CONTEXT;
+  const before = { ...process.env };
+  const r = spawnSync(process.execPath, ['--test', '--test-reporter=tap', '--test-name-pattern=^i1132 replacement inner context sentinel$', fileURLToPath(import.meta.url)],
+    { env: childEnv, encoding: 'utf8', timeout: 4000 });
+  assert.equal(r.error, undefined, `selected child failed to complete: ${out(r)}`);
+  assert.equal(r.status, 0, out(r));
+  assert.match(r.stdout, new RegExp(`agy-inner-selected ${esc(nonce)}`));
+  assert.deepEqual({ ...process.env }, before, 'child selection changed the parent environment');
+});
+
+test('i1132 replacement private hook cleans nonce directories on success and failure', t => {
+  const root = realTmpDir('mado-i1132-hook-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const before = { ...process.env };
+  for (const throws of [false, true]) {
+    const nonce = crypto.randomUUID();
+    const hookDir = path.join(root, `nonce-${nonce}`);
+    const env = { ...process.env, MADO_FIXTURE_AGY_HOOK_DIR: hookDir, MADO_FIXTURE_AGY_HOOK_NONCE: nonce };
+    const r = spawnSync(process.execPath, ['--require', privateHerdr, '-e', throws ? 'throw new Error("injected child failure")' : 'process.stdout.write("child body ran\\n")'],
+      { env, encoding: 'utf8', timeout: 4000 });
+    assert.equal(r.error, undefined, `private hook child did not complete: ${out(r)}`);
+    assert.equal(r.status, throws ? 1 : 0, out(r));
+    assert.match(r.stderr, new RegExp(`agy-private-hook-cleaned ${esc(nonce)}`), 'private hook did not run its cleanup');
+    if (throws) assert.match(r.stderr, /injected child failure/);
+    else assert.equal(r.stdout, 'child body ran\n');
+    assert.equal(fs.existsSync(hookDir), false, `private hook left ${hookDir}`);
+    assert.deepEqual({ ...process.env }, before, 'a child run changed the parent environment');
+  }
+  assert.deepEqual(fs.readdirSync(root), [], 'private hook left a nonce or temporary file');
+});
+
 const promptFor = (s, n, dirOf = s.agyDir) => {
   const a = s.attempt(n, dirOf);
   return `Final audit round ${ROUND} at head ${s.head}: read and follow ${a.request} with the file read tool (no shell commands). `
