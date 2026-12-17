@@ -446,3 +446,173 @@ test('i1005 C13 a valid report on an unacknowledged attempt is final (the ack fl
   assert.equal(r.stdout, finalLines(HEAD), out(r));
   assert.equal(r.stderr, '', out(r));
 });
+
+// #1136: compile the dispatcher's embedded Python and exercise its real Screen/wait/send/clear functions.
+// Only monotonic time and the external Herdr calls are adapted; no pane or real Herdr is touched.
+const controlledPython = String.raw`
+import json, os, sys
+script = open(sys.argv[1], encoding='utf-8').read()
+source = script.split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+source = source.rsplit('\ntry:\n    sys.exit(main())', 1)[0]
+ns = {'__name__': 'isolated_dispatch'}
+exec(compile(source, sys.argv[1], 'exec'), ns)
+spec = json.load(sys.stdin)
+clock = [0.0]
+events = []
+screens = iter(spec['screens'])
+statuses = iter(spec['statuses'])
+views = {
+    'empty': '────\n> \n────\nfooter',
+    'typed': '────\n> audit\n────\nfooter',
+    'typedClear': '────\n> /clear\n────\nfooter',
+    'match': '> audit\n────\n> \n────\nfooter',
+    'other': '> other\n────\n> \n────\nfooter',
+    'different': '> different\n────\n> \n────\nfooter',
+    'card': 'Requesting permission\n────\n> \n────\nfooter',
+    'uncleared': '> old\n────\n> \n────\nfooter',
+}
+def tick(amount):
+    clock[0] = round(clock[0] + amount, 9)
+def monotonic():
+    return clock[0]
+def sleep(amount):
+    events.append({'kind': 'sleep', 'at': monotonic(), 'budget': amount})
+    tick(amount)
+def screen(pane, error, source='recent', timeout=20):
+    entry = next(screens)
+    events.append({'kind': 'screen', 'at': monotonic(), 'budget': timeout, 'source': source})
+    tick(entry.get('dt', 0))
+    if entry.get('error'):
+        raise error(entry['error'])
+    return ns['Screen'](views[entry['view']])
+def herdr_json(args, error=ns['Refused'], timeout=20):
+    entry = next(statuses)
+    events.append({'kind': 'get', 'at': monotonic(), 'budget': timeout})
+    tick(entry.get('dt', 0))
+    if entry.get('error'):
+        raise error(entry['error'])
+    return {'agent': {'agent_status': entry['status']}}
+def run_herdr(args, error=ns['Refused'], timeout=20):
+    events.append({'kind': 'key', 'at': monotonic(), 'args': args, 'budget': timeout})
+    return ''
+ns['time'].monotonic = monotonic
+ns['time'].sleep = sleep
+ns.update(screen=screen, herdr_json=herdr_json, run_herdr=run_herdr, START=0.8, CLEAR=0.8, POLL=0.02)
+try:
+    if spec['operation'] == 'send':
+        ns['send']('w1:pF', 'audit')
+    elif spec['operation'] == 'clear':
+        ns['clear']('w1:pF', False)
+    else:
+        view, status, ok = ns['wait']('w1:pF', 0.8, lambda v, st: st == 'working' and v.shows('audit'))
+        result = {'view': next((k for k, text in views.items() if view.lines == ns['Screen'](text).lines), '?'), 'status': status, 'ok': ok}
+except (ns['NotAcked'], ns['Refused'], ns['Stopped']) as exc:
+    result = {'error': type(exc).__name__, 'message': str(exc)}
+else:
+    if spec['operation'] != 'wait':
+        result = {'ok': True}
+print(json.dumps({'result': result, 'events': events, 'now': monotonic()}))
+`;
+
+const controlled = spec => {
+  const r = spawnSync('python3', ['-B', '-c', controlledPython, helper], {
+    input: JSON.stringify(spec), encoding: 'utf8',
+    env: { ...env0, MADO_DISPATCH_DIR: here }, timeout: 10000,
+  });
+  assert.equal(r.status, 0, out(r));
+  return JSON.parse(r.stdout);
+};
+const S = (view, dt = 0, error) => ({ view, dt, error });
+const G = (status, dt = 0, error) => ({ status, dt, error });
+const sendScreens = (...waitScreens) => [S('empty'), S('typed'), ...waitScreens];
+const clearScreens = (...waitScreens) => [S('empty'), S('typedClear'), ...waitScreens];
+const withGuards = (...waitStatuses) => [G('idle'), G('idle'), ...waitStatuses];
+const keys = run => run.events.filter(e => e.kind === 'key').map(e => e.args);
+const reads = run => run.events.filter(e => e.kind === 'screen' || e.kind === 'get');
+const expectedSendKeys = [['pane', 'send-text', 'w1:pF', 'audit'], ['pane', 'send-keys', 'w1:pF', 'Enter']];
+const expectedClearKeys = [['pane', 'send-text', 'w1:pF', '/clear'], ['pane', 'send-keys', 'w1:pF', 'Enter']];
+const bounded = run => {
+  for (const event of run.events) {
+    if (event.kind === 'screen' || event.kind === 'get') {
+      assert.ok(event.at < 0.8, JSON.stringify(event));
+      assert.ok(event.budget > 0 && event.budget <= Math.min(20, 0.8 - event.at) + 1e-9, JSON.stringify(event));
+    }
+    if (event.kind === 'sleep') assert.ok(event.budget >= 0 && event.budget <= Math.min(0.02, 0.8 - event.at) + 1e-9, JSON.stringify(event));
+  }
+};
+
+test('i1136 first screen crossing retains latest card for send and latest empty for clear', () => {
+  const sent = controlled({ operation: 'send', screens: sendScreens(S('card', 0.8)), statuses: withGuards() });
+  assert.deepEqual(sent.result, { error: 'NotAcked', message: 'a permission prompt is waiting on w1:pF (status None); answer it by hand (never with Enter) or press Escape' });
+  assert.deepEqual(keys(sent), expectedSendKeys);
+  assert.deepEqual(reads(sent).map(e => e.kind), ['get', 'screen', 'get', 'screen', 'screen']);
+  bounded(sent);
+  const cleared = controlled({ operation: 'clear', screens: clearScreens(S('empty', 0.8)), statuses: withGuards() });
+  assert.deepEqual(cleared.result, { error: 'Refused', message: '/clear did not empty the agy-auditor conversation on w1:pF within 0.8s (status None); nothing was sent' });
+  assert.deepEqual(keys(cleared), expectedClearKeys);
+  bounded(cleared);
+});
+
+test('i1136 later screen crossing retains latest screen and last observed working in send and clear', () => {
+  const sent = controlled({ operation: 'send', screens: sendScreens(S('other'), S('card', 0.78)), statuses: withGuards(G('working')) });
+  assert.deepEqual(sent.result, { error: 'NotAcked', message: 'a permission prompt is waiting on w1:pF (status working); answer it by hand (never with Enter) or press Escape' });
+  assert.deepEqual(keys(sent), expectedSendKeys);
+  assert.deepEqual(reads(sent).map(e => e.kind), ['get', 'screen', 'get', 'screen', 'screen', 'get', 'screen']);
+  bounded(sent);
+  const missing = controlled({ operation: 'send', screens: sendScreens(S('other'), S('different', 0.78)), statuses: withGuards(G('working')) });
+  assert.deepEqual(missing.result, { error: 'NotAcked', message: 'the conversation on w1:pF does not show the prompt within 0.8s (status working)' });
+  assert.deepEqual(keys(missing), expectedSendKeys);
+  bounded(missing);
+  const stale = controlled({ operation: 'send', screens: sendScreens(S('other'), S('match', 0.78)), statuses: withGuards(G('working')) });
+  assert.deepEqual(stale.result, { error: 'NotAcked', message: 'agy-auditor did not reach working within 0.8s (status working)' });
+  assert.deepEqual(keys(stale), expectedSendKeys);
+  bounded(stale);
+  const cleared = controlled({ operation: 'clear', screens: clearScreens(S('uncleared'), S('empty', 0.78)), statuses: withGuards(G('working')) });
+  assert.deepEqual(cleared.result, { error: 'Refused', message: '/clear did not empty the agy-auditor conversation on w1:pF within 0.8s (status working); nothing was sent' });
+  assert.deepEqual(keys(cleared), expectedClearKeys);
+  bounded(cleared);
+});
+
+test('i1136 status get crossing and NotAcked crossing refuse with completed observations', () => {
+  const status = controlled({ operation: 'wait', screens: [S('match')], statuses: [G('working', 0.8)] });
+  assert.deepEqual(status.result, { view: 'match', status: 'working', ok: false });
+  bounded(status);
+  const lateGet = controlled({ operation: 'wait', screens: [S('other'), S('different', 0.6)], statuses: [G('working'), G(null, 0.2, 'get failed')] });
+  assert.deepEqual(lateGet.result, { view: 'different', status: 'working', ok: false });
+  bounded(lateGet);
+  const lateScreen = controlled({ operation: 'wait', screens: [S('other'), S(null, 0.78, 'screen failed')], statuses: [G('working')] });
+  assert.deepEqual(lateScreen.result, { view: 'other', status: 'working', ok: false });
+  bounded(lateScreen);
+  const early = controlled({ operation: 'wait', screens: [S(null, 0.1, 'screen failed')], statuses: [] });
+  assert.deepEqual(early.result, { error: 'NotAcked', message: 'screen failed' });
+  bounded(early);
+});
+
+test('i1136 timely send and clear still succeed and timely clear card still stops', () => {
+  const sent = controlled({ operation: 'send', screens: sendScreens(S('match', 0.3)), statuses: withGuards(G('working')) });
+  assert.deepEqual(sent.result, { ok: true });
+  assert.deepEqual(keys(sent), expectedSendKeys);
+  bounded(sent);
+  const cleared = controlled({ operation: 'clear', screens: clearScreens(S('empty', 0.3)), statuses: withGuards(G('idle')) });
+  assert.deepEqual(cleared.result, { ok: true });
+  assert.deepEqual(keys(cleared), expectedClearKeys);
+  bounded(cleared);
+  const card = controlled({ operation: 'clear', screens: clearScreens(S('card', 0.3)), statuses: withGuards(G('idle')) });
+  assert.deepEqual(card.result, { error: 'Stopped', message: 'a permission prompt appeared on w1:pF after /clear; nothing more sent (answer it by hand, never with Enter)' });
+  assert.deepEqual(keys(card), expectedClearKeys);
+  bounded(card);
+});
+
+test('i1136 a later completed None status replaces previously observed working', () => {
+  const run = controlled({ operation: 'wait', screens: [S('other'), S('different', 0.6)], statuses: [G('working'), G(null, 0.2)] });
+  assert.deepEqual(run.result, { view: 'different', status: null, ok: false });
+  assert.deepEqual(reads(run).map(e => e.kind), ['screen', 'get', 'screen', 'get']);
+  bounded(run);
+});
+
+test('i1136 an early status read error propagates unchanged', () => {
+  const run = controlled({ operation: 'wait', screens: [S('other', 0.1)], statuses: [G(null, 0.1, 'get failed early')] });
+  assert.deepEqual(run.result, { error: 'NotAcked', message: 'get failed early' });
+  assert.deepEqual(reads(run).map(e => e.kind), ['screen', 'get']);
+  bounded(run);
+});
