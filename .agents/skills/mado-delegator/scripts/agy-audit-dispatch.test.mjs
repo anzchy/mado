@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createAgy1005RepoFixture } from './fixtures/dispatch-repo.mjs';
 
@@ -23,6 +24,7 @@ const helper = path.join(here, 'dispatch-agy-audit.sh');
 const starter = path.join(here, 'start-agy-auditor.sh');
 const fakeDir = path.join(here, 'fixtures', 'dispatch-agy-audit');
 const privateHerdr = path.join(here, 'fixtures', 'agy-dispatch-private', 'readonly-herdr.cjs');
+const { runHungBunProbe, runNodeDiagnostic } = createRequire(import.meta.url)(privateHerdr);
 const templatePath = path.join(skill, 'references', 'templates', 'agy-synthesis-request.md');
 // The flag is built from two parts so this file never carries it.
 const SKIP_FLAG = '--dangerously-' + 'skip-permissions';
@@ -340,7 +342,7 @@ test('agy Bun probe is bounded and reports a hung executable', t => {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bun = path.join(dir, 'bun');
   fs.writeFileSync(bun, '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 });
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(import.meta.url)}); process.exit(0)`],
+  const r = runHungBunProbe(import.meta.url,
     { env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8', timeout: 4000 });
   assert.equal(r.error, undefined, `module load hung: ${out(r)}`);
   assert.notEqual(r.status, 0, 'a hung Bun probe silently selected Node');
@@ -350,7 +352,7 @@ test('agy Bun probe is bounded and reports a hung executable', t => {
 test('agy Node diagnostic selection names its runtime', t => {
   const dir = realTmpDir('mado-i1132-node-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(import.meta.url)}); process.exit(0)`],
+  const r = runNodeDiagnostic(import.meta.url,
     { env: { ...process.env, MADO_AGY_FIXTURE_RUNTIME: 'node', PATH: `${dir}:${process.env.PATH}` }, encoding: 'utf8', timeout: 4000 });
   assert.equal(r.status, 0, out(r));
   assert.match(r.stderr, /agy fixture runtime: Node v\d+/);
