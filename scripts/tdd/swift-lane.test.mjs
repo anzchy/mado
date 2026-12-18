@@ -261,7 +261,7 @@ test('all discovery probes share the heavy lock and issue-specific integration s
   const manual1119=['owner-gates-attempts-node'];
   const manual1130=['node-timing-node','node-batches-node','owner-gates-batches-node'];
   // #1140: the App two-group planner, seal, union, workflow and tool receipts (light, manual).
-  const manual1140=['ci-app-groups-node','ci-app-seal-node','ci-app-union-node','ci-app-workflow-node','ci-app-tools-node'];
+  const manual1140=['ci-app-groups-node','ci-app-seal-node','ci-app-union-node','ci-app-workflow-node','ci-app-tools-node','ci-app-lane-output-node'];
   const manual861=['release-contents-node','release-build-node','release-pr-job-node','native-inputs-standalone-node',
     'release-entitlements-node','release-recipe-node'];
   const heavy=config.lanes.filter(l=>!['release-appcast-node','release-node','release-package-node','name-check-node','module-name-node','docs-node','ci-cache-node','ci-flaky-node','release-tag-ci-node','unit-watchdog-node','heavy-lock-node','trash-lane-node','rebase-docs-py','agy-listen-py','device-toolchain-py','reuse-check-node',...manual1005,...manual1119,...manual1130,...manual1140,...manualCI,...manual631,...manual758,...manual788,...manual759,...manual734,...manual898,...manual901,...manual861,...manual887,...manual889,...manual358,...manual912,...manual916,...manual930,...manual910,...manual1031].includes(l.name));

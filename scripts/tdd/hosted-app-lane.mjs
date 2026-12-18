@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {randomUUID} from 'node:crypto';
 import { runAttestedSync } from './status-channel.mjs';
+import { laneStdout, laneStderr } from './lane-output.mjs';
 
 const lock = fileURLToPath(new URL('../heavy-lock.sh', import.meta.url));
 const hostOwner=fileURLToPath(new URL('./hosted-xcode-owner.mjs',import.meta.url));
@@ -109,7 +110,7 @@ export function parseHostedResult(run, summary, tree, expected) {
 }
 
 export function runHostedAppLane({ spawn = spawnSync, env = process.env, selected = hostedTestNames,
-  derivedDataPath = env.MADO_APP_DERIVED_DATA_PATH ?? '.build/dd-ci', stdout = s => process.stdout.write(s), stderr = s => process.stderr.write(s),
+  derivedDataPath = env.MADO_APP_DERIVED_DATA_PATH ?? '.build/dd-ci', stdout = laneStdout, stderr = laneStderr,
   evidencePath = '.build/app-lane-hosted-attempt1.log' } = {}) {
   mkdirSync('.build', {recursive:true});
   const directory = mkdtempSync(path.resolve('.build/hosted-'));

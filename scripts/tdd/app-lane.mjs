@@ -11,6 +11,7 @@ import { classifyFlaky } from "../ci/flaky-gate.mjs";
 import { knownFlaky } from "../ci/known-flaky.mjs";
 import { hostedTestNames, hostedTestIDs, runHostedAppLane } from "./hosted-app-lane.mjs";
 import { runAttestedSync } from './status-channel.mjs';
+import { laneStdout, laneStderr } from './lane-output.mjs';
 
 const realSpawnSync=spawnSync;
 
@@ -396,7 +397,7 @@ function nativeSpawn(env, spawnSync, inclusion = null, bundlePath = bundle) {
 function runAppLaneBody({ spawn = spawnSync, env = process.env, argv = [], recordAttempt = () => {}, onResult = () => {},
   evidencePath = '.build/app-lane-attempt1.log', quarantinePath = quarantineFile,
   derivedDataPath = env.MADO_APP_DERIVED_DATA_PATH ?? '.build/dd-ci',
-  bundlePath = path.join(derivedDataPath, 'Build/Products/Debug/MadoAppTests.xctest'), stdout = s => process.stdout.write(s), stderr = s => process.stderr.write(s) } = {}) {
+  bundlePath = path.join(derivedDataPath, 'Build/Products/Debug/MadoAppTests.xctest'), stdout = laneStdout, stderr = laneStderr } = {}) {
   const filter = argv[0] ?? env.MADO_APP_FILTER;
   let expression;
   try {
@@ -486,7 +487,7 @@ export function runAppLane(options = {}) {
     mkdirSync(path.dirname(destination), { recursive: true });
     writeFileSync(destination, JSON.stringify(record) + '\n');
   };
-  const errorOut = options.stderr ?? (text => process.stderr.write(text));
+  const errorOut = options.stderr ?? laneStderr;
   try { save(); }
   catch (error) { errorOut(`app-lane: cannot initialize structured result evidence: ${error.message}\n`); return 70; }
   let status;
@@ -504,8 +505,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 /** Combined public CLI lane: retained tests plus focused hosted integration tests. */
 export function runCompleteAppLane(options = {}) {
   const env = options.env ?? process.env;
-  const stdout = options.stdout ?? (s => process.stdout.write(s));
-  const stderr = options.stderr ?? (s => process.stderr.write(s));
+  const stdout = options.stdout ?? laneStdout;
+  const stderr = options.stderr ?? laneStderr;
   const spawn = options.spawn ?? spawnSync;
   const filter = options.argv?.[0] ?? env.MADO_APP_FILTER;
   const derivedDataPath = options.derivedDataPath ?? env.MADO_APP_DERIVED_DATA_PATH ?? '.build/dd-ci';
