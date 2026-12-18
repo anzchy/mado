@@ -189,7 +189,11 @@ function option(args, name, required = true) {
   return args[index + 1];
 }
 
+/** #1140 WI-4 stub: the group job's own record (group.json). */
+export function groupRecord() { throw new Error('app-union: record not implemented (#1140 stub)'); }
+
 export function main(argv = process.argv.slice(2), { stdout = text => process.stdout.write(text) } = {}) {
+  if (argv[0] === 'record') groupRecord();
   const planFile = option(argv, '--plan'), planSha256 = option(argv, '--plan-sha256'), groupsDir = option(argv, '--groups-dir');
   const runKey = option(argv, '--run-key'), groupJob = option(argv, '--group-job', false) ?? '', out = option(argv, '--out', false) ?? '.build';
   const planText = readText(planFile);
