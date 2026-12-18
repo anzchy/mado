@@ -143,18 +143,22 @@ test('#1124 a successful build cannot hide subsequent failed checks in the owner
 // Only this workflow's lowercase event names, boolean inputs and logical operators
 // share JS semantics. Fail on unfamiliar syntax instead of guessing how Actions treats it.
 function evaluate(expression, event, tests) {
+  if (expression.startsWith('${{ ') && expression.endsWith(' }}')) expression = expression.slice(4, -3);
   assert.match(expression, /^(?:github\.event_name|inputs\.app_tests|'[a-z_-]+'|[ ()]|!=|==|&&|\|\|)+$/);
   return runInNewContext(expression, { github: { event_name: event }, inputs: { app_tests: tests } });
 }
 
 test('#1124 restored DerivedData still gets one unsigned, incrementally hashed build for the requested mode', t => {
   const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  const app = workflow.split(/^  app-tests:\n/m)[1].split(/^  [\w-]+:\n/m)[0];
+  const block = id => workflow.split(new RegExp(`^  ${id}:\\n`, 'm'))[1].split(/^  [\w-]+:\n/m)[0];
+  // #1140: the one build is in App build; App tests runs the union, which the App test outcome is read from.
+  const app = block('app-build');
   assert.equal(app.match(/\bxcodebuild\b/g)?.length, 1);
   const steps = app.split(/^      - name: /m);
   const build = steps.find(step => step.startsWith('Build unsigned app\n'));
   const check = steps.find(step => step.startsWith('Build App tests\n'));
-  const runTests = steps.find(step => step.startsWith('Run App tests\n'));
+  const plan = steps.find(step => step.startsWith('Plan App groups\n'));
+  const runTests = block('app-tests').split(/^      - name: /m).find(step => step.startsWith('Run App tests\n'));
   const action = build.match(/^          BUILD_ACTION: \$\{\{ (.+) \}\}$/m)[1];
   const condition = step => step.match(/^        if: (.+)$/m)[1];
   assert.ok(steps.findIndex(step => step.startsWith('Restore DerivedData\n')) > 0);
@@ -172,8 +176,10 @@ test('#1124 restored DerivedData still gets one unsigned, incrementally hashed b
     const BUILD_ACTION = evaluate(action, event, tests);
     assert.equal(BUILD_ACTION, expected);
     const verifyBundles = evaluate(condition(check), event, tests);
+    const planned = evaluate(condition(plan), event, tests);
     const execute = evaluate(condition(runTests), event, tests);
     assert.equal(verifyBundles, enabled);
+    assert.equal(planned, enabled);
     assert.equal(execute, enabled);
     const run = spawnSync('/bin/bash', ['-e', '-c', script], { cwd, encoding: 'utf8', env: { PATH: cwd, BUILD_ACTION } });
     assert.equal(run.status, 0, run.stderr);

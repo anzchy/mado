@@ -342,6 +342,60 @@
       "timeoutMs": 120000
     },
     {
+      "name": "ci-app-groups-node",
+      "description": "Manual Node receipts for #1140: the App groups planner (scripts/ci/app-groups.mjs) on the recorded f3f411bf inventory and the checked-in whole-file rule.",
+      "command": "node scripts/tdd/node-lane.mjs scripts/ci/app-groups.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "ci-app-seal-node",
+      "description": "Manual Node receipts for #1140: sealing the built App products and refusing a restore that changed them (scripts/ci/app-seal.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs scripts/ci/app-seal.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "ci-app-union-node",
+      "description": "Manual Node receipts for #1140: the App tests aggregator's union verdict over recorded App group results (scripts/ci/app-union.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs scripts/ci/app-union.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "ci-app-workflow-node",
+      "description": "Manual Node receipts for #1140: the App build, App group and App tests job shape in .github/workflows/ci.yml.",
+      "command": "node scripts/tdd/node-lane.mjs scripts/ci/ci-workflow.test.mjs scripts/ci/app-crash-evidence.test.mjs scripts/ci/cache-key.test.mjs scripts/ci/name-checks-ci.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "ci-app-tools-node",
+      "description": "Manual Node receipts for #1140: tools that read the App jobs (gates-rows, hosted-preaudit, attempt-history) on the two-group shape.",
+      "command": "node scripts/tdd/node-lane.mjs scripts/agents/gates-rows.test.mjs .agents/skills/mado-delegator/scripts/hosted-preaudit.test.mjs scripts/ci/attempt-history.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "ci-app-lane-output-node",
+      "description": "Manual Node receipts for #1140 fix1: the App lane's own lines never split the test stream in a shared pipe; the union still refuses a split started line.",
+      "command": "node scripts/tdd/node-lane.mjs scripts/tdd/app-lane-output.test.mjs scripts/ci/app-union.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
       "name": "ci-attempt-history-node",
       "description": "Manual Node receipts for #788 item 4: failed job attempts hidden by reruns (scripts/ci/attempt-history.mjs) and the failing tests without a ticket, replayed from recorded API fixtures.",
       "command": "node scripts/tdd/node-lane.mjs scripts/ci/attempt-history.test.mjs",

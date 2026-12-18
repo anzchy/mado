@@ -185,7 +185,9 @@ test('#732 the CLI states a clean run in one line and still exits 0 when inputs 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Workflow shape: thin YAML around the module, evidence only, no retry, placed before Save DerivedData.
+// Workflow shape: thin YAML around the module, evidence only, no retry. Since #1140 each App group job (the machine that
+// ran the tests and holds the crash reports) summarizes its own run, and its result artifact carries the evidence to the
+// App tests union, which republishes it as app-crash-evidence.
 const jobBlock = id => {
   const match = workflow.match(new RegExp(`^  ${id}:\\n([\\s\\S]*?)(?=^  [a-z][a-z0-9-]*:\\n|(?![\\s\\S]))`, 'm'));
   assert.ok(match, `job ${id} exists`);
@@ -199,21 +201,21 @@ const stepNamed = (job, name) => {
   return found;
 };
 
-test('#732 the App tests job records the crash window start before the App run', () => {
-  const names = stepNames('app-tests');
+test('#732 each App group job records the crash window start before the App run', () => {
+  const names = stepNames('app-group');
   const start = names.indexOf('Record App crash window start');
   assert.ok(start >= 0 && start < names.indexOf('Run App tests'), names.join(' | '));
-  const step = stepNamed('app-tests', 'Record App crash window start');
-  assert.doesNotMatch(step, /^        if:/m, 'recorded for every App tests run');
+  const step = stepNamed('app-group', 'Record App crash window start');
+  assert.doesNotMatch(step, /^        if:/m, 'recorded for every App group run');
   assert.ok(step.includes(`echo "APP_CRASH_SINCE_MS=$(node -p 'Date.now()')" >> "$GITHUB_ENV"`));
 });
 
-test('#732 crash evidence is summarized and uploaded on every outcome, directly before Save DerivedData', () => {
-  const names = stepNames('app-tests');
-  const save = names.indexOf('Save DerivedData');
-  assert.deepEqual(names.slice(save - 2, save), ['Summarize App crash evidence', 'Upload App crash evidence']);
+test('#732 crash evidence is summarized and uploaded on every outcome: by each group, then by the App tests union', () => {
+  const names = stepNames('app-group');
+  assert.deepEqual(names.slice(-2), ['Summarize App crash evidence', 'Upload App group result']);
+  assert.ok(names.indexOf('Run App tests') < names.indexOf('Summarize App crash evidence'));
 
-  const summarize = stepNamed('app-tests', 'Summarize App crash evidence');
+  const summarize = stepNamed('app-group', 'Summarize App crash evidence');
   assert.match(summarize, /^        if: always\(\)$/m);
   assert.match(summarize, /^        continue-on-error: true$/m);
   assert.match(summarize, /^          APP_TEST_STEP: \$\{\{ steps\.app-run\.outcome \}\}$/m);
@@ -223,21 +225,33 @@ test('#732 crash evidence is summarized and uploaded on every outcome, directly 
     '--reports-dir /Library/Logs/DiagnosticReports']) assert.ok(summarize.includes(arg), arg);
   assert.doesNotMatch(summarize, /app-lane\.mjs|app-repeat\.mjs|heavy-lock|GITHUB_OUTPUT/, 'evidence only: no re-run, no outputs');
 
+  const group = stepNamed('app-group', 'Upload App group result');
+  assert.match(group, /^        if: always\(\)$/m);
+  assert.match(group, /^        uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\.6\.2$/m);
+  assert.match(group, /^          retention-days: 7$/m);
+  for (const path of ['.build/app-tests.log', '.build/app-result.json', '.build/crash-evidence',
+    '.build/hosted-*/result.xcresult']) assert.ok(group.split('\n').includes(`            ${path}`), path);
+
+  const names2 = stepNames('app-tests');
+  assert.equal(names2.at(-1), 'Upload App crash evidence');
   const upload = stepNamed('app-tests', 'Upload App crash evidence');
   assert.match(upload, /^        if: always\(\)$/m);
   assert.match(upload, /^        continue-on-error: true$/m);
   assert.match(upload, /^        uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\.6\.2$/m);
+  assert.match(upload, /^          name: app-crash-evidence$/m);
   assert.match(upload, /^          if-no-files-found: ignore$/m);
   assert.match(upload, /^          retention-days: 7$/m);
-  for (const path of ['.build/app-tests.log', '.build/app-result.json', '.build/crash-evidence',
-    '.build/hosted-*/result.xcresult']) assert.ok(upload.split('\n').includes(`            ${path}`), path);
+  // The combined log and record at the artifact root (hosted-preaudit reads them there); each group's directory below.
+  for (const path of ['.build/app-tests.log', '.build/app-result.json', '.build/app-groups'])
+    assert.ok(upload.split('\n').includes(`            ${path}`), path);
 });
 
 test('#912 layout-failure records and the fingerprint ride the same failure-safe upload as the crash evidence', () => {
-  const upload = stepNamed('app-tests', 'Upload App crash evidence');
+  const upload = stepNamed('app-group', 'Upload App group result');
   const paths = upload.split('\n').filter(line => /^ {12}\S/.test(line)).map(line => line.trim());
-  assert.deepEqual(paths, ['.build/app-tests.log', '.build/app-result.json', '.build/crash-evidence',
-    '.build/hosted-*/result.xcresult', '.build/layout-evidence'], 'extended, not replaced');
+  assert.deepEqual(paths, ['.build/group.json', '.build/app-tests.log', '.build/app-result.json', '.build/app-heavy-cleanup-*.json',
+    '.build/app-lane-attempt1.log', '.build/crash-evidence', '.build/hosted-*/process.json', '.build/hosted-*/result.xcresult',
+    '.build/layout-evidence'], 'extended, not replaced');
   // The App tests write there by default (AppTests/LayoutFitSupport.swift); nothing in the job overrides the directory.
   assert.doesNotMatch(workflow, /MADO_LAYOUT_EVIDENCE_DIR/);
   const support = readFileSync(new URL('../../AppTests/LayoutFitSupport.swift', import.meta.url), 'utf8');
@@ -245,7 +259,9 @@ test('#912 layout-failure records and the fingerprint ride the same failure-safe
 });
 
 test('#732 a mid-run exit still fails the App run step: no retry and no continue-on-error were added there', () => {
-  const run = stepNamed('app-tests', 'Run App tests');
-  assert.doesNotMatch(run, /continue-on-error/);
-  assert.doesNotMatch(run, /app-crash-evidence|retry/i);
+  for (const job of ['app-group', 'app-tests']) {
+    const run = stepNamed(job, 'Run App tests');
+    assert.doesNotMatch(run, /continue-on-error/, job);
+    assert.doesNotMatch(run, /app-crash-evidence|retry/i, job);
+  }
 });

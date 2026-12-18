@@ -22,7 +22,7 @@ test('Node name suites and code scan run in the existing required macOS ledger j
 });
 
 test('executing the real unsigned-build shell block gates on build AND product checker outcomes', t => {
-  const app = job('app-tests');
+  const app = job('app-build');
   const step = app.split(/^      - name: /m).find(block => block.startsWith('Build unsigned app\n'));
   const body = step?.match(/^        run: \|\n((?:          .*\n)+)/m)?.[1];
   assert.ok(body, 'build and checker share the required unsigned-build outcome');

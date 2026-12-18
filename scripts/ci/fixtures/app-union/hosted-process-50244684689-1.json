@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "status": 0,
+  "signal": null,
+  "error": null,
+  "selected": [
+    "issue393RunsInsideRealAppWithLiveDispatchAndActivation()",
+    "issue1060HostedMinimumFeedbackUsesCompiledLocaleAndVisibleText()",
+    "issue521WindowDragPansFromCanvasAndTabFocusedTools(tabCount:)",
+    "issue527InspectorCloseCanvasPressPans()",
+    "issue527NonCanvasPressPreservesFocusAndImage(target:)",
+    "issue527InactiveFirstClickKeepsFocusConsistent()",
+    "issue564KeyWindowFixtureHandlesDelayedAndNeverKey()",
+    "retry442NativeKeyboardMatrix()"
+  ],
+  "derivedDataPath": ".build/dd-ci",
+  "resultPath": "/Users/runner/work/mado/mado/.build/hosted-zJb85Q/result.xcresult",
+  "hostCleanup": "complete",
+  "wallMilliseconds": 83384
+}

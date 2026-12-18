@@ -1,0 +1,4737 @@
+{
+ "source": "f3f411bfffe3a48070d887de963766572571eae8",
+ "rows": [
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.AccessProbeLaunchTests/collectsSequentialFolderPicksUntilCancel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.AccessProbeLaunchTests/probeAppLifecycleNeverTouchesProductState()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.AccessProbeLaunchTests/resultsLogUsesFixedMarkerInsteadOfContainerPath()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.AccessProbeLaunchTests/runsOnlyWithExplicitLaunchArgument()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.AccessProbeLaunchTests/storesBothBookmarkKindsAndWritesJSONLOnEveryRun()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.AccessRebindRenderedContract/t231NotFoundUsesPage26TwoButtonRenderedFrames(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.AccessRebindRenderedContract/t231RebindStripFramesAccessibilityAndKeyboard(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1048RotateUndoTests/issue1048Fix1KeysRotateLikePhotos()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1048RotateUndoTests/issue1048Fix1UndoAnnotateModeKeepsItsMarksUndo()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1048RotateUndoTests/issue1048Fix1UndoControllerActionsReachTheRotation()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1048RotateUndoTests/issue1048Fix1UndoEditMenuReachesTheRotation()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1049ViewerFlipAppTests/issue1049NativeFlipActionsViewAndMoreShareOneUndoRoute()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1049ViewerFlipAppTests/issue1049NativeFlipFirstEditDropsUndoWhenImageChanges()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1049ViewerFlipAppTests/issue1049NativeFlipGuardsRejectUnavailableViewerContexts()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1049ViewerFlipAppTests/issue1049NativeFlipKeysUseNativeMenuAndApprovedLabels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1049ViewerFlipAppTests/issue1049NativeFlipPreviewPixelsAndEditMenuHistory()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1049ViewerFlipAppTests/issue1049NativeFlipUnavailableFormatsSheetAndEmptyCanvas()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060IntegrationFileMenuHasViewerOnlyExportWithoutShortcut()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060IntegrationMenuRejectsModalAndAnnotateMode()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060IntegrationOptionsCancelAllowsRetryWithoutFeedback()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060ViewerBilingualLongNamesFitExportAndSaveCopy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060ViewerHostCancelHasNoVisibleConfirmation()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060ViewerHostShowsSavedFilenameAndOwnsLifecycle()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060ViewerLongFilenameFeedbackFitsAndKeepsActions()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060ViewerMinimumFeedbackRetiresAfterReplacementAndSourceChange()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060ViewerMinimumWidthSweepAndShortNaturalFit()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060ViewerSaveCopyStartedAtMinimumKeepsActions()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060ViewerSaveCopyUsesSharedVisibleConfirmation()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060ViewerSavedFeedbackFitsProductionMinimum()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportIntegrationTests/issue1060ViewerShortSavedNameRendersEveryGlyph()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsModelTests/issue1060JPEGEstimateShowsActualBytesAndUnavailableError()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsModelTests/issue1060OldEstimateCannotReplaceNewerEvenWhenCancellationIgnored()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsModelTests/issue1060OptionsDefaultsFollowEachInspection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsModelTests/issue1060OptionsReopeningStartsFreshAndSubmissionIsImmutable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsModelTests/issue1060OptionsSizesUseEngineRoundingAndMinimumOnePixel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsModelTests/issue1060PNGAndCloseHideEstimatesAndSubmissionStaysFixed()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsModelTests/issue1060PNGSessionDoesNotStartEstimateWork()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsModelTests/issue1060RapidEditsKeepOnlyNewestQueuedFullEncode()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsModelTests/issue1060TwoWindowsKeepEstimatesSeparate()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsModelTests/issue1060WrongOwnershipMutantCannotPublishOlderBytes()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsSheetTests/issue1060SheetBeginsWithFormatFocusAndRestoresPresenter()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsSheetTests/issue1060SheetBothLocalesAndAppearancesFitNativeControls()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsSheetTests/issue1060SheetCancelClosesOnlyItsModel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsSheetTests/issue1060SheetClosesBeforeHostReceivesSubmission()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsSheetTests/issue1060SheetCompiledExportSizeLabelMatchesApprovedCopy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsSheetTests/issue1060SheetEstimateUsesActualResultAndNeverInventsUnavailableBytes()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsSheetTests/issue1060SheetMeasuresNativeRowsAndActions()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsSheetTests/issue1060SheetShowsActualOptionsAndConditionalJPEGControls()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportOptionsSheetTests/issue1060SheetSubmitsCurrentPopupChoicesOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportSavePanelTests/issue1060CancelledReplaceAndLaterSameNameNeedFreshSubmission()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportSavePanelTests/issue1060ConfirmedExistingTargetKeepsEarlierIdentity()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportSavePanelTests/issue1060FileAppearingAfterNewNameCannotBecomeConfirmedReplacement()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportSavePanelTests/issue1060MissingOrChangedEarlyURLCannotAuthorizeLaterSelection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportSavePanelTests/issue1060NormalizedNewNameCarriesExclusiveCreateIntoWriter()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportSavePanelTests/issue1060SameNameRetryWithinPanelBindsSecondInode()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportSavePanelTests/issue1060SourceAndHardLinkAreRefusedButNewChoiceWorks()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportSavePanelTests/issue1060TargetChangedAfterCompletionIsRefusedByWriter()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ExportSavePanelTests/issue1060WrongInodeDuringNativeReplaceIsRejectedBeforeAcceptance()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ViewerExportFlowTests/issue1060FlowClosesOptionsBeforeDestinationAndWritesCapturedOutput()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ViewerExportFlowTests/issue1060FlowContextChangeWhileOptionsVisibleRetiresWithoutDestination()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ViewerExportFlowTests/issue1060FlowDestinationFailureAndLateOldSheetCannotRetireRetry()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ViewerExportFlowTests/issue1060FlowInspectionFailureRetiresAdmissionWithoutSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ViewerExportFlowTests/issue1060FlowOptionsAndDestinationCancellationReleaseAdmission()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ViewerExportFlowTests/issue1060FlowPostSubmitContextChangeWritesButSuppressesFeedback()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ViewerExportFlowTests/issue1060FlowRejectsOccupiedModalSlotAndInvalidContext()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ViewerExportFlowTests/issue1060FlowRejectsStalePreparationBeforeShowingSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ViewerExportFlowTests/issue1060FlowSubmittedWriteFinishesAfterHostCloses()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1060ViewerExportFlowTests/issue1060FlowWindowCloseDismissesChoicesAndRetiresAdmission()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061AppKitCommandSUsesTheSingleFileItem()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061CommandAdmissionAndRotatedPixels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061CommandRejectsSheetAnnotateAndUnsupportedStill()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061CommandWritesCapturedLiteralPixelsOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061DeniedRootUsesPanelAndCancellationKeepsEdit()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061DirectCollisionNumbersWithoutReplacingExistingFile()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061ExistingTargetAndPanelChoicesPreserveBytesAndEdits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061FixedFormatsPixelsAndMetadata()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061FixedOptionsAndOneFailureFeedback()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061HelpReopensShortcutWindowInViewerContext()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061NativeFileSaveRoutesViewerAndAnnotateContexts()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061NativeSaveHasOneKeyAndBilingualContextLabels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061OpaqueHEICAndWebPUseFixedPNGFallback()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061QueuedCommandAbandonsChangedSourceAndRecipe()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061RegrantPresentationKeepsCopyPurposeInBothLocales()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061RepeatSavePlansUniqueNumberedCopy(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061ShortcutCatalogNamesCurrentSaveContext()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061ViewerPNGCopyUsesCapturedRecipeAndPreservesSource()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061ViewerRegrantFallbackKeepsSource(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061ViewerRegrantRetriesTheSameRootOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1061SaveEditedCopyAppTests/issue1061WriterFailureAndHeldSaveKeepCurrentViewer()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065DepartureAlertAppTests/issue1065AlertWordingAndKeys()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065DepartureAlertAppTests/issue1065AnnotateEscAsksThroughTheSharedAlert()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065DepartureGuardAppTests/issue1065CloseSavesThenClosesAndOneDepartureAtATime()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065DepartureGuardAppTests/issue1065DiscardLeavesAndCleanNeverAsks()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065DepartureGuardAppTests/issue1065EveryPathAsksWhileDirty()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065DepartureGuardAppTests/issue1065MarksAndRotationAskOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065DepartureGuardAppTests/issue1065NextAsksOnceAndCancelKeepsEverything()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065DepartureGuardAppTests/issue1065SaveCopyThenLeaves()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065DepartureGuardAppTests/issue1065SaveFailureStaysWithTheEdits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065EditSessionAppTests/issue1065AnotherImageStartsACleanSession()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065EditSessionAppTests/issue1065EditedDotFollowsRecipeAndSaveCopy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065EditSessionAppTests/issue1065EditedDotFollowsUnsavedMarks()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1FailedOpenTests/issue1065FixFailedOpenAfterDiscardKeepsTheEdits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1FailedOpenTests/issue1065FixFailedOpenAfterSaveCopyStaysClean()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1InFlightSaveTests/issue1065FixQuitAfterAnEarlierImagesSaveIsAnswered()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1InFlightSaveTests/issue1065FixSaveCopyWaitsForThisImagesSave()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1LifecycleTests/issue1065LifecycleCancelKeepsZoomSelectionAndFocus()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1LifecycleTests/issue1065LifecycleExportKeepsTheDot()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1LifecycleTests/issue1065LifecycleFolderRefreshWhileAskingChangesNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1LifecycleTests/issue1065LifecycleLeftArrowAsks()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1LifecycleTests/issue1065LifecycleSavePanelCancelEndsTheDeparture()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1LifecycleTests/issue1065LifecycleSidebarFolderSelectAsks()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1LifecycleTests/issue1066LifecycleQuitDuringADepartureSave()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1PendingAnnotateTests/issue1065FixQuitAsksForAnUnappliedCrop()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1PendingAnnotateTests/issue1065FixQuitAsksForUncommittedText()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1PendingAnnotateTests/issue1065FixQuitCommitsPendingWorkBeforeChoosing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1PendingAnnotateTests/issue1065FixRotationAndCropAskOnceOnClose()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1PendingAnnotateTests/issue1065FixRotationAndTypedTextAskOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1SaveFreezeTests/issue1065FixEditCommandsOffWhileSaveCopyRuns()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix1SaveFreezeTests/issue1065FixEditDuringDepartureSaveStaysAndAsksAgain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix2ReleaseTests/issue1065Fix2CancelReleasesEdits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix2ReleaseTests/issue1065Fix2DiskCachedImageEditableWithoutEdits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix2ReleaseTests/issue1065Fix2DiskCachedImagesStayEditable(choice:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix2ReleaseTests/issue1065Fix2DontSaveReleasesEdits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1065Fix2ReleaseTests/issue1065Fix2SaveCopyReleasesEdits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitAppTests/issue1066DiscardAllAndCancelOnTheSummary()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitAppTests/issue1066DiscardWaitsForTheQuit()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitAppTests/issue1066OneDirtyWindowAndNone()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitAppTests/issue1066QuitWhileADepartureIsPending()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitAppTests/issue1066ReviewInOrderAndCancelStops()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitAppTests/issue1066SummaryWordingAndKeys()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitAppTests/issue1066WindowSaveFailureStopsTheQuit()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitAppTests/issue1066WindowSavesThenQuits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitSentenceAppTests/issue1066HelpSaysNoRecovery()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitSentenceAppTests/issue1066QuitAddsTheNotRestoredSentence()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue1066QuitSentenceAppTests/issue1066WindowQuitAlertSaysNotRestored()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue354Page26CopyTests/titlesUseTheActualFolderForBothCauses()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688DeviceSelectionGapTests/issue688DeviceAndOrientedImageGapKeepDraggedLine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688DeviceSelectionGapTests/issue688DeviceGapDirectionGuard()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688DeviceSelectionGapTests/issue688DeviceGapWithNeighborLineBaselineKeepsDeparture()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688DeviceSelectionGapTests/issue688DeviceHelloMadoOvershootStaysOnLowerRow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688DeviceSelectionGapTests/issue688DeviceOuterOvershootGuard()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688DeviceSelectionGapTests/issue688DeviceReverseDragIntoUpperGapStartsAtSIDE()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688DeviceSelectionGapTests/issue688DeviceRotatedGapClampsToDepartedLine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688RSWireUpTests/issue688RSWireUpCacheFollowsLinesAndGeometry()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688RSWireUpTests/issue688RSWireUpCountersExamplesThroughSelection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688RowSelectionTests/issue688ForwardDragIntoNextRowGapStopsBeforeGap()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688RowSelectionTests/issue688NextRowMarginsSelectThatRow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688RowSelectionTests/issue688PriceLayoutKeepsUpperLineAtBothOvershoots()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688RowSelectionTests/issue688RowEndUsesLargestMaxX()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688RowSelectionTests/issue688ShortLineOvershootStaysOnItsVerticalRow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688RowSelectionTests/issue688TallBridgeDoesNotChainSeparateRows()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688RowSelectionTests/issue688TallLineDoesNotPullLowerOvershootToUpper()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688RowSelectionTests/issue688ThreeLinesOnOneRowClampToLineBeforeGap()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688SelectTextGeometryTests/issue688ImageTextBoxesFollowCanvasTransformForRotationsFlipsZoomAndPan()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688SelectTextGeometryTests/issue688ReadingOrderAndPartialCharacterRanges()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688AnnotateSuppressesRecognitionAndSelectionOverlay()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688CopySelectionAndLegacyNoSelection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688EscapeClosesOCRPanelAndClearsSelectionFromKeyAndMenu(viaMenu:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688EscapeMenuKeyClearsSelectionBeforeReturningToFolder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688FailedRecognitionDoesNotRepeatOnPan()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688LateRecognitionAfterItemSwitchIsDropped()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688NoTextLeavesCanvasUnchanged()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688PressOutsideTextKeepsCanvasPan()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688RecognitionWaitsForLastBackdropPublish()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688SelectionCopyFailurePreservesClipboard()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue688ViewerSelectTextTests/issue688WindowCloseCancelsPendingSelection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690BrowsingMenuItemsDisabled()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690CloseAsksAndFollowsTheAnswer()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690CloseDiscardCloses()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690CommandEEntersAndEscapeExits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690CopyPutsFlattenedImageOnPasteboard()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690ExternalOpenAsksAndCancelKeeps()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690QuitAsksAndReplies()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690SaveTwiceWritesAnnotatedAndAnnotated2()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690SourceDeletedReportsAndStays()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690UndoRedoAndCopyFollowTheDocument()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateModeTests/issue690UnwritableFolderFallsBackToPanel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690AlertBlocksKeysAndMenus()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690AlertChoices()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690AlertSaveWritesNextFreeName()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690ArrowWithoutSelectionChangesNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690CatalogZhHans()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690ConfirmationDismissals()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690DragOnOverlayAddsSelectedMark()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690EscShowsDepartureAlert()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690EveryExitTearsDown()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690KeysReleasedAfterLeaving()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690LeaveAfterResizeRefits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690RevealReceivesSavedURL()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690SaveShowsConfirmationAndStays()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690SecondSaveReplacesConfirmation()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690StripButtonsDriveSession()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690StripFollowsKeys()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690VClickArrowNudgesWithoutChangingImage()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690WindowFitStripAndRoundTrip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690AnnotateWindowTests/issue690WindowResizeKeepsReserve()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690FixRoundTests/issue690AlertSaveNamesFromFreshListing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690FixRoundTests/issue690CopyJoinsTheGridAndLaterPreviewSets()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690FixRoundTests/issue690DeniedRootRegrantsAndWritesDirectly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690FixRoundTests/issue690FileGrantSecondSaveProposesAnnotated2()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690FixRoundTests/issue690FlattenRunsOffTheMainActor()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690FixRoundTests/issue690NameTakenWhileAskingReplans()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue690FixRoundTests/issue690RegrantFallsBackToThePanel(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692AnnotateToolsTests/issue692AfterSavingAClickLeavesButAMoveAsks()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692AnnotateToolsTests/issue692ArrowKeysNudgeAndNeverChangeImages()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692AnnotateToolsTests/issue692DeleteUndoRedoAndRenumber()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692AnnotateToolsTests/issue692EscapeDuringADragCancelsOnlyTheDrag()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692AnnotateToolsTests/issue692LeavingAndReenteringStartsFresh()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692AnnotateToolsTests/issue692LettersChooseToolsOnlyInAnnotateMode()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692AnnotateToolsTests/issue692SaveWhileTypingWritesTheText()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692AnnotateToolsTests/issue692StripToolChangeAndCloseCommitTheText()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692AnnotateToolsTests/issue692ToolLabelsInChineseAndEnglish()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692AnnotateToolsTests/issue692TypingGoesToTheTextNotTheShortcuts()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692DragKeysTests/issue692KeysDuringAHeldMoveChangeNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692DragKeysTests/issue692KeysDuringAHeldResizeChangeNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692MarkAccessibilityTests/issue692AccessibilitySelectAndDeleteAMark()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692MarkAccessibilityTests/issue692MarkAccessibilityStringsInChineseAndEnglish()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692MarkedTextEscapeTests/issue692EscapeWhileComposingKeepsTyping()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692MenuUndoRoutingTests/issue692EditMenuUndoRedoFollowTheMarksThroughTheResponderChain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692MenuUndoRoutingTests/issue692OutsideAnnotateModeTheWindowKeepsUndoRedo()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692StripSaveTests/issue692StripSaveFollowsPendingText()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue692TypingUndoTests/issue692TypingUndoActsOnTheTextNotTheMarks()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693FixRound1Tests/issue693FailedSourceReadRetriesOnTheNextRedaction()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693FixRound1Tests/issue693LinkClickKeepsAnnotateKeys()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693FixRound1Tests/issue693ReturnDuringACropDragIsIgnored()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693FixRound1Tests/issue693StaleSourceReadDoesNotReachANewerSession()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693HintFocusTests/issue693ClickOnTheHintKeepsAnnotateKeys()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693RedactionCropTests/issue693CropApplyCancelClearAndUndo()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693RedactionCropTests/issue693MAndCChooseToolsOnlyInAnnotateMode()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693RedactionCropTests/issue693RedactionDefaultHintAndSwitchToSolid()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693RedactionCropTests/issue693RedactionStringsInChineseAndEnglish()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693RedactionCropTests/issue693SaveAndCopyUseTheCroppedSize()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue693RedactionCropTests/issue693StrengthChangeOnASelectedRedaction()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694AnnotateIntentAppTests/issue694CancelDropsIntent()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694AnnotateIntentAppTests/issue694ColdOpenEntersAnnotateMode()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694AnnotateIntentAppTests/issue694IntentDroppedOnLaterOpen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694AnnotateIntentAppTests/issue694IntentDroppedOnWindowClose()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694AnnotateIntentAppTests/issue694IntentSurvivesLeavePromptRetry()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694AnnotateIntentAppTests/issue694LoadFailureDropsIntentInWindow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694AnnotateIntentAppTests/issue694PlainOpenOnlyViews()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694AnnotateIntentAppTests/issue694WarmOpenReplacesImageThenAnnotates()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694Fix1AdmissionAppTests/issue694Fix1FocusReturnEntersAnnotateMode()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694Fix1AdmissionAppTests/issue694Fix1RefusedThenOtherOpenNeverAnnotates()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694Fix1AdmissionAppTests/issue694Fix1SheetEndEntersAnnotateMode()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694Fix1AppDelegateHandoffTests/issue694Fix1DelegateOpenWithRecordEntersAnnotateMode()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue694Fix1AppDelegateHandoffTests/issue694Fix1DelegateOpenWithoutRecordOnlyViews()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue912LayoutFitTimed/issue912ButtonFitNeedsMarginOverTheTitle()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue912LayoutFitTimed/issue912DefaultMarginRejectsTheHostedFailureOfPR909()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue912LayoutFitTimed/issue912LabelFitNeedsMarginOverTheLine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue912LayoutFitTimed/issue912PrintsTheMetricsFingerprintForThisRun()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.Issue912LayoutFitTimed/issue912SharedAssertionNamesTheMeasuredNumbers()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignCaptureRecogniseEngineTagBothAppearances()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignCaptureRecogniseNoTextHasNoEngineAndDoesNotOpen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignCaptureRecogniseNoticeAtScreenCorner()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignCaptureRecognisePanelAtScreenCorner()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignFloatingControlsRefreshInnerColorsAcrossAppearanceChanges()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignLongTextScrollsWithinFixedEditorAndFiveDigitNoticeStaysOneLine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignMaterialTintTracksBothAppearancesAboveBlur()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignNarrowPanelKeepsHeaderAndFooterControlsApart()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignRecogniseNoticeRendersCapsuleAndEngineAtWindowCorner()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignRecognisePanelKeepsTextAreaFixedAndShrinksAtMinimumWidth()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.PinnedDesignWarningHasNoEngineAndNoticeUsesMutedInk()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.bareZoomKeysStillWorkWithToolFocus()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.captureBarTextButtonEnabledOnlyWithRecognizeAction()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.captureBarTextButtonRoutesOnlyToRecognize()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.captureHelperCommandMapsEveryShortcutAction()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.captureHelperWindowsDefaultOthersUnchanged()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.captureHelperWindowsExcludeRecogniseTextPanel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.captureHelperWindowsResolverSeesPanelCreatedLater()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.captureRecogniseLayoutHoldsCornerInvariant()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.captureRecogniseLayoutPrimaryDisplay()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.captureRecogniseLayoutSecondaryDisplayNegativeOrigin()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.captureSelectionOutcomeRoutesPurposeAndTarget()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.cmdZoomKeysMatchBareKeysThroughMainMenu()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.emptyRescanClearsAppWindowImageIdentity()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.fixtureLaunchArgumentIsIgnoredWithoutTestBuildFlag()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i287DifferentIdentityWithoutReferenceOpensNewRootAndLeavesOriginalLost(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i287SameIdentityWithoutReferenceRestoresOriginalRoot(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i316PreScanFailureRestoresHome(error:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i316PreScanFailureRestoresPriorErrorViewer()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i331AppColdHomeHidesControls()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i331AppFolderLandsOnGridWithOverlayHidden()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i331AppHomeDisablesNavigationAndZoomCommands()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i331AppOpenImageShowsControlsAndReturnHomeHidesThem()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i331AppTwoControllersDecideIndependently()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444CtrlCmdSTogglesTheViewersOwnSidebar()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444GridOnlyPathsInertInViewerWithSidebar()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444KeysWorkWithSidebarShown()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444MoreMenuItemsTakeEffect()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444MoreMenuStructureAndTwins()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444MoreSubmenuCloseKeepsMenuLock()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444OpenAndInspectorStillReachableInViewer()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444ReturnToGridToolMatchesEscapeOnTwinControllers(index:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444SidebarMenuItemValidationTable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444SidebarRowClickInViewerOpensThatFoldersGrid()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444SidebarVisibilityInvariantAcrossSourceTransitions(step:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.i444TabReachesTheVisibleInspectorBothWays()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.inspectorEscapeRoutesWithTextFieldFocusedAndUnfocused()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011AFailedReadSkipsTheHandoffAndStillLetsQuitRun()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011CollapsedIconIsNamedCaptureBarWithNoTooltipInBothLanguages()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011HelperSwitchPortWritesTheSharedValueSettingsReads()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011IconMenuItemsOrderAndLabelsInBothLanguages()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011IconMenuRoutesShowOpenMadoAndQuit()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011LaunchKeepsABarCollapsedMeanwhile()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011LaunchStartsExpandedAtTheSavedPositionEvenWhenSavedCollapsed()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011QuitChosenBeforeAnAdmittedCaptureReadsWaitsForIt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011QuitChosenDuringACaptureWaitsForItToEnd()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011QuitChosenDuringATableHandoffRunsAfterItOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011QuitChosenDuringTheReadWaitsForARefusedHandoff()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011QuitPendingRefusesANewCapture()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011QuitPendingRefusesANewSelection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011QuitWaitsForAnAdmittedCaptureThatEndsWithoutReading()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1011SystemIconClickShowsTheMenuNotARestore()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1012BarAtAScreenEdgeIsClampedWithTheNewWidth()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1012BarMenuItemsCallTheirActionOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1012BarMenuItemsOrderAndLabelsInBothLanguages()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1012BarMenuQuitIsTheControllersQuitAndWaitsForACapture()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1012BarMenuRoutesCollapseAndOpenMadoThroughTheController()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1012BarMetricsKeepPaddingGapAndAddOneButton(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1012MoreButtonClickShowsTheBarMenuUnderIt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1012MoreButtonDoesNotDragAndOpensFromTheKeyboard()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1012MoreButtonIs34By32AtTheRightEnd(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1012RightClickAnywhereOnTheBarOffersTheSameMenu()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1021HelperStartedWithTheSwitchOffExitsWithoutABar()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1021MadoLogsARefusedRemovalWithTheErrorTypeOnly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1021MadoReadsTheSwitchTheHelperWroteInItsOwnProcess()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1021SettingsAsksNoRemovalWhenNothingIsRegistered()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1021SettingsKeepsTheRetryRowWhenTheRemovalIsRefused()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1021SettingsOverlappingRefreshesRemoveTheLoginItemOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1021SettingsRemovesALoginItemLeftWithTheSwitchOff()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1021SettingsShowsTheQuitWithoutAPaneSwitch()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036Fix1ActionButtonPressHidesShownAndPendingTooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036Fix1BothWindowMoveEventsCancelTooltips()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036Fix1ButtonRightPressHidesBeforeParentCanHandleIt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036Fix1CloseButtonPressHidesWithoutInvokingClose()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036Fix1RightClickHidesImageAndButtonTooltips()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036Fix1TrackingAreaDeliversMovementWhileInactive()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036Fix1ViewRemovalCancelsPendingAndShownTooltips()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036ThumbnailAutoCloseCancelsPendingTooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036ThumbnailShowsExistingNamesAfterDelay()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036ThumbnailTooltipHidesOnExitPressMoveAndDismiss()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036ThumbnailTooltipIsGoneBeforeDragStarts()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1036TooltipPanelCannotTakeFocus()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1050TextBoundedDecodeFallsBackToSuccessfulRecipePreview()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1050TextFullSourceOffsetCropUsesLiteralPayloadPixels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1050TextRecipeChangeBlocksEditedPanelCopy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1050TextRecipeChangeDuringFullDecodeNeverSendsStalePixels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1050TextReducedPreviewRightRotationOffsetCropSendsFullSourcePixels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1050TextRejectsNewActionAfterRenderFailureThenRecovers()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1050TextServiceReceivesCurrentRotatedPixels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1050TextUndoRedoDuringEncodeNeverSendsOrCopiesOldPixels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1050TextViewChangesKeepRunButRecipeChangeRetiresLateService()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1060OperationAppliesChosenJPEGSizeQualityAndGPSPolicy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1060OperationCanceledDestinationDoesNotEncodeOrWrite()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1060OperationFailureBoundariesPreserveExistingTarget()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1060OperationInspectAndEstimateUseResolvedGrantAndRelease()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1060OperationRejectsTargetSwitchedAfterNativeChoice()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1060OperationRootLeaseInspectsFileNotFolder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1060OperationUsesCapturedSourceAfterViewerSelectionChanges()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1060OperationWriterRejectsSwapDuringCommitBoundary()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue1060OperationWritesCapturedLosslessPixelsAndKeepsSource()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114Fix1EscapeClosesPanelBeforeInspectorRule()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114Fix1OutsideClickClosesPanelThroughWindow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114Fix1TabStaysInPanelWithInspectorVisible()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114SettingsAndOpenPanelSyncInProcess()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114SettingsCanvasDisplayPanelEscAndRelaunchedGrid()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114SettingsControlsPreserveConcurrentFields()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114SettingsControlsWriteStore()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114SettingsCrossSurfacePersistence()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114SettingsEntryPointsEnabledNoBadge()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114SettingsReflectExternalWrites()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue114SettingsSliderClampsAndSnaps()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue136CombinedWindowSearchFocusEscapeAndInspectorToggle()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue136CombinedWindowWatchedSearchRefreshUpdatesInspectorSynchronously()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue136Combo2DirectSearchUpdatesInspectorWithoutWindowUpdate()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue136Combo2TabVisitsFooterAndInspectorInBothDirections()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue136SmokeInspectorMenuEquivalentPreservesGridSearchEditor()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue136WindowRoutesInspectorCommandTabAndEscape()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue137Page22RefusesSearchCommandEntry()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue137ViewerEmptyFolderShowsPage22AndTileOpensSubfolder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140BothRootImageOpenRoutesBeginOneCompletedScan()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140Combo136GridInspectorTracksRevisionsWithoutDuplicateReads()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140DeferredLoaderFailureWithLostAccessStillAsksToReconnect()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140DisplayedFileGrantTrashClearsWithoutReconnectSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140FrozenPreviewRejectsOutOfSetFolderSuccessorThenEmpties()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140InspectorFollowsWatchedRenameReplacementAndDeletion()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140LoaderAccessRacingTheTrashRenameClearsWithoutReconnectSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140NativeOrdinaryDotTrashMoveKeepsViewerLive()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140NativeTrashThenSamePathReplacementShowsNewRevision()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140SamePathReplacementBeforeTheDeferredProbeShowsTheReplacement()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140SearchedViewerRejectsOutOfSetFolderSuccessor()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140SmokeWatchedAtomicReplacementReloadsPresentedRevision()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140SmokeWatchedDeleteUpdatesBottomImageCount()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue140SmokeWatchedRenameUpdatesViewedTitleLabelAndCurrentItem()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue144CopyPathReplacesPasteboardWithOneStoredPathPerLine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue144DeletedDiskTargetsCannotPreviewOrOpenInspectorFromStaleGrid()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue144LateMenuQuickLookDoesNotReplaceAnOpenedViewer()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue144MenuCopyUsesCapturedUnselectedTargetAfterCurrentChanges()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue144MenuQuickLookRestoresGridScrollLikeSpace()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue144SingleImageMenuQuickLookKeepsCapturedFolderRange()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue150ClosingWindowDropsFolderEntryRestorePoint()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue150FolderEntryRightAfterCloseCancelsToEmptyState()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue150OpenGrantedFolderCancelRestoresFilePreviewSet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue150OpenRecentCancelRestoresFilePreviewSet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue150ReusedWindowRecordsNewFolderEntryAfterClose()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue187OpenedGridTakesKeyboardFocusAndFirstDownMovesOneRow(granted:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue194ControllerInspectorSharesBudgetAcrossGridResizeAndRejectsLateOldThumbnail()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue215HelpMenuMovesDiagnosticsAndReportsBugTemplate()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue216AccessServicesGrantsForSessionOverFutureFiles()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218AboutReportIssueOpensSharedEntryPointURL()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218AppearanceSelectionChangesPixelsAndAccessibleValue()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218CacheClearRequiresConfirmation()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218CacheShowsBusyStateBeforePendingRefreshAndClear()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218CommandCommaReusesSettingsWindow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218DisplaySectionControlsAreLiveAndSelectingWritesNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218EveryButtonTitleFitsActualControlInBothLanguages(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218LongestCatalogLabelsFitPinnedColumnsInEnglishAndChinese()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218PinnedSettingsSidebarRenderedFrames()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218PinnedSidebarSurfaceInLightAndDark()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218RepeatedAppearanceChoiceRemainsSelectedWithPersistentStore()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218SettingsAndMenuShareAppearanceAndTools()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218SettingsControlsUseDeclaredImplementedEntryPoints()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218SettingsSectionPersistsAcrossWindowInstances()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue218SettingsTextFitsPinnedContentFrames()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue219AppDelegateShowShortcutsReusesItsCachedWindow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue219HelpOpensOneShortcutWindowAndCommandWClosesIt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue219RealMainMenuCatalogListsEverySourceExactlyOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220AppDelegatePassesUpdatePortToSettings()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220AppDelegateWithoutPortShowsInertUpdateControls()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220AutomaticToggleRoundTripsThroughPort(seed:initial:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220CheckNowAvailabilityIsIgnoredWithoutPort()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220CheckNowChecksOncePerClickAndShowsResultDate()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220CheckNowFollowsUpdaterAvailability()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220EntitlementsAreExactlyTheSixDecidedKeys()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220InfoPlistConfiguresSparkleWithoutProfilingOrForcedChecks()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220LastCheckedRendersDateOrUnknownAndRefreshesOnShow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220LongestUpdateLabelsFitInEnglishAndChinese()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220NilPortDisablesUpdateControlsWithoutComingSoon()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220ProductionPathWiresUpdatePortIntoSettings()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220ProjectPinsSparkleExactly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220UpdateControlsAreEnabledWithoutComingSoon()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220UpdatePaneMatchesPinnedFrames()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220UpdatePaneTextColoursInLightAndDark()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue220VersionLabelShowsPortVersionAndBuild(version:build:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue221AboutLicenceTextMatchesPinnedEnglishAndChinese()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue221AboutLinksOpenDestinationsAndStayFocusable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue221AboutVersionAndBuildUseInjectedBundleInfo()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue221LocalizedAboutControlsFitPaneInEnglishChineseLightAndDark()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue221PinnedAboutIconTypographyAndParagraphRenderedFrames()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue221PinnedAboutLinkSpacingAndLicenceWidthRenderedFrames()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue221PinnedAboutMutedColorsInLightAndDark()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233DecodeFirstLossClearsAndRejectsLateWork()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233ForegroundForwardingDetectsMissedFileGrantLoss()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233HeldRenameDuringHeldReconcileReadFollowsWithoutSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233R2FreshReaderAfterRejectedInputStillDetectsLoss()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233R2InspectorOnlyPOSIXLossClearsBeforeSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233R2LoaderExistingFilePOSIXLossClearsWhileReconcileHeld()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233R2ProbeMissingLeasePathPreservesRenameAndTrashRecovery()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233R2ReadableMetadataAndCorruptDecodeErrorsNeverReconnectOrLoop()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233R2StaleMetadataAndProbeNeverClearNewInput()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233ReconcileLossClearsBeforeSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233ReconnectSelectionAndCancelStayFileScoped()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233ReplacedProbeHeldCompletionsNeverDeliver(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233SupersededReconcileFailureNeverAlerts()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue233WakeAndVnodeDetectLossAndRetireObservers()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238CancelDuringRetryRestoresReadFailedPage()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238ChooseOtherFolderRequestsOpenPanel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238ReadableRootShowsReadFailedInContentArea()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238RefreshFailureOnGridKeepsTheGridFooter()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238RemovedDescendantWithReadableRootShowsReadFailed()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238RemovedRootShowsLostAccessWithoutReadFailedFlash()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238RetrySucceedsThenRetryFailsReturnsToReadFailed()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238ScanLimitShowsReadFailedWithoutLosingRoot()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238UnreadableChildScanShowsOnlyReadFailed()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238UnreadableSubfolderWithReadableRootShowsReadFailed()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue238ViewerReadFailureKeepsImageAndArrowNavigation()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue257RenameDuringHeldReconcileReadFollowsWithoutSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue273DotTrashMoveDuringReconcileReadFollowsWithoutSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue273FailedReresolutionDuringReconcileReadStillShowsReconnectSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue273RemovalDuringReconcileReadStillShowsReconnectSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue273TrashDuringLoaderDetailRequestClearsWithoutReconnectSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue273TrashDuringReconcileReadClearsWithoutReconnectSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue281FooterFollowsTheOpenFolderPathUntruncated()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue281RetryAfterFailedReadShowsTheReadingFooter()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue299AboutLinkDeclarationsMatchThePaneEnabledState()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue314AppGridStaysUnderBottomBarThroughControllerLayout()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue344InstalledLoopMenuUsesSharedPreferenceAcrossGridPreviewAndFinder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue345GridSpaceMenuWrapEscapeReturnsVisibleCurrentItem(scenario:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue349RealGridMenuKeysAndSearchPriority()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue349RealWindowInstallsLargerImageIOThumbnailsAfterKeys()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue349SettingsSliderLiveKeysAndKeyboardAX()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue349TwoWindowsResizeWithoutLosingTheirCurrentSelection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue349ViewerZoomKeepsThumbnailPreferenceAfterGridChange()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue350AppPinchSynchronizesRenderedWindowsSettingsAndPersistence()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue350ViewerNativePinchStillZoomsImageAfterGridPinch()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue351SettingsDisplayRowsKeepColumnsAndFullLocalizedLabels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue351SettingsEnglishAndChineseOpacityLabelsFitRealFrames()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue351SettingsSliderHasLiveKeyboardAXAndHiddenPaneExclusion()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue351SettingsSliderUpdatesAllRealViewersAndRestoresAfterReopen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue359ActivationAndRelaunchDoNotStartUpdaterAgain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue359LaunchStartsUpdaterOnceAfterFirstWindowIsVisible()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue359LaunchWithoutUpdatePortShowsWindowAndStartsNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue359SparklePortIsBuiltStoppedAndStartsThroughStartUpdater()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue362CommandIClosingInspectorShowsRing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue362EscapeClosingInspectorShowsRingThroughController()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue362MenuArrowKeysKeepRingAfterTabIn()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue362NoOpArrowLeavesNoRingForLaterOpening()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue445SameSourceSortAndFilterMenuRefreshPositionWithoutReopening()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue445SelectedThreeOfTwelvePreviewPagesInSetOrderAndPositions()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue454ReadOwnerChildCancelIgnoresOldParentAndReleasesMask()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue454ReadOwnerFailureRetryCancelAndCompletionUseActualFolder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue454RecountFailureCannotRevealOldCountWhenReadingEnds()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue454RecountPendingRebuildInvalidatesRootChildAndSibling()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue454RecountSupersededTwoCannotOverwriteFreshZero()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue454RetryReadinessWaitsForParentRecount()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue454SidebarCountStaysBlankWhileMainScanIsReading()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue495T232SidebarWaitThrowsWhenItsTaskIsCancelled()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue506CancelledReadRestoresFooterAndSource(previousCount:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue506NormalizedFolderCompletesNormally()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue506SymlinkParentFolderCompletesNormally()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue507CancelledFolderPanelLeavesNoGrant()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue507DeliveredFoldersTakeTheFolderPanel(legacyScanner:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue507EquivalentGrantsKeepOneRootAndRejectMissingTarget()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue507FolderPathsComplete(legacyScanner:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue507FooterBookmarkVerifiesRawSymlinkParentSelection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue507FooterDirectoryBookmarkPreservesDirectoryHint(existing:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue507LinkedFirstGrantKeepsCanonicalRootIdentity()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue507NonFolderInputNeverPromptsForAFolder(input:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue507UnreadableDeliveredFolderKeepsTheSelectedURLForThePrompt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue507UnreadableDroppedLinkPromptsForItsTarget()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue512ChildReadKeepsTitleCurrentRowAndFailureDash()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue520CallbackProbeMovedFileFollowsNewLocation()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue520CallbackProbeTrashClearsWithoutSheet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue520CallbackProbeUnlinkedFileReconnects()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue520DeniedFileGenericLoadFailureStillReconnects()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue520ReadableGenericLoadFailureDoesNotReconnect()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue520TrashBeforeGenericLoadFailureDoesNotReconnect()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue520TrashClearedBeforeLateGenericFailureStaysEmpty()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue520UnlinkedFileGenericLoadFailureStillReconnects()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue550ConfiguredFeedKeepsUpdateStateAndOperations()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue550MissingFeedDisablesUpdatesWithoutConstructingSparkle()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue550RealMissingFeedPortStartAndCheckRemainUnavailable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue550RealSparkleControllerCanBeConstructedStopped()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue550SettingsWithRealStoppedFeedKeepsAutomaticAvailableAndPrivacyHint()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue550SettingsWithoutFeedKeepsBothControlsInertAfterClickAndRefresh()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue550UnavailableUpdateExplanationHasEnglishAndChineseTextThatFits()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue573DeniedSymlinkTargetShowsChooseFileRecovery()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue573MixedDropDeniedFirstLinkOffersChooseFile()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue573NavigatingFromPlainOntoDeniedLinkOffersChooseFile()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue573NilSetMemberHasProvisionalGrantBeforeLoaderRuns()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue597CorruptStoreStillShowsAccessError(scanStarted:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue597LostRootDuringStartedChildReadShowsLostAccessWithoutSheet(accessError:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue597PreScanFailureStillRestoresAndOffersFolderAccess()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue597StaleReadFailureDoesNotPromptDuringRetry()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue597StartedChildAccessErrorShowsReadFailedWithoutGrant()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600ActiveBudgetStillEndsAWaitThatNeverHolds()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600ConditionTrueOnlyAfterTheChargedBudgetFails()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600GuardConditionTrueWithinTheChargedBudgetPasses()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600GuardProcessWideStallStillNotCharged()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600HeartbeatOnlyStarvationDoesNotStopTheBudget()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600HeartbeatSilenceIsOnlyItsLongGapsInsideTheInterval()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600LifecycleNamesAScanRefusedByLaterInput()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600LifecycleNamesAScanTaskCancelledByALaterOpen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600LifecycleNamesAnOpenWhoseRootIsLost()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600LifecycleRecordsAnOpenFromGrantToScanCompletion()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600LifecycleRefusedScanEndsWithItsRejectionOnly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600MainOnlyGapIsChargedAndEndsTheWaitAtTwoSeconds()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600PartlySilentGapChargesOnlyTheRunningPart()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600ProcessWideGapIsDiscounted()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600RealHeartbeatChargesABlockedMainThread()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600StallIsNotChargedToTheActiveBudget()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600StalledDeadlineStillSeesTheSymlinkScanComplete()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600WallCapEndsAWaitThatOnlyStalls()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue600WallCapIsCheckedBeforeASuccess()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue604FailedChildKeepsParentAndReadableSibling()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue604FailureSiblingCanOpen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue604LateOldResultsCannotRebuildNewTree(fails:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue604LeaveThenReopenSameFolderStartsNormalL0Fallback()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue604ReadableChildRetainsExistingProjection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue604RealWatchReloadKeepsFailedRootTree()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue604RetryKeepsFailureTreeThenRestoresRealCount()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue604SameOpenLateSidebarSuccessCannotReplaceFailureTree(holdCount:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue604ScanOnlyFailureKeepsRootDespiteSuccessfulSidebarLoad()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue606FailureHookIncludesCurrentWindowsWithPreexistingWindows(preexistingWindowCount:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue606FailureHookPrintsRedactedAlertStateSynchronouslyAndAsynchronously()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue606StateFormatterRedactsPathsAndPreservesWindowFields()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue606StateOutputBoundsWindowsLinesAndAlertFields()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue606StateRedactionIsIdempotentAndKeepsSafeText()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue606WaitFailuresIncludeAppKitState()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue611BuiltDebugConfigurationNeverConstructsOrStartsUpdater()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue611DisabledDebugPreservesEveryStoredPreferenceCombination()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue611DisabledDebugSettingsReuseUnavailableStateAfterClicksAndRefresh()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue611RealDisabledDebugPortIsUnavailable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue611ReleaseAndLegacyConfigurationKeepExistingUpdateBehavior()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue630DelayedNativeAccessFailureAfterTrashDoesNotReconnect()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue630DelayedNativeAccessFailureAfterUnlinkReconnects()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue630DelayedNativeAccessFailureFollowsReadableMove()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue630DeniedFixtureWaitsForOverlappingFailureRecovery()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue682CIDeferredCaptureControlsAreExactAndRejectUnknownDisabledControls()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue682CaptureBarMatchesPinnedInternalLayout()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue682CaptureDesignRowsMatchPinnedSettings()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue682CaptureLabelsUseLocalizedValues()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue682CaptureSettingsFirstShowStartsAtTop()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue682CaptureSettingsReadsInjectedSwitchAndPermission()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue682CaptureSettingsTabPrecedesUpdatesAndStartsOff()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue682FirstPermissionRequestIsNotCalledDenied()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue682ScreenPortProducesNativePixelsOnTwoTimesDisplay()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue682SettingsControlTitlesFitInEnglishAndChinese()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683CaptureBarEnablesRegionAndWindowButLeavesTextDisabled()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683EscapeCancelsRegionSelectionBeforeCapture()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683FilterPlanPreservesExclusionsForAllTargets()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683FilterPlanRefusesMissingExcludedWindow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683FilterPlanReturnsActualExcludedWindowObjects()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Fix3CapturesExcludeThePointer()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Fix3HoveredWindowIsNotClickThrough()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Fix3RegionDragRectIsNotClickThrough()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683RequestUsesActualBarAndOverlayWindowNumbers()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2CapturePNGBuildsItsFilterThroughTheFactory()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2DisplayFilterGetsExactlyResolvedWindows()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2DisplayFilterRefusesMissingBarWithoutBuilding()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2EscapeMidDragThenMouseUpDoesNotCapture()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2FullScreenRequestKeepsNeverShownWindowsOptional()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2GoneOverlaysAreSkippedForEveryTarget()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2ListedOverlayIsStillExcluded()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2MissingBarStillFails()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2NeverShownBarWindowIsOptional()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2NormalDragStillCapturesOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2OverlayReleasedBeforeResolveStillCaptures()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2RealSCWindowsReachTheRealFilterInitializer()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2RegionFinishesOnlyOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2ResolveWindowsDropsGoneOverlaysAndReturnsPlan()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683Round2WindowPickFinishesOnlyOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683WindowEscapeCancelsThroughPanelEventPath()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683WindowEscapeTearsDownOverlayBeforeCancelCallback()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683WindowHoverTracksThroughPanelEventPath()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683WindowOverlayAcceptsFirstClickOnAnotherDisplay()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683WindowSelectionAdmissionRejectsSecondPressDuringLoad()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue683ZeroDragCancelsRegionSelectionBeforeCapture()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684CornerUsesCapturedDisplayVisibleFrame()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684DragAfterSaveGivesFileAndCopyOnly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684DragPayloadWriters()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684FixPointerInMenuBarStripPicksThatDisplay()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684FixThumbnailStaysOnCapturedDisplayWhenPointerMoves()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684FixTickKeepsButtonsAndDecodesOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684NewThumbnailReplacesOld()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684PasteboardCopyAndNoCopy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684SettingsSwitchesDefaultOnPersistAndGrey()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684ThumbnailActionsReachTheModel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684ThumbnailCornerAndSize()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684ThumbnailExcludedFromEveryCaptureKind()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684ThumbnailHoverActions()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684ThumbnailHoverViewEvents()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684ThumbnailNeverKeyAndExcluded()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684ThumbnailStatusStrings()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684ThumbnailTimerUsesInjectedClock()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue684TrashAdapterMovesToTrashOnly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685ACancelledWaiterDoesNotBlockTheNextCapture()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685ACaptureThatArrivesDuringAnotherWaitsItsTurn()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685ACollapsedCaptureAfterTheQueueDrainsHidesAndSettlesAgain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685AQueuedRegionCaptureLeavesOutTheThumbnailPresentedWhileItWaited()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685CaptureBarCollapseButtonAndShortcutTooltips()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685CaptureBarOffGreysTheNewRows()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685CaptureWithTheBarShownGetsNoSettleDelay()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685CaptureWithTheBarShownTouchesNoIcon()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685CarbonHotKeyIsExclusiveAndReleasable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685CarbonModifierFlags()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685ChangeFolderYieldsActivationToTheHelperFirst()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685ClickInsideTheRecordingFieldKeepsRecordingAndElsewhereEndsIt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685CollapseShowsOneMenuBarIconAndRestoreBringsTheBarBack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685CollapsedIconComesBackWhenTheCaptureFailsOrIsCancelled()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685CollapsedIconIsHiddenUntilGoneDuringACaptureAndComesBack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685ComboTheHelperCouldNotRegisterIsNamed()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685FolderRowShowsTheChosenFolderAndAsksTheHelperToChange()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685IconAlreadyGoneStillWaitsTheSettle()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685IconMadeDuringACaptureStartsHidden()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685IconRestoredDuringACaptureStaysRemoved()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685IconThatNeverLeavesDoesNotHoldTheCaptureForever()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685IconThatNeverLeavesStillWaitsTheSettleAndLogsOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685LoginItemLeftAfterBarOffIsNamedAndRetried()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685LoginSwitchFollowsTheSystemStatusAndApproval()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685LoginSwitchTurnsOnFromNotFoundAndNamesARefusal()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685MacOS15LineIsTheExactText()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685MadoDoesNotOpenARunningHelper()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685NewStringsAreTranslated()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685OptionOnlyShortcutIsRefusedWithTheReason()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685OverlappingCapturesRestoreTheIconOnceWhenOneFails()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685OverlappingCollapsedCapturesShareTheSettleAndTakeTurns()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685RealHelperLockIsExclusiveAndReleasable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685RecordingAShortcutRebindsPersistsAndTellsTheHelper()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685RecordingEndsOnAClickOutsideTheField()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685RecordingEndsWhenMadoDeactivates()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685RecordingEndsWhenTheFieldResignsFirstResponder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685RecordingEndsWhenTheSettingsWindowResignsKey()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685RecordingRefusesSystemAndTakenCombosWithAMessage()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685RestoreDefaultsPutsEveryShortcutBack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685ScreenReadWaitsTheSettleAfterTheIconLeavesTheList()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685SecondHelperExitsBeforeTheBarOrHotKeys()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685ShortcutFieldNamesKeysWithoutTheirModifiers()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue685ShortcutFieldsShowBindingsAndMatchTheDesign()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686BarOpenMadoIsEnabledAndCallsItsAction()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686CaptureOpensWithoutPromptAndPagingAsksWithCaptureWording()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686DeclineKeepsTheCaptureAndIsNotAskedAgain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686FailedMadoOpenIsLoggedWithoutPaths()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686GrantMakesAnOrdinaryAccessRootAndLaterCapturesPageAtOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686LauncherUsesTheEnclosingMado()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686MadoEntitlementsAreUnchanged()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686OpenInMadoStringsAreLocalized()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686OtherFoldersKeepTheGenericPromptAndAskAgain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686PromptTextsUseCaptureWording()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686QueuedCaptureSkipsThumbnailClosedBeforeEnumeration()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686ThumbnailOpenFailureShowsItAndStays()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686ThumbnailOpenInMadoOpensTheFileAndCloses()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686ThumbnailSaveFailureShowsItAndDoesNotOpen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686ThumbnailSaveOffWritesOnceThenOpens()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue686ThumbnailShowsOpenInMadoInDesignOrder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix1CurrentReadPresents()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix1DismissDuringReadPresentsNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix1EditKeyEquivalentsMap()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix1EditKeysNeedAnAnsweringEditor()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix1LaterRecogniseKeepsItsResult()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix1PanelEditorAnswersSelectAllAndUndo()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix1StaleReadFailureIsDropped()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix2DismissBeforeStartPresentsNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix2EditKeysOnNonLatinLayouts()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix2LateStartKeepsTheNewerResult()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFix2QuitBeforeStartReportsNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFlowDisplayRuleTable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFlowPropagatesBusy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureFlowRegionUsesItsDisplayAndWritesNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureHostPanelProperties()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureNoticeAcceptsFirstMouseOnlyInHelper()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureNoticeNeverTakesKeyboardFocusInHelper()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterAnnouncesOncePerPresent()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterCopiesPlainTextOnly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterCreatesItsPanelEagerly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterDefaultRecogniserIsRealOnDeviceVision()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterDismissWhilePendingNeverCopiesOrShows()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterEscAndCloseOrderOut()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterNoTextLeavesClipboardByteIdentical()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterNoticeDismissalOrdersOut()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterPanelCopiesEditedText()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterPanelIsKeyWithEditorFirstResponder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterPendingNoticeDismissalSparesPanel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterReplacingOrDismissingOpenPanelDropsKey()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterSecondPresentReplacesFirstWindowState()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterStaleRunNeverCopies()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterVisionFailureLeavesClipboard()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CapturePresenterWindowTracksSurface()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687CaptureTextNeverCreatesThumbnail()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix3AnnotateEscapeAndUndoAfterOCRPanel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix3NoticeClosesOnAnnotateEntry()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix3PanelClosesBeforeAnnotateConsumesKeys()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix4PanelEditorAllowsAnnotateMenuAndShortcut()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix4ReturnOpensFocusedNotice()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix4SuccessNoticeJoinsKeyboardAndAXFocusLoop()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix4WarningHasNoAXPress()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5ComposingEditorKeepsKeysAndPanel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5ComposingOtherTextInputKeepsEscWithPanelOpen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5EditorAllowsAnnotateMenuAndShortcutWithInspectorShownOrHidden()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5EditorTypingUndoIsScopedToTheEditor()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5EditorUndoMenuFollowsTheEditorStack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5FocusExitInputMatrix()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5FocusedNoticeDismissalReturnsFocusToCanvas()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5FocusedPanelRemovalReturnsFocusToCanvas()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5NoticePressReturnsBeforeTheNoticeIsReplaced()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5PanelControlsJoinTheKeyLoop()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5PanelRemovalLeavesInspectorFocusAlone()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bCopiedCountUsesTheEnglishSingular()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bEachRecognitionIsAnnouncedOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bFailedCopyReportsWhetherTheClipboardSurvived()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bInspectorToggleMovesTheNoticeAndPanel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bKeyboardFocusHoldsTheNotice()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bNoticeAndPanelSitAboveTheZoomGroup()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bNoticeAndPanelStayLeftOfTheInspector()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bNoticeUnderARestingPointerIsHovered()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bViewerNoticeSaysTheClipboardMayHaveChanged()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bVoiceOverFocusHoldsTheNotice()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix5bZoomClickWhileTheNoticeShowsZooms()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix6PanelNarrowsLeftOfTheInspectorDownToTheFloor()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687Fix6UnderTheFloorKeepsTheWindowEdge()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687bInspectorNoticeKeepsEditorFirstResponderForTyping()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue687bVisibleNoticeIsInAccessibilityChildrenAndPressOpensPanel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689AppServicesUseTheBaiduServiceAndStandardDefaults()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689BaiduTermsAddressIsUnchanged()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689ConsentDialogNamesBaiduTheOneImageAndTheTerms(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689KeychainQueriesNameTheGenericPasswordAndNoSync()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689RealKeychainRoundTripOnATestService()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689RecogniseTextDefaultUsesTheAppServices()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689RecogniseTextFallsBackOnBaiduErrors(failure:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689RecogniseTextFallsBackWithoutAllowance(enabled:consent:keys:online:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689RecogniseTextUsesBaiduWhenAllowed()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689SettingsCloudGroupMatchesDesignWithoutKeys(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689SettingsKeychainFailureIsShown()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689SettingsReadsSavedStateOnOpen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689SettingsSwitchNeedsSavedKeysThenConsent()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689bEmptyErrorSlotTakesNoSpace(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue689bSavedKeyLineShowsInFull(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue694AnnotateButtonMatchesSiblings()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue694AnnotateOpenFailureKeepsThumbnail()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue694AnnotateStringsAreLocalized()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue694OverlayColorsInDark()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue694OverlayGridMatchesDesign()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue694ThumbnailAnnotateOpensAndCloses()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue694ThumbnailSaveOffAnnotateWritesThenOpens()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue694ThumbnailShowsAnnotateInDesignOrder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue694TimeoutDuringPendingAnnotateStillOpens()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue694WideCaptureKeepsEveryActionInsideTheThumb()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue695CancelRecoveryKeepsSetAndPreviousImage()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue695ChooseDeniedLinkTargetKeepsMultiFileSet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue695ChooseDeniedPlainTargetKeepsMultiFileSet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue695DeniedChosenFileKeepsSetAndShowsRecoveryNotice()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue695SecondRecoveryKeepsFirstSheetAnswer()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue717BindingTheUserChangedIn685IsKeptAfterTheUpdate()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue717CaptureBarTooltipsShowTheControlOptionDefaults()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue717ControlOptionDefaultHeldByAnotherAppIsNamedOnItsRow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue717DefaultsDoNotCollideWithMadoMenuShortcuts()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue717FreshSettingsShowTheControlOptionDefaults()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue717RestoreDefaultsSetsAllFiveToControlOption()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue728AdmissionStaysClosedDuringWillClose()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue728LateResultAfterCloseNeverCopiesEvenAfterReopen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue728RecogniseTextAvailableAfterCloseAndReopen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue751CanonicalLoadCancellingTheHeldRegistrationStillDeliversAfterOldSubscriptionRetires()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue751CanonicalLoadCancellingTheHeldRegistrationStillDeliversDuringCapturedRead()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue751CanonicalLoadCancellingTheHeldRegistrationStillRefreshesDuringOwnedRead()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue751GateLeavesItsArmToTheNextCallerWhenTheCallerIsAlreadyCancelled()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue751ScanSubscriptionAfterArmingStillDeliversDuringOwnedRead()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue832SettingsNamesTheBaiduProductToEnable(_:keyedAndOn:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue839ClickOnTheNoticeThroughThePanelOpensTheEditablePanel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue839f1ClickOnAWarningNoticeOpensNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue839f1ExceptionClosesAfterAClick()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue839f1NestedMouseDownKeepsTheOuterDeliveryException()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue841ReopenDeferredViewerWithSettingsVisibleStartsUpdatesOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue841ReopenInactiveAppActivatesIt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue841ReopenMiniaturizedViewerRestoresWindow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue841ReopenWithAVisibleWindowOpensNoNewWindow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue841ReopenWithNoWindowShowsTheViewerWindow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue842AbandonedPagingDoesNotTurnInputDeclineIntoPagingDecline()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue842AttachedSheetDefersDefaultDownloadsPrompt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue842DefaultDownloadsCancelKeepsImageAndBothArrowsQuiet()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue842InputFolderDeclineDoesNotSilenceDownloadsPaging()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue842MismatchRepromptKeepsPagingDeclineProvenance()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue842PresentedPagingKeepsItsDeclineProvenance()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue842StalePagingDeclineCannotSuppressCurrentPaging()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue849AboutPrivacyTextNamesTheCloudRecognitionException()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue849PrivacyBoxHoldsItsTextAsTheCellLaysItOut()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue863Fix1SettingsPaneSpacingMatchesState35()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue863Fix1SidebarDrawnTextGapAndCenter()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue863Fix1SidebarFocusRingCoversTheWholeRow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue863Fix1SidebarKeepsAccessibilityTitle()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue863Fix1SidebarUsesRealLocalizedTitlesAndSingleHitTarget(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue863SettingsSidebarMetricsInBothLanguages(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue870CaptureBarHintIsAtMostTwoLinesWithScreenRecordingHelpLink(_:dark:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue870ConsentDialogStillCarriesTheBaiduDisclosure(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue870RemovedDetailLivesOnTheLinkedHelpPages()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue870ScreenRecordingNoteIsOneLine(_:dark:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue870TextRecognitionKeepsOnlyShortLinesAndLinksBaiduHelp(_:dark:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix1AddressAndModelFailuresOpenAdvanced(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix1ChangingTheAddressRemovesTheKeyAndSaysSo()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix1ClickingTheAdvancedTitleToggles()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix1CustomSavesAKeyOnlyOnceAddressAndModelAreFilled()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix1EveryCaseFitsWithoutOverlapInBothLanguages(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix1OtherFailuresLeaveAdvancedClosed()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix1TestNeverSendsToTheOldAddressWhileANewOneIsTyped()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix1TestSendsTheModelTheFieldShows()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix2AFailedKeyRemovalKeepsTheAddressAndSaysSo(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix2TestWithATypedAddressSendsNothingWhenTheKeyCannotBeRemoved()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix3CommittingTheStoredAddressAfterARefusalSaysNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix3TypedAddressThenOneTestClickSendsIt(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix3TypedModelThenOneTestClickSendsIt(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix3TypedNewAddressThenOneTestClickCommitsItAndSendsNothing(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix4EveryLabelHoldsEitherLanguage(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871Fix5HintLinksShareTheLineWhenTheShownTextFits(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871WI5AdvancedShowsAddressAndModelAndModelChangeClearsTheResult()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871WI5CustomOpensAdvancedAndNeedsBoth()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871WI5DefaultCaseMatchesState35(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871WI5GroupFollowsTextRecognitionWithoutASwitch()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871WI5LinksOpenTheHelpSite()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871WI5SavedCaseShowsTheMaskedKeyReplaceAndRemove()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871WI5SwitchOffTestSaysSoAndSendsNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871WI5TestAsksConsentNamingTheHost()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871WI5TestResultsInPlainWords(_:_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue871WI5TestingCaseShowsCancelAndCancelSendsNoResult()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874CancelInTheWorkingSheetStopsTheRequestWithoutRetryOrClipboardChange()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874ConsentNamesTheHostThenTheResultPanelOpensWithoutCopying()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874CopyTableWritesOnceAndOnlyThenSaysTableCopiedAndThePanelStays()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874DecliningConsentSendsNothingAndOpensNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874EveryStringIsLocalisedAndTheChineseMatchesState41()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix1ARefusalBeforeSendingNeverShowsTheSentLine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix1AnAcceptedFileGoesAsItsOwnBytesAndOtherFormatsAsPNG()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix1ClosingTheViewerAtConsentSendsNothingEvenIfAgreedLate()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix1ClosingTheViewerDuringTheRequestCancelsItAndOpensNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix1NavigatingAwayAtConsentEndsTheRunAndALateAgreeSendsNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix1NavigatingAwayMidRequestShowsNoPanelAndCopiesNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix1PanelColoursFollowALightDarkSwitchWhileOpen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix1PanelWordsFitAtTheMinimumSizeInBothLanguages(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix1TheTitleBarCloseRunsTheSamePathAsCloseAndEsc()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix1TheWorkingSheetSaysSentOnlyOnceTheRequestIsWithTheService()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix2ALongCustomHostFitsTheSentLineInBothLanguages(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix2AStartQueuedBeforeMovingToAnotherImageNeverShowsTheSentLine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix2ATaggedFilesMetadataNeverReachesTheRequest()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix2ATransportRefusalNeverShowsTheSentLine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix2CancelWhileTheTransportHoldsTheRequestAtItsEntryNeverShowsTheSentLine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix2CopyTableStillWorksAfterTheViewerMovesOnWithThePanelOpen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix3CancelWhileTheTransportReportsTheStartNeverShowsTheSentLine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874Fix3TheSentLineShowsOnceTheLoadStarts()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874PanelIsKeyboardOperableAndReturnsFocusOnClose()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874PanelIsResizableAndKeepsTheState41LayoutAtAnySize()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874StatusLineCountsRowsAndColumnsAndNamesTheService()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874SwitchOffOrNoKeySendsNothingAndSaysSo()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874TablePasteboardWritesHTMLAndTabSeparatedTextOnOneItem()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue874ViewMenuOffersRecogniseTableAfterRecogniseTextWithEllipsisAndNoShortcut()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875EveryNewStringIsLocalisedAndTheChineseMatchesState41()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelCellsAreEditableTextViewsThatReportTheirRowAndColumn()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelCellsAreInTheKeyLoopAndTabReturnAndEscWorkInACell()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelCopyMarkdownAndCopyForSpreadsheetCarryTheEdit()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelEditMarkdownReplacesTheCellsOnlyWithTheSameRowsAndColumns()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelEditedCellIsWhatCopyTableCopies()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelInputMethodTextIsCommittedOnlyAsComposed()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelLeavingACellCommitsItAndClearsTableCopied()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelMoreOffersTheFourItemsOfState41InOrder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelRecogniseTextOnlyRunsOnlyWhenClickedAndSendsNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelReturnAndEscPressedInACellStayWithTheCellNotCopyTableOrClose()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875PanelUndoRestoresThePreviousCellTextAndTheHintCountsChangedCells()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue875RecogniseTextOnlyUsesOnlyTheOnDeviceEngine()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876ComingSoonLabelFitsBothLanguagesAndAppearances()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876EachFailureHasState41MessageAndExplicitNextSteps()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876FailureWordsFitBothLanguagesAndAppearancesAtMinimumContentWidth()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876Fix1EveryFailureHasANeutralCancelThatDoesNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876Fix1OfflineWordsMatchWhetherTheTransportStarted()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876Fix1OpenSettingsFromKeyAndOfflineUsesTableGroup()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876Fix1RetryStartsANewRequestAndChecksConsentAgain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876Fix1TextOnlyUsesLocalServiceAndNoCloudTransport()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876ReducedPreviewWithoutOriginalIsRefusedBeforeSending()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876TextOnlyRunsOnlyAfterItsOwnFailureButtonIsClicked()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue876ViewerCannotOfferSelectAgainBeforeCaptureEntryExists()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877ASwitchRefusalAtSendTimeBringsBackTheOffDialog()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877BothDialogsFitInBothLanguagesAndAppearances(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877CancelAtEitherDialogSendsNothingAndRecogniseTableIsAvailableAgain(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877ClosingTheWindowWhileWaitingSendsNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877ContinueWithoutSetupShowsTheFirstUseDialogAgain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877DialogWordsAreStateFortyOnesInSimplifiedChinese()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877MovingToAnotherImageAtTheFirstDialogEndsItAndALateSetUpOpensNothing(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877MovingToAnotherImageWhileWaitingEndsTheRunAndItsDialog()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877NoKeyShowsTheFirstUseDialogAndSetUpWaitsForContinue()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877RevealScrollsTheScreenshotsSectionToTheGroupItOpensFor(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877SetUpOpensTableRecognitionAndOpenSettingsOpensCloudRecognition()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue877SwitchOffShowsTheOffDialogAndOpenSettingsWaitsForContinue()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878BarIsIconOnlyInStateThirtySevensOrderAndSize(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878CapturedRegionGoesThroughConsentAndTheFlowAsItsOwnBytes()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878CloudOffShowsItsDialogAndCancelSelectsNothing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878FailureSelectAgainAndTextOnlyGoBackToTheHelper()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878HelperRoutesTheTableShortcutToMadoAndTheSelectionToTable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878ImageRequestLeavesARunningMadoInactiveAndNeedsTheContainingApp()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878MadoRecognisesAHandoffLaunch()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878NothingConfiguredShowsSetupBeforeTheRegionSelection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878RapidRepeatedRequestsPostOneRegionSelection()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878ReadyGoesStraightToTheRegionSelectionAndStaleRequestsAreDropped()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878ReceiverLogsEachDroppedRequestByKindOnly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878SenderDiscardsAnUntakenRequestAfterAMinuteButNotANewerOne()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878SenderDiscardsItsRequestWhenMadoCannotBeReached()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878SenderLogsEachFailureByKindOnly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878SenderSweepsAStaleRequest()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878SenderWithoutAWrittenRequestTellsNobody()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878SenderWritesTellsAndWakesMado()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878SettingsHasTheTableRowBetweenTextAndToggleWithItsDefault(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878SetupRequestNeverBringsMadoForward()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878TableButtonIsEnabledOnlyWithItsActionAndRoutesOnlyToIt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878TableRowIsGreyedWhileTheCaptureBarIsOff()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878TableRowRefusesTakenCombosRebindsClearsAndRestores()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue878TooltipsCarryNameAndShortcutInBothLanguages()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879BusyDropOfAnImageRequestLogsKindAndReasonOnly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879CapturePanelRecogniseAsTableSendsTheRunImageAndKeepsTextAndClipboard()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879CapturePanelShowsRecogniseAsTableBetweenHintAndCopy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879CapturePresenterKeepsTheImageOnlyWhileItsResultCanOpen()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879FailureTextOnlyNamesTheRunsRequest()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879HeldImageGoesOnceRecogniseTextOnlyTakesIt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879HeldImageGoesWhenItsSendFails()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879HelperGivesTheHeldImageOnlyToTheRequestItWasSentWith()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879HelperKeepsOnlyTheRunsImageAndTheNewestOne()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879ImageRequestLaunchesAMadoThatIsNotRunningInTheBackground()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879PanelFooterFitsInEnglishWideAndNarrow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879TextOnlyClaimIsTakenOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879TextOnlyOnTheFirstResultUsesItsOwnImageAfterASecondImageRequest()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879ThumbnailHoverShowsRecogniseTableInTheDesignOrder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879ThumbnailRecogniseTableSendsTheCapturedImageAndChangesNothingElse()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879ViewerPanelOffersRecogniseAsTableInTheTabOrder()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue879ViewerPanelRecogniseAsTableRunsTheFlowAndLeavesTextAndClipboard()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue882CapturePermissionNameAndNoteFitInBothLanguages()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue886CloudCatalogHasNoOrphanAllowKey(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue886CloudIsFirstLevelBeforeEditableTextAndTable(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue886CloudTabLoopKeepsRestoreBeforeSwitch(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue912DetachedViewSaysCaptureUnavailable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue912FailedFitWritesBoundedGeometryRecordAndImage()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue912MetricsFingerprintIsOneLineWithMeasuredWidths()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue912NonFiniteGeometryIsNotWrittenAndDoesNotCrash()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue962DismissingFailureClearsUnrequestedClaim()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue962FailureFallbackUsesTheOwningMadosImage()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue962Fix1ReplacingDisplayedFailureKeepsNewClaimAndImage()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue962Fix1RequestedImageSurvivesNextAcceptedImageUntilDelivery()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue962Fix1StalledSignalsHaveBoundedHeldImages()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue962LateResultActionCannotTakeAnotherRun()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue962TwoMadoResultsEachInvokeLocalOCRWithTheirOwnImage()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue964SystemShortcutHintFitsBesideOrAboveRestoreAtDefaultWidth(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue966CaptureHintsStayInValueColumnAt760Points(_:dark:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue966LoginHintReflowsWhenApprovalAppears()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue967Fix1OnlyACaptureResultBringsMadoForward()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue967NoTableRequestBringsMadoForward()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue968ImageDestinationHintUsesState35ChineseWording()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue968ImageDestinationSizingUsesTheShownChineseWording()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973AnAppActivatedWhileTheDialogIsUpGetsTheFrontBack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973CancelOnTheSetupDialogGivesTheFrontBack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973CancelOnTheThumbnailsCloudOffDialogGivesTheFrontBack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973DeclinedConsentAndAnsweredFailureGiveTheFrontBack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973Fix2CancelWithTheHelperStillInFrontGivesTheFrontToThePreviousApp()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973Fix2RetryThenCancelGivesTheFrontToThePreviousApp()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973Fix2TheCaptureHelperIsKnownByItsBundleIdentifier()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973Fix2TheHelpersLateActivationDoesNotReplaceTheNote()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973Fix2TheNoteSkipsTheCaptureHelper()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973Fix2TheUserWasInMadoSoNothingIsGivenBack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1ANewHostEndsTheEarlierWatch()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1ARequestNamingMadoGivesNothingBack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1AnAppThatIsNotARegularAppIsNeverNoted()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1ColdImageGivesTheFrontToTheAppTheRequestNames()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1ColdSetupGivesTheFrontToTheAppTheRequestNames()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1HostUpIsLoggedByRoleOnly()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1LaunchStartsTheNoteOnWorkspaceActivations()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1MadoActivatedAfterTheWindowIsTheUsersOwn()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1MadoActivatedJustAfterTheGiveBackGivesTheFrontBackAgain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1NothingIsWatchedWhenNothingIsGivenBack()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1TheAdaptersDefaultsGoThroughFrontApps()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1TheHelperNamesTheAppBeforeItTakesTheFront()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1TheHostAsksForMadosActivationOnlyWithNoOtherAppInFront()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1TheNoteWeighsTheRequestsApp()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973R1WarmTheRequestsAppComesBeforeTheNote()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973ResultAndOpenSettingsKeepMadoInFront()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973RetryKeepsTheHostUpAndCancelGivesTheFrontBackOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue973TheFrontGoesBackOnlyToARunningShownAppAndOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue977Fix1BarStartedSelectionAndTableRequestNameTheAppTheUserWasIn()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue977Fix1SecondCaptureStartedWithTheHelperInFrontNamesTheAppTheUserWasIn(earlier:user:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue977Fix1ThumbnailClickNamesTheCapturesAppUnlessAnotherRegularAppIsInFront()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue977ThumbnailRecogniseTableCancelGivesTheFrontToTheAppTheCaptureStartedIn()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985BarInstallsOneTrackingAreaPerControl()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985BarUsesTheRealPanelByDefault()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985BarWithTheRealPanelPreparesTheTooltipAtTheModelOrigin()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985BarWithoutAWindowNeverShowsATooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985ButtonActionsRunWithTheTooltipAlreadyHidden()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985DefaultSchedulerFiresOnceAfterItsDelayAndNeverAfterCancel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985DefaultVisibleFramesAreTheScreensVisibleFrames()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985DisabledControlsStillShowTheirTooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985EnterShowsNothingUntilTheDelayFiresThenOneTooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985EveryHideEventCancelsBeforeShowAndHidesAfterShow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985ExitIsRoutedByTrackingAreaNotPointerLocation()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985Fix1HelperStartSelectionHidesTheTooltipFirst()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985Fix1NoTooltipWhileTheBarMenuTracks()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985Fix1SelectionStartHidesTheTooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985Fix1StraddlingBarKeepsTheTooltipOnTheBarsDisplay()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985HideIsIdempotentAndReEnterShowsAgain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985LateExitFromAPreviousControlDoesNotAffectTheCurrentOne()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985MovingTheBarWindowHidesTheTooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985OpeningTheBarMenuHidesTheTooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985PanelIsBorderlessNonActivatingAndNeverKey()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985PanelLayoutPlacesNameAndShortcutWithPadding(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985PanelPrepareStaysOffScreenAndHideIsSafeTwice()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985PanelSizeIsMonotoneInContentAndEqualsPreparedFrame()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985PanelUsesTokenFontsAndColorsInLightAndDark()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985PressingADisabledControlHidesTheTooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985PropertyControllerMatchesTheReferenceModelOverSeededSequences()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985RebindAndClearUpdateAPendingAndAShownTooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985SetShortcutsNeverShowsAHiddenOrPendingTooltip()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985ToolTipAndAccessibilityLabelsAreUnchangedAndNoNewKey(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985TooltipBackgroundLayerTakesThePanelColour()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985TooltipNamesComeFromTheCatalogForAllNineControls(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985TooltipOriginIsTheModelOriginFromTheControlsScreenRect()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.issue985VisibleFramesAreReadAtShowTime()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.recogniseNoticeAccessibilityAndKeyboardActivateEditablePanel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.recogniseNoticeHoverHoldsThenDismissesFiveSecondsAfterExit()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.recogniseNoticeRealHitTargetOpensFromItsWholeCapsule()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.recogniseNoticeStaysInsideMinimumWindowForLongEnglishAndNoText()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.recognisePanelEditingCopyCloseAndCanvasHitPassThrough()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.sidebar425DiagnosticStateSanitizesRowsAndScanAcrossPrivateRoots()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.sidebar425TeardownIncludesAcquireBeforeAnyLeaseExists()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.sidebar425TeardownJoinsDuplicateCancelEvenForCancelledCaller(cancelled:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.sidebar425TeardownTimeoutRetainsRootAndOriginalErrorWithoutThrowing()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.sidebarABARevisitRejectsStaleBlockedCount()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.sidebarCancelRestoresPriorTreeAndWatchRefreshRemovesDeletedChild()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.sidebarCloseCancelsBlockedCountAndTakesNoChildLease()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.sidebarWatchCallbackDuringOwnedReadTriggersFollowUpRefresh()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.sidebarWatchHandoffDeliversChangeDuringCapturedRead()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.sidebarWatchHandoffDeliversPendingChangeAfterOldSubscriptionRetires()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229CancelReadingRestoresRootAssociationBeforeUnrelatedDiskLoss()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229CancelledExplicitNoUUIDReauthorizationStillVerifiesUnreadableRoot()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229CancelledReaderRootCheckDoesNotRevokeReadableGrant()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229ClosedControllerCannotReopenDetachedPrivateGridWithoutRootAssociation()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229DiagnosticsAppRefusalThenRecoveryPublishesTruthfulState()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229DiagnosticsSupersededRecoveryRefusesPublication()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229ExplicitGrantCompletionCannotMaskNewerUnmount()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229FinalMountAwaitCannotKeepSupersededReadableGrant()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229FinalMountAwaitCannotRecoverSupersededLostGrant()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229Fix2CancelReadingBackToReadableGridKeepsItsRecoveryIdentity()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229Fix2MissingSourceFailuresStartOneRootCheck()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229Fix2PanelLeftOpenDuringRecoveryAnnouncesLossAndRecoveryOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229Fix2RecoveryFollowsRootMovedWhileReadable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229Fix3BlockedSourceProbeIsScopedResponsiveAndRejectsLateResult(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229Fix3ConcurrentSourceReportsCoalesceAndCancellationIsPerCaller()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229Fix3ContentProbeDoesNotSwallowOtherSourcesOrAccessEvidence()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229Fix3DeniedOrIndeterminateSourceIsNotMissing(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229Fix3StaleAndCancelledReportsNeverProbe()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229FixConcurrentAccessFailuresShareOneRootCheck()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229FixDecodeFailuresNeverStartRootChecks()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229FixPerWindowRestoreFailureFallsBackToRootGridWithoutReannouncingLoss()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229FixRepeatedActivationChecksEachRootOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229FixWakeRechecksSavedRootsOnce()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229FormerReconnectRouteShowsUnknownPageAndPanelsCancelWithoutLeavingIt()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229LossClearsBothWindowsAndKeepsUnrelatedRootReadable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229R2GridRestoresNonFirstCurrentItemAfterMountTokenChanges()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229ReaderFailureChecksRootInsteadOfLosingReadableRootForMissingChild()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229ReauthorizationCannotBindOldUUIDToNewlyVerifiedReplacementGrant()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229RecoveryAnnouncementBudgetRestartsAfterNavigationAway()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229RecoveryCancelReadingAnotherRootRestoresWaitingPosition()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229RecoveryFailedRootVerificationStaysUnknownThenRetriesSavedBookmark()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229RecoveryFallsBackToRootGridWhenOriginalPositionIsGone(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229RecoveryGeneratedNavigationAndSecondEjectInterleavings(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229RecoveryRestoresTwoIndependentPositionsAfterRootMoves()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229RootCoveredStandaloneViewerClearsPixelsAndPrivateIdentityOnUnmount()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229StaleReaderFailureCannotLoseExplicitReplacementGrant()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229UnavailableChildPageCannotRevokeReadableRootOrOtherWindow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229VolumePageFocusAndOneAnnouncementAcrossWindowsAndDuplicateLoss()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t229WaitingPulseFollowsLiveApplicationReduceMotionPolicy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t230AccessExpiredCatalogHasPinnedChineseAndEnglishCopy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t230ConcurrentReaderForegroundWakeShareOneLossEpisode(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t230DifferentIdentitySelectionOpensNormallyPreservingLostRoot(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t230ExpiredPanelCancelPreservesStateAndButtons()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t230ReaderSourcesVerifyRootRatherThanUnreadableChild()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t230RealRootDenialOnForegroundAndWakeInvalidatesHeldPermit(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t230SameIdentityReselectRestoresOriginalPosition(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231AppFreshRebindMergeAndUndoRestoreLostPosition(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231CommittedDestinationReadFailureKeepsUndo()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231ExplicitTrashGrantAdmitsButAutomaticCheckRejects()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231ExplicitTrashRebindOpensGridThenForegroundLosesAndUndoRestores()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231Fix1ForegroundFollowsInactiveRootThenRebindRemapsHistoricalRecent()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231Fix2MatchingReselectRefreshesRecordedRootProvenance()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231Fix2ProductionRecentRecordingSurvivesOverlappingInactiveMoves()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231Fix2ServiceRecordingPathsPersistCurrentRootProvenance()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231MergeKeepsReadableDestinationWindowAuthority()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231NotFoundCatalogTranslationsAreExact()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231NotFoundCopyAndCancelLeaveRecoveryActions()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231NotFoundRealShellFramesAndLanguages()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231OfflineLaunchWithMountedMissingBookmarkRegistersNotFound()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231OtherFolderOpensNormallyAndOriginalRemainsLost()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231ReadForegroundWakeReportNotFoundAndInvalidateOldWork(_:_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231RebindFailureAndUndoFailureRemainRecoverable()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231StaleSelectionNavigationAndClosedWindowCannotCommit()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231StripPerWindowDismissAndUndoRetiresLaterGrantAuthority()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231StripStaysAboveGridAfterFooterStatusRelayout()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t231StripSurvivesResizeAndCloseRetiresControls()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t232LostAccessSidebarAcrossCausesAgreesWithoutReads(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t232LostSidebarRefinementKeepsEveryWindowCauseCurrentWithoutReads()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t232RecoveryRestoresNormalTreesAndCountsAcrossCauses(_:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t281Fix5LostAccessPageFooterIsNotReading()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t332CancelReadingRestoresLostAccessFooterAndSidebar(reselect:)"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.t333ForegroundPhaseCancellationRemovesObserverBeforeHeldBReturns()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.textFieldKeepsCmdZoomKeys()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.textFieldKeepsCmdZoomKeysOnAnyLayout()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewMenuShowsCmdZoomEquivalents()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextBusyStaleImageAndCloseNeverCopyOldText()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextCancellationShowsNothingAndRepeatReplacesNotice()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextCopiesGraphemeCountAndCloudLabel()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextDecodeErrorFallsBackAndNextActionDecodesAgain()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextDestinationWriteFailureRestoresPreviousItems()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextDetailLimitedUsesDeliveredPixels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextDoesNotReadDifferentFileWhenShownPixelsAreReduced()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextDropsChangedImageAndClosedWindow()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextFailedPasteboardWriteNeverClaimsCopy()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextMenuHasNoShortcutAndRequiresShownPixels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextMenuRunsExplicitServiceOnDecodedPixels()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextNativeWriteFailurePreservesPreviousClipboard()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextNoticeOpensEditablePanelCopyAndEscape()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextPrivatePasteboardPreservesNoTextAndCopiesPlainString()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextRealProviderUsesPrivateNamedPasteboard()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextReducedPreviewUsesHeldFullResolutionSource()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextRefineOfSamePresentedItemStillCopies()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.viewerRecogniseTextWhitespaceAndErrorNeverWrite()"
+  },
+  {
+   "kind": "swift",
+   "id": "MadoAppTests.zoomItemsDisabledInGrid()"
+  }
+ ]
+}

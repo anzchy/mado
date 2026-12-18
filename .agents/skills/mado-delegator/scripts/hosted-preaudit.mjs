@@ -88,7 +88,10 @@ export function evaluateRun(run, head, { log = null, result = null, filter = '' 
     if (job.status !== 'completed') return `NOT COUNTED (App job ${clean(job.status)})`;
     if (job.conclusion === 'cancelled' || run.conclusion === 'cancelled') return 'NOT COUNTED (cancelled)';
     if (job.conclusion === 'skipped') return 'NOT COUNTED (App job skipped: no native input)';
-    if (steps.some(s => REPEAT_STEPS.includes(s?.name) && !(s.status === 'completed' && s.conclusion === 'skipped')))
+    // #1140: the repeat markers run in the App group N jobs; App tests is the aggregator.
+    const groupSteps = run.jobs.filter(other => /^App group \d+$/.test(other?.name ?? ''))
+      .flatMap(other => Array.isArray(other.steps) ? other.steps : []);
+    if ([...steps, ...groupSteps].some(s => REPEAT_STEPS.includes(s?.name) && !(s.status === 'completed' && s.conclusion === 'skipped')))
       return `NOT COUNTED (filtered or repeated dispatch, run-step=${clean(runStep)}: the full bundle is required)`;
     if (runStep === 'skipped' || runStep === 'absent') return `NOT COUNTED (App tests not run: run-step=${clean(runStep)})`;
     if (runStep === 'failure' || job.conclusion === 'failure') return 'RED';

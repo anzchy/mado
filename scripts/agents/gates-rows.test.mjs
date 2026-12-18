@@ -984,3 +984,67 @@ test('duplicate or malformed apptests makes every row NOT VERIFIED', t => {
   assert.equal(badRows.length, 8);
   for (const row of badRows) assert.match(row, /\| NOT VERIFIED \| [0-9a-f]+ \| owner-gates summary malformed \|$/);
 });
+
+// #1140: the App tests job is now an aggregator. The build steps live in the single App build job and the
+// dispatch/repeat markers in App build and the App group N jobs, so the row reads them there with the same verdicts.
+const twoGroupRun = ({ event = 'pull_request', attempt = 1, build = [], group = [], aggregator = 'success' } = {}) => ({
+  event, attempt, headSha: head, url: 'https://github.com/anzchy/picsee/actions/runs/1140', status: 'completed',
+  jobs: [
+    { name: 'Native inputs', status: 'completed', conclusion: 'success', steps: [] },
+    { name: 'App build', status: 'completed', conclusion: 'success', steps: [
+      { name: 'Validate App repeat input', status: 'completed', conclusion: event === 'workflow_dispatch' ? 'success' : 'skipped' },
+      { name: 'Build unsigned app', status: 'completed', conclusion: 'success' },
+      { name: 'Build App tests', status: 'completed', conclusion: 'success' },
+      { name: 'Plan App groups', status: 'completed', conclusion: 'success' }, ...build] },
+    ...[1, 2].map(n => ({ name: `App group ${n}`, status: 'completed', conclusion: 'success', steps: [
+      { name: 'Record repeat job start', status: 'completed', conclusion: 'skipped' },
+      { name: 'Run App tests', status: 'completed', conclusion: 'success' },
+      { name: 'Upload App repeat logs', status: 'completed', conclusion: 'skipped' },
+      ...(n === 1 ? group : [])] })),
+    { name: 'App tests', status: 'completed', conclusion: 'success', steps: [
+      { name: 'Require App build', status: 'completed', conclusion: 'success' },
+      { name: 'Run App tests', status: 'completed', conclusion: aggregator }] },
+  ],
+});
+const withStep = (steps, name, conclusion) => steps.map(step => step.name === name ? { ...step, conclusion } : step);
+
+test('two-group layout: a first-attempt PR run with the aggregator passing is PASS', t => {
+  const result = runCI(t, twoGroupRun());
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `| app-tests | PASS | ${head} | https://github.com/anzchy/picsee/actions/runs/1140 |\n`);
+});
+
+test('two-group layout: a build-only dispatch (build steps in App build) still reports app_tests=false NOT RUN', t => {
+  const run = twoGroupRun({ event: 'workflow_dispatch', aggregator: 'skipped' });
+  const build = run.jobs.find(job => job.name === 'App build');
+  build.steps = withStep(withStep(build.steps, 'Build App tests', 'skipped'), 'Plan App groups', 'skipped');
+  run.jobs = run.jobs.filter(job => !job.name.startsWith('App group'));
+  const result = runCI(t, run);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `| app-tests | NOT RUN | — | App tests skipped (build-only dispatch, app_tests=false) ${run.url} |\n`);
+  // A failed unsigned build in App build cannot claim the build-only reason.
+  build.steps = withStep(build.steps, 'Build unsigned app', 'failure');
+  assert.equal(runCI(t, run).stdout, `| app-tests | NOT RUN | — | App tests skipped ${run.url} |\n`);
+});
+
+for (const [where, name] of [['App group 1', 'Record repeat job start'], ['App group 1', 'Upload App repeat logs'],
+  ['App build', 'Validate App repeat input']]) {
+  test(`two-group layout: an executed ${name} in ${where} cannot provide full App PASS`, t => {
+    const run = twoGroupRun();
+    const job = run.jobs.find(job => job.name === where);
+    job.steps = withStep(job.steps, name, 'success');
+    const result = runCI(t, run);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, `| app-tests | NOT VERIFIED | ${head} | App tests diagnostic run does not prove full-suite scope ${run.url} |\n`);
+  });
+}
+
+test('two-group layout: a failed aggregator is FAIL; a failed App build makes the aggregator fail with its step skipped', t => {
+  const failed = twoGroupRun({ aggregator: 'failure' });
+  failed.jobs.at(-1).conclusion = 'failure';
+  assert.equal(runCI(t, failed).stdout, `| app-tests | FAIL | ${head} | App tests step failure ${failed.url} |\n`);
+  const noBuild = twoGroupRun({ aggregator: 'skipped' });
+  noBuild.jobs.at(-1).conclusion = 'failure';
+  noBuild.jobs.at(-1).steps = withStep(noBuild.jobs.at(-1).steps, 'Require App build', 'failure');
+  assert.equal(runCI(t, noBuild).stdout, `| app-tests | FAIL | ${head} | App tests failure (test step skipped) ${noBuild.url} |\n`);
+});
