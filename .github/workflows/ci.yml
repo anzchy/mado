@@ -619,7 +619,8 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          scripts/heavy-lock.sh node .pilot/.github/diagnostic/spm-reuse-runner.mjs consume --head "$HEAD_SHA" --group macui --artifact-dir "$PWD/.build/spm-artifact" --sha "$ARCHIVE_SHA" --scratch "$PWD/Packages/MadoKit/.build-spm-macui" --out "$PWD/.build/spm-macui" --skip-policy "$PWD/.build/spm-skip-policy.json"
+          node -e 'require("node:assert/strict").equal(require("./.build/spm-artifact/producer.json").archive.path, process.cwd()+"/.build/spm-producer/product.tar", "SwiftPM absolute build root differs from producer")'
+          scripts/heavy-lock.sh node .pilot/.github/diagnostic/spm-reuse-runner.mjs consume --head "$HEAD_SHA" --group macui --artifact-dir "$PWD/.build/spm-artifact" --sha "$ARCHIVE_SHA" --scratch "$PWD/Packages/MadoKit/.build-spm-producer" --out "$PWD/.build/spm-macui" --skip-policy "$PWD/.build/spm-skip-policy.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -681,7 +682,8 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          scripts/heavy-lock.sh node .pilot/.github/diagnostic/spm-reuse-runner.mjs consume --head "$HEAD_SHA" --group non-ui --artifact-dir "$PWD/.build/spm-artifact" --sha "$ARCHIVE_SHA" --scratch "$PWD/Packages/MadoKit/.build-spm-nonui" --out "$PWD/.build/spm-nonui" --skip-policy "$PWD/.build/spm-skip-policy.json"
+          node -e 'require("node:assert/strict").equal(require("./.build/spm-artifact/producer.json").archive.path, process.cwd()+"/.build/spm-producer/product.tar", "SwiftPM absolute build root differs from producer")'
+          scripts/heavy-lock.sh node .pilot/.github/diagnostic/spm-reuse-runner.mjs consume --head "$HEAD_SHA" --group non-ui --artifact-dir "$PWD/.build/spm-artifact" --sha "$ARCHIVE_SHA" --scratch "$PWD/Packages/MadoKit/.build-spm-producer" --out "$PWD/.build/spm-nonui" --skip-policy "$PWD/.build/spm-skip-policy.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -749,7 +751,8 @@ jobs:
           POLICY_SHA: 23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d
         run: |
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          scripts/heavy-lock.sh node .pilot/.github/diagnostic/spm-reuse-runner.mjs aggregate --head "$HEAD_SHA" --artifact-dir "$PWD/.build/spm-artifact" --sha "$ARCHIVE_SHA" --macui "$PWD/.build/spm-results/macui" --non-ui "$PWD/.build/spm-results/non-ui" --scratch "$PWD/Packages/MadoKit/.build-spm-aggregate" --out "$PWD/.build/spm-aggregate" --skip-policy "$PWD/.build/spm-skip-policy.json" --skip-policy-sha "$POLICY_SHA"
+          node -e 'require("node:assert/strict").equal(require("./.build/spm-artifact/producer.json").archive.path, process.cwd()+"/.build/spm-producer/product.tar", "SwiftPM absolute build root differs from producer")'
+          scripts/heavy-lock.sh node .pilot/.github/diagnostic/spm-reuse-runner.mjs aggregate --head "$HEAD_SHA" --artifact-dir "$PWD/.build/spm-artifact" --sha "$ARCHIVE_SHA" --macui "$PWD/.build/spm-results/macui" --non-ui "$PWD/.build/spm-results/non-ui" --scratch "$PWD/Packages/MadoKit/.build-spm-producer" --out "$PWD/.build/spm-aggregate" --skip-policy "$PWD/.build/spm-skip-policy.json" --skip-policy-sha "$POLICY_SHA"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
