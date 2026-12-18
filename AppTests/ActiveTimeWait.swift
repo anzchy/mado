@@ -89,7 +89,10 @@ import Foundation
             let looked = now()
             sampler?.mainLooked(at: looked)
             let gap = last.duration(to: looked)
-            let silent = gap > stallThreshold ? min(gap, silence(last, looked)) : .zero
+            // A gap overlapping this case's own sample is charged whole: `sample` suspends the process, so the
+            // heartbeat's silence there is the sample's doing, not a runner stall (i600-instr WI-4).
+            let ownSample = sampler?.sampling(from: last, to: looked) ?? false
+            let silent = gap > stallThreshold && !ownSample ? min(gap, silence(last, looked)) : .zero
             last = looked
             report.active += gap - silent
             if silent > .zero { report.stalls.append(silent) }
@@ -160,17 +163,25 @@ final class MainThreadSampler: @unchecked Sendable {
     let threshold: Duration
     let directory: URL
     private let spawn: Spawn
+    private let runs: SampleRuns
     private let lock = NSLock()
     private var lastLook: ContinuousClock.Instant?
     private var fired = false
     private var result: String?
+    /// The tick that started a sample and its output path; nil until one started, or when the spawn failed.
+    private var window: (start: ContinuousClock.Instant, path: String)?
 
     init(label: String, threshold: Duration = .seconds(1), directory: URL = MainThreadSampler.defaultDirectory(),
          runs: SampleRuns = .shared, spawn: @escaping Spawn = MainThreadSampler.spawnSample) {
-        self.label = label; self.threshold = threshold; self.directory = directory; self.spawn = spawn
+        self.label = label; self.threshold = threshold; self.directory = directory; self.spawn = spawn; self.runs = runs
     }
-    /// i600-instr WI-4 stub.
-    func sampling(from: ContinuousClock.Instant, to: ContinuousClock.Instant) -> Bool { false }
+    /// Whether this sampler's sample may have been running at some time in `from...to`: from the tick that started it
+    /// until `runs` records its end (still open while it runs or when its end is unknown). A failed spawn has none.
+    func sampling(from: ContinuousClock.Instant, to: ContinuousClock.Instant) -> Bool {
+        guard let window = lock.withLock({ window }), window.start <= to else { return false }
+        guard let end = runs.end(of: window.path) else { return true }
+        return end > from
+    }
     func mainLooked(at instant: ContinuousClock.Instant) { lock.withLock { lastLook = instant } }
     func idle() { lock.withLock { lastLook = nil } }
     func heartbeat(at instant: ContinuousClock.Instant) {
@@ -180,11 +191,17 @@ final class MainThreadSampler: @unchecked Sendable {
             let stem = label.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: "-")
             let url = directory.appendingPathComponent("\(stem)-\(Int64(Date().timeIntervalSince1970 * 1_000)).txt")
             result = url.path
+            window = (instant, url.path)
             return url
         }
         guard let output else { return }
         do { try spawn(ProcessInfo.processInfo.processIdentifier, output) }
-        catch { lock.withLock { result = "sample unavailable: \(String(describing: error))" } }
+        catch {
+            lock.withLock {
+                result = "sample unavailable: \(String(describing: error))"
+                window = nil
+            }
+        }
     }
     /// The sample's path or failure, once; nil when none was taken since the last call.
     func takeResult() -> String? { lock.withLock { defer { result = nil }; return result } }
@@ -209,15 +226,28 @@ final class MainThreadSampler: @unchecked Sendable {
         process.arguments = command.arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        try process.run()
+        let path = output.path
+        SampleRuns.shared.started(path)
+        process.terminationHandler = { _ in SampleRuns.shared.ended(path, at: .now) }
+        do { try process.run() } catch { SampleRuns.shared.ended(path, at: .now); throw error }
     }
 }
 
-/// i600-instr WI-4 stub: the sample processes started in this test process and when each ended.
+/// i600-instr WI-4: the `sample` runs started in this test process and when each ended. A case waits here before it
+/// returns so that its sample, which suspends the whole process while it runs, cannot reach the next test.
 final class SampleRuns: @unchecked Sendable {
     static let shared = SampleRuns()
-    func started(_ path: String) {}
-    func ended(_ path: String, at instant: ContinuousClock.Instant) {}
-    func end(of path: String) -> ContinuousClock.Instant? { nil }
-    func waitUntilIdle(cap: Duration = .seconds(10)) async {}
+    private let lock = NSLock()
+    private var runs: [String: ContinuousClock.Instant?] = [:]
+
+    func started(_ path: String) { lock.withLock { runs[path] = .some(nil) } }
+    func ended(_ path: String, at instant: ContinuousClock.Instant) { lock.withLock { runs[path] = .some(instant) } }
+    func end(of path: String) -> ContinuousClock.Instant? { lock.withLock { runs[path] ?? nil } }
+    /// Returns once no started run is still open, or after `cap`.
+    func waitUntilIdle(cap: Duration = .seconds(10)) async {
+        let deadline = ContinuousClock.now.advanced(by: cap)
+        while lock.withLock({ runs.values.contains { $0 == nil } }), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
 }

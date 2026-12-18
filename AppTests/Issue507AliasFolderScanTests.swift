@@ -157,6 +157,8 @@ func issue507FolderPathsComplete(legacyScanner: Bool) async throws {
         #expect(Set(scan?.sourceSnapshot?.navigationEntries.map { $0.url.lastPathComponent } ?? []) == Set(["0.png", "1.png", "2.png"]))
         window.close()
     }
+    // i600-instr: a sample this case started suspends the process while it runs; let it end before the next test.
+    await SampleRuns.shared.waitUntilIdle()
 }
 
 @Test(.timeLimit(.minutes(3))) @MainActor

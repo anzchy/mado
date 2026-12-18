@@ -241,6 +241,7 @@ func issue600RealSamplerNamesAMainBlockOverOneSecond() async throws {
     let sample = try #require(report.mainSample, "\(report)")
     #expect(sample.hasPrefix(dir.path) || sample.hasPrefix("sample unavailable: "), "\(sample)")
     #expect(report.description.contains("mainSample="), "\(report)")
+    await SampleRuns.shared.waitUntilIdle()
 }
 
 /// i600-instr WI-4: `sample` suspends the whole process while it attaches and samples, so the heartbeat goes silent
