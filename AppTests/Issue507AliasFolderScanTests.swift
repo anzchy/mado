@@ -109,8 +109,9 @@ func issue507FolderPathsComplete(legacyScanner: Bool) async throws {
         print("[i507] Finder alias fixture unavailable: \(error)")
     }
     let wallCap = Duration.seconds(180) / (paths.count + 1)
-    // i600-instr: at most one main-thread sample for this test case, named in the [i507] wait line.
-    let sampler = MainThreadSampler(label: "i507 legacy=\(legacyScanner)")
+    // i600-instr: at most one main-thread sample for this test case, named in the [i507] wait line. Budget-aware: it
+    // starts only once a gap is past the wait's remaining budget, so the sample cannot change pass or fail.
+    let sampler = MainThreadSampler(label: "i507 legacy=\(legacyScanner)", budgetAware: true)
     for (index, path) in paths.enumerated() {
         let start = ContinuousClock.now
         let events = Alias507Events(start: start)
@@ -156,9 +157,9 @@ func issue507FolderPathsComplete(legacyScanner: Bool) async throws {
         #expect(recent.first?.displayName == path.1.standardizedFileURL.resolvingSymlinksInPath().lastPathComponent)
         #expect(Set(scan?.sourceSnapshot?.navigationEntries.map { $0.url.lastPathComponent } ?? []) == Set(["0.png", "1.png", "2.png"]))
         window.close()
+        // i600-instr: a sample this path started suspends the process while it runs; let it end before the next path.
+        await SampleRuns.shared.waitUntilIdle()
     }
-    // i600-instr: a sample this case started suspends the process while it runs; let it end before the next test.
-    await SampleRuns.shared.waitUntilIdle()
 }
 
 @Test(.timeLimit(.minutes(3))) @MainActor

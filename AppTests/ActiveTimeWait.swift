@@ -64,16 +64,23 @@ import Foundation
 
     func until(between: () -> Void = {}, _ condition: () -> Bool) async throws -> Report {
         let sampler = mainSampler
-        var onTick: (@Sendable (ContinuousClock.Instant) -> Void)?
-        if let sampler { onTick = { instant in sampler.heartbeat(at: instant) } }
+        let threshold = stallThreshold
+        var onTick: (@Sendable (OffMainHeartbeat, ContinuousClock.Instant) -> Void)?
+        if let sampler {
+            onTick = { heartbeat, instant in
+                let silence = sampler.lookedAt().map {
+                    OffMainHeartbeat.silence(ticks: heartbeat.ticks(), from: $0, to: instant, threshold: threshold)
+                } ?? .zero
+                sampler.heartbeat(at: instant, silence: silence)
+            }
+        }
         let heartbeat = heartbeatSilence == nil ? OffMainHeartbeat.start(onTick: onTick) : nil
         defer { heartbeat?.stop(); sampler?.idle() }
-        let threshold = stallThreshold
         let silence = heartbeatSilence ?? { from, to in
             OffMainHeartbeat.silence(ticks: heartbeat?.ticks() ?? [], from: from, to: to, threshold: threshold)
         }
         let start = now()
-        sampler?.mainLooked(at: start)
+        sampler?.mainLooked(at: start, remaining: budget)
         var report = Report(held: false, polls: 0, active: .zero, wall: .zero, stalls: [])
         var last = start
         polling: while true {
@@ -87,7 +94,6 @@ import Foundation
             try await pause()
             report.polls += 1
             let looked = now()
-            sampler?.mainLooked(at: looked)
             let gap = last.duration(to: looked)
             // A gap overlapping this case's own sample is charged whole: `sample` suspends the process, so the
             // heartbeat's silence there is the sample's doing, not a runner stall (i600-instr WI-4).
@@ -95,6 +101,7 @@ import Foundation
             let silent = gap > stallThreshold && !ownSample ? min(gap, silence(last, looked)) : .zero
             last = looked
             report.active += gap - silent
+            sampler?.mainLooked(at: looked, remaining: budget - report.active)
             if silent > .zero { report.stalls.append(silent) }
             if gap - silent > stallThreshold { report.charged.append(gap - silent) }
             if gap > stallThreshold {
@@ -115,7 +122,7 @@ final class OffMainHeartbeat: @unchecked Sendable {
 
     /// `onTick` runs on the heartbeat thread after each tick (i600-instr: the main-thread sampler's check).
     static func start(interval: TimeInterval = 0.05,
-                      onTick: (@Sendable (ContinuousClock.Instant) -> Void)? = nil) -> OffMainHeartbeat {
+                      onTick: (@Sendable (OffMainHeartbeat, ContinuousClock.Instant) -> Void)? = nil) -> OffMainHeartbeat {
         let heartbeat = OffMainHeartbeat()
         let thread = Thread { heartbeat.run(interval: interval, onTick: onTick) }
         thread.name = "issue600-heartbeat"
@@ -123,14 +130,14 @@ final class OffMainHeartbeat: @unchecked Sendable {
         thread.start()
         return heartbeat
     }
-    private func run(interval: TimeInterval, onTick: (@Sendable (ContinuousClock.Instant) -> Void)?) {
+    private func run(interval: TimeInterval, onTick: (@Sendable (OffMainHeartbeat, ContinuousClock.Instant) -> Void)?) {
         while let tick = lock.withLock({ () -> ContinuousClock.Instant? in
             if stopped { return nil }
             let tick = ContinuousClock.now
             recorded.append(tick)
             return tick
         }) {
-            onTick?(tick)
+            onTick?(self, tick)
             Thread.sleep(forTimeInterval: interval)
         }
     }
@@ -164,6 +171,10 @@ final class MainThreadSampler: @unchecked Sendable {
     let directory: URL
     private let spawn: Spawn
     private let runs: SampleRuns
+    /// i600-instr WI-5: start only once the gap's charged time is past the wait's remaining budget too, when the wait
+    /// has already failed, so the sample's own main-thread cost cannot change pass or fail.
+    let budgetAware: Bool
+    private var remaining: Duration?
     private let lock = NSLock()
     private var lastLook: ContinuousClock.Instant?
     private var fired = false
@@ -174,6 +185,7 @@ final class MainThreadSampler: @unchecked Sendable {
     init(label: String, threshold: Duration = .seconds(1), directory: URL = MainThreadSampler.defaultDirectory(),
          budgetAware: Bool = false, runs: SampleRuns = .shared, spawn: @escaping Spawn = MainThreadSampler.spawnSample) {
         self.label = label; self.threshold = threshold; self.directory = directory; self.spawn = spawn; self.runs = runs
+        self.budgetAware = budgetAware
     }
     /// Whether this sampler's sample may have been running at some time in `from...to`: from the tick that started it
     /// until `runs` records its end (still open while it runs or when its end is unknown). A failed spawn has none.
@@ -182,11 +194,19 @@ final class MainThreadSampler: @unchecked Sendable {
         guard let end = runs.end(of: window.path) else { return true }
         return end > from
     }
-    func mainLooked(at instant: ContinuousClock.Instant, remaining: Duration? = nil) { lock.withLock { lastLook = instant } }
+    /// A main look; `remaining` is the wait's charged budget left after it.
+    func mainLooked(at instant: ContinuousClock.Instant, remaining: Duration? = nil) {
+        lock.withLock { lastLook = instant; self.remaining = remaining }
+    }
+    func lookedAt() -> ContinuousClock.Instant? { lock.withLock { lastLook } }
     func idle() { lock.withLock { lastLook = nil } }
+    /// A heartbeat tick at `instant`; `silence` is the part since the last look the heartbeat was silent too (not charged).
     func heartbeat(at instant: ContinuousClock.Instant, silence: Duration = .zero) {
         let output: URL? = lock.withLock {
-            guard !fired, let lastLook, lastLook.duration(to: instant) > threshold else { return nil }
+            guard !fired, let lastLook else { return nil }
+            let charged = lastLook.duration(to: instant) - silence
+            let trigger = budgetAware ? max(threshold, remaining ?? .zero) : threshold
+            guard charged > trigger else { return nil }
             fired = true
             let stem = label.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: "-")
             let url = directory.appendingPathComponent("\(stem)-\(Int64(Date().timeIntervalSince1970 * 1_000)).txt")
