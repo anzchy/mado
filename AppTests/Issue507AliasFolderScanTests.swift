@@ -109,6 +109,8 @@ func issue507FolderPathsComplete(legacyScanner: Bool) async throws {
         print("[i507] Finder alias fixture unavailable: \(error)")
     }
     let wallCap = Duration.seconds(180) / (paths.count + 1)
+    // i600-instr: at most one main-thread sample for this test case, named in the [i507] wait line.
+    let sampler = MainThreadSampler(label: "i507 legacy=\(legacyScanner)")
     for (index, path) in paths.enumerated() {
         let start = ContinuousClock.now
         let events = Alias507Events(start: start)
@@ -128,6 +130,7 @@ func issue507FolderPathsComplete(legacyScanner: Bool) async throws {
         controller.openGrantedFolder(path.1)
         var wait = ActiveTimeWait()
         wait.wallCap = wallCap
+        wait.mainSampler = sampler
         let report = try await wait.until(between: { window.update() }) {
             controller.session.folderScan?.sourceSnapshot?.isComplete == true &&
                 controller.session.folderScan?.isScanning == false && controller.gridSearchAvailable

@@ -1687,6 +1687,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         navigationTask?.cancel()
         let current = generation
         navigationTask = Task { [self] in
+            lifecycle(.entered, nil)
             var scanStarted = false
             var ended = false // one terminal lifecycle event per task (#600)
             do {

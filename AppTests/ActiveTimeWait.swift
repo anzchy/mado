@@ -15,11 +15,14 @@ import Foundation
         var at: Duration
         var main: Duration
         var silent: Duration
-        /// i600-instr: time spent inside `between()` during this gap's poll (stub).
+        /// i600-instr (#600): the part of `main` spent inside `between()` (the caller's `window.update()`) in this poll.
         var between: Duration = .zero
-        /// i600-instr: the rest of the gap: the condition, the pause and main work queued during it (stub).
-        var rest: Duration { .zero }
-        var description: String { "+\(Report.ms(at))ms main=\(Report.ms(main))ms heartbeatSilent=\(Report.ms(silent))ms" }
+        /// The rest of the gap: the condition, the pause, and main-queue work that ran while the poll slept.
+        var rest: Duration { main - between }
+        var description: String {
+            "+\(Report.ms(at))ms main=\(Report.ms(main))ms between=\(Report.ms(between))ms rest=\(Report.ms(rest))ms " +
+                "heartbeatSilent=\(Report.ms(silent))ms"
+        }
     }
     struct Report: CustomStringConvertible {
         var held: Bool
@@ -32,13 +35,14 @@ import Foundation
         var charged: [Duration] = []
         /// Every gap longer than the threshold, in order, for the failure diagnostic.
         var timeline: [Gap] = []
-        /// i600-instr: the main-thread sample this wait took, its path or `sample unavailable: <reason>` (stub).
+        /// i600-instr (#600): the main-thread sample this wait took: its file path, or `sample unavailable: <reason>`.
         var mainSample: String?
         var description: String {
             "held=\(held) polls=\(polls) active=\(Self.ms(active))ms wall=\(Self.ms(wall))ms " +
                 "stalls=[\(stalls.map { "\(Self.ms($0))ms" }.joined(separator: ", "))] " +
                 "charged=[\(charged.map { "\(Self.ms($0))ms" }.joined(separator: ", "))] " +
-                "timeline=[\(timeline.map(\.description).joined(separator: "; "))]"
+                "timeline=[\(timeline.map(\.description).joined(separator: "; "))]" +
+                (mainSample.map { " mainSample=\($0)" } ?? "")
         }
         static func ms(_ duration: Duration) -> Int64 {
             duration.components.seconds * 1_000 + duration.components.attoseconds / 1_000_000_000_000_000
@@ -54,28 +58,36 @@ import Foundation
     var pause: @MainActor () async throws -> Void = { try await Task.sleep(for: .milliseconds(5)) }
     /// How long the off-main heartbeat was silent between two instants. Nil runs a real heartbeat thread for the wait.
     var heartbeatSilence: (@MainActor (ContinuousClock.Instant, ContinuousClock.Instant) -> Duration)?
-    /// i600-instr: samples the main thread once when it is silent too long during a real-heartbeat wait (stub).
+    /// i600-instr (#600): told of every look; with a real heartbeat it samples the main thread once when main has been
+    /// silent too long. Nil (the default) samples nothing. Never changes the wait's result.
     var mainSampler: MainThreadSampler?
 
     func until(between: () -> Void = {}, _ condition: () -> Bool) async throws -> Report {
-        let heartbeat = heartbeatSilence == nil ? OffMainHeartbeat.start() : nil
-        defer { heartbeat?.stop() }
+        let sampler = mainSampler
+        var onTick: (@Sendable (ContinuousClock.Instant) -> Void)?
+        if let sampler { onTick = { instant in sampler.heartbeat(at: instant) } }
+        let heartbeat = heartbeatSilence == nil ? OffMainHeartbeat.start(onTick: onTick) : nil
+        defer { heartbeat?.stop(); sampler?.idle() }
         let threshold = stallThreshold
         let silence = heartbeatSilence ?? { from, to in
             OffMainHeartbeat.silence(ticks: heartbeat?.ticks() ?? [], from: from, to: to, threshold: threshold)
         }
         let start = now()
+        sampler?.mainLooked(at: start)
         var report = Report(held: false, polls: 0, active: .zero, wall: .zero, stalls: [])
         var last = start
-        while true {
+        polling: while true {
             report.wall = start.duration(to: last)
-            if report.wall >= wallCap || report.active > budget || Task.isCancelled { return report }
-            if condition() { report.held = true; return report }
-            if report.active >= budget { return report }
+            if report.wall >= wallCap || report.active > budget || Task.isCancelled { break polling }
+            if condition() { report.held = true; break polling }
+            if report.active >= budget { break polling }
+            let beforeBetween = now()
             between()
+            let inBetween = beforeBetween.duration(to: now())
             try await pause()
             report.polls += 1
             let looked = now()
+            sampler?.mainLooked(at: looked)
             let gap = last.duration(to: looked)
             let silent = gap > stallThreshold ? min(gap, silence(last, looked)) : .zero
             last = looked
@@ -83,9 +95,11 @@ import Foundation
             if silent > .zero { report.stalls.append(silent) }
             if gap - silent > stallThreshold { report.charged.append(gap - silent) }
             if gap > stallThreshold {
-                report.timeline.append(Gap(at: start.duration(to: looked), main: gap, silent: silent))
+                report.timeline.append(Gap(at: start.duration(to: looked), main: gap, silent: silent, between: inBetween))
             }
         }
+        report.mainSample = sampler?.takeResult()
+        return report
     }
 }
 
@@ -96,20 +110,26 @@ final class OffMainHeartbeat: @unchecked Sendable {
     private var recorded: [ContinuousClock.Instant] = []
     private var stopped = false
 
-    static func start(interval: TimeInterval = 0.05) -> OffMainHeartbeat {
+    /// `onTick` runs on the heartbeat thread after each tick (i600-instr: the main-thread sampler's check).
+    static func start(interval: TimeInterval = 0.05,
+                      onTick: (@Sendable (ContinuousClock.Instant) -> Void)? = nil) -> OffMainHeartbeat {
         let heartbeat = OffMainHeartbeat()
-        let thread = Thread { heartbeat.run(interval: interval) }
+        let thread = Thread { heartbeat.run(interval: interval, onTick: onTick) }
         thread.name = "issue600-heartbeat"
         thread.qualityOfService = .userInitiated
         thread.start()
         return heartbeat
     }
-    private func run(interval: TimeInterval) {
-        while lock.withLock({ () -> Bool in
-            if stopped { return false }
-            recorded.append(.now)
-            return true
-        }) { Thread.sleep(forTimeInterval: interval) }
+    private func run(interval: TimeInterval, onTick: (@Sendable (ContinuousClock.Instant) -> Void)?) {
+        while let tick = lock.withLock({ () -> ContinuousClock.Instant? in
+            if stopped { return nil }
+            let tick = ContinuousClock.now
+            recorded.append(tick)
+            return tick
+        }) {
+            onTick?(tick)
+            Thread.sleep(forTimeInterval: interval)
+        }
     }
     func stop() { lock.withLock { stopped = true } }
     func ticks() -> [ContinuousClock.Instant] { lock.withLock { recorded } }
@@ -130,20 +150,63 @@ final class OffMainHeartbeat: @unchecked Sendable {
     }
 }
 
-/// i600-instr stub: one main-thread sample per test case when the main thread is silent past `threshold`.
+/// i600-instr (#600, AC-3): one main-thread sample per test case, taken when the main thread has been silent for more
+/// than `threshold` during a wait. The wait marks each look on the main actor; the off-main heartbeat calls `heartbeat`
+/// on every tick and, once main is silent past the threshold, starts `/usr/bin/sample` on this process without waiting
+/// for it. Between waits (`idle`) silence is not main's work and is ignored. A spawn failure is reported, never thrown.
 final class MainThreadSampler: @unchecked Sendable {
     typealias Spawn = @Sendable (_ pid: Int32, _ output: URL) throws -> Void
+    let label: String
+    let threshold: Duration
+    let directory: URL
+    private let spawn: Spawn
+    private let lock = NSLock()
+    private var lastLook: ContinuousClock.Instant?
+    private var fired = false
+    private var result: String?
+
     init(label: String, threshold: Duration = .seconds(1), directory: URL = MainThreadSampler.defaultDirectory(),
-         spawn: @escaping Spawn = MainThreadSampler.spawnSample) {}
-    func mainLooked(at instant: ContinuousClock.Instant) {}
-    func idle() {}
-    func heartbeat(at instant: ContinuousClock.Instant) {}
-    func takeResult() -> String? { nil }
+         spawn: @escaping Spawn = MainThreadSampler.spawnSample) {
+        self.label = label; self.threshold = threshold; self.directory = directory; self.spawn = spawn
+    }
+    func mainLooked(at instant: ContinuousClock.Instant) { lock.withLock { lastLook = instant } }
+    func idle() { lock.withLock { lastLook = nil } }
+    func heartbeat(at instant: ContinuousClock.Instant) {
+        let output: URL? = lock.withLock {
+            guard !fired, let lastLook, lastLook.duration(to: instant) > threshold else { return nil }
+            fired = true
+            let stem = label.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: "-")
+            let url = directory.appendingPathComponent("\(stem)-\(Int64(Date().timeIntervalSince1970 * 1_000)).txt")
+            result = url.path
+            return url
+        }
+        guard let output else { return }
+        do { try spawn(ProcessInfo.processInfo.processIdentifier, output) }
+        catch { lock.withLock { result = "sample unavailable: \(String(describing: error))" } }
+    }
+    /// The sample's path or failure, once; nil when none was taken since the last call.
+    func takeResult() -> String? { lock.withLock { defer { result = nil }; return result } }
+
+    /// `MADO_I600_SAMPLE_DIR`, else `<repo>/.build/crash-evidence/i600-main-samples`, which CI uploads in the existing
+    /// `app-crash-evidence` artifact.
     static func defaultDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
-        URL(fileURLWithPath: NSTemporaryDirectory())
+        if let path = environment["MADO_I600_SAMPLE_DIR"], !path.isEmpty { return URL(fileURLWithPath: path, isDirectory: true) }
+        return URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(".build/crash-evidence/i600-main-samples", isDirectory: true)
     }
+    /// One second of samples of `pid`, written to `output`.
     static func sampleCommand(pid: Int32, output: URL) -> (executable: URL, arguments: [String]) {
-        (URL(fileURLWithPath: "/"), [])
+        (URL(fileURLWithPath: "/usr/bin/sample"), ["\(pid)", "1", "-file", output.path])
     }
-    static let spawnSample: Spawn = { _, _ in }
+    /// Starts the sample and returns at once; the test never waits for it.
+    static let spawnSample: Spawn = { pid, output in
+        try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let command = sampleCommand(pid: pid, output: output)
+        let process = Process()
+        process.executableURL = command.executable
+        process.arguments = command.arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+    }
 }
