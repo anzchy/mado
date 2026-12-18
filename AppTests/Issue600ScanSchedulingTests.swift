@@ -146,3 +146,36 @@ func issue600ScanTaskSchedulingAfterOpen(update: Bool) async throws {
         #expect(complete, "the scan did not complete within the wall cap: \(line)")
     }
 }
+
+/// #600, owner option A (2026-12-18): through the real open path, the title-bar proxy (`representedURL`) of a folder
+/// window is the real folder and the title is the name the user opened — right after `openFolder` returns and after
+/// the first scan completes. Direct passes before and after the fix; the two symlink kinds name themselves when not.
+@Test(.timeLimit(.minutes(2)), arguments: ["direct", "symlink", "symlink (directory URL)"]) @MainActor
+func issue600FolderProxyPointsToTheRealFolder(kind: String) async throws {
+    let fixture = try fixture600S()
+    defer { try? FileManager.default.removeItem(at: fixture.base) }
+    let input: URL, title: String
+    switch kind {
+    case "direct": input = fixture.actual; title = "actual"
+    case "symlink": input = fixture.symlink; title = "symlink"
+    default: input = fixture.base.appendingPathComponent("symlink", isDirectory: true); title = "symlink"
+    }
+    let rig = try Sched600Rig(base: fixture.base, index: 0)
+    defer { rig.close() }
+    var atOpen: (proxy: String?, title: String)?
+    rig.onEvent = { event in
+        // Reported right after openFolder returns, in the same main-actor turn.
+        guard event == "grant#1 completed" else { return }
+        atOpen = (rig.window.representedURL?.standardizedFileURL.path, rig.window.title)
+    }
+    rig.controller.openGrantedFolder(input)
+    // Generous cap for the scan to finish; the assertions below do not depend on how long it took.
+    let done = try await wallWait(cap: .seconds(20)) { rig.scanComplete && rig.names.contains("scan#2 completed") }
+    #expect(done, "\(kind): scan did not complete: \(rig.names)")
+    let opened = try #require(atOpen, "\(kind): no grant#1 completed: \(rig.names)")
+    #expect(opened.proxy == fixture.actual.path, "\(kind) at open: proxy \(opened.proxy ?? "nil") is not the real folder")
+    #expect(opened.title == title, "\(kind) at open: title \(opened.title)")
+    let proxy = rig.window.representedURL?.standardizedFileURL.path
+    #expect(proxy == fixture.actual.path, "\(kind) after scan: proxy \(proxy ?? "nil") is not the real folder")
+    #expect(rig.window.title == title, "\(kind) after scan: title \(rig.window.title)")
+}
