@@ -166,9 +166,11 @@ final class MainThreadSampler: @unchecked Sendable {
     private var result: String?
 
     init(label: String, threshold: Duration = .seconds(1), directory: URL = MainThreadSampler.defaultDirectory(),
-         spawn: @escaping Spawn = MainThreadSampler.spawnSample) {
+         runs: SampleRuns = .shared, spawn: @escaping Spawn = MainThreadSampler.spawnSample) {
         self.label = label; self.threshold = threshold; self.directory = directory; self.spawn = spawn
     }
+    /// i600-instr WI-4 stub.
+    func sampling(from: ContinuousClock.Instant, to: ContinuousClock.Instant) -> Bool { false }
     func mainLooked(at instant: ContinuousClock.Instant) { lock.withLock { lastLook = instant } }
     func idle() { lock.withLock { lastLook = nil } }
     func heartbeat(at instant: ContinuousClock.Instant) {
@@ -209,4 +211,13 @@ final class MainThreadSampler: @unchecked Sendable {
         process.standardError = FileHandle.nullDevice
         try process.run()
     }
+}
+
+/// i600-instr WI-4 stub: the sample processes started in this test process and when each ended.
+final class SampleRuns: @unchecked Sendable {
+    static let shared = SampleRuns()
+    func started(_ path: String) {}
+    func ended(_ path: String, at instant: ContinuousClock.Instant) {}
+    func end(of path: String) -> ContinuousClock.Instant? { nil }
+    func waitUntilIdle(cap: Duration = .seconds(10)) async {}
 }
