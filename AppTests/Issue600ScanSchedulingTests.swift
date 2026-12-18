@@ -30,9 +30,9 @@ import MadoMacUI
         controller = CanvasWindowController(pipeline: ImageIOPipeline(), preferencesStore: InMemoryDisplayPreferencesStore(),
             accessServices: Task { services }, motionPolicy: MotionPolicy(source: Motion600S()))
         window = try #require(controller.window)
-        controller.folderOpenLifecycleObserver = { [unowned self] event in
-            events.append((event.description, .now))
-            onEvent(event.description)
+        controller.folderOpenLifecycleObserver = { [weak self] event in
+            self?.events.append((event.description, .now))
+            self?.onEvent(event.description)
         }
     }
     func at(_ name: String) -> ContinuousClock.Instant? { events.first { $0.0.hasSuffix(name) && $0.0.hasPrefix("scan#") || $0.0 == name }?.1 }
@@ -45,7 +45,7 @@ import MadoMacUI
         guard let from, let to else { return "none" }
         return "\(ActiveTimeWait.Report.ms(from.duration(to: to)))ms"
     }
-    func close() { window.close() }
+    func close() { onEvent = { _ in }; window.close() }
 }
 
 private func fixture600S() throws -> (base: URL, actual: URL, symlink: URL) {
@@ -107,7 +107,8 @@ func issue600ScanTaskSchedulingAfterOpen(update: Bool) async throws {
     } catch {
         print("[i600-sched] Finder alias fixture unavailable: \(error)")
     }
-    let cap = Duration.seconds(180) / (inputs.count + 1)
+    // Two waits per input share its part of the 3-minute limit.
+    let cap = Duration.seconds(180) / (inputs.count + 1) / 2
     for (index, input) in inputs.enumerated() {
         let rig = try Sched600Rig(base: fixture.base, index: index)
         defer { rig.close() }
@@ -121,19 +122,25 @@ func issue600ScanTaskSchedulingAfterOpen(update: Bool) async throws {
             updateCall = before.duration(to: .now)
         }
         rig.controller.openGrantedFolder(input.1)
-        let entered = try await wallWait(cap: cap, between: {
+        // Main-actor time, not wall time: the real heartbeat names process-wide stalls apart (review M5). The budget is
+        // the wall cap, so only the cap can end it; this test sets no new threshold.
+        var wait = ActiveTimeWait()
+        wait.budget = cap
+        wait.wallCap = cap
+        let report = try await wait.until(between: {
             guard update else { return }
             let before = ContinuousClock.now
             rig.window.update()
             let spent = before.duration(to: .now)
             pollUpdates += spent; slowestPollUpdate = max(slowestPollUpdate, spent)
         }) { rig.at("entered") != nil }
+        let entered = report.held
         let complete = try await wallWait(cap: cap) { rig.scanComplete }
         let opened = rig.at("grant#1 completed"), enteredAt = rig.at("entered"), startedAt = rig.at("started")
         let line = "\(input.0) update=\(update): openToEntered=\(rig.ms(opened, enteredAt)) " +
             "enteredToStarted=\(rig.ms(enteredAt, startedAt)) updateCall=\(updateCall.map { "\(ActiveTimeWait.Report.ms($0))ms" } ?? "none") " +
             "pollUpdates=\(ActiveTimeWait.Report.ms(pollUpdates))ms slowestPollUpdate=\(ActiveTimeWait.Report.ms(slowestPollUpdate))ms " +
-            "complete=\(complete) events [\(rig.events.map { "+\(ActiveTimeWait.Report.ms(rig.start.duration(to: $0.1)))ms \($0.0)" }.joined(separator: ", "))]"
+            "complete=\(complete) wait \(report) events [\(rig.events.map { "+\(ActiveTimeWait.Report.ms(rig.start.duration(to: $0.1)))ms \($0.0)" }.joined(separator: ", "))]"
         print("[i600-sched] \(line)")
         #expect(entered, "the scan task never entered within the wall cap: \(line)")
         #expect(complete, "the scan did not complete within the wall cap: \(line)")

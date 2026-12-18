@@ -93,6 +93,7 @@ import Foundation
             let inBetween = beforeBetween.duration(to: now())
             try await pause()
             report.polls += 1
+            sampler?.mainLooking()
             let looked = now()
             let gap = last.duration(to: looked)
             // A gap overlapping this case's own sample is charged whole: `sample` suspends the process, so the
@@ -175,6 +176,8 @@ final class MainThreadSampler: @unchecked Sendable {
     /// has already failed, so the sample's own main-thread cost cannot change pass or fail.
     let budgetAware: Bool
     private var remaining: Duration?
+    /// Main has started a look but not yet recorded it: a tick now measures a gap that is ending (review M1).
+    private var looking = false
     private let lock = NSLock()
     private var lastLook: ContinuousClock.Instant?
     private var fired = false
@@ -196,20 +199,26 @@ final class MainThreadSampler: @unchecked Sendable {
     }
     /// A main look; `remaining` is the wait's charged budget left after it.
     func mainLooked(at instant: ContinuousClock.Instant, remaining: Duration? = nil) {
-        lock.withLock { lastLook = instant; self.remaining = remaining }
+        lock.withLock { lastLook = instant; self.remaining = remaining; looking = false }
     }
     func lookedAt() -> ContinuousClock.Instant? { lock.withLock { lastLook } }
-    /// i600-instr WI-6 stub.
-    func mainLooking() {}
-    /// i600-instr WI-6 stub.
-    func waitForOwnSample(cap: Duration = .seconds(10)) async {}
-    /// i600-instr WI-6 stub.
-    func ownOutcome() -> String? { nil }
-    func idle() { lock.withLock { lastLook = nil } }
+    /// Main is about to read the clock for a look; ticks are ignored until `mainLooked` records it.
+    func mainLooking() { lock.withLock { looking = true } }
+    /// Waits for this sampler's own sample to end (never for another run), at most `cap`.
+    func waitForOwnSample(cap: Duration = .seconds(10)) async {
+        guard let path = lock.withLock({ window?.path }) else { return }
+        await runs.waitUntilEnded(path, cap: cap)
+    }
+    /// This sampler's sample outcome (`running`, `exit=<status> <stderr>`), or nil when none was started.
+    func ownOutcome() -> String? {
+        guard let path = lock.withLock({ window?.path }) else { return nil }
+        return runs.outcome(of: path)
+    }
+    func idle() { lock.withLock { lastLook = nil; looking = false } }
     /// A heartbeat tick at `instant`; `silence` is the part since the last look the heartbeat was silent too (not charged).
     func heartbeat(at instant: ContinuousClock.Instant, silence: Duration = .zero) {
         let output: URL? = lock.withLock {
-            guard !fired, let lastLook else { return nil }
+            guard !fired, !looking, let lastLook else { return nil }
             let charged = lastLook.duration(to: instant) - silence
             let trigger = budgetAware ? max(threshold, remaining ?? .zero) : threshold
             guard charged > trigger else { return nil }
@@ -250,35 +259,58 @@ final class MainThreadSampler: @unchecked Sendable {
         let process = Process()
         process.executableURL = command.executable
         process.arguments = command.arguments
+        // stderr goes to a file read when the run ends: an attach failure then reads as `exit=<n> <reason>`.
+        let errorURL = output.appendingPathExtension("err")
+        guard FileManager.default.createFile(atPath: errorURL.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: errorURL.path])
+        }
+        let errorHandle = try FileHandle(forWritingTo: errorURL)
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        process.standardError = errorHandle
         let path = output.path
         SampleRuns.shared.started(path)
-        process.terminationHandler = { _ in SampleRuns.shared.ended(path, at: .now) }
-        do { try process.run() } catch { SampleRuns.shared.ended(path, at: .now); throw error }
+        process.terminationHandler = { finished in
+            try? errorHandle.close()
+            let text = (try? String(contentsOf: errorURL, encoding: .utf8)) ?? ""
+            SampleRuns.shared.ended(path, at: .now, status: finished.terminationStatus, error: text)
+        }
+        do { try process.run() } catch {
+            try? errorHandle.close()
+            SampleRuns.shared.ended(path, at: .now, status: -1, error: String(describing: error))
+            throw error
+        }
     }
 }
 
-/// i600-instr WI-4: the `sample` runs started in this test process and when each ended. A case waits here before it
-/// returns so that its sample, which suspends the whole process while it runs, cannot reach the next test.
+/// i600-instr WI-4: the `sample` runs started in this test process, when each ended and how. A case waits for its own
+/// run before it returns so that the sample, which suspends the whole process while it runs, cannot reach the next test.
 final class SampleRuns: @unchecked Sendable {
     static let shared = SampleRuns()
+    private struct Run { var end: ContinuousClock.Instant?; var outcome: String? }
     private let lock = NSLock()
-    private var runs: [String: ContinuousClock.Instant?] = [:]
+    private var runs: [String: Run] = [:]
 
-    func started(_ path: String) { lock.withLock { runs[path] = .some(nil) } }
+    func started(_ path: String) { lock.withLock { runs[path] = Run() } }
     func ended(_ path: String, at instant: ContinuousClock.Instant, status: Int32 = 0, error: String = "") {
-        lock.withLock { runs[path] = .some(instant) }
+        let text = error.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        let outcome = "exit=\(status)" + (text.isEmpty ? "" : " \(text.prefix(300))")
+        lock.withLock { runs[path] = Run(end: instant, outcome: outcome) }
     }
-    /// i600-instr WI-6 stub.
-    func outcome(of path: String) -> String? { nil }
-    /// i600-instr WI-6 stub.
-    func waitUntilEnded(_ path: String, cap: Duration = .seconds(10)) async {}
-    func end(of path: String) -> ContinuousClock.Instant? { lock.withLock { runs[path] ?? nil } }
+    func end(of path: String) -> ContinuousClock.Instant? { lock.withLock { runs[path]?.end } }
+    /// `running`, `exit=<status> <stderr on one line>`, or nil for a run never started.
+    func outcome(of path: String) -> String? { lock.withLock { runs[path].map { $0.outcome ?? "running" } } }
+    /// Returns once the run for `path` has ended (or was never started), or after `cap`.
+    func waitUntilEnded(_ path: String, cap: Duration = .seconds(10)) async {
+        let deadline = ContinuousClock.now.advanced(by: cap)
+        while lock.withLock({ runs[path].map { $0.end == nil } ?? false }), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
     /// Returns once no started run is still open, or after `cap`.
     func waitUntilIdle(cap: Duration = .seconds(10)) async {
         let deadline = ContinuousClock.now.advanced(by: cap)
-        while lock.withLock({ runs.values.contains { $0 == nil } }), ContinuousClock.now < deadline {
+        while lock.withLock({ runs.values.contains { $0.end == nil } }), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
     }
