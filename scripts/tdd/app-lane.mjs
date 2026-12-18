@@ -160,7 +160,7 @@ function inventoryRows(output) {
   return rows;
 }
 
-function discoverInventory(spawn, env, bundlePath) {
+export function discoverInventory(spawn, env, bundlePath) {
   // Start the execution deadline only after heavy-lock admits the command.
   // The parent has no spawn timeout, so queue wait uses heavy-lock's own budget.
   const boundedCommand = `
