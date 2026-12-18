@@ -224,25 +224,32 @@ func issue600SamplerCommandAndDirectory() {
 
 /// AC-3 on the real heartbeat thread and the real `sample` tool: a main block over 1 s during a wait is named in the
 /// report, as a path or as `sample unavailable: <reason>`. Evidence only: a spawn failure never fails this test.
-@Test(.timeLimit(.minutes(1))) @MainActor
+/// i600-locate H1: the block lasts until the sampler has fired (cap 20 s), so a runner stall that discounts part of
+/// it only makes it longer; no wall-time bound decides pass or fail, and a `sample` that cannot attach still passes.
+@Test(.timeLimit(.minutes(2))) @MainActor
 func issue600RealSamplerNamesAMainBlockOverOneSecond() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("i600-sample-\(UUID())", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: dir) }
+    let sampler = MainThreadSampler(label: "real", directory: dir)
     var wait = ActiveTimeWait()
-    wait.budget = .seconds(10)
-    wait.mainSampler = MainThreadSampler(label: "real", directory: dir)
-    var blocked = false
+    wait.budget = .seconds(60)
+    wait.wallCap = .seconds(60)
+    wait.mainSampler = sampler
+    var blocked = false, endedBySampler = false
     let report = try await wait.until(between: {
         guard !blocked else { return }
         blocked = true
-        Thread.sleep(forTimeInterval: 1.5)
+        let cap = ContinuousClock.now.advanced(by: .seconds(20))
+        repeat { Thread.sleep(forTimeInterval: 0.05) } while !sampler.hasResult && ContinuousClock.now < cap
+        endedBySampler = sampler.hasResult
     }) { blocked }
     print("[i600-sample] \(report)")
-    let sample = try #require(report.mainSample, "\(report)")
+    #expect(endedBySampler, "the block ends when the sampler fires, not at its cap: \(report)")
+    let sample = try #require(report.mainSample, "the sampler never fired during a 20 s main block: \(report)")
     #expect(sample.hasPrefix(dir.path) || sample.hasPrefix("sample unavailable: "), "\(sample)")
     #expect(report.description.contains("mainSample="), "\(report)")
-    await SampleRuns.shared.waitUntilIdle()
-    print("[i600-sample] outcome \(wait.mainSampler?.ownOutcome() ?? "none")")
+    let ended = await sampler.waitForOwnSample(cap: .seconds(30))
+    print("[i600-sample] outcome ended=\(ended) \(sampler.ownOutcome() ?? "none")")
 }
 
 /// i600-instr WI-4: `sample` suspends the whole process while it attaches and samples, so the heartbeat goes silent
@@ -306,22 +313,23 @@ func issue600SampleWindowRunsFromItsTickToItsEnd() throws {
 }
 
 /// i600-instr WI-4: the end of a case waits for a sample still running, so it cannot suspend the next test.
+/// i600-locate H1: results, not wall time: with no time allowed, an idle registry is idle and a running run is not.
 @Test(.timeLimit(.minutes(1)))
 func issue600SampleRunsWaitForARunningSample() async {
     let runs = SampleRuns()
+    #expect(await runs.waitUntilIdle(cap: .zero), "nothing started: idle without waiting")
     runs.started("/tmp/i600-run")
+    #expect(!(await runs.waitUntilIdle(cap: .zero)), "a running run keeps the registry busy")
+    #expect(!(await runs.waitUntilEnded("/tmp/i600-run", cap: .zero)))
     let ender = Thread {
         Thread.sleep(forTimeInterval: 0.3)
         runs.ended("/tmp/i600-run", at: .now)
     }
     ender.start()
-    let start = ContinuousClock.now
-    await runs.waitUntilIdle(cap: .seconds(5))
-    #expect(start.duration(to: .now) >= .milliseconds(250))
+    #expect(await runs.waitUntilIdle(cap: .seconds(30)), "returns once the run ended")
     #expect(runs.end(of: "/tmp/i600-run") != nil)
-    let idle = ContinuousClock.now
-    await runs.waitUntilIdle(cap: .seconds(5))
-    #expect(idle.duration(to: .now) < .milliseconds(200), "nothing running: returns at once")
+    #expect(await runs.waitUntilIdle(cap: .zero), "nothing running: idle without waiting")
+    #expect(await runs.waitUntilEnded("/tmp/i600-never-started", cap: .zero), "a run never started is not running")
 }
 
 private func budgetSampler600(_ spawns: Spawns600) -> MainThreadSampler {
@@ -431,6 +439,7 @@ func issue600SampleRunsNameTheSampleOutcome() {
 }
 
 /// i600-instr WI-6 (review M4): a case waits only for its own sample, never for another run still open.
+/// i600-locate H1: results, not wall time.
 @Test(.timeLimit(.minutes(1)))
 func issue600SamplerWaitsOnlyForItsOwnSample() async throws {
     let runs = SampleRuns()
@@ -438,25 +447,22 @@ func issue600SamplerWaitsOnlyForItsOwnSample() async throws {
     let sampler = MainThreadSampler(label: "own", threshold: .seconds(1), directory: URL(fileURLWithPath: "/tmp/i600-samples"),
                                     runs: runs, spawn: { try spawns.record($0, $1); runs.started($1.path) })
     runs.started("/tmp/i600-other-run")
-    let before = ContinuousClock.now
-    await sampler.waitForOwnSample(cap: .seconds(5))
-    #expect(before.duration(to: .now) < .seconds(1), "no own sample: returns at once")
+    #expect(await sampler.waitForOwnSample(cap: .zero), "no own sample: another open run is not waited for")
+    #expect(!sampler.hasResult)
     let t0 = ContinuousClock.now
     sampler.mainLooked(at: t0)
     sampler.heartbeat(at: t0.advanced(by: .milliseconds(1_100)))
+    #expect(sampler.hasResult)
     let path = try #require(spawns.all.first?.1.path)
     #expect(sampler.ownOutcome() == "running")
+    #expect(!(await sampler.waitForOwnSample(cap: .zero)), "its own sample is still running")
     let ender = Thread {
         Thread.sleep(forTimeInterval: 0.3)
         runs.ended(path, at: .now, status: 0)
     }
     ender.start()
-    let start = ContinuousClock.now
-    await sampler.waitForOwnSample(cap: .seconds(5))
-    let waited = start.duration(to: .now)
-    #expect(waited >= .milliseconds(250) && waited < .seconds(3), "\(waited)")
+    #expect(await sampler.waitForOwnSample(cap: .seconds(30)), "returns once its own sample ended")
     #expect(sampler.ownOutcome() == "exit=0")
-    let single = ContinuousClock.now
-    await runs.waitUntilEnded(path, cap: .seconds(5))
-    #expect(single.duration(to: .now) < .seconds(1))
+    #expect(await runs.waitUntilEnded(path, cap: .zero))
+    #expect(!(await runs.waitUntilIdle(cap: .zero)), "the other run is still open")
 }
