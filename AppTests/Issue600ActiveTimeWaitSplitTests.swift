@@ -242,3 +242,82 @@ func issue600RealSamplerNamesAMainBlockOverOneSecond() async throws {
     #expect(sample.hasPrefix(dir.path) || sample.hasPrefix("sample unavailable: "), "\(sample)")
     #expect(report.description.contains("mainSample="), "\(report)")
 }
+
+/// i600-instr WI-4: `sample` suspends the whole process while it attaches and samples, so the heartbeat goes silent
+/// too. Silence while this case's own sample runs is the sample's doing, not the runner's: a gap overlapping it is
+/// charged as if no sample had run. Once the sample has ended, a later silent gap is discounted as before.
+@Test(.timeLimit(.minutes(1))) @MainActor
+func issue600SilenceDuringOwnSampleIsCharged() async throws {
+    let runs = SampleRuns()
+    let spawns = Spawns600()
+    let sampler = MainThreadSampler(label: "own", threshold: .seconds(1), directory: URL(fileURLWithPath: "/tmp/i600-samples"),
+                                    runs: runs, spawn: { try spawns.record($0, $1) })
+    let clock = Split600(between: [], pause: [.milliseconds(1_500), .milliseconds(5), .milliseconds(1_500)])
+    clock.silence = .milliseconds(1_500)
+    var pauses = 0
+    clock.onPause = { from, to in
+        pauses += 1
+        if pauses == 1 { sampler.heartbeat(at: from.advanced(by: .milliseconds(1_200))) }
+        if pauses == 2, let path = spawns.all.first?.1.path { runs.ended(path, at: from) }
+    }
+    var wait = clock.wait()
+    wait.mainSampler = sampler
+    let report = try await wait.until { clock.holds(from: 4) }
+    #expect(spawns.all.count == 1, "\(report)")
+    #expect(report.charged == [.milliseconds(1_500)], "the gap the sample overlapped is charged: \(report)")
+    #expect(report.stalls == [.milliseconds(1_500)], "the silent gap after the sample ended is discounted: \(report)")
+    #expect(report.held && report.active == .milliseconds(1_505), "\(report)")
+}
+
+/// i600-instr WI-4: a failed spawn started no sample, so it opens no window; silence stays discounted.
+@Test(.timeLimit(.minutes(1))) @MainActor
+func issue600FailedSampleSpawnKeepsTheDiscount() async throws {
+    let spawns = Spawns600()
+    spawns.failure = Boom600()
+    let sampler = sampler600(spawns)
+    let t0 = ContinuousClock.now
+    sampler.mainLooked(at: t0)
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(1_500)))
+    #expect(spawns.all.count == 1)
+    #expect(!sampler.sampling(from: t0, to: t0.advanced(by: .seconds(3))))
+}
+
+/// i600-instr WI-4: a sample window is open from the tick that started it until the run ends; before it, none.
+@Test(.timeLimit(.minutes(1)))
+func issue600SampleWindowRunsFromItsTickToItsEnd() throws {
+    let runs = SampleRuns()
+    let spawns = Spawns600()
+    let sampler = MainThreadSampler(label: "w", threshold: .seconds(1), directory: URL(fileURLWithPath: "/tmp/i600-samples"),
+                                    runs: runs, spawn: { try spawns.record($0, $1) })
+    let t0 = ContinuousClock.now
+    sampler.mainLooked(at: t0)
+    #expect(!sampler.sampling(from: t0, to: t0.advanced(by: .seconds(5))), "no sample yet")
+    let fired = t0.advanced(by: .milliseconds(1_100))
+    sampler.heartbeat(at: fired)
+    #expect(!sampler.sampling(from: t0, to: t0.advanced(by: .milliseconds(1_000))), "before the tick that started it")
+    #expect(sampler.sampling(from: t0, to: fired))
+    #expect(sampler.sampling(from: t0.advanced(by: .seconds(9)), to: t0.advanced(by: .seconds(10))), "still running")
+    let path = try #require(spawns.all.first?.1.path)
+    runs.ended(path, at: t0.advanced(by: .seconds(3)))
+    #expect(sampler.sampling(from: t0.advanced(by: .seconds(2)), to: t0.advanced(by: .seconds(4))))
+    #expect(!sampler.sampling(from: t0.advanced(by: .seconds(3)), to: t0.advanced(by: .seconds(4))), "after it ended")
+}
+
+/// i600-instr WI-4: the end of a case waits for a sample still running, so it cannot suspend the next test.
+@Test(.timeLimit(.minutes(1)))
+func issue600SampleRunsWaitForARunningSample() async {
+    let runs = SampleRuns()
+    runs.started("/tmp/i600-run")
+    let ender = Thread {
+        Thread.sleep(forTimeInterval: 0.3)
+        runs.ended("/tmp/i600-run", at: .now)
+    }
+    ender.start()
+    let start = ContinuousClock.now
+    await runs.waitUntilIdle(cap: .seconds(5))
+    #expect(start.duration(to: .now) >= .milliseconds(250))
+    #expect(runs.end(of: "/tmp/i600-run") != nil)
+    let idle = ContinuousClock.now
+    await runs.waitUntilIdle(cap: .seconds(5))
+    #expect(idle.duration(to: .now) < .milliseconds(200), "nothing running: returns at once")
+}
