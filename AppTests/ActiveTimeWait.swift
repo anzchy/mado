@@ -172,7 +172,7 @@ final class MainThreadSampler: @unchecked Sendable {
     private var window: (start: ContinuousClock.Instant, path: String)?
 
     init(label: String, threshold: Duration = .seconds(1), directory: URL = MainThreadSampler.defaultDirectory(),
-         runs: SampleRuns = .shared, spawn: @escaping Spawn = MainThreadSampler.spawnSample) {
+         budgetAware: Bool = false, runs: SampleRuns = .shared, spawn: @escaping Spawn = MainThreadSampler.spawnSample) {
         self.label = label; self.threshold = threshold; self.directory = directory; self.spawn = spawn; self.runs = runs
     }
     /// Whether this sampler's sample may have been running at some time in `from...to`: from the tick that started it
@@ -182,9 +182,9 @@ final class MainThreadSampler: @unchecked Sendable {
         guard let end = runs.end(of: window.path) else { return true }
         return end > from
     }
-    func mainLooked(at instant: ContinuousClock.Instant) { lock.withLock { lastLook = instant } }
+    func mainLooked(at instant: ContinuousClock.Instant, remaining: Duration? = nil) { lock.withLock { lastLook = instant } }
     func idle() { lock.withLock { lastLook = nil } }
-    func heartbeat(at instant: ContinuousClock.Instant) {
+    func heartbeat(at instant: ContinuousClock.Instant, silence: Duration = .zero) {
         let output: URL? = lock.withLock {
             guard !fired, let lastLook, lastLook.duration(to: instant) > threshold else { return nil }
             fired = true
