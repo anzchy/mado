@@ -322,3 +322,75 @@ func issue600SampleRunsWaitForARunningSample() async {
     await runs.waitUntilIdle(cap: .seconds(5))
     #expect(idle.duration(to: .now) < .milliseconds(200), "nothing running: returns at once")
 }
+
+private func budgetSampler600(_ spawns: Spawns600) -> MainThreadSampler {
+    MainThreadSampler(label: "budget", threshold: .seconds(1), directory: URL(fileURLWithPath: "/tmp/i600-samples"),
+                      budgetAware: true, runs: SampleRuns(), spawn: { try spawns.record($0, $1) })
+}
+
+/// i600-instr WI-5: `sample` adds main-thread time while it attaches (2144 ms measured for a 1.5 s block), so a
+/// budget-aware sampler starts only once the gap's charged time is past the wait's remaining budget: the wait has
+/// already failed and the sample cannot change pass or fail.
+@Test(.timeLimit(.minutes(1)))
+func issue600BudgetAwareSamplerWaitsForTheRemainingBudget() {
+    let spawns = Spawns600()
+    let sampler = budgetSampler600(spawns)
+    let t0 = ContinuousClock.now
+    sampler.mainLooked(at: t0, remaining: .milliseconds(1_800))
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(1_500)))
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(1_800)))
+    #expect(spawns.all.isEmpty, "a 1.8 s gap still fits the remaining budget")
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(1_850)))
+    #expect(spawns.all.count == 1)
+}
+
+/// i600-instr WI-5: when less than the threshold is left, the threshold still applies.
+@Test(.timeLimit(.minutes(1)))
+func issue600BudgetAwareSamplerKeepsTheThresholdAsAFloor() {
+    let spawns = Spawns600()
+    let sampler = budgetSampler600(spawns)
+    let t0 = ContinuousClock.now
+    sampler.mainLooked(at: t0, remaining: .milliseconds(300))
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(900)))
+    #expect(spawns.all.isEmpty)
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(1_100)))
+    #expect(spawns.all.count == 1)
+}
+
+/// i600-instr WI-5: silence the heartbeat shared inside the gap is not charged, so it does not count toward the trigger.
+@Test(.timeLimit(.minutes(1)))
+func issue600BudgetAwareSamplerCountsOnlyChargedTime() {
+    let spawns = Spawns600()
+    let sampler = budgetSampler600(spawns)
+    let t0 = ContinuousClock.now
+    sampler.mainLooked(at: t0, remaining: .seconds(2))
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(2_500)), silence: .seconds(1))
+    #expect(spawns.all.isEmpty, "1.5 s charged of a 2.5 s gap")
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(3_200)), silence: .seconds(1))
+    #expect(spawns.all.count == 1)
+}
+
+/// i600-instr WI-5: the wait passes its remaining budget at every look, so a gap that fits it takes no sample, and a
+/// gap past it takes one, in a wait that fails as it would without the sampler.
+@Test(.timeLimit(.minutes(1))) @MainActor
+func issue600WaitTellsABudgetAwareSamplerItsRemainingBudget() async throws {
+    let spawns = Spawns600()
+    let sampler = budgetSampler600(spawns)
+    let fits = Split600(between: [], pause: [.milliseconds(1_500)])
+    fits.onPause = { from, _ in sampler.heartbeat(at: from.advanced(by: .milliseconds(1_400))) }
+    var first = fits.wait()
+    first.mainSampler = sampler
+    let passed = try await first.until { fits.holds(from: 2) }
+    #expect(passed.held && spawns.all.isEmpty, "\(passed)")
+    let over = Split600(between: [], pause: [.milliseconds(600), .milliseconds(1_600)])
+    var pauses = 0
+    over.onPause = { from, _ in
+        pauses += 1
+        if pauses == 2 { sampler.heartbeat(at: from.advanced(by: .milliseconds(1_300))); sampler.heartbeat(at: from.advanced(by: .milliseconds(1_450))) }
+    }
+    var second = over.wait()
+    second.mainSampler = sampler
+    let failed = try await second.until { over.holds(from: 3) }
+    #expect(!failed.held, "\(failed)")
+    #expect(spawns.all.count == 1, "sampled only past the 1.4 s left: \(failed)")
+}
