@@ -158,10 +158,13 @@ if (!valid) {
           // gh run view --json jobs exports steps[].status/conclusion, not outcome.
           // A successful job can be a build-only dispatch; only the test step proves that tests ran.
           const job = jobs[0];
-          const steps = Array.isArray(job.steps) && job.steps.every(step => step &&
+          const validSteps = owner => Array.isArray(owner?.steps) && owner.steps.every(step => step &&
             typeof step === 'object' && !Array.isArray(step) &&
             ['name', 'status', 'conclusion'].every(field => typeof step[field] === 'string'))
-            ? job.steps : [];
+            ? owner.steps : [];
+          const steps = validSteps(job);
+          const appSideSteps = () => run.jobs.filter(other => other?.name === 'App build' || /^App group \d+$/.test(other?.name ?? ''))
+            .flatMap(validSteps);
           const tests = steps.filter(step => step.name === 'Run App tests');
           const result = tests.length === 1 && tests[0].status === 'completed' ? tests[0].conclusion : undefined;
           if (result === 'success' && job.conclusion === 'success') {
@@ -175,9 +178,10 @@ if (!valid) {
             // gh jobs exports omit dispatch inputs. Executed dispatch/repeat steps cannot prove
             // full-suite scope; skipped markers on ordinary PR/push runs remain valid evidence.
             const diagnosticNames = ['Record repeat job start', 'Validate App repeat input', 'Upload App repeat logs'];
+            // #1140: the markers also run in App build and the App group N jobs; read them there too.
             const diagnostic = run.event === 'workflow_dispatch' ||
               run.attempt !== 1 ||
-              steps.some(step => diagnosticNames.includes(step.name) &&
+              [...steps, ...appSideSteps()].some(step => diagnosticNames.includes(step.name) &&
                 (step.status !== 'completed' || step.conclusion !== 'skipped'));
             rows.push(provenanceReason
               ? `| app-tests | NOT VERIFIED | ${headSha} | ${provenanceReason} ${url} |`
@@ -189,8 +193,11 @@ if (!valid) {
           } else if (result === 'skipped' && ['failure', 'cancelled'].includes(job.conclusion)) {
             rows.push(`| app-tests | FAIL | ${headSha} | App tests ${job.conclusion} (test step skipped) ${url} |`);
           } else if (result === 'skipped' && job.conclusion === 'success') {
+            // #1140: the build steps live in the single App build job; runs before it keep them in App tests.
+            const builds = run.jobs.filter(other => other?.name === 'App build');
+            const buildSteps = builds.length === 1 ? validSteps(builds[0]) : steps;
             const concluded = (name, conclusion) => {
-              const named = steps.filter(step => step.name === name);
+              const named = buildSteps.filter(step => step.name === name);
               return named.length === 1 && named[0].status === 'completed' && named[0].conclusion === conclusion;
             };
             // The pinned workflow skips Build/Run App tests only for dispatch app_tests=false;

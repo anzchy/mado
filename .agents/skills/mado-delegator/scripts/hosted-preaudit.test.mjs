@@ -393,3 +393,31 @@ test('SKILL, audit request and PR-body guide state the dispatch-before-audit rul
   const fix = read('.agents/skills/mado-delegator/references/templates/confirm-and-fix-templates.md');
   assert.match(fix, /hosted-only failure/i);
 });
+
+// #1140: App tests is the aggregator; the repeat markers run in the App group N jobs.
+const twoGroupJobs = (marker = null) => [
+  { name: 'App build', status: 'completed', conclusion: 'success', steps: [step('Validate App repeat input', 'success'),
+    step('Build unsigned app', 'success'), step('Build App tests', 'success'), step('Plan App groups', 'success')] },
+  ...[1, 2].map(n => ({ name: `App group ${n}`, status: 'completed', conclusion: 'success', steps: [
+    step('Record repeat job start', marker && n === 1 ? marker : 'skipped'), step('Run App tests', 'success'),
+    step('Upload App repeat logs', 'skipped')] })),
+  { name: 'App tests', status: 'completed', conclusion: 'success', steps: [step('Require App build', 'success'),
+    step('Run App tests', 'success')] },
+];
+
+test('two-group layout: the aggregator with a passing union log and this run\'s union result is GREEN', () => {
+  const run = runOf({ jobs: twoGroupJobs() });
+  const union = { ...RESULT, mode: 'two-group' };
+  const judged = evaluateRun(run, HEAD, { log: '==== App tests union ====\nTests run: 1191, Failures: 0, Errors: 0, Skipped: 0\n', result: union });
+  assert.equal(judged.verdict, 'GREEN');
+  assert.equal(judged.fields['app-job'], 'success');
+  assert.equal(judged.fields['run-step'], 'success');
+});
+
+for (const marker of ['success', 'failure']) {
+  test(`two-group layout: Record repeat job start ${marker} in App group 1 is NOT COUNTED (repeated dispatch)`, () => {
+    const judged = evaluateRun(runOf({ jobs: twoGroupJobs(marker) }), HEAD, { log: PASS_LOG, result: RESULT });
+    assert.match(judged.verdict, /^NOT COUNTED \(filtered or repeated dispatch, run-step=success: the full bundle is required\)$/);
+    assert.equal(judged.exit, EXIT.notCounted);
+  });
+}

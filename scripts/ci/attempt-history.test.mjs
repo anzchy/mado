@@ -476,3 +476,32 @@ test('pages are followed without total_count until a short page (opus L2)', asyn
   const h = await collectHistory({ get, repo: 'anzchy/mado', sha });
   assert.deepEqual(h.runs[0].failed.map(f => f.tests[0]), ['page two']);
 });
+
+// #1140: the failing test names stay in the App group N job log; the App tests aggregator's log carries the union
+// summary only (its group lines are prefixed), so the failing test is listed once and the aggregator has no test names.
+test('two-group layout: a failing test in App group 2 needs a ticket once; the App tests aggregator has no test names', async () => {
+  const R = 'repos/anzchy/mado';
+  const stamp = '2026-12-18T00:00:00.0000000Z ';
+  const get = fixtureGetter({ responses: {
+    [`${R}/actions/runs?head_sha=abc&per_page=100&page=1`]: { total_count: 1, workflow_runs: [{ id: 9, name: 'CI', head_sha: 'abc', run_attempt: 1, status: 'completed', conclusion: 'failure' }] },
+    [`${R}/actions/runs/9/attempts/1/jobs?per_page=100&page=1`]: { total_count: 4, jobs: [
+      { id: 90, name: 'App build', run_attempt: 1, conclusion: 'success', steps: [{ name: 'Build App tests', conclusion: 'success' }] },
+      { id: 91, name: 'App group 1', run_attempt: 1, conclusion: 'success', steps: [{ name: 'Run App tests', conclusion: 'success' }] },
+      { id: 92, name: 'App group 2', run_attempt: 1, conclusion: 'failure', steps: [{ name: 'Run App tests', conclusion: 'failure' }] },
+      { id: 93, name: 'App tests', run_attempt: 1, conclusion: 'failure', steps: [{ name: 'Run App tests', conclusion: 'failure' }] },
+    ] },
+    [`${R}/actions/jobs/92/logs`]: `${stamp}✘ Test issue507FolderPathsComplete(legacyScanner:) failed after 0.120 seconds with 1 issue.\n` +
+      `${stamp}Tests run: 650, Failures: 1, Errors: 0, Skipped: 0\n`,
+    [`${R}/actions/jobs/93/logs`]: `${stamp}app-union: group 1: 541/541 executed, passed on the first attempt\n` +
+      `${stamp}app-union: group 2: 650/650 executed, status 1\n` +
+      `${stamp}app-union: FAIL group 2: status 1\n${stamp}app-union: FAIL (1191 executed, 1191 enumerated in the built bundle)\n`,
+  } });
+  const h = await collectHistory({ get, repo: 'anzchy/mado', sha: 'abc' });
+  assert.deepEqual(h.runs[0].failed.map(f => [f.job, f.steps.join(';'), f.tests.join(';')]), [
+    ['App group 2', 'Run App tests', 'issue507FolderPathsComplete(legacyScanner:)'],
+    ['App tests', 'Run App tests', ''],
+  ]);
+  const c = classify(h, { body: '', lists: [] });
+  assert.deepEqual(c.needsTicket.map(t => [t.job, t.test]), [['App group 2', 'issue507FolderPathsComplete(legacyScanner:)']]);
+  assert.deepEqual(c.noTestNames.map(t => t.job), ['App tests']);
+});
