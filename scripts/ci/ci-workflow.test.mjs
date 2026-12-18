@@ -1,7 +1,8 @@
 // Structural checks on .github/workflows/ci.yml that keep the required checks and the main-branch guarantees intact.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,12 +29,10 @@ test('App tests has a static readable job name even when the job is skipped', ()
   assert.equal(name, 'App tests');
 });
 
-for (const name of ['Build App tests', 'Run App tests']) {
-  test(`App-test step ${name} retains the dispatch input condition`, () => {
-    const step = jobBlock('app-tests').split(/^      - name: /m)
-      .find(block => block.startsWith(`${name}\n`));
-    assert.ok(step, `${name} step exists`);
-    assert.match(step, /^        if: github\.event_name != 'workflow_dispatch' \|\| inputs\.app_tests$/m,
+for (const [job, name] of [['app-build', 'Build App tests'], ['app-build', 'Plan App groups'], ['app-tests', 'Download App plan'],
+  ['app-tests', 'Download App group results'], ['app-tests', 'Run App tests']]) {
+  test(`App-test step ${name} in ${job} retains the dispatch input condition`, () => {
+    assert.match(stepIn(job, name), /^        if: github\.event_name != 'workflow_dispatch' \|\| inputs\.app_tests$/m,
       `${name} must respect dispatch app_tests=false`);
   });
 }
@@ -48,9 +47,9 @@ test('required checks retain their public names', () => {
   assert.ok(prGates.split('\n').includes('    name: PR body Gates'));
 });
 
-test('the App tests job keeps the exact unsigned build as its own step, and Walking skeleton reads that step', () => {
+test('App build keeps the exact unsigned build as its own step, and Walking skeleton reads that step through App tests', () => {
   assert.doesNotMatch(workflow, /^  unsigned-build:$/m, 'no separate unsigned-build job');
-  const app = jobBlock('app-tests');
+  const app = jobBlock('app-build');
   const steps = app.split(/^      - name: /m);
   const build = steps.find(step => step.startsWith('Build unsigned app\n'));
   assert.ok(build, 'Build unsigned app step exists');
@@ -65,12 +64,18 @@ test('the App tests job keeps the exact unsigned build as its own step, and Walk
   assert.doesNotMatch(build, /^        if:/m, 'the unsigned build runs on every event');
   assert.match(app, /^      unsigned_build: \$\{\{ steps\.unsigned-build\.outcome \}\}$/m);
   assert.ok(app.indexOf('Build unsigned app\n') < app.indexOf('Build App tests\n'));
-  assert.ok(app.indexOf('Build App tests\n') < app.indexOf('Run App tests\n'));
+  assert.ok(app.indexOf('Build App tests\n') < app.indexOf('Plan App groups\n'));
+  assert.ok(app.indexOf('Plan App groups\n') < app.indexOf('Seal App products\n'));
   assert.match(app, /^    if: needs\.changes\.outputs\.native == 'true'$/m);
-  for (const name of ['Build unsigned app', 'Build App tests', 'Run App tests']) {
+  for (const name of ['Build unsigned app', 'Build App tests', 'Plan App groups', 'Seal App products']) {
     assert.equal(steps.filter(step => step.startsWith(name + '\n')).length, 1);
-    assert.doesNotMatch(appStep(name), /^        continue-on-error:/m);
+    assert.doesNotMatch(stepIn('app-build', name), /^        continue-on-error:/m);
   }
+  for (const job of ['app-group', 'app-tests']) {
+    assert.equal(jobBlock(job).split(/^      - name: /m).filter(step => step.startsWith('Run App tests\n')).length, 1, job);
+    assert.doesNotMatch(stepIn(job, 'Run App tests'), /^        continue-on-error:/m, job);
+  }
+  assert.match(jobBlock('app-tests'), /^      unsigned_build: \$\{\{ needs\.app-build\.outputs\.unsigned_build \}\}$/m);
   const skeleton = jobBlock('walking-skeleton');
   assert.match(skeleton, /^    if: always\(\)$/m);
   for (const need of ['ledger-check', 'package-tests', 'package-macui-tests', 'app-tests']) {
@@ -165,11 +170,14 @@ test('native jobs run only on the classifier saying so; Walking skeleton always 
   assert.match(changes, /^            node trusted\/scripts\/ci\/native-inputs\.mjs$/m);
   assert.match(changes, /^            echo 'native=true' >> "\$GITHUB_OUTPUT"$/m, 'a base without the classifier runs native jobs');
   assert.match(changes, /^      pull-requests: read$/m);
-  for (const id of ['package-tests', 'package-macui-tests', 'app-tests']) {
+  for (const id of ['package-tests', 'package-macui-tests', 'app-build']) {
     const job = jobBlock(id);
     assert.match(job, /^    needs: changes$/m, id);
     assert.match(job, /^    if: needs\.changes\.outputs\.native == 'true'$/m, id);
   }
+  // The aggregator reports even when a group failed, and skips (like the single App job) for docs-only input.
+  assert.match(jobBlock('app-tests'), /^    needs: \[changes, app-build, app-group\]$/m);
+  assert.match(jobBlock('app-tests'), /^    if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.native == 'true' \}\}$/m);
   const skeleton = jobBlock('walking-skeleton');
   assert.match(skeleton, /^    needs: \[changes, /m);
   assert.match(skeleton, /^          CHANGES: \$\{\{ needs\.changes\.result \}\}$/m);
@@ -211,7 +219,7 @@ test('every cached build uses incremental file hashing, with identical flags in 
   for (const line of swift) assert.match(line, / -Xswiftc -enable-incremental-file-hashing$/);
   const xcode = [...workflow.matchAll(/(?:run: |^ {10})xcodebuild .*$/gm)].map(match => 'run: ' + match[0].trim().replace(/^run: /, ''));
   assert.deepEqual(xcode, [`run: ${BASELINE_BUILD} ${HASHING_SETTING}`]);
-  assert.equal(jobBlock('app-tests').match(/\bxcodebuild\b/g)?.length, 1);
+  assert.equal(jobBlock('app-build').match(/\bxcodebuild\b/g)?.length, 1);
 });
 
 test('the classification ledger and verdict jobs read the repo only and keep no token in their checkouts', () => {
@@ -228,7 +236,7 @@ test('the classification ledger and verdict jobs read the repo only and keep no 
 
 // #606: execute the actual routing shell with harmless node stand-ins.
 test('dispatch repeat routing leaves push, PR, default dispatch and build-only behavior intact', t => {
-  const app = jobBlock('app-tests');
+  const app = jobBlock('app-group');
   assert.match(workflow, /app_filter:\n(?:.*\n)*?        type: string\n/);
   assert.match(workflow, /app_repeat:\n(?:.*\n)*?        type: number\n        default: 1/);
   assert.match(app, /timeout-minutes: \$\{\{ github.event_name == 'workflow_dispatch' && inputs.app_repeat > 1 && 120 \|\| 45 \}\}/);
@@ -243,7 +251,8 @@ test('dispatch repeat routing leaves push, PR, default dispatch and build-only b
   for (const [event, repeat, expected] of [['push',3,'scripts/tdd/app-lane.mjs'],['pull_request',3,'scripts/tdd/app-lane.mjs'],
     ['workflow_dispatch',1,'scripts/tdd/app-lane.mjs'],['workflow_dispatch',3,'scripts/ci/app-repeat.mjs']]) {
     const run = spawnSync('bash', ['-e', '-c', `scripts/heavy-lock.sh() { "$@"; }; node() { echo "$@"; };\n${script}`], {
-      cwd: directory, env: {...process.env, REPEAT_ENABLED: String(event === 'workflow_dispatch' && repeat > 1), APP_JOB_STARTED_MS:'0'}, encoding:'utf8'});
+      cwd: directory, env: {...process.env, REPEAT_ENABLED: String(event === 'workflow_dispatch' && repeat > 1), APP_JOB_STARTED_MS:'0',
+        APP_GROUP_MODE: 'single'}, encoding:'utf8'});
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout.trim(), expected);
   }
@@ -253,25 +262,26 @@ test('dispatch repeat routing leaves push, PR, default dispatch and build-only b
   assert.match(upload, /path: .build\/app-repeat/);
   const originalUpload = app.split(/^      - name: /m).find(s => s.startsWith('Upload first App attempt\n'));
   assert.match(originalUpload, /^        if: always\(\)$/m);
-  assert.match(originalUpload, /name: app-lane-attempt1\n/);
+  // Single-group runs keep today's artifact name; each formal group gets its own so the uploads cannot collide.
+  assert.match(originalUpload, /name: app-lane-attempt1\$\{\{ needs\.app-build\.outputs\.mode == 'two-group' && format\('-group-\{0\}', matrix\.group\) \|\| '' \}\}\n/);
 });
 
 test('dispatch validates all repeat inputs before building, and repeat upload is nonfatal', () => {
-  const app = jobBlock('app-tests');
+  const app = jobBlock('app-build');
   const validate = app.split(/^      - name: /m).find(s => s.startsWith('Validate App repeat input\n'));
   assert.ok(validate);
   assert.match(validate, /^        if: github.event_name == 'workflow_dispatch'$/m);
   assert.match(validate, /APP_REPEAT: \$\{\{ inputs.app_repeat \}\}/);
   assert.match(validate, /run: node scripts\/ci\/app-repeat.mjs --validate/);
   assert.ok(app.indexOf('Validate App repeat input') < app.indexOf('Build unsigned app'));
-  const upload = app.split(/^      - name: /m).find(s => s.startsWith('Upload App repeat logs\n'));
+  const upload = stepIn('app-group', 'Upload App repeat logs');
   assert.match(upload, /^        continue-on-error: true$/m);
 });
 
 
-const appStep = name => {
-  const step = jobBlock('app-tests').split(/^      - name: /m).find(s => s.startsWith(`${name}\n`));
-  assert.ok(step, `${name} step exists`);
+const stepIn = (job, name) => {
+  const step = jobBlock(job).split(/^      - name: /m).find(s => s.startsWith(`${name}\n`));
+  assert.ok(step, `${job} has step ${name}`);
   return step;
 };
 const shellBlock = step => {
@@ -281,7 +291,7 @@ const shellBlock = step => {
 };
 
 test('Build App tests requires both test executables before the runner can start', t => {
-  const script = shellBlock(appStep('Build App tests'));
+  const script = shellBlock(stepIn('app-build', 'Build App tests'));
   for (const retained of [false, true]) for (const hosted of [false, true]) {
     const cwd = mkdtempSync(join(tmpdir(), 'mado-test-products-'));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -299,10 +309,10 @@ test('Build App tests requires both test executables before the runner can start
 
 test('App evidence step outputs reach Walking skeleton and report runs on every outcome', () => {
   const app = jobBlock('app-tests');
-  assert.match(appStep('Run App tests'), /^        id: app-run$/m);
+  assert.match(stepIn('app-tests', 'Run App tests'), /^        id: app-run$/m);
   assert.match(app, /app_test_step: \$\{\{ steps\.app-run\.outcome \}\}/);
   assert.match(app, /app_retried: \$\{\{ steps\.app-report\.outputs\.retried \}\}/);
-  const report = appStep('Report App test evidence');
+  const report = stepIn('app-tests', 'Report App test evidence');
   assert.match(report, /^        if: always\(\)$/m);
   assert.match(report, /^        id: app-report$/m);
   assert.match(report, /APP_TEST_STEP: \$\{\{ steps\.app-run\.outcome \}\}/);
@@ -313,21 +323,21 @@ test('App evidence step outputs reach Walking skeleton and report runs on every 
     ['APP_RETRIED', 'needs.app-tests.outputs.app_retried'],
     ['EVENT_NAME', 'github.event_name'], ['APP_TESTS', 'inputs.app_tests'],
   ]) assert.ok(jobBlock('walking-skeleton').includes(field + ': $' + '{{ ' + expression + ' }}'), field);
-  const upload = appStep('Upload first App attempt');
+  const upload = stepIn('app-group', 'Upload first App attempt');
   assert.match(upload, /^        if: always\(\)$/m);
   assert.match(upload, /^        continue-on-error: true$/m);
 });
 
 test('actual App run and report shells preserve exit status, logs, quarantine and retry evidence', t => {
-  const runScript = shellBlock(appStep('Run App tests'));
-  const reportScript = shellBlock(appStep('Report App test evidence')).replace('scripts/ci/app-evidence.mjs', JSON.stringify(fileURLToPath(new URL('./app-evidence.mjs',import.meta.url))));
+  const runScript = shellBlock(stepIn('app-group', 'Run App tests'));
+  const reportScript = shellBlock(stepIn('app-tests', 'Report App test evidence')).replace('scripts/ci/app-evidence.mjs', JSON.stringify(fileURLToPath(new URL('./app-evidence.mjs',import.meta.url))));
   const directory = mkdtempSync(join(tmpdir(), 'app-evidence-shell-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const quarantine = 'app-lane quarantine skip=MadoAppTests.fixture() issue=#597\napp-lane quarantine owner=fixture expires=2026-11-22 id=MadoAppTests.fixture()\n';
   const retry = 'app-lane: known flaky fixture (#425); retrying once\n';
   for (const [status, retried] of [[0, false], [0, true], [1, false], [70, false], [1, true]]) {
     const output = quarantine + (retried ? retry : '') + 'Tests run: 1, Failures: ' + (status ? '1' : '0') + ', Errors: 0, Skipped: 0\n';
-    const env = { PATH: process.env.PATH, HOME: process.env.HOME, REPEAT_ENABLED: 'false', APP_JOB_STARTED_MS: '0',
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME, REPEAT_ENABLED: 'false', APP_JOB_STARTED_MS: '0', APP_GROUP_MODE: 'single',
       FIXTURE_OUTPUT: output, FIXTURE_STATUS: String(status), FIXTURE_ATTEMPTS: retried?'2':'1', APP_RESULT_PATH:join(directory,'.build/app-result.json'), MADO_APP_RESULT_PATH:join(directory,'.build/app-result.json'), APP_RESULT_ID:'workflow-fixture', MADO_APP_RESULT_ID:'workflow-fixture',
       GITHUB_OUTPUT: join(directory, 'outputs'), GITHUB_STEP_SUMMARY: join(directory, 'summary'),
       EVENT_NAME: 'push', APP_TESTS: '', APP_TEST_STEP: status ? 'failure' : 'success' };
@@ -350,7 +360,7 @@ test('actual App run and report shells preserve exit status, logs, quarantine an
 });
 
 test('App report marks build-only dispatch and absent or cancelled test steps as no formal evidence', t => {
-  const script = shellBlock(appStep('Report App test evidence')).replace('scripts/ci/app-evidence.mjs', JSON.stringify(fileURLToPath(new URL('./app-evidence.mjs',import.meta.url))));
+  const script = shellBlock(stepIn('app-tests', 'Report App test evidence')).replace('scripts/ci/app-evidence.mjs', JSON.stringify(fileURLToPath(new URL('./app-evidence.mjs',import.meta.url))));
   const directory = mkdtempSync(join(tmpdir(), 'app-evidence-skipped-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   for (const step of ['skipped', 'cancelled', '', 'failure']) {
@@ -430,7 +440,7 @@ test('strict fallback facts and pass or fail messages describe the App test step
 });
 
 test('workflow transports structured evidence paths policy and report verdict outputs', () => {
-  const run=appStep('Run App tests'), report=appStep('Report App test evidence'), skeleton=jobBlock('walking-skeleton');
+  const run=stepIn('app-group', 'Run App tests'), report=stepIn('app-tests', 'Report App test evidence'), skeleton=jobBlock('walking-skeleton');
   assert.match(run,/MADO_APP_RESULT_PATH: \.build\/app-result\.json/);
   assert.match(report,/run: \|\n +node scripts\/ci\/app-evidence\.mjs/);
   assert.doesNotMatch(report,/grep -q/);
@@ -447,7 +457,239 @@ test('CI Host ownership step retains inherited supervision and top-level admissi
   assert.match(integration,/MADO_HEAVY_CI_TOP_LEVEL: '1'/);
   assert.match(integration,/MADO_HEAVY_CI_BOUNDARY_REQUIRED: '1'/);
   assert.match(integration,/run: scripts\/heavy-lock\.sh node scripts\/tdd\/node-lane\.mjs scripts\/ci\/integration\/\*\.test\.mjs/);
-  const app=appStep('Run App tests');
+  const app=stepIn('app-group', 'Run App tests');
   assert.match(app,/MADO_HOST_OWNERSHIP_REQUIRED: '1'/);
   assert.match(app,/MADO_HOST_EXECUTABLE: \.build\/dd-ci\/Build\/Products\/Debug\/Mado\.app\/Contents\/MacOS\/Mado/);
+});
+
+// #1140: one App build, two App groups, one App tests union.
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const FIXTURE_SHA = 'f3f411bfffe3a48070d887de963766572571eae8';
+const INVENTORY = fileURLToPath(new URL('./fixtures/app-groups/inventory-f3f411bf.json', import.meta.url));
+const runBlock = step => {
+  const folded = step.match(/^        run: >-\n((?:          .*\n)+)/m);
+  if (folded) return folded[1].trim().split('\n').map(line => line.trim()).join(' ') + '\n';
+  return shellBlock(step);
+};
+// A checkout-shaped working directory whose scripts/ are this checkout's own, so the YAML runs unmodified.
+const workdir = (t, prefix) => {
+  const cwd = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  symlinkSync(join(ROOT, 'scripts'), join(cwd, 'scripts'));
+  symlinkSync(join(ROOT, 'AppTests'), join(cwd, 'AppTests'));
+  return cwd;
+};
+const bash = (cwd, script, env = {}) => spawnSync('/bin/bash', ['-e', '-c', script], { cwd, encoding: 'utf8',
+  env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } });
+// A file a step must have written: a missing one is a failed expectation, not an unreadable test environment.
+const written = (file, what) => {
+  assert.ok(existsSync(file), `${what} was not written`);
+  return readFileSync(file, 'utf8');
+};
+const planIn = (cwd, mode = 'two-group') => {
+  const plan = spawnSync(process.execPath, ['scripts/ci/app-groups.mjs', 'plan', '--out', '.build/app-plan/plan.json',
+    '--sha', FIXTURE_SHA, '--mode', mode, '--inventory', INVENTORY], { cwd, encoding: 'utf8' });
+  assert.equal(plan.status, 0, plan.stderr);
+  return JSON.parse(written(join(cwd, '.build/app-plan/plan.json'), 'the App groups plan'));
+};
+const outputs = file => Object.fromEntries(readFileSync(file, 'utf8').trim().split('\n').filter(Boolean)
+  .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+function evaluateExpression(expression, context) {
+  assert.match(expression, /^(?:github\.event_name|inputs\.app_(?:tests|filter|repeat)|'[a-z_-]*'|\d+|[ ()]|!=|==|>|&&|\|\|)+$/);
+  return runInNewContext(expression, context);
+}
+
+test('#1140 AC-1: exactly one build-for-testing per run, in App build; the groups and the union never build', () => {
+  assert.equal(workflow.match(/\bxcodebuild\b/g)?.length, 1);
+  assert.equal(workflow.match(/'build-for-testing'/g)?.length, 1);
+  assert.match(stepIn('app-build', 'Build unsigned app'), /'build-for-testing'/);
+  for (const job of ['app-group', 'app-tests']) {
+    assert.doesNotMatch(jobBlock(job), /\bxcodebuild\b|swift build|Restore DerivedData|Save DerivedData/, job);
+  }
+  assert.match(jobBlock('app-group'), /^    needs: app-build$/m);
+  assert.match(jobBlock('app-group'), /^    if: needs\.app-build\.outputs\.groups != ''$/m);
+  assert.match(jobBlock('app-group'), /^      fail-fast: false$/m);
+  assert.match(jobBlock('app-group'), /^        group: \$\{\{ fromJSON\(needs\.app-build\.outputs\.groups \|\| '\[1\]'\) \}\}$/m);
+  assert.match(jobBlock('app-group'), /^    runs-on: macos-26$/m);
+  const build = jobBlock('app-build');
+  for (const output of ['groups: ${{ steps.plan.outputs.groups }}', 'mode: ${{ steps.plan.outputs.mode }}',
+    'plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}', 'products_sha256: ${{ steps.seal.outputs.products_sha256 }}',
+    'manifest_sha256: ${{ steps.seal.outputs.manifest_sha256 }}']) assert.ok(build.includes(`      ${output}\n`), output);
+  const names = jobBlock('app-group').split(/^      - name: /m).slice(1).map(step => step.split('\n')[0]);
+  assert.ok(names.indexOf('Unpack App products') < names.indexOf('Run App tests'), names.join(' | '));
+  assert.doesNotMatch(stepIn('app-group', 'Unpack App products'), /continue-on-error|^        if:/m, 'the restore is never optional');
+});
+
+test('#1140 AC-1: the real seal, tar and restore steps move the products intact and refuse any changed transfer', t => {
+  const build = workdir(t, 'mado-app-build-');
+  const products = join(build, '.build/dd-ci/Build/Products');
+  mkdirSync(join(products, 'Debug/Mado.app/Contents/MacOS'), { recursive: true });
+  mkdirSync(join(products, 'Debug/MadoAppTests.xctest/Contents/MacOS'), { recursive: true });
+  mkdirSync(join(products, 'Debug/Mado.app/Contents/PlugIns/MadoHostedFocusTests.xctest/Contents/MacOS'), { recursive: true });
+  writeFileSync(join(products, 'Debug/Mado.app/Contents/MacOS/Mado'), 'app', { mode: 0o755 });
+  writeFileSync(join(products, 'Debug/MadoAppTests.xctest/Contents/MacOS/MadoAppTests'), 'tests', { mode: 0o755 });
+  writeFileSync(join(products, 'Debug/Mado.app/Contents/PlugIns/MadoHostedFocusTests.xctest/Contents/MacOS/MadoHostedFocusTests'), 'hosted', { mode: 0o755 });
+  symlinkSync('Mado.app/Contents/MacOS/Mado', join(products, 'Debug/mado-link'));
+  writeFileSync(join(products, 'Mado_macosx26.5-arm64.xctestrun'), '<plist/>');
+  planIn(build);
+  writeFileSync(join(build, 'build-outputs'), '');
+  const sealed = bash(build, shellBlock(stepIn('app-build', 'Seal App products')), { GITHUB_OUTPUT: join(build, 'build-outputs') });
+  assert.equal(sealed.status, 0, sealed.stdout + sealed.stderr);
+  const built = outputs(join(build, 'build-outputs'));
+  assert.match(built.products_sha256, /^[0-9a-f]{64}$/);
+  assert.match(built.manifest_sha256, /^[0-9a-f]{64}$/);
+  const planDigest = spawnSync('shasum', ['-a', '256', join(build, '.build/app-plan/plan.json')], { encoding: 'utf8' }).stdout.split(' ')[0];
+  const restoreScript = shellBlock(stepIn('app-group', 'Unpack App products'));
+  // The product identity checker needs a real app; it is covered on its own (name-checks-ci). Everything else runs as is.
+  const standIn = 'node() { case "$1" in scripts/name-checks/built-product.mjs) echo product-ok ;; *) command node "$@" ;; esac; }\n';
+  const restore = (change = () => {}, env = {}) => {
+    const group = workdir(t, 'mado-app-group-');
+    mkdirSync(join(group, '.build/app-products'), { recursive: true });
+    mkdirSync(join(group, '.build/app-plan'), { recursive: true });
+    copyFileSync(join(build, '.build/app-products/app-products.tar'), join(group, '.build/app-products/app-products.tar'));
+    for (const file of ['plan.json', 'products-manifest.json']) copyFileSync(join(build, '.build/app-plan', file), join(group, '.build/app-plan', file));
+    change(group);
+    return bash(group, standIn + restoreScript, { PRODUCTS_SHA256: built.products_sha256, MANIFEST_SHA256: built.manifest_sha256,
+      PLAN_SHA256: planDigest, GITHUB_SHA: FIXTURE_SHA, APP_GROUP: '2', ...env });
+  };
+  const clean = restore();
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  assert.match(clean.stdout, /restored products match the sealed manifest/);
+  assert.match(clean.stdout, /plan ok for group 2/);
+  // A changed archive, manifest or plan fails its digest; a consistent but altered archive fails the manifest.
+  assert.notEqual(restore(group => writeFileSync(join(group, '.build/app-products/app-products.tar'), 'x', { flag: 'a' })).status, 0);
+  assert.notEqual(restore(group => writeFileSync(join(group, '.build/app-plan/products-manifest.json'), ' ', { flag: 'a' })).status, 0);
+  assert.notEqual(restore(group => writeFileSync(join(group, '.build/app-plan/plan.json'), ' ', { flag: 'a' })).status, 0);
+  const lostBit = join(build, 'lost-bit');
+  mkdirSync(lostBit);
+  assert.equal(spawnSync('tar', ['-xpf', join(build, '.build/app-products/app-products.tar'), '-C', lostBit]).status, 0);
+  chmodSync(join(lostBit, 'Build/Products/Debug/MadoAppTests.xctest/Contents/MacOS/MadoAppTests'), 0o644);
+  assert.equal(spawnSync('tar', ['-cf', join(build, 'lost-bit.tar'), '-C', lostBit, 'Build/Products'],
+    { env: { ...process.env, COPYFILE_DISABLE: '1' } }).status, 0);
+  const lostDigest = spawnSync('shasum', ['-a', '256', join(build, 'lost-bit.tar')], { encoding: 'utf8' }).stdout.split(' ')[0];
+  const altered = restore(group => copyFileSync(join(build, 'lost-bit.tar'), join(group, '.build/app-products/app-products.tar')),
+    { PRODUCTS_SHA256: lostDigest });
+  assert.notEqual(altered.status, 0);
+  assert.match(altered.stderr, /MadoAppTests: mode 644, sealed 755/);
+  // A plan for another commit or a group the plan does not have is refused.
+  assert.notEqual(restore(() => {}, { GITHUB_SHA: '0'.repeat(40) }).status, 0);
+  assert.notEqual(restore(() => {}, { APP_GROUP: '3' }).status, 0);
+  // Without the .xctestrun the build does not seal.
+  rmSync(join(products, 'Mado_macosx26.5-arm64.xctestrun'));
+  assert.notEqual(bash(build, shellBlock(stepIn('app-build', 'Seal App products')), { GITHUB_OUTPUT: join(build, 'build-outputs') }).status, 0);
+});
+
+test('#1140 AC-2/AC-5: the plan step plans two groups for push, PR and a default dispatch, one for a filter or repeat', t => {
+  const step = stepIn('app-build', 'Plan App groups');
+  const expression = step.match(/^          APP_GROUP_MODE: \$\{\{ (.+) \}\}$/m)?.[1];
+  assert.ok(expression);
+  for (const [event, inputs, mode] of [['push', {}, 'two-group'], ['pull_request', {}, 'two-group'],
+    ['workflow_dispatch', { app_tests: true, app_filter: '', app_repeat: 1 }, 'two-group'],
+    ['workflow_dispatch', { app_tests: true, app_filter: '^MadoAppTests\\.x', app_repeat: 1 }, 'single'],
+    ['workflow_dispatch', { app_tests: true, app_filter: '', app_repeat: 3 }, 'single']]) {
+    assert.equal(evaluateExpression(expression, { github: { event_name: event }, inputs }), mode, `${event} ${JSON.stringify(inputs)}`);
+  }
+  for (const env of ["MADO_HEAVY_LOCK_HELD: '1'", "MADO_HEAVY_CI_TOP_LEVEL: '1'"]) assert.ok(step.includes(`          ${env}\n`), env);
+  // The real step, with the built bundle's discovery replaced by the recorded f3f411bf inventory.
+  const cwd = workdir(t, 'mado-app-plan-');
+  const script = shellBlock(step).replace('--mode "$APP_GROUP_MODE"', `--mode "$APP_GROUP_MODE" --inventory ${JSON.stringify(INVENTORY)}`);
+  assert.match(shellBlock(step), /^scripts\/heavy-lock\.sh node scripts\/ci\/app-groups\.mjs plan --out \.build\/app-plan\/plan\.json --sha "\$GITHUB_SHA" --mode "\$APP_GROUP_MODE"$/m);
+  for (const mode of ['two-group', 'single']) {
+    writeFileSync(join(cwd, 'outputs'), '');
+    const run = bash(cwd, 'scripts/heavy-lock.sh() { "$@"; }\n' + script,
+      { GITHUB_SHA: FIXTURE_SHA, APP_GROUP_MODE: mode, GITHUB_OUTPUT: join(cwd, 'outputs') });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    const out = outputs(join(cwd, 'outputs'));
+    assert.equal(out.groups, mode === 'two-group' ? '[1,2]' : '[1]');
+    assert.equal(out.mode, mode);
+    if (mode === 'two-group') assert.match(run.stdout, /group 1: 533 regular, 8 hosted\n.*group 2: 650 regular, 0 hosted/s);
+  }
+});
+
+test('#1140 AC-5: each group runs its exact planned members; single-group and repeat dispatches run today\'s commands', t => {
+  const step = stepIn('app-group', 'Run App tests');
+  const cwd = workdir(t, 'mado-app-group-run-');
+  const plan = planIn(cwd);
+  const script = shellBlock(step);
+  const standIn = 'scripts/heavy-lock.sh() { "$@"; }\nnode() { if [ "$1" = scripts/ci/app-groups.mjs ]; then command node "$@"; else printf "%s\\n" "$@"; fi; }\n';
+  for (const [mode, repeat, group, expected] of [
+    ['two-group', 'false', '1', ['scripts/tdd/app-lane.mjs', plan.groups[0]]],
+    ['two-group', 'false', '2', ['scripts/tdd/app-lane.mjs', plan.groups[1]]],
+    ['single', 'false', '1', ['scripts/tdd/app-lane.mjs']],
+    ['single', 'true', '1', ['scripts/ci/app-repeat.mjs']]]) {
+    const run = bash(cwd, standIn + script, { APP_GROUP_MODE: mode, REPEAT_ENABLED: repeat, APP_GROUP: group, APP_JOB_STARTED_MS: '0' });
+    assert.equal(run.status, 0, run.stderr);
+    const printed = run.stdout.trimEnd().split('\n');
+    assert.equal(printed[0], expected[0], `${mode} ${repeat}`);
+    if (expected[1]) {
+      assert.equal(printed.length, 2);
+      const selected = new RegExp(printed[1]);
+      const chosen = [...plan.inventory, ...plan.hosted].filter(id => selected.test(id));
+      assert.deepEqual(chosen.sort(), [...expected[1].regular, ...expected[1].hosted].sort(), `group ${group}`);
+    } else assert.equal(printed.length, 1, `${mode}: the lane gets no filter`);
+    assert.equal(written(join(cwd, '.build/app-tests.log'), 'the group log'), run.stdout);
+  }
+  assert.match(step, /^          MADO_APP_RESULT_ID: \$\{\{ env\.APP_GROUP_KEY \}\}$/m);
+  assert.match(step, /^          MADO_HEAVY_STATUS_PATH: \.build\/app-heavy-cleanup-\$\{\{ env\.APP_GROUP_KEY \}\}\.json$/m);
+  assert.match(jobBlock('app-group'), /^      APP_GROUP_KEY: \$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}\$\{\{ needs\.app-build\.outputs\.mode == 'two-group' && format\('-group-\{0\}', matrix\.group\) \|\| '' \}\}$/m);
+  assert.doesNotMatch(step, /MADO_APP_LANE_NO_RETRY/, 'the formal retry policy is unchanged');
+});
+
+test('#1140 AC-3: the group record and result artifact are what the union reads, under the name it expects', t => {
+  const cwd = workdir(t, 'mado-app-record-');
+  const record = runBlock(stepIn('app-group', 'Record App group result'));
+  assert.match(stepIn('app-group', 'Record App group result'), /^        if: always\(\)$/m);
+  for (const [restore, run, expected] of [['success', 'success', { restore: 'verified', runStep: 'success' }],
+    ['failure', 'skipped', { restore: 'failure', runStep: 'skipped' }], ['success', 'cancelled', { restore: 'verified', runStep: 'cancelled' }],
+    ['', '', { restore: 'missing', runStep: 'missing' }]]) {
+    const done = bash(cwd, record, { APP_GROUP: '2', GITHUB_SHA: FIXTURE_SHA, APP_RUN_KEY: '77-1', PLAN_SHA256: 'a'.repeat(64),
+      RESTORE_STEP: restore, RUN_STEP: run });
+    assert.equal(done.status, 0, done.stderr);
+    assert.deepEqual(JSON.parse(written(join(cwd, '.build/group.json'), 'group.json')), { version: 1, kind: 'mado-app-group-result',
+      group: 2, sha: FIXTURE_SHA, runKey: '77-1', planSha256: 'a'.repeat(64), ...expected });
+  }
+  const upload = stepIn('app-group', 'Upload App group result');
+  assert.match(upload, /^        if: always\(\)$/m);
+  assert.doesNotMatch(upload, /continue-on-error/);
+  assert.match(upload, /^          name: app-group-\$\{\{ matrix\.group \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/m);
+  const paths = upload.split('\n').filter(line => /^ {12}\S/.test(line)).map(line => line.trim());
+  for (const path of ['.build/group.json', '.build/app-tests.log', '.build/app-result.json', '.build/app-heavy-cleanup-*.json',
+    '.build/crash-evidence', '.build/hosted-*/process.json', '.build/hosted-*/result.xcresult', '.build/layout-evidence'])
+    assert.ok(paths.includes(path), path);
+  const download = stepIn('app-tests', 'Download App group results');
+  assert.match(download, /^          pattern: app-group-\*-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/m);
+  assert.match(download, /^          path: \.build\/app-groups$/m);
+  assert.doesNotMatch(download, /merge-multiple/, 'each group keeps its own directory');
+});
+
+test('#1140 AC-3: App tests keeps its name and outputs, needs the build, and fails closed when results are missing', t => {
+  const app = jobBlock('app-tests');
+  assert.match(app, /^    runs-on: ubuntu-latest$/m);
+  assert.match(app, /^    permissions:\n      contents: read\n/m);
+  for (const [output, expression] of [['unsigned_build', 'needs.app-build.outputs.unsigned_build'],
+    ['app_test_step', 'steps.app-run.outcome'], ['app_retried', 'steps.app-report.outputs.retried'],
+    ['app_formal', 'steps.app-report.outputs.formal'], ['app_diagnostic', 'steps.app-report.outputs.diagnostic']])
+    assert.ok(app.includes(`      ${output}: \${{ ${expression} }}\n`), output);
+  const names = app.split(/^      - name: /m).slice(1).map(step => step.split('\n')[0]);
+  assert.deepEqual(names, ['Checkout', 'Set up Node', 'Require App build', 'Download App plan', 'Download App group results',
+    'Run App tests', 'Report App test evidence', 'Upload App crash evidence']);
+  const cwd = workdir(t, 'mado-app-union-');
+  const require = shellBlock(stepIn('app-tests', 'Require App build'));
+  assert.equal(bash(cwd, require, { APP_BUILD: 'success' }).status, 0);
+  for (const result of ['failure', 'cancelled', 'skipped', '']) assert.notEqual(bash(cwd, require, { APP_BUILD: result }).status, 0, result);
+  const run = stepIn('app-tests', 'Run App tests');
+  assert.match(run, /^          GROUP_JOB: \$\{\{ needs\.app-group\.result \}\}$/m);
+  assert.match(run, /^          PLAN_SHA256: \$\{\{ needs\.app-build\.outputs\.plan_sha256 \}\}$/m);
+  planIn(cwd);
+  const digest = spawnSync('shasum', ['-a', '256', join(cwd, '.build/app-plan/plan.json')], { encoding: 'utf8' }).stdout.split(' ')[0];
+  mkdirSync(join(cwd, '.build/app-groups'), { recursive: true });
+  const union = bash(cwd, runBlock(run), { PLAN_SHA256: digest, GROUP_JOB: 'success', APP_RUN_KEY: '77-1' });
+  assert.equal(union.status, 1);
+  assert.match(union.stdout, /group 1: result artifact app-group-1-77-1 missing/);
+  assert.match(union.stdout, /group 2: result artifact app-group-2-77-1 missing/);
+  assert.equal(JSON.parse(written(join(cwd, '.build/app-result.json'), 'the union app-result.json')).status, 70);
+  const upload = stepIn('app-tests', 'Upload App crash evidence');
+  assert.match(upload, /^          name: app-crash-evidence$/m);
+  const paths = upload.split('\n').filter(line => /^ {12}\S/.test(line)).map(line => line.trim());
+  assert.deepEqual(paths, ['.build/app-tests.log', '.build/app-result.json', '.build/app-union.json', '.build/app-groups']);
 });

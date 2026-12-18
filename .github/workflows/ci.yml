@@ -363,28 +363,30 @@ jobs:
       - name: Check generated feature ledger HTML
         run: node scripts/ledger/build.mjs --check
 
-  # One unsigned build with incremental hashing and a product identity check. Build-for-testing supplies
-  # both the app and the test bundles. Only a dispatch with app_tests=false uses build and skips tests.
+  # #1140: the App tests run as one build and two test groups. App build runs the one unsigned build-for-testing (with
+  # incremental hashing and the product identity check), plans the groups from the built bundle's own enumerated test IDs
+  # and the checked-in whole-file rule (scripts/ci/app-groups.json), and seals Build/Products, including the .xctestrun,
+  # with a sha256 manifest that keeps permission bits and symlinks. Each App group restores and verifies the sealed products
+  # and runs its members with today's lane: regular tests through xcrun xctest, every hosted test in group 1 through
+  # test-without-building, with today's cleanup, supervision, retry and crash evidence. App tests (the required check
+  # name) verifies the union of the group results against the enumerated set and fails closed on any gap. Only a dispatch
+  # with app_tests=false uses build and runs no group. A dispatch with app_filter or app_repeat > 1 runs one group with
+  # today's semantics and reports that it is not a formal two-group run.
   # Walking skeleton checks the unsigned step, App run outcome and entire App job.
-  app-tests:
-    name: App tests
+  app-build:
+    name: App build
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: macos-26
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.app_repeat > 1 && 120 || 45 }}
+    timeout-minutes: 45
     outputs:
       unsigned_build: ${{ steps.unsigned-build.outcome }}
-      app_test_step: ${{ steps.app-run.outcome }}
-      app_retried: ${{ steps.app-report.outputs.retried }}
-      app_formal: ${{ steps.app-report.outputs.formal }}
-      app_diagnostic: ${{ steps.app-report.outputs.diagnostic }}
+      groups: ${{ steps.plan.outputs.groups }}
+      mode: ${{ steps.plan.outputs.mode }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
+      products_sha256: ${{ steps.seal.outputs.products_sha256 }}
+      manifest_sha256: ${{ steps.seal.outputs.manifest_sha256 }}
     steps:
-      - name: Record repeat job start
-        if: github.event_name == 'workflow_dispatch' && inputs.app_repeat > 1
-        run: echo "APP_JOB_STARTED_MS=$(node -p 'Date.now()')" >> "$GITHUB_ENV"
-      - name: Record App crash window start
-        # Crash reports written from here on belong to this job (#732).
-        run: echo "APP_CRASH_SINCE_MS=$(node -p 'Date.now()')" >> "$GITHUB_ENV"
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Validate App repeat input
@@ -422,51 +424,158 @@ jobs:
           products=.build/dd-ci/Build/Products/Debug
           test -x "$products/MadoAppTests.xctest/Contents/MacOS/MadoAppTests"
           test -x "$products/Mado.app/Contents/PlugIns/MadoHostedFocusTests.xctest/Contents/MacOS/MadoHostedFocusTests"
-      - name: Run App tests
-        id: app-run
+      - name: Plan App groups
+        id: plan
         if: github.event_name != 'workflow_dispatch' || inputs.app_tests
-        # The runner is the only job on its machine, so the local heavy lock is not needed.
+        # Membership comes from the built bundle's enumerated IDs and the checked-in rule, never from logs. A test whose
+        # file matches no rule joins the fixed default group and is listed here.
         env:
           MADO_HEAVY_LOCK_HELD: '1'
           MADO_HEAVY_CI_TOP_LEVEL: '1'
-          MADO_HEAVY_STATUS_PATH: .build/app-heavy-cleanup-${{ github.run_id }}-${{ github.run_attempt }}.json
+          MADO_HEAVY_STATUS_PATH: .build/app-plan-cleanup-${{ github.run_id }}-${{ github.run_attempt }}.json
+          APP_GROUP_MODE: ${{ github.event_name == 'workflow_dispatch' && (inputs.app_filter != '' || inputs.app_repeat > 1) && 'single' || 'two-group' }}
+        run: |
+          scripts/heavy-lock.sh node scripts/ci/app-groups.mjs plan --out .build/app-plan/plan.json --sha "$GITHUB_SHA" --mode "$APP_GROUP_MODE"
+          node scripts/ci/app-groups.mjs outputs --plan .build/app-plan/plan.json --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - name: Seal App products
+        id: seal
+        if: steps.plan.outcome == 'success'
+        run: |
+          set -o pipefail
+          ls .build/dd-ci/Build/Products/*.xctestrun
+          node scripts/ci/app-seal.mjs seal --root .build/dd-ci/Build/Products --out .build/app-plan/products-manifest.json
+          mkdir -p .build/app-products
+          COPYFILE_DISABLE=1 tar -cf .build/app-products/app-products.tar -C .build/dd-ci Build/Products
+          echo "products_sha256=$(shasum -a 256 .build/app-products/app-products.tar | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          echo "manifest_sha256=$(shasum -a 256 .build/app-plan/products-manifest.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Upload App products
+        if: steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-products-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/app-products/app-products.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - name: Upload App plan
+        if: steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .build/app-plan/plan.json
+            .build/app-plan/products-manifest.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save DerivedData
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build/dd-ci
+          key: ${{ steps.dd-key.outputs.key }}
+
+  app-group:
+    name: App group ${{ matrix.group }}
+    needs: app-build
+    if: needs.app-build.outputs.groups != ''
+    runs-on: macos-26
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.app_repeat > 1 && 120 || 45 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.app-build.outputs.groups || '[1]') }}
+    env:
+      APP_GROUP: ${{ matrix.group }}
+      APP_GROUP_MODE: ${{ needs.app-build.outputs.mode }}
+      APP_RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+      APP_GROUP_KEY: ${{ github.run_id }}-${{ github.run_attempt }}${{ needs.app-build.outputs.mode == 'two-group' && format('-group-{0}', matrix.group) || '' }}
+    steps:
+      - name: Record repeat job start
+        if: github.event_name == 'workflow_dispatch' && inputs.app_repeat > 1
+        run: echo "APP_JOB_STARTED_MS=$(node -p 'Date.now()')" >> "$GITHUB_ENV"
+      - name: Record App crash window start
+        # Crash reports written from here on belong to this job (#732).
+        run: echo "APP_CRASH_SINCE_MS=$(node -p 'Date.now()')" >> "$GITHUB_ENV"
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Set up Xcode
+        uses: ./.github/actions/xcode-setup
+      - name: Download App products
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: app-products-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/app-products
+      - name: Download App plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: app-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/app-plan
+      - name: Unpack App products
+        id: restore
+        # The sealed build, unchanged: the archive, manifest and plan digests from App build, every file's bytes, mode and
+        # link target from the manifest, the plan for this commit and group, then the same product checks as the build.
+        env:
+          PRODUCTS_SHA256: ${{ needs.app-build.outputs.products_sha256 }}
+          MANIFEST_SHA256: ${{ needs.app-build.outputs.manifest_sha256 }}
+          PLAN_SHA256: ${{ needs.app-build.outputs.plan_sha256 }}
+        run: |
+          echo "$PRODUCTS_SHA256  .build/app-products/app-products.tar" | shasum -a 256 -c -
+          echo "$MANIFEST_SHA256  .build/app-plan/products-manifest.json" | shasum -a 256 -c -
+          echo "$PLAN_SHA256  .build/app-plan/plan.json" | shasum -a 256 -c -
+          mkdir -p .build/dd-ci
+          tar -xpf .build/app-products/app-products.tar -C .build/dd-ci
+          node scripts/ci/app-seal.mjs verify --root .build/dd-ci/Build/Products --manifest .build/app-plan/products-manifest.json
+          node scripts/ci/app-groups.mjs check --plan .build/app-plan/plan.json --sha "$GITHUB_SHA" --group "$APP_GROUP"
+          node scripts/name-checks/built-product.mjs .build/dd-ci/Build/Products/Debug/Mado.app --entitlements App/Resources/Mado.entitlements
+          products=.build/dd-ci/Build/Products/Debug
+          test -x "$products/MadoAppTests.xctest/Contents/MacOS/MadoAppTests"
+          test -x "$products/Mado.app/Contents/PlugIns/MadoHostedFocusTests.xctest/Contents/MacOS/MadoHostedFocusTests"
+      - name: Run App tests
+        id: app-run
+        # The runner is the only job on its machine, so the local heavy lock is not needed. A two-group run selects exactly
+        # this group's planned IDs; the single-group dispatch runs today's command unchanged.
+        env:
+          MADO_HEAVY_LOCK_HELD: '1'
+          MADO_HEAVY_CI_TOP_LEVEL: '1'
+          MADO_HEAVY_STATUS_PATH: .build/app-heavy-cleanup-${{ env.APP_GROUP_KEY }}.json
           MADO_HOST_OWNERSHIP_REQUIRED: '1'
           MADO_HOST_EXECUTABLE: .build/dd-ci/Build/Products/Debug/Mado.app/Contents/MacOS/Mado
           MADO_APP_RESULT_PATH: .build/app-result.json
-          MADO_APP_RESULT_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          MADO_APP_RESULT_ID: ${{ env.APP_GROUP_KEY }}
           REPEAT_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.app_repeat > 1 }}
           APP_FILTER: ${{ inputs.app_filter }}
           APP_REPEAT: ${{ inputs.app_repeat }}
         run: |
           set -o pipefail
           mkdir -p .build
+          if [ "$APP_GROUP_MODE" = two-group ]; then
+            group_filter=$(node scripts/ci/app-groups.mjs filter --plan .build/app-plan/plan.json --group "$APP_GROUP")
+          fi
           {
             if [ "$REPEAT_ENABLED" = true ]; then
               export APP_REPEAT_DEADLINE_MS=$((APP_JOB_STARTED_MS + 6900000))
               MADO_HEAVY_LOCK_EXEC_SECS=6900 scripts/heavy-lock.sh node scripts/ci/app-repeat.mjs
+            elif [ "$APP_GROUP_MODE" = two-group ]; then
+              MADO_HEAVY_LOCK_EXEC_SECS=2400 scripts/heavy-lock.sh node scripts/tdd/app-lane.mjs "$group_filter"
             else
               MADO_HEAVY_LOCK_EXEC_SECS=2400 scripts/heavy-lock.sh node scripts/tdd/app-lane.mjs
             fi
           } 2>&1 | tee .build/app-tests.log
-      - name: Report App test evidence
-        id: app-report
+      - name: Record App group result
         if: always()
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          APP_TESTS: ${{ inputs.app_tests }}
-          APP_TEST_STEP: ${{ steps.app-run.outcome }}
-          APP_FILTER: ${{ inputs.app_filter }}
-          APP_REPEAT: ${{ inputs.app_repeat }}
-          APP_RESULT_PATH: .build/app-result.json
-          APP_RESULT_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          node scripts/ci/app-evidence.mjs
+          RESTORE_STEP: ${{ steps.restore.outcome }}
+          RUN_STEP: ${{ steps.app-run.outcome }}
+          PLAN_SHA256: ${{ needs.app-build.outputs.plan_sha256 }}
+        run: >-
+          node scripts/ci/app-union.mjs record --group "$APP_GROUP" --sha "$GITHUB_SHA" --run-key "$APP_RUN_KEY"
+          --plan-sha256 "$PLAN_SHA256" --restore "$RESTORE_STEP" --run-step "$RUN_STEP" --out .build/group.json
       - name: Upload first App attempt
         continue-on-error: true
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: app-lane-attempt1
+          name: app-lane-attempt1${{ needs.app-build.outputs.mode == 'two-group' && format('-group-{0}', matrix.group) || '' }}
           path: .build/app-lane-attempt1.log
           include-hidden-files: true
           if-no-files-found: ignore
@@ -489,6 +598,93 @@ jobs:
           node scripts/ci/app-crash-evidence.mjs --log .build/app-tests.log --result .build/app-result.json
           --since-ms "$APP_CRASH_SINCE_MS" --outcome "$APP_TEST_STEP" --out .build/crash-evidence
           --reports-dir "$HOME/Library/Logs/DiagnosticReports" --reports-dir /Library/Logs/DiagnosticReports
+      - name: Upload App group result
+        # App tests reads this artifact; a missing one fails the union.
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-group-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .build/group.json
+            .build/app-tests.log
+            .build/app-result.json
+            .build/app-heavy-cleanup-*.json
+            .build/app-lane-attempt1.log
+            .build/crash-evidence
+            .build/hosted-*/process.json
+            .build/hosted-*/result.xcresult
+            .build/layout-evidence
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  app-tests:
+    name: App tests
+    needs: [changes, app-build, app-group]
+    if: ${{ !cancelled() && needs.changes.outputs.native == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      unsigned_build: ${{ needs.app-build.outputs.unsigned_build }}
+      app_test_step: ${{ steps.app-run.outcome }}
+      app_retried: ${{ steps.app-report.outputs.retried }}
+      app_formal: ${{ steps.app-report.outputs.formal }}
+      app_diagnostic: ${{ steps.app-report.outputs.diagnostic }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Require App build
+        # A failed or cancelled build fails this job with Run App tests skipped, as the single App job did.
+        env:
+          APP_BUILD: ${{ needs.app-build.result }}
+        run: |
+          echo "App build: $APP_BUILD"
+          test "$APP_BUILD" = success
+      - name: Download App plan
+        if: github.event_name != 'workflow_dispatch' || inputs.app_tests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: app-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/app-plan
+      - name: Download App group results
+        # A missing group result is judged by the union below, never accepted here.
+        if: github.event_name != 'workflow_dispatch' || inputs.app_tests
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: app-group-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/app-groups
+      - name: Run App tests
+        id: app-run
+        if: github.event_name != 'workflow_dispatch' || inputs.app_tests
+        env:
+          PLAN_SHA256: ${{ needs.app-build.outputs.plan_sha256 }}
+          GROUP_JOB: ${{ needs.app-group.result }}
+          APP_RUN_KEY: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: >-
+          node scripts/ci/app-union.mjs --plan .build/app-plan/plan.json --plan-sha256 "$PLAN_SHA256"
+          --groups-dir .build/app-groups --run-key "$APP_RUN_KEY" --group-job "$GROUP_JOB" --out .build
+      - name: Report App test evidence
+        id: app-report
+        if: always()
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          APP_TESTS: ${{ inputs.app_tests }}
+          APP_TEST_STEP: ${{ steps.app-run.outcome }}
+          APP_FILTER: ${{ inputs.app_filter }}
+          APP_REPEAT: ${{ inputs.app_repeat }}
+          APP_RESULT_PATH: .build/app-result.json
+          APP_RESULT_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          node scripts/ci/app-evidence.mjs
       - name: Upload App crash evidence
         continue-on-error: true
         if: always()
@@ -498,18 +694,11 @@ jobs:
           path: |
             .build/app-tests.log
             .build/app-result.json
-            .build/crash-evidence
-            .build/hosted-*/result.xcresult
-            .build/layout-evidence
+            .build/app-union.json
+            .build/app-groups
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
-      - name: Save DerivedData
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: .build/dd-ci
-          key: ${{ steps.dd-key.outputs.key }}
 
   # PR-time Release build (#861). When a pull request changes what decides the shipped app's contents or entitlements
   # (the filter in scripts/release/release-contents.mjs, applied by the trusted base classifier above), build Release

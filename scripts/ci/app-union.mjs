@@ -10,7 +10,7 @@
 // Single-group (diagnostic dispatch) plans pass the group's own result and log through unchanged and say the run is
 // not a formal two-group run.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, statSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validatePlan, groupFilter, labelOf } from './app-groups.mjs';
@@ -189,11 +189,28 @@ function option(args, name, required = true) {
   return args[index + 1];
 }
 
-/** #1140 WI-4 stub: the group job's own record (group.json). */
-export function groupRecord() { throw new Error('app-union: record not implemented (#1140 stub)'); }
+/**
+ * The group job's own record (group.json), written on every outcome. `restore` and `runStep` are the step outcomes;
+ * only a successful restore step (digests, manifest and plan checked) counts as `verified`.
+ */
+export function groupRecord({ group, sha, runKey, planSha256, restore, runStep }) {
+  const number = Number(group);
+  if (!Number.isSafeInteger(number) || number < 1) throw new Error(`app-union: record needs a group number, got ${group}`);
+  return { version: 1, kind: GROUP_KIND, group: number, sha: String(sha ?? ''), runKey: String(runKey ?? ''),
+    planSha256: String(planSha256 ?? ''), restore: restore === 'success' ? 'verified' : restore || 'missing', runStep: runStep || 'missing' };
+}
 
 export function main(argv = process.argv.slice(2), { stdout = text => process.stdout.write(text) } = {}) {
-  if (argv[0] === 'record') groupRecord();
+  if (argv[0] === 'record') {
+    const args = argv.slice(1);
+    const record = groupRecord({ group: option(args, '--group'), sha: option(args, '--sha'), runKey: option(args, '--run-key'),
+      planSha256: option(args, '--plan-sha256', false), restore: option(args, '--restore', false), runStep: option(args, '--run-step', false) });
+    const out = option(args, '--out');
+    mkdirSync(path.dirname(out), { recursive: true });
+    writeFileSync(out, JSON.stringify(record) + '\n');
+    stdout(`app-union: recorded group ${record.group}: restore ${record.restore}, run step ${record.runStep}\n`);
+    return 0;
+  }
   const planFile = option(argv, '--plan'), planSha256 = option(argv, '--plan-sha256'), groupsDir = option(argv, '--groups-dir');
   const runKey = option(argv, '--run-key'), groupJob = option(argv, '--group-job', false) ?? '', out = option(argv, '--out', false) ?? '.build';
   const planText = readText(planFile);
@@ -224,6 +241,8 @@ export function main(argv = process.argv.slice(2), { stdout = text => process.st
   return judged.ok ? 0 : 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Real paths on both sides: run through a symlinked checkout, the CLI must still run rather than exit 0 silently.
+const invokedDirectly = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (process.argv[1] && invokedDirectly()) {
   try { process.exitCode = main(); } catch (error) { process.stdout.write(`app-union: FAIL ${error.message}\n`); process.exitCode = 1; }
 }

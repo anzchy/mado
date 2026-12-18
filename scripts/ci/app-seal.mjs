@@ -7,7 +7,7 @@
 //   app-seal.mjs seal --root <dir> --out <manifest.json>
 //   app-seal.mjs verify --root <dir> --manifest <manifest.json>
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync, mkdirSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -109,6 +109,8 @@ export function main(argv = process.argv.slice(2), { stdout = text => process.st
   return fail('usage: app-seal.mjs seal|verify --root <dir> …');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Real paths on both sides: run through a symlinked checkout, the CLI must still run rather than exit 0 silently.
+const invokedDirectly = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (process.argv[1] && invokedDirectly()) {
   try { process.exitCode = main(); } catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 1; }
 }

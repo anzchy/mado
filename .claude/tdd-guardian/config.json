@@ -371,7 +371,7 @@
     {
       "name": "ci-app-workflow-node",
       "description": "Manual Node receipts for #1140: the App build, App group and App tests job shape in .github/workflows/ci.yml.",
-      "command": "node scripts/tdd/node-lane.mjs scripts/ci/ci-workflow.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs scripts/ci/ci-workflow.test.mjs scripts/ci/app-crash-evidence.test.mjs scripts/ci/cache-key.test.mjs scripts/ci/name-checks-ci.test.mjs",
       "probeCommand": "node --version",
       "gateOn": ["manual"],
       "coverage": "none",

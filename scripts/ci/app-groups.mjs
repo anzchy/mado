@@ -13,7 +13,7 @@
 // rule does not list joins the group of the listed files with the same Issue<n> prefix, else the rule's defaultGroup;
 // it is reported in `defaulted`, never dropped. Every hosted test runs in the rule's hostedGroup.
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, statSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -238,6 +238,8 @@ export async function main(argv = process.argv.slice(2), { stdout = text => proc
   return fail('usage: app-groups.mjs plan|outputs|check|filter …');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Real paths on both sides: run through a symlinked checkout, the CLI must still run rather than exit 0 silently.
+const invokedDirectly = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (process.argv[1] && invokedDirectly()) {
   main().then(code => { process.exitCode = code; }, error => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; });
 }
