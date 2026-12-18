@@ -273,3 +273,22 @@ test('log readers: started labels for Swift Testing and XCTest, and the last cou
   const dir = mkdtempSync(path.join(tmpdir(), 'app-union-read-'));
   assert.deepEqual(readGroupDir(dir), { meta: undefined, result: undefined, log: undefined, cleanup: [], hostedProcesses: [] });
 });
+
+// #1140 fix1: hosted run 50346652523-1. The lane's own lines split one started line of App group 2's log. The verifier
+// must keep reading that as a missing start (fail closed) and never stitch split lines together by guessing.
+test('a started line split by the lane\'s own lines (real run 50346652523-1) is still a missing start', () => {
+  const fragment = readFileSync(new URL('app-union/interleaved-50346652523-1-group-2.log', fixtures), 'utf8');
+  const lines = fragment.split('\n');
+  const cut = lines.findIndex(line => line.startsWith('◇ Test captureHelperWindowsDefaultO') && !line.endsWith('started.'));
+  assert.ok(cut > 0, 'the fragment holds the split started line');
+  const injection = lines.slice(cut, lines.findIndex(line => line === 'thersUnchanged() started.') + 1).join('\n');
+  const verdict = union(({ plan, groupDirs }) => {
+    const group = plan.groups.find(entry => entry.regular.some(id => labelOf(id) === 'captureHelperWindowsDefaultOthersUnchanged()'));
+    const file = path.join(groupDirs[group.group], 'app-tests.log');
+    const log = readFileSync(file, 'utf8');
+    const whole = '◇ Test captureHelperWindowsDefaultOthersUnchanged() started.';
+    assert.equal(log.split(whole).length, 2);
+    writeFileSync(file, log.replace(whole, injection));
+  });
+  refuses(verdict, /^app-union: FAIL group \d: 1 enumerated tests never started: captureHelperWindowsDefaultOthersUnchanged\(\)$/m);
+});

@@ -12,3 +12,7 @@ Real CI evidence, trimmed, for `scripts/ci/app-union.test.mjs`.
 - `cleanup-50244684689-1-group-1.json`: the heavy-lock cleanup record from group 1 of the two-group pilot run
   50244684689 attempt 1.
 - `hosted-process-50244684689-1.json`: the hosted lane `process.json` from the same pilot group.
+
+`interleaved-50346652523-1-group-2.log` (#1140 fix1): lines 836–852 of App group 2's `app-tests.log` from hosted run
+50346652523 attempt 1, verbatim. The lane's two `app-lane filter=` lines and its `Tests run:` line were written into
+the middle of `◇ Test captureHelperWindowsDefaultOthersUnchanged() started.`, so the union saw that test as never started.
