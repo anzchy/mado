@@ -394,3 +394,68 @@ func issue600WaitTellsABudgetAwareSamplerItsRemainingBudget() async throws {
     #expect(!failed.held, "\(failed)")
     #expect(spawns.all.count == 1, "sampled only past the 1.4 s left: \(failed)")
 }
+
+/// i600-instr WI-6 (review M1): a tick that lands while main is taking a look, or that is older than the look main
+/// recorded, measures a gap that already ended, so it never starts a sample.
+@Test(.timeLimit(.minutes(1)))
+func issue600SamplerIgnoresATickDuringALook() {
+    let spawns = Spawns600()
+    let sampler = budgetSampler600(spawns)
+    let t0 = ContinuousClock.now
+    sampler.mainLooked(at: t0, remaining: .seconds(2))
+    sampler.mainLooking()
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(2_500)))
+    #expect(spawns.all.isEmpty, "a tick during the look")
+    sampler.mainLooked(at: t0.advanced(by: .milliseconds(1_500)), remaining: .milliseconds(500))
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(1_400)))
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(2_400)))
+    #expect(spawns.all.isEmpty, "a stale tick, then 0.9 s after the new look")
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(2_600)))
+    #expect(spawns.all.count == 1, "1.1 s after the new look")
+}
+
+/// i600-instr WI-6 (review M3): a finished sample names its exit status and its error text, so an attach failure on a
+/// hosted runner reads as a reason, not as a path to an empty file.
+@Test(.timeLimit(.minutes(1)))
+func issue600SampleRunsNameTheSampleOutcome() {
+    let runs = SampleRuns()
+    #expect(runs.outcome(of: "/tmp/none") == nil)
+    runs.started("/tmp/a")
+    #expect(runs.outcome(of: "/tmp/a") == "running")
+    runs.ended("/tmp/a", at: .now, status: 1, error: "sample[1]: unable to examine process\n  more\n")
+    #expect(runs.outcome(of: "/tmp/a") == "exit=1 sample[1]: unable to examine process more")
+    runs.started("/tmp/b")
+    runs.ended("/tmp/b", at: .now, status: 0, error: "")
+    #expect(runs.outcome(of: "/tmp/b") == "exit=0")
+}
+
+/// i600-instr WI-6 (review M4): a case waits only for its own sample, never for another run still open.
+@Test(.timeLimit(.minutes(1)))
+func issue600SamplerWaitsOnlyForItsOwnSample() async throws {
+    let runs = SampleRuns()
+    let spawns = Spawns600()
+    let sampler = MainThreadSampler(label: "own", threshold: .seconds(1), directory: URL(fileURLWithPath: "/tmp/i600-samples"),
+                                    runs: runs, spawn: { try spawns.record($0, $1); runs.started($1.path) })
+    runs.started("/tmp/i600-other-run")
+    let before = ContinuousClock.now
+    await sampler.waitForOwnSample(cap: .seconds(5))
+    #expect(before.duration(to: .now) < .seconds(1), "no own sample: returns at once")
+    let t0 = ContinuousClock.now
+    sampler.mainLooked(at: t0)
+    sampler.heartbeat(at: t0.advanced(by: .milliseconds(1_100)))
+    let path = try #require(spawns.all.first?.1.path)
+    #expect(sampler.ownOutcome() == "running")
+    let ender = Thread {
+        Thread.sleep(forTimeInterval: 0.3)
+        runs.ended(path, at: .now, status: 0)
+    }
+    ender.start()
+    let start = ContinuousClock.now
+    await sampler.waitForOwnSample(cap: .seconds(5))
+    let waited = start.duration(to: .now)
+    #expect(waited >= .milliseconds(250) && waited < .seconds(3), "\(waited)")
+    #expect(sampler.ownOutcome() == "exit=0")
+    let single = ContinuousClock.now
+    await runs.waitUntilEnded(path, cap: .seconds(5))
+    #expect(single.duration(to: .now) < .seconds(1))
+}
