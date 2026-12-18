@@ -199,6 +199,12 @@ final class MainThreadSampler: @unchecked Sendable {
         lock.withLock { lastLook = instant; self.remaining = remaining }
     }
     func lookedAt() -> ContinuousClock.Instant? { lock.withLock { lastLook } }
+    /// i600-instr WI-6 stub.
+    func mainLooking() {}
+    /// i600-instr WI-6 stub.
+    func waitForOwnSample(cap: Duration = .seconds(10)) async {}
+    /// i600-instr WI-6 stub.
+    func ownOutcome() -> String? { nil }
     func idle() { lock.withLock { lastLook = nil } }
     /// A heartbeat tick at `instant`; `silence` is the part since the last look the heartbeat was silent too (not charged).
     func heartbeat(at instant: ContinuousClock.Instant, silence: Duration = .zero) {
@@ -261,7 +267,13 @@ final class SampleRuns: @unchecked Sendable {
     private var runs: [String: ContinuousClock.Instant?] = [:]
 
     func started(_ path: String) { lock.withLock { runs[path] = .some(nil) } }
-    func ended(_ path: String, at instant: ContinuousClock.Instant) { lock.withLock { runs[path] = .some(instant) } }
+    func ended(_ path: String, at instant: ContinuousClock.Instant, status: Int32 = 0, error: String = "") {
+        lock.withLock { runs[path] = .some(instant) }
+    }
+    /// i600-instr WI-6 stub.
+    func outcome(of path: String) -> String? { nil }
+    /// i600-instr WI-6 stub.
+    func waitUntilEnded(_ path: String, cap: Duration = .seconds(10)) async {}
     func end(of path: String) -> ContinuousClock.Instant? { lock.withLock { runs[path] ?? nil } }
     /// Returns once no started run is still open, or after `cap`.
     func waitUntilIdle(cap: Duration = .seconds(10)) async {
