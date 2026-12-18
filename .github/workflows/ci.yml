@@ -1,5 +1,5 @@
 name: CI
-run-name: Wave6 ${{ inputs.arm }} f3f411bf
+run-name: Matched ${{ inputs.arm }} ${{ inputs.source }}
 on:
   workflow_dispatch:
     inputs:
@@ -10,11 +10,26 @@ on:
         options:
           - control
           - reuse
+      source:
+        type: choice
+        description: Measured product revision
+        required: true
+        options:
+          - f3f411bfffe3a48070d887de963766572571eae8
+          - 46b5f4d6964cb7768d214192bd245cbd66f6ee65
+          - 53b6bc3ce7017b03272803f880b34d7856656ad3
+          - 04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1
+          - c997702dc4fb5689f99f35d3faa44306a3a0be80
+          - 75ff8ae2f949fa849a35d6e61762348018c3dda0
+          - 278dee286ae1218bc699a48c92d339df3cc21c3a
+          - 9602a695a671892579c29c3a96db4d360b117f1b
+          - 391e127915ce3c3e38e1cee554fcd0e7ca7f1b93
+          - 13a218ec24d230c8eed710b977ea822496ad95b2
 permissions:
   contents: read
   actions: read
 env:
-  SOURCE_SHA: f3f411bfffe3a48070d887de963766572571eae8
+  SOURCE_SHA: ${{ inputs.source }}
   ARM: ${{ inputs.arm }}
   COVERAGE_ENFORCE: "true"
 jobs:
@@ -32,7 +47,7 @@ jobs:
       - name: Checkout trusted base
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           path: trusted
           persist-credentials: false
       - name: Verify source and record runner
@@ -57,7 +72,7 @@ jobs:
             echo 'native=true' >> "$GITHUB_OUTPUT"
             echo 'release_contents=true' >> "$GITHUB_OUTPUT"
           fi
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
   ledger-check:
     name: Ledger HTML check
     runs-on: macos-26
@@ -70,7 +85,7 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
       - name: Verify source and record runner
         run: |-
           test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
@@ -89,17 +104,17 @@ jobs:
         run: node scripts/name-checks/code-name.mjs
       - name: Check generated feature ledger HTML
         run: node scripts/ledger/build.mjs --check
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
   design-check:
     name: Design check
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-
@@ -125,14 +140,14 @@ jobs:
   package-tests:
     name: Package tests (non-UI)
     needs: changes
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-
@@ -188,14 +203,14 @@ jobs:
   package-macui-tests:
     name: Package tests (MacUI)
     needs: changes
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-
@@ -249,7 +264,7 @@ jobs:
       - changes
       - package-tests
       - package-macui-tests
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -260,7 +275,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
       - name: Verify source and record runner
         run: |-
           test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
@@ -296,7 +311,7 @@ jobs:
   app-tests:
     name: App tests
     needs: changes
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
     runs-on: macos-26
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 1 > 1 && 120 || 45 }}
     outputs:
@@ -311,7 +326,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-
@@ -421,7 +436,7 @@ jobs:
           retention-days: 1
   walking-skeleton:
     name: Walking skeleton
-    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control'
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
     needs:
       - changes
       - ledger-check
@@ -438,7 +453,7 @@ jobs:
       - name: Checkout trusted base
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           path: trusted
           persist-credentials: false
       - name: Verify source and record runner
@@ -517,7 +532,7 @@ jobs:
       - name: Checkout measured source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-
@@ -568,7 +583,7 @@ jobs:
             .build/spm-producer/product.json
           retention-days: 1
           if-no-files-found: warn
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
     needs:
       - changes
   spm-macui:
@@ -580,7 +595,7 @@ jobs:
       - name: Checkout measured source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-
@@ -610,8 +625,17 @@ jobs:
       - name: Check policy binding
         run: |-
           mkdir -p .build
-          cp .pilot/.github/diagnostic/policy.json .build/spm-skip-policy.json
-          echo "23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d  .build/spm-skip-policy.json" | shasum -a 256 -c -
+          node <<'POLICY'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const pins={"f3f411bfffe3a48070d887de963766572571eae8":"23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d","46b5f4d6964cb7768d214192bd245cbd66f6ee65":"e641cd28d9668ae6303da0f82bf39510fbcc577aa167b1c9180a399ea91ee0ac","53b6bc3ce7017b03272803f880b34d7856656ad3":"3b9b4ae147e41bb07ba1f7b1089a8ca2193db6a5189620d3e91fe27071ef5589","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1":"b04c5f6fab444f51432583a9eacd3c0e105ed8594416282c29c123904b739287","c997702dc4fb5689f99f35d3faa44306a3a0be80":"932611506cc1d47f40aabc5db34f2d850dd3ee345877827729b308d314fa1a13","75ff8ae2f949fa849a35d6e61762348018c3dda0":"ab41fb3565be86ee98273aeda4fc2ecea105cb3dac48b8208ccdff68d8cb4530","278dee286ae1218bc699a48c92d339df3cc21c3a":"b999583339355d9d7263ac3c9a986a30ec8b48e98a9bc13109e4275db8747697","9602a695a671892579c29c3a96db4d360b117f1b":"cebbf219043e608c5ab3b7aba8109e710e5e9196d467d04ea5e02f4c0d6b8854","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93":"4ec9e4f6303ed7354947754637a1fc050923eca266bc9fee3e62c5b224ed434d","13a218ec24d230c8eed710b977ea822496ad95b2":"3657780fb87f7ae293bedde8fbb7dcfd4a5909fa59ecbb55e814792459d8907f"};
+          const key=process.env.SOURCE_SHA, policies=require('./.pilot/.github/diagnostic/policy.json');
+          assert.ok(Object.hasOwn(pins,key));
+          const bytes=policies[key];
+          assert.equal(require('node:crypto').createHash('sha256').update(bytes).digest('hex'),pins[key]);
+          assert.equal(JSON.parse(bytes).head,key);
+          fs.writeFileSync('.build/spm-skip-policy.json',bytes);
+          fs.appendFileSync(process.env.GITHUB_ENV,'POLICY_SHA='+pins[key]+'\n');
+          POLICY
       - name: Restore and execute original MacUI group
         env:
           HEAD_SHA: ${{ env.SOURCE_SHA }}
@@ -628,7 +652,7 @@ jobs:
           path: .build/spm-macui/
           if-no-files-found: error
           retention-days: 1
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
   spm-non-ui:
     needs:
       - spm-producer
@@ -638,7 +662,7 @@ jobs:
       - name: Checkout measured source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-
@@ -673,8 +697,17 @@ jobs:
       - name: Check policy binding
         run: |-
           mkdir -p .build
-          cp .pilot/.github/diagnostic/policy.json .build/spm-skip-policy.json
-          echo "23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d  .build/spm-skip-policy.json" | shasum -a 256 -c -
+          node <<'POLICY'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const pins={"f3f411bfffe3a48070d887de963766572571eae8":"23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d","46b5f4d6964cb7768d214192bd245cbd66f6ee65":"e641cd28d9668ae6303da0f82bf39510fbcc577aa167b1c9180a399ea91ee0ac","53b6bc3ce7017b03272803f880b34d7856656ad3":"3b9b4ae147e41bb07ba1f7b1089a8ca2193db6a5189620d3e91fe27071ef5589","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1":"b04c5f6fab444f51432583a9eacd3c0e105ed8594416282c29c123904b739287","c997702dc4fb5689f99f35d3faa44306a3a0be80":"932611506cc1d47f40aabc5db34f2d850dd3ee345877827729b308d314fa1a13","75ff8ae2f949fa849a35d6e61762348018c3dda0":"ab41fb3565be86ee98273aeda4fc2ecea105cb3dac48b8208ccdff68d8cb4530","278dee286ae1218bc699a48c92d339df3cc21c3a":"b999583339355d9d7263ac3c9a986a30ec8b48e98a9bc13109e4275db8747697","9602a695a671892579c29c3a96db4d360b117f1b":"cebbf219043e608c5ab3b7aba8109e710e5e9196d467d04ea5e02f4c0d6b8854","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93":"4ec9e4f6303ed7354947754637a1fc050923eca266bc9fee3e62c5b224ed434d","13a218ec24d230c8eed710b977ea822496ad95b2":"3657780fb87f7ae293bedde8fbb7dcfd4a5909fa59ecbb55e814792459d8907f"};
+          const key=process.env.SOURCE_SHA, policies=require('./.pilot/.github/diagnostic/policy.json');
+          assert.ok(Object.hasOwn(pins,key));
+          const bytes=policies[key];
+          assert.equal(require('node:crypto').createHash('sha256').update(bytes).digest('hex'),pins[key]);
+          assert.equal(JSON.parse(bytes).head,key);
+          fs.writeFileSync('.build/spm-skip-policy.json',bytes);
+          fs.appendFileSync(process.env.GITHUB_ENV,'POLICY_SHA='+pins[key]+'\n');
+          POLICY
       - name: Restore and execute original non-UI group
         env:
           HEAD_SHA: ${{ env.SOURCE_SHA }}
@@ -691,7 +724,7 @@ jobs:
           path: .build/spm-nonui/
           if-no-files-found: error
           retention-days: 1
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
   spm-aggregate:
     needs:
       - spm-producer
@@ -703,7 +736,7 @@ jobs:
       - name: Checkout measured source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-
@@ -741,14 +774,22 @@ jobs:
       - name: Check policy binding
         run: |-
           mkdir -p .build
-          cp .pilot/.github/diagnostic/policy.json .build/spm-skip-policy.json
-          echo "23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d  .build/spm-skip-policy.json" | shasum -a 256 -c -
+          node <<'POLICY'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const pins={"f3f411bfffe3a48070d887de963766572571eae8":"23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d","46b5f4d6964cb7768d214192bd245cbd66f6ee65":"e641cd28d9668ae6303da0f82bf39510fbcc577aa167b1c9180a399ea91ee0ac","53b6bc3ce7017b03272803f880b34d7856656ad3":"3b9b4ae147e41bb07ba1f7b1089a8ca2193db6a5189620d3e91fe27071ef5589","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1":"b04c5f6fab444f51432583a9eacd3c0e105ed8594416282c29c123904b739287","c997702dc4fb5689f99f35d3faa44306a3a0be80":"932611506cc1d47f40aabc5db34f2d850dd3ee345877827729b308d314fa1a13","75ff8ae2f949fa849a35d6e61762348018c3dda0":"ab41fb3565be86ee98273aeda4fc2ecea105cb3dac48b8208ccdff68d8cb4530","278dee286ae1218bc699a48c92d339df3cc21c3a":"b999583339355d9d7263ac3c9a986a30ec8b48e98a9bc13109e4275db8747697","9602a695a671892579c29c3a96db4d360b117f1b":"cebbf219043e608c5ab3b7aba8109e710e5e9196d467d04ea5e02f4c0d6b8854","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93":"4ec9e4f6303ed7354947754637a1fc050923eca266bc9fee3e62c5b224ed434d","13a218ec24d230c8eed710b977ea822496ad95b2":"3657780fb87f7ae293bedde8fbb7dcfd4a5909fa59ecbb55e814792459d8907f"};
+          const key=process.env.SOURCE_SHA, policies=require('./.pilot/.github/diagnostic/policy.json');
+          assert.ok(Object.hasOwn(pins,key));
+          const bytes=policies[key];
+          assert.equal(require('node:crypto').createHash('sha256').update(bytes).digest('hex'),pins[key]);
+          assert.equal(JSON.parse(bytes).head,key);
+          fs.writeFileSync('.build/spm-skip-policy.json',bytes);
+          fs.appendFileSync(process.env.GITHUB_ENV,'POLICY_SHA='+pins[key]+'\n');
+          POLICY
       - name: Check both first results and merge coverage
         env:
           HEAD_SHA: ${{ env.SOURCE_SHA }}
           ARCHIVE_SHA: ${{ needs.spm-producer.outputs.archive_sha256 }}
           RUN_ID: ${{ github.run_id }}
-          POLICY_SHA: 23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d
         run: |
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           node -e 'require("node:assert/strict").equal(require("./.build/spm-artifact/producer.json").archive.path, process.cwd()+"/.build/spm-producer/product.tar", "SwiftPM absolute build root differs from producer")'
@@ -760,10 +801,10 @@ jobs:
           path: .build/spm-aggregate/
           if-no-files-found: error
           retention-days: 1
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
   app-producer:
     name: App build and archive
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
     needs:
       - changes
     runs-on: macos-26
@@ -775,7 +816,7 @@ jobs:
       - name: Checkout measured source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-
@@ -826,7 +867,7 @@ jobs:
           compression-level: 1
   app-group:
     name: app-${{ matrix.count }}-${{ matrix.index }}
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
     needs:
       - app-producer
     runs-on: macos-26
@@ -835,23 +876,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - count: 1
-            index: 1
           - count: 2
             index: 1
           - count: 2
             index: 2
-          - count: 3
-            index: 1
-          - count: 3
-            index: 2
-          - count: 3
-            index: 3
     steps:
       - name: Checkout measured source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-
@@ -940,7 +973,7 @@ jobs:
         if: always()
   compare:
     name: Check experiment outcomes
-    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse' && contains(fromJSON('["f3f411bfffe3a48070d887de963766572571eae8","46b5f4d6964cb7768d214192bd245cbd66f6ee65","53b6bc3ce7017b03272803f880b34d7856656ad3","04ff27c53f12c3af41ca760dd0df1fd02a7a9ae1","c997702dc4fb5689f99f35d3faa44306a3a0be80","75ff8ae2f949fa849a35d6e61762348018c3dda0","278dee286ae1218bc699a48c92d339df3cc21c3a","9602a695a671892579c29c3a96db4d360b117f1b","391e127915ce3c3e38e1cee554fcd0e7ca7f1b93","13a218ec24d230c8eed710b977ea822496ad95b2"]'), inputs.source)
     needs:
       - changes
       - ledger-check
@@ -957,7 +990,7 @@ jobs:
       - name: Checkout measured source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: f3f411bfffe3a48070d887de963766572571eae8
+          ref: ${{ inputs.source }}
           persist-credentials: false
       - name: Verify source and record runner
         run: |-

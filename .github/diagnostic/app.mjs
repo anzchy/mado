@@ -4,16 +4,18 @@ import {readFileSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const {hostedTestNames,parseHostedResult} = await import(pathToFileURL(resolve('scripts/tdd/hosted-app-lane.mjs')));
-const pin = 'f3f411bfffe3a48070d887de963766572571eae8';
+const pin = process.env.SOURCE_SHA;
 const text = path => readFileSync(path,'utf8');
 const json = path => JSON.parse(text(path));
 const same = (a,b,reason) => assert.deepEqual([...a].sort(),[...b].sort(),reason);
-const {source,groups,hosted} = json(new URL('app-groups.json',import.meta.url));
+const inventory = json(new URL('app-groups.json',import.meta.url));
+assert.ok(Object.hasOwn(inventory,pin),'unlisted revision');
+const {source,groups,hosted} = inventory[pin];
 assert.equal(source,pin);
 assert.equal(process.env.SOURCE_SHA,pin);
 same(hosted,hostedTestNames,'hosted inventory');
-same(Object.keys(groups),['1','2','3'],'group counts');
-const all = groups[1][0];
+same(Object.keys(groups),['2'],'group counts');
+const all = groups[2].flat();
 assert.ok(all.every(s=>typeof s==='string' && /^[A-Za-z_]\w*\((?:[A-Za-z_]\w*:)*\)$/.test(s)));
 assert.equal(new Set(all).size,all.length,'duplicate test');
 for (const [n,parts] of Object.entries(groups)) {
@@ -23,7 +25,7 @@ for (const [n,parts] of Object.entries(groups)) {
   assert.ok(parts.some(part=>hosted.every(s=>part.includes(s))),'single hosted owner');
 }
 const [mode,count,index,...args] = process.argv.slice(2);
-assert.ok(/^[123]$/.test(count) && /^[123]$/.test(index) && Number(index)<=Number(count),'bad group');
+assert.ok(count==='2' && /^[123]$/.test(index) && Number(index)<=Number(count),'bad group');
 const selection = groups[count][index-1];
 const filter = '[./](?:'+selection.map(s=>s.replace(/[()]/g,'\\$&')).join('|')+')$';
 const ownsHost = selection.includes(hosted[0]);
