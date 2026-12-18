@@ -1,62 +1,23 @@
 name: CI
+run-name: Wave6 ${{ inputs.arm }} f3f411bf
 on:
-  pull_request:
-  push:
-    branches: [main]
-  # Heavy lanes run here instead of on the Mac mini: `gh workflow run CI --ref <branch>`.
   workflow_dispatch:
     inputs:
-      swift_filter:
-        description: Optional `swift test --filter` pattern; empty runs the whole package suite
-        required: false
-        default: ''
-      app_tests:
-        description: Also build and run the App test bundle
-        type: boolean
-        default: true
-      app_compare_mode:
-        description: Diagnostic hosted App execution (requires app_tests=false)
+      arm:
         type: choice
-        options: [none, hosted]
-        default: none
-      app_compare_scope:
-        description: Comparison behavior set
-        type: choice
-        options: [focus, full]
-        default: focus
-      app_filter:
-        description: Optional App test regex for repeat runs; empty runs the full bundle
-        type: string
-        default: ''
-      app_repeat:
-        description: App repetitions (1–50); values above 1 enable reproduction without retry or quarantine
-        type: number
-        default: 1
-      cold:
-        description: Build from scratch, without restoring the SwiftPM or DerivedData cache
-        type: boolean
-        default: false
-      coverage_cache_seed:
-        description: Seed the coverage build cache from one cold full-package dispatch
-        type: boolean
-        default: false
-
-# A pull request keeps one group per PR and cancels its older runs. Every push to main and every dispatch gets a group
-# of its own (the run id): a shared group would let GitHub replace an older pending main run, leaving that commit
-# without CI.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-# The one coverage rollout switch. While it is off, an upload or download blip of a coverage shard artifact does not fail
-# a job: the gate reports that shard unavailable (#788 item 2). Walking skeleton reads it for the coverage minimum.
+        description: Isolated experiment
+        required: true
+        options:
+          - control
+          - reuse
+permissions:
+  contents: read
+  actions: read
 env:
-  COVERAGE_ENFORCE: 'false' # #631: switch to true only after ten accepted cold runs
-
+  SOURCE_SHA: f3f411bfffe3a48070d887de963766572571eae8
+  ARM: ${{ inputs.arm }}
+  COVERAGE_ENFORCE: "true"
 jobs:
-  # Decides whether the native (macOS) jobs run. Only a pull request whose complete changed-file list is inside the
-  # reviewed documentation/agent allowlist in scripts/ci/native-inputs.mjs skips them; any doubt, and every push or
-  # dispatch, runs everything. Walking skeleton still reports on every run.
   changes:
     name: Native inputs
     runs-on: ubuntu-latest
@@ -66,18 +27,22 @@ jobs:
       pull-requests: read
     outputs:
       native: ${{ steps.classify.outputs.native }}
-      site: ${{ steps.site.outputs.site }}
       release_contents: ${{ steps.classify.outputs.release_contents }}
     steps:
-      # The classifier comes from the base commit, so a pull request cannot loosen the rule that judges it.
       - name: Checkout trusted base
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: f3f411bfffe3a48070d887de963766572571eae8
           path: trusted
           persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C trusted rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Classify changed files
@@ -92,62 +57,89 @@ jobs:
             echo 'native=true' >> "$GITHUB_OUTPUT"
             echo 'release_contents=true' >> "$GITHUB_OUTPUT"
           fi
-      - name: Classify help-site changes
-        id: site
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
-        run: |
-          # A failed file listing runs the check (fail closed). The job itself skips on unrelated PRs.
-          if [ "$CHANGED_FILES" -ge 3000 ]; then
-            echo 'site=true' >> "$GITHUB_OUTPUT"
-          elif ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[] | .filename, .previous_filename | select(. != null)' > "$RUNNER_TEMP/site-files.txt"; then
-            echo 'site=true' >> "$GITHUB_OUTPUT"
-          elif grep -Eq '^(site/|scripts/site/|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/site-files.txt"; then
-            echo 'site=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'site=false' >> "$GITHUB_OUTPUT"
-          fi
-
-  site-content:
-    name: Help-site content
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.site == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse')
+  ledger-check:
+    name: Ledger HTML check
+    runs-on: macos-26
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          fetch-depth: 1
           persist-credentials: false
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Test help-site checker
-        run: node --test scripts/site/check.test.mjs
-      - name: Check help-site content
-        run: node scripts/site/check.mjs
-
-  # The package suite runs as two processes (#391): the non-UI targets, and MadoMacUITests one test at a time,
-  # because its window tests saturate the runner's main actor when Swift Testing runs them in parallel. Each run is
-  # wrapped in scripts/ci/test-watchdog.mjs and the logs, xunit results and stacks are uploaded even when the job fails.
-  # Watchdog margin, against timeout-minutes: 30 (1800 s): the deadline is JOB_STARTED + 1560 s (or 1500 s after the
-  # step starts, if earlier), leaving 240 s: at most 90 s of capture (--capture-seconds default: ps, then `sample`, then
-  # `spindump`, each call cut off at what is left), 15 s TERM grace, KILL, and about 130 s for the upload.
+      - name: Test identity checks
+        run: node --test scripts/name-checks/*.test.mjs scripts/ci/name-checks-ci.test.mjs
+      - name: Test release regressions
+        run: node --test scripts/release/*.test.mjs
+      - name: Check tracked code identity
+        run: node scripts/name-checks/code-name.mjs
+      - name: Check generated feature ledger HTML
+        run: node scripts/ledger/build.mjs --check
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse')
+  design-check:
+    name: Design check
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+          persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Install pinned npm dev dependencies
+        run: npm ci --ignore-scripts
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('./node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Install Playwright Chromium
+        run: |
+          echo 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/80-mado-retries
+          scripts/ci/retry.sh 3 20 npx playwright install --with-deps chromium
+      - name: Check design catalog and journeys
+        run: npm run design:check
   package-tests:
     name: Package tests (non-UI)
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+          persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
       - name: Record job start
         run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Watchdog script tests
@@ -165,35 +157,18 @@ jobs:
           MANIFEST: ${{ hashFiles('Packages/MadoKit/Package.swift', 'Packages/MadoKit/Package.resolved') }}
           INPUTS: ${{ hashFiles('Packages/MadoKit/Package.swift', 'Packages/MadoKit/Package.resolved', 'Packages/MadoKit/Sources/**', 'Packages/MadoKit/Tests/**') }}
         run: node scripts/ci/cache-key.mjs spm-coverage "$MANIFEST" "$INPUTS"
-      - name: Restore SwiftPM build
-        id: spm-restore
-        if: github.event_name != 'push' && !inputs.cold
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: Packages/MadoKit/.build-coverage-atomic
-          key: ${{ steps.spm-key.outputs.key }}
-          restore-keys: ${{ steps.spm-key.outputs.prefix }}
-      - name: Report SwiftPM cache restore
-        run: echo "SwiftPM coverage cache hit=${{ steps.spm-restore.outputs.cache-hit || 'none' }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Clear stale coverage profile
         run: node scripts/ci/package-coverage-clear.mjs
       - name: Record coverage test start
         run: echo "COVERAGE_TEST_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Swift Testing (Core, Application, Infrastructure)
         env:
-          SWIFT_FILTER: ${{ inputs.swift_filter }}
-        run: >-
-          node scripts/ci/test-watchdog.mjs --out ci-logs/package-tests --timeout-seconds 1500
-          --deadline-epoch $((JOB_STARTED + 1560)) --
-          swift test --package-path Packages/MadoKit --scratch-path Packages/MadoKit/.build-coverage-atomic --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip 'MadoMacUITests\.' -Xswiftc -enable-incremental-file-hashing
-          --xunit-output ci-logs/package-tests/xunit.xml ${SWIFT_FILTER:+--filter "$SWIFT_FILTER"}
+          SWIFT_FILTER: ${{ '' }}
+        run: node scripts/ci/test-watchdog.mjs --out ci-logs/package-tests --timeout-seconds 1500 --deadline-epoch $((JOB_STARTED + 1560)) -- swift test --package-path Packages/MadoKit --scratch-path Packages/MadoKit/.build-coverage-atomic --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip 'MadoMacUITests\.' -Xswiftc -enable-incremental-file-hashing --xunit-output ci-logs/package-tests/xunit.xml ${SWIFT_FILTER:+--filter "$SWIFT_FILTER"}
       - name: Export Package coverage
-        run: >-
-          node scripts/ci/package-coverage-export.mjs --shard non-ui --out ci-coverage/non-ui
-          --commit "${{ github.sha }}" --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}"
-          --not-before "$COVERAGE_TEST_STARTED"
+        run: node scripts/ci/package-coverage-export.mjs --shard non-ui --out ci-coverage/non-ui --commit "${{ env.SOURCE_SHA }}" --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}" --not-before "$COVERAGE_TEST_STARTED"
       - name: Upload Package coverage
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         continue-on-error: ${{ env.COVERAGE_ENFORCE != 'true' }}
         with:
           name: package-coverage-non-ui
@@ -201,30 +176,33 @@ jobs:
             ci-coverage/non-ui/coverage.lcov
             ci-coverage/non-ui/metadata.json
           if-no-files-found: error
+          retention-days: 1
       - name: Upload test logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: package-tests-logs
           path: ci-logs/package-tests
           if-no-files-found: warn
-      # A cold full-package dispatch may seed one branch-scoped cache for same-SHA restored validation.
-      - name: Save SwiftPM build
-        if: success() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.cold && inputs.coverage_cache_seed && inputs.swift_filter == ''))
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: Packages/MadoKit/.build-coverage-atomic
-          key: ${{ steps.spm-key.outputs.key }}
-
+          retention-days: 1
   package-macui-tests:
     name: Package tests (MacUI)
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+          persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
       - name: Record job start
         run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Set up Xcode
@@ -237,36 +215,18 @@ jobs:
           MANIFEST: ${{ hashFiles('Packages/MadoKit/Package.swift', 'Packages/MadoKit/Package.resolved') }}
           INPUTS: ${{ hashFiles('Packages/MadoKit/Package.swift', 'Packages/MadoKit/Package.resolved', 'Packages/MadoKit/Sources/**', 'Packages/MadoKit/Tests/**') }}
         run: node scripts/ci/cache-key.mjs spm-coverage "$MANIFEST" "$INPUTS"
-      - name: Restore SwiftPM build
-        id: spm-restore
-        if: github.event_name != 'push' && !inputs.cold
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: Packages/MadoKit/.build-coverage-atomic
-          key: ${{ steps.spm-key.outputs.key }}
-          restore-keys: ${{ steps.spm-key.outputs.prefix }}
-      - name: Report SwiftPM cache restore
-        run: echo "SwiftPM coverage cache hit=${{ steps.spm-restore.outputs.cache-hit || 'none' }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Clear stale coverage profile
         run: node scripts/ci/package-coverage-clear.mjs
       - name: Record coverage test start
         run: echo "COVERAGE_TEST_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Swift Testing (MacUI, serial)
         env:
-          SWIFT_FILTER: ${{ inputs.swift_filter }}
-        run: >-
-          node scripts/ci/test-watchdog.mjs --out ci-logs/package-macui-tests --timeout-seconds 1500
-          --deadline-epoch $((JOB_STARTED + 1560)) --
-          swift test --package-path Packages/MadoKit --scratch-path Packages/MadoKit/.build-coverage-atomic --no-parallel --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all -Xswiftc -enable-incremental-file-hashing
-          --skip '(MadoCoreTests|MadoApplicationTests|MadoInfrastructureTests)\.'
-          --xunit-output ci-logs/package-macui-tests/xunit.xml ${SWIFT_FILTER:+--filter "$SWIFT_FILTER"}
+          SWIFT_FILTER: ${{ '' }}
+        run: node scripts/ci/test-watchdog.mjs --out ci-logs/package-macui-tests --timeout-seconds 1500 --deadline-epoch $((JOB_STARTED + 1560)) -- swift test --package-path Packages/MadoKit --scratch-path Packages/MadoKit/.build-coverage-atomic --no-parallel --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all -Xswiftc -enable-incremental-file-hashing --skip '(MadoCoreTests|MadoApplicationTests|MadoInfrastructureTests)\.' --xunit-output ci-logs/package-macui-tests/xunit.xml ${SWIFT_FILTER:+--filter "$SWIFT_FILTER"}
       - name: Export Package coverage
-        run: >-
-          node scripts/ci/package-coverage-export.mjs --shard macui --out ci-coverage/macui
-          --commit "${{ github.sha }}" --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}"
-          --not-before "$COVERAGE_TEST_STARTED"
+        run: node scripts/ci/package-coverage-export.mjs --shard macui --out ci-coverage/macui --commit "${{ env.SOURCE_SHA }}" --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}" --not-before "$COVERAGE_TEST_STARTED"
       - name: Upload Package coverage
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         continue-on-error: ${{ env.COVERAGE_ENFORCE != 'true' }}
         with:
           name: package-coverage-macui
@@ -274,18 +234,22 @@ jobs:
             ci-coverage/macui/coverage.lcov
             ci-coverage/macui/metadata.json
           if-no-files-found: error
+          retention-days: 1
       - name: Upload test logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: package-macui-tests-logs
           path: ci-logs/package-macui-tests
           if-no-files-found: warn
-
+          retention-days: 1
   package-coverage:
     name: Package coverage
-    needs: [changes, package-tests, package-macui-tests]
-    if: needs.changes.outputs.native == 'true'
+    needs:
+      - changes
+      - package-tests
+      - package-macui-tests
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -293,85 +257,48 @@ jobs:
       actions: read
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Download non-UI Package coverage
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         continue-on-error: ${{ env.COVERAGE_ENFORCE != 'true' }}
         with:
           name: package-coverage-non-ui
           path: ci-coverage/non-ui
       - name: Download MacUI Package coverage
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         continue-on-error: ${{ env.COVERAGE_ENFORCE != 'true' }}
         with:
           name: package-coverage-macui
           path: ci-coverage/macui
-      # #788: after "Re-run failed jobs" a passed shard keeps its artifact from an earlier attempt. The gate accepts it only
-      # when these job records show that shard's job succeeded there at this head and was not re-run since.
-      - name: Read earlier attempts' job records
-        if: github.run_attempt != '1'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          node scripts/ci/package-coverage.mjs --fetch-attempt-jobs ci-coverage/attempt-jobs.json --repo "${{ github.repository }}"
-          --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}"
       - name: Merge and gate Package coverage
-        run: >-
-          node scripts/ci/package-coverage.mjs --root . --input ci-coverage --out ci-coverage/report.md
-          --sha "${{ github.sha }}" --head-sha "${{ github.event.pull_request.head.sha || github.sha }}"
-          --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}"
-          --attempt-jobs ci-coverage/attempt-jobs.json --enforce "$COVERAGE_ENFORCE"
-          --formal "${{ github.event_name != 'workflow_dispatch' || inputs.swift_filter == '' }}"
+        run: node scripts/ci/package-coverage.mjs --root . --input ci-coverage --out ci-coverage/report.md --sha "${{ env.SOURCE_SHA }}" --head-sha "${{ env.SOURCE_SHA }}" --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}" --attempt-jobs ci-coverage/attempt-jobs.json --enforce "$COVERAGE_ENFORCE" --formal "${{ github.event_name != 'workflow_dispatch' || '' == '' }}"
       - name: Upload Package coverage report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: package-coverage-report
           path: ci-coverage/report.md
           if-no-files-found: warn
-
-  # Ledger and identity checks, plus release regressions, run on every event and are required by Walking skeleton.
-  # Release regressions exercise the macOS workflow shell (Bash 3.2 and BSD tools), so this job uses macOS too.
-  ledger-check:
-    name: Ledger HTML check
-    runs-on: macos-26
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-      - name: Test identity checks
-        run: node --test scripts/name-checks/*.test.mjs scripts/ci/name-checks-ci.test.mjs
-      - name: Test release regressions
-        run: node --test scripts/release/*.test.mjs
-      - name: Check tracked code identity
-        run: node scripts/name-checks/code-name.mjs
-      - name: Check generated feature ledger HTML
-        run: node scripts/ledger/build.mjs --check
-
-  # One unsigned build with incremental hashing and a product identity check. Build-for-testing supplies
-  # both the app and the test bundles. Only a dispatch with app_tests=false uses build and skips tests.
-  # Walking skeleton checks the unsigned step, App run outcome and entire App job.
+          retention-days: 1
   app-tests:
     name: App tests
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control'
     runs-on: macos-26
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.app_repeat > 1 && 120 || 45 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 1 > 1 && 120 || 45 }}
     outputs:
       unsigned_build: ${{ steps.unsigned-build.outcome }}
       app_test_step: ${{ steps.app-run.outcome }}
@@ -379,18 +306,23 @@ jobs:
       app_formal: ${{ steps.app-report.outputs.formal }}
       app_diagnostic: ${{ steps.app-report.outputs.diagnostic }}
     steps:
-      - name: Record repeat job start
-        if: github.event_name == 'workflow_dispatch' && inputs.app_repeat > 1
-        run: echo "APP_JOB_STARTED_MS=$(node -p 'Date.now()')" >> "$GITHUB_ENV"
       - name: Record App crash window start
-        # Crash reports written from here on belong to this job (#732).
         run: echo "APP_CRASH_SINCE_MS=$(node -p 'Date.now()')" >> "$GITHUB_ENV"
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+          persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
       - name: Validate App repeat input
         if: github.event_name == 'workflow_dispatch'
         env:
-          APP_REPEAT: ${{ inputs.app_repeat }}
+          APP_REPEAT: ${{ 1 }}
         run: node scripts/ci/app-repeat.mjs --validate
       - name: Set up Xcode
         uses: ./.github/actions/xcode-setup
@@ -400,63 +332,52 @@ jobs:
           MANIFEST: ${{ hashFiles('project.yml', '.github/actions/xcode-setup/action.yml', 'Packages/MadoKit/Package.swift', 'Packages/MadoKit/Package.resolved') }}
           INPUTS: ${{ hashFiles('project.yml', '.github/actions/xcode-setup/action.yml', 'Packages/MadoKit/Package.swift', 'Packages/MadoKit/Package.resolved', 'App/**', 'AppTests/**', 'Packages/MadoKit/Sources/**') }}
         run: node scripts/ci/cache-key.mjs dd "$MANIFEST" "$INPUTS"
-      - name: Restore DerivedData
-        if: github.event_name != 'push' && !inputs.cold
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: .build/dd-ci
-          key: ${{ steps.dd-key.outputs.key }}
-          restore-keys: ${{ steps.dd-key.outputs.prefix }}
       - name: Build unsigned app
         id: unsigned-build
         env:
-          BUILD_ACTION: ${{ (github.event_name != 'workflow_dispatch' || inputs.app_tests) && 'build-for-testing' || 'build' }}
-        # Keep product identity in this outcome as well as the complete App job result.
+          BUILD_ACTION: ${{ (github.event_name != 'workflow_dispatch' || true) && 'build-for-testing' || 'build' }}
         run: |
+          # shellcheck disable=SC2016
+          # shellcheck disable=SC2016
           xcodebuild "$BUILD_ACTION" -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath .build/dd-ci 'OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing'
           node scripts/name-checks/built-product.mjs .build/dd-ci/Build/Products/Debug/Mado.app --entitlements App/Resources/Mado.entitlements
       - name: Build App tests
-        if: github.event_name != 'workflow_dispatch' || inputs.app_tests
-        # The unsigned build also built both bundles. Keep this step for build-only dispatch evidence.
+        if: github.event_name != 'workflow_dispatch' || true
         run: |
           products=.build/dd-ci/Build/Products/Debug
           test -x "$products/MadoAppTests.xctest/Contents/MacOS/MadoAppTests"
           test -x "$products/Mado.app/Contents/PlugIns/MadoHostedFocusTests.xctest/Contents/MacOS/MadoHostedFocusTests"
       - name: Run App tests
         id: app-run
-        if: github.event_name != 'workflow_dispatch' || inputs.app_tests
-        # The runner is the only job on its machine, so the local heavy lock is not needed.
+        if: github.event_name != 'workflow_dispatch' || true
         env:
-          MADO_HEAVY_LOCK_HELD: '1'
-          MADO_HEAVY_CI_TOP_LEVEL: '1'
+          MADO_HEAVY_LOCK_HELD: "1"
+          MADO_HEAVY_CI_TOP_LEVEL: "1"
           MADO_HEAVY_STATUS_PATH: .build/app-heavy-cleanup-${{ github.run_id }}-${{ github.run_attempt }}.json
-          MADO_HOST_OWNERSHIP_REQUIRED: '1'
+          MADO_HOST_OWNERSHIP_REQUIRED: "1"
           MADO_HOST_EXECUTABLE: .build/dd-ci/Build/Products/Debug/Mado.app/Contents/MacOS/Mado
           MADO_APP_RESULT_PATH: .build/app-result.json
           MADO_APP_RESULT_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-          REPEAT_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.app_repeat > 1 }}
-          APP_FILTER: ${{ inputs.app_filter }}
-          APP_REPEAT: ${{ inputs.app_repeat }}
-        run: |
-          set -o pipefail
+          REPEAT_ENABLED: ${{ github.event_name == 'workflow_dispatch' && 1 > 1 }}
+          APP_FILTER: ${{ '' }}
+          APP_REPEAT: ${{ 1 }}
+          MADO_APP_LANE_NO_RETRY: "1"
+        run: |-
           mkdir -p .build
-          {
-            if [ "$REPEAT_ENABLED" = true ]; then
-              export APP_REPEAT_DEADLINE_MS=$((APP_JOB_STARTED_MS + 6900000))
-              MADO_HEAVY_LOCK_EXEC_SECS=6900 scripts/heavy-lock.sh node scripts/ci/app-repeat.mjs
-            else
-              MADO_HEAVY_LOCK_EXEC_SECS=2400 scripts/heavy-lock.sh node scripts/tdd/app-lane.mjs
-            fi
-          } 2>&1 | tee .build/app-tests.log
+          MADO_HEAVY_LOCK_EXEC_SECS=2400 scripts/heavy-lock.sh node scripts/tdd/app-lane.mjs >.build/control.out 2>.build/control.err
+          node -e 'const c=JSON.parse(require("fs").readFileSync(process.env.MADO_HEAVY_STATUS_PATH)); if(c.cleanup!=="complete"||c.timedOut!==false||c.drainExpired!==false||c.commandExit!==0) process.exit(1)'
+      - name: Keep App streams
+        if: always()
+        run: cat .build/control.out .build/control.err >.build/app-tests.log
       - name: Report App test evidence
         id: app-report
         if: always()
         env:
           EVENT_NAME: ${{ github.event_name }}
-          APP_TESTS: ${{ inputs.app_tests }}
+          APP_TESTS: ${{ true }}
           APP_TEST_STEP: ${{ steps.app-run.outcome }}
-          APP_FILTER: ${{ inputs.app_filter }}
-          APP_REPEAT: ${{ inputs.app_repeat }}
+          APP_FILTER: ${{ '' }}
+          APP_REPEAT: ${{ 1 }}
           APP_RESULT_PATH: .build/app-result.json
           APP_RESULT_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
@@ -464,35 +385,22 @@ jobs:
       - name: Upload first App attempt
         continue-on-error: true
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: app-lane-attempt1
           path: .build/app-lane-attempt1.log
           include-hidden-files: true
           if-no-files-found: ignore
-      - name: Upload App repeat logs
-        continue-on-error: true
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.app_tests && inputs.app_repeat > 1
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: app-repeat
-          path: .build/app-repeat
-          include-hidden-files: true
-          if-no-files-found: warn
+          retention-days: 1
       - name: Summarize App crash evidence
-        # Evidence only (#732): states signal/status, the unfinished test and the exception text; never changes the result.
         continue-on-error: true
         if: always()
         env:
           APP_TEST_STEP: ${{ steps.app-run.outcome }}
-        run: >-
-          node scripts/ci/app-crash-evidence.mjs --log .build/app-tests.log --result .build/app-result.json
-          --since-ms "$APP_CRASH_SINCE_MS" --outcome "$APP_TEST_STEP" --out .build/crash-evidence
-          --reports-dir "$HOME/Library/Logs/DiagnosticReports" --reports-dir /Library/Logs/DiagnosticReports
+        run: node scripts/ci/app-crash-evidence.mjs --log .build/app-tests.log --result .build/app-result.json --since-ms "$APP_CRASH_SINCE_MS" --outcome "$APP_TEST_STEP" --out .build/crash-evidence --reports-dir "$HOME/Library/Logs/DiagnosticReports" --reports-dir /Library/Logs/DiagnosticReports
       - name: Upload App crash evidence
-        continue-on-error: true
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: app-crash-evidence
           path: |
@@ -501,75 +409,44 @@ jobs:
             .build/crash-evidence
             .build/hosted-*/result.xcresult
             .build/layout-evidence
+            .build/control.out
+            .build/control.err
+            .build/app-heavy-cleanup-*.json
+            .build/hosted-*/process.json
+            .build/hosted-*/tests.json
+            .build/hosted-*/summary.json
+            .build/hosted-*/execution.log
           include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Save DerivedData
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: .build/dd-ci
-          key: ${{ steps.dd-key.outputs.key }}
-
-  # PR-time Release build (#861). When a pull request changes what decides the shipped app's contents or entitlements
-  # (the filter in scripts/release/release-contents.mjs, applied by the trusted base classifier above), build Release
-  # with the release workflow's own script, ad-hoc signed, and run its entitlement, product-identity and package checks.
-  # No secrets and no signing identity; the build step prints what an ad-hoc build cannot check. Every other pull
-  # request, push and dispatch skips this job at the job level, so it reports as skipped (never pending) and costs no
-  # runner time. A base classifier without the release_contents output runs it.
-  release-build:
-    name: Release build (ad-hoc)
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.release_contents != 'false'
-    runs-on: macos-26
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          # The build number is the commit count, as on the tag path.
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Read the version and build
-        run: scripts/release/release-build.sh version
-      - name: Set up Xcode
-        uses: ./.github/actions/xcode-setup
-      - name: Download Sparkle tools
-        run: scripts/release/release-build.sh sparkle-tools
-      - name: Build Release (ad-hoc)
-        run: scripts/release/release-build.sh build ad-hoc
-      - name: Bundle Sparkle's licence
-        run: scripts/release/release-build.sh licence
-      - name: Check entitlements
-        run: scripts/release/release-build.sh check-entitlements
-      - name: Check product identity for release
-        run: scripts/release/release-build.sh check-identity
-      - name: Check package contents
-        run: scripts/release/release-build.sh check-package
-
-  # The required check on main keeps its name. scripts/ci/walking-skeleton.mjs decides: the classifier and the ledger
-  # check must have succeeded, and then every native job and App execution succeeded, or the trusted classifier
-  # found no native input and every native job skipped. Build-only dispatches are explicitly diagnostic.
-  # A head-workflow minimum enforces native PR/main App job and run-step success during rollout, even with an old
-  # permissive base. Other verdict rules come from the trusted base commit. A base without the script gets a stricter
-  # inline rule: every job, the unsigned build and the App test step succeeded, no skip.
+          if-no-files-found: error
+          retention-days: 1
   walking-skeleton:
     name: Walking skeleton
-    if: always()
-    needs: [changes, ledger-check, package-tests, package-macui-tests, package-coverage, app-tests]
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'control'
+    needs:
+      - changes
+      - ledger-check
+      - package-tests
+      - package-macui-tests
+      - package-coverage
+      - app-tests
+      - design-check
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
       - name: Checkout trusted base
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: f3f411bfffe3a48070d887de963766572571eae8
           path: trusted
           persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C trusted rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
       - name: Require the ledger check, package tests and App tests
         env:
           CHANGES: ${{ needs.changes.result }}
@@ -578,18 +455,21 @@ jobs:
           PACKAGE: ${{ needs.package-tests.result }}
           MACUI: ${{ needs.package-macui-tests.result }}
           COVERAGE: ${{ needs.package-coverage.result }}
-          SWIFT_FILTER: ${{ inputs.swift_filter }}
+          SWIFT_FILTER: ${{ '' }}
           APP_JOB: ${{ needs.app-tests.result }}
           UNSIGNED_BUILD: ${{ needs.app-tests.outputs.unsigned_build }}
           APP_TEST_STEP: ${{ needs.app-tests.outputs.app_test_step }}
           APP_RETRIED: ${{ needs.app-tests.outputs.app_retried }}
           APP_FORMAL: ${{ needs.app-tests.outputs.app_formal }}
           APP_DIAGNOSTIC: ${{ needs.app-tests.outputs.app_diagnostic }}
-          APP_FILTER: ${{ inputs.app_filter }}
-          APP_REPEAT: ${{ inputs.app_repeat }}
+          APP_FILTER: ${{ '' }}
+          APP_REPEAT: ${{ 1 }}
           EVENT_NAME: ${{ github.event_name }}
-          APP_TESTS: ${{ inputs.app_tests }}
+          APP_TESTS: ${{ true }}
+          DESIGN: ${{ needs.design-check.result }}
         run: |
+          test "$DESIGN" = success
+          test "$APP_RETRIED" = false
           if [ "$NATIVE" = true ]; then
             if [ "$COVERAGE_ENFORCE" = true ] && { [ "$EVENT_NAME" != workflow_dispatch ] || [ -z "$SWIFT_FILTER" ]; }; then
               if [ "$COVERAGE" != success ]; then
@@ -628,103 +508,479 @@ jobs:
             done
             echo 'walking-skeleton: PASS (strict fallback: every job, the unsigned build and the App test step succeeded)'
           fi
-
-  design-check:
-    name: Design check
-    if: github.event_name != 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  spm-producer:
+    runs-on: macos-26
+    timeout-minutes: 30
+    outputs:
+      archive_sha256: ${{ steps.product.outputs.sha256 }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - name: Checkout measured source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+          persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
+      - name: Checkout fixed diagnostic revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: .pilot
+          persist-credentials: false
+          sparse-checkout: .github/diagnostic
+      - name: Verify diagnostic pin
+        run: test "$(git -C .pilot rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-          cache: npm
-      - name: Install pinned npm dev dependencies
-        run: npm ci --ignore-scripts
-      - name: Playwright version
-        id: playwright
-        run: echo "version=$(node -p "require('./node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Restore Playwright browsers
-        if: github.event_name != 'push'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      # Downloads Chromium only when the cache missed; the system packages are installed every time.
-      # #788: Playwright's apt calls retry their downloads, and the whole install is tried up to 3 times (20 s, then 40 s).
-      - name: Install Playwright Chromium
+      - uses: ./.github/actions/xcode-setup
+      - name: Verify atomic coverage
+        run: node scripts/ci/coverage-atomic-verify.mjs
+      - name: Build and freeze test product once
+        env:
+          HEAD_SHA: ${{ env.SOURCE_SHA }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          echo 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/80-mado-retries
-          scripts/ci/retry.sh 3 20 npx playwright install --with-deps chromium
-      - name: Save Playwright browsers
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          scripts/heavy-lock.sh node .pilot/.github/diagnostic/spm-reuse-runner.mjs produce --head "$HEAD_SHA" --scratch "$PWD/Packages/MadoKit/.build-spm-producer" --out "$PWD/.build/spm-producer"
+      - name: Export immutable archive digest
+        id: product
+        run: |
+          node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync(".build/spm-producer/producer.json"));fs.appendFileSync(process.env.GITHUB_OUTPUT,"sha256="+p.archive.sha256+"\n")'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - name: Check design catalog and journeys
-        run: npm run design:check
-
-  app-host-comparison:
-    name: App host comparison
-    if: github.event_name == 'workflow_dispatch' && inputs.app_compare_mode == 'hosted' && !inputs.app_tests
+          name: spm-product-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/spm-producer/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Preserve first producer failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: producer-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |-
+            .build/spm-producer/*.log
+            .build/spm-producer/product.json
+          retention-days: 1
+          if-no-files-found: warn
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    needs:
+      - changes
+  spm-macui:
+    needs:
+      - spm-producer
     runs-on: macos-26
-    timeout-minutes: 120
-    permissions:
-      contents: read
-    env:
-      MADO_HEAVY_LOCK_HELD: '1'
-      MADO_APP_LANE_NO_RETRY: '1'
-      APP_COMPARE_MODE: ${{ inputs.app_compare_mode }}
-      APP_COMPARE_SCOPE: ${{ inputs.app_compare_scope }}
-      APP_REPEAT: ${{ inputs.app_repeat }}
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Checkout measured source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
           persist-credentials: false
-      - name: Record comparison job start
-        run: echo "APP_JOB_STARTED_MS=$(node -p 'Date.now()')" >> "$GITHUB_ENV"
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
+      - name: Checkout fixed diagnostic revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: .pilot
+          persist-credentials: false
+          sparse-checkout: .github/diagnostic
+      - name: Verify diagnostic pin
+        run: test "$(git -C .pilot rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/xcode-setup
+      - name: Verify atomic coverage
+        run: node scripts/ci/coverage-atomic-verify.mjs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: spm-product-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/spm-artifact
+      - name: Check policy binding
+        run: |-
+          mkdir -p .build
+          cp .pilot/.github/diagnostic/policy.json .build/spm-skip-policy.json
+          echo "23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d  .build/spm-skip-policy.json" | shasum -a 256 -c -
+      - name: Restore and execute original MacUI group
+        env:
+          HEAD_SHA: ${{ env.SOURCE_SHA }}
+          ARCHIVE_SHA: ${{ needs.spm-producer.outputs.archive_sha256 }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          scripts/heavy-lock.sh node .pilot/.github/diagnostic/spm-reuse-runner.mjs consume --head "$HEAD_SHA" --group macui --artifact-dir "$PWD/.build/spm-artifact" --sha "$ARCHIVE_SHA" --scratch "$PWD/Packages/MadoKit/.build-spm-macui" --out "$PWD/.build/spm-macui" --skip-policy "$PWD/.build/spm-skip-policy.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: spm-macui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/spm-macui/
+          if-no-files-found: error
+          retention-days: 1
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+  spm-non-ui:
+    needs:
+      - spm-producer
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout measured source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+          persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
+      - name: Checkout fixed diagnostic revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: .pilot
+          persist-credentials: false
+          sparse-checkout: .github/diagnostic
+      - name: Verify diagnostic pin
+        run: test "$(git -C .pilot rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Watchdog script tests
+        run: node --test scripts/ci/*.test.mjs
+      - name: Test macOS device tools
+        timeout-minutes: 2
+        run: node --test scripts/device/tests/macos.test.cjs
+      - uses: ./.github/actions/xcode-setup
+      - name: Verify atomic coverage
+        run: node scripts/ci/coverage-atomic-verify.mjs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: spm-product-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/spm-artifact
+      - name: Check policy binding
+        run: |-
+          mkdir -p .build
+          cp .pilot/.github/diagnostic/policy.json .build/spm-skip-policy.json
+          echo "23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d  .build/spm-skip-policy.json" | shasum -a 256 -c -
+      - name: Restore and execute original non-UI group
+        env:
+          HEAD_SHA: ${{ env.SOURCE_SHA }}
+          ARCHIVE_SHA: ${{ needs.spm-producer.outputs.archive_sha256 }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          scripts/heavy-lock.sh node .pilot/.github/diagnostic/spm-reuse-runner.mjs consume --head "$HEAD_SHA" --group non-ui --artifact-dir "$PWD/.build/spm-artifact" --sha "$ARCHIVE_SHA" --scratch "$PWD/Packages/MadoKit/.build-spm-nonui" --out "$PWD/.build/spm-nonui" --skip-policy "$PWD/.build/spm-skip-policy.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: spm-nonui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/spm-nonui/
+          if-no-files-found: error
+          retention-days: 1
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+  spm-aggregate:
+    needs:
+      - spm-producer
+      - spm-macui
+      - spm-non-ui
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: Checkout measured source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+          persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
+      - name: Checkout fixed diagnostic revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: .pilot
+          persist-credentials: false
+          sparse-checkout: .github/diagnostic
+      - name: Verify diagnostic pin
+        run: test "$(git -C .pilot rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/xcode-setup
+      - name: Verify atomic coverage
+        run: node scripts/ci/coverage-atomic-verify.mjs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: spm-product-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/spm-artifact
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: spm-macui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/spm-results/macui
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: spm-nonui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/spm-results/non-ui
+      - name: Check policy binding
+        run: |-
+          mkdir -p .build
+          cp .pilot/.github/diagnostic/policy.json .build/spm-skip-policy.json
+          echo "23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d  .build/spm-skip-policy.json" | shasum -a 256 -c -
+      - name: Check both first results and merge coverage
+        env:
+          HEAD_SHA: ${{ env.SOURCE_SHA }}
+          ARCHIVE_SHA: ${{ needs.spm-producer.outputs.archive_sha256 }}
+          RUN_ID: ${{ github.run_id }}
+          POLICY_SHA: 23e6cc7b159641982b11e187201ef5414448efc669350725d625e31f2f98703d
+        run: |
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          scripts/heavy-lock.sh node .pilot/.github/diagnostic/spm-reuse-runner.mjs aggregate --head "$HEAD_SHA" --artifact-dir "$PWD/.build/spm-artifact" --sha "$ARCHIVE_SHA" --macui "$PWD/.build/spm-results/macui" --non-ui "$PWD/.build/spm-results/non-ui" --scratch "$PWD/Packages/MadoKit/.build-spm-aggregate" --out "$PWD/.build/spm-aggregate" --skip-policy "$PWD/.build/spm-skip-policy.json" --skip-policy-sha "$POLICY_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: spm-aggregate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/spm-aggregate/
+          if-no-files-found: error
+          retention-days: 1
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+  app-producer:
+    name: App build and archive
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    needs:
+      - changes
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      sha: ${{ steps.pack.outputs.sha }}
+      unsigned: ${{ steps.unsigned-build.outcome }}
+    steps:
+      - name: Checkout measured source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+          persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
+      - name: Set up Xcode
+        uses: ./.github/actions/xcode-setup
+      - name: Build unsigned app
+        id: unsigned-build
+        env:
+          BUILD_ACTION: ${{ (github.event_name != 'workflow_dispatch' || true) && 'build-for-testing' || 'build' }}
+        run: |
+          # shellcheck disable=SC2016
+          # shellcheck disable=SC2016
+          xcodebuild "$BUILD_ACTION" -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -derivedDataPath .build/dd-ci 'OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing'
+          node scripts/name-checks/built-product.mjs .build/dd-ci/Build/Products/Debug/Mado.app --entitlements App/Resources/Mado.entitlements
+      - name: Build App tests
+        if: github.event_name != 'workflow_dispatch' || true
+        run: |
+          products=.build/dd-ci/Build/Products/Debug
+          test -x "$products/MadoAppTests.xctest/Contents/MacOS/MadoAppTests"
+          test -x "$products/Mado.app/Contents/PlugIns/MadoHostedFocusTests.xctest/Contents/MacOS/MadoHostedFocusTests"
+      - name: Freeze relocatable App products
+        id: pack
+        run: |-
+          cd .build/dd-ci
+          test -f Build/Products/Mado_macosx26.5-arm64.xctestrun
+          python3 - <<'PY'
+          import pathlib, os, stat
+          root=pathlib.Path("Build/Products").resolve(strict=True)
+          for p in root.rglob("*"):
+           if p.is_symlink():
+            if os.path.isabs(os.readlink(p)) or root not in p.resolve(strict=True).parents: raise SystemExit("invalid product link")
+           elif not p.is_dir() and not (p.is_file() and p.stat().st_nlink==1): raise SystemExit("unexpected product entry")
+          PY
+          COPYFILE_DISABLE=1 tar -cf ../app.tar Build/Products
+          stat -f "%z bytes" ../app.tar
+          echo "sha=$(shasum -a 256 ../app.tar | cut -d " " -f1)" >> "$GITHUB_OUTPUT"
+      - name: Upload app-products
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: app-products-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/app.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+  app-group:
+    name: app-${{ matrix.count }}-${{ matrix.index }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    needs:
+      - app-producer
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - count: 1
+            index: 1
+          - count: 2
+            index: 1
+          - count: 2
+            index: 2
+          - count: 3
+            index: 1
+          - count: 3
+            index: 2
+          - count: 3
+            index: 3
+    steps:
+      - name: Checkout measured source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+          persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
+      - name: Checkout fixed diagnostic revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: .pilot
+          persist-credentials: false
+          sparse-checkout: .github/diagnostic
+      - name: Verify diagnostic pin
+        run: test "$(git -C .pilot rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Set up Xcode
         uses: ./.github/actions/xcode-setup
-      - name: Build comparison mechanism
-        env:
-          MADO_HEAVY_CI_TOP_LEVEL: '1'
-          MADO_HEAVY_STATUS_PATH: .build/host-build-cleanup-${{ github.run_id }}-${{ github.run_attempt }}.json
-        run: scripts/heavy-lock.sh node scripts/ci/hosted-build.mjs
-      - name: Host ownership integration
-        env:
-          MADO_HEAVY_CI_TOP_LEVEL: '1'
-          MADO_HEAVY_CI_BOUNDARY_REQUIRED: '1'
-          MADO_HEAVY_STATUS_PATH: .build/host-integration-cleanup-${{ github.run_id }}-${{ github.run_attempt }}.json
-        run: scripts/heavy-lock.sh node scripts/tdd/node-lane.mjs scripts/ci/integration/*.test.mjs > .build/host-ownership-integration.tap 2>&1
-      - name: Verify hosted cancellation ownership
-        env:
-          MADO_HEAVY_CI_TOP_LEVEL: '1'
-          MADO_HEAVY_STATUS_PATH: .build/host-cancel-cleanup-${{ github.run_id }}-${{ github.run_attempt }}.json
-        run: scripts/heavy-lock.sh node scripts/ci/hosted-cancel-probe.mjs
-      - name: Run App host comparison
-        env:
-          MADO_HEAVY_CI_TOP_LEVEL: '1'
-          MADO_HEAVY_LOCK_EXEC_SECS: '6900'
-          MADO_HEAVY_STATUS_PATH: .build/host-compare-cleanup-${{ github.run_id }}-${{ github.run_attempt }}.json
-        run: scripts/heavy-lock.sh node scripts/ci/app-compare.mjs
-      - name: Upload App host comparison
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: app-host-comparison-${{ inputs.app_compare_mode }}-${{ inputs.app_compare_scope }}
+          name: app-products-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .build/restored
+      - name: Verify and restore App
+        env:
+          DIGEST: ${{ needs.app-producer.outputs.sha }}
+        run: |-
+          echo "$DIGEST  .build/restored/app.tar" | shasum -a 256 -c -
+          mkdir .build/dd-ci
+          tar -xf .build/restored/app.tar -C .build/dd-ci
+          node scripts/name-checks/built-product.mjs .build/dd-ci/Build/Products/Debug/Mado.app --entitlements App/Resources/Mado.entitlements
+      - name: Run one App group
+        id: execute
+        env:
+          MADO_APP_LANE_NO_RETRY: "1"
+          MADO_HOST_OWNERSHIP_REQUIRED: "1"
+          MADO_HEAVY_LOCK_HELD: "1"
+          MADO_HEAVY_CI_TOP_LEVEL: "1"
+          MADO_HEAVY_LOCK_EXEC_SECS: "2400"
+          MADO_HEAVY_STATUS_PATH: .build/cleanup.json
+          MADO_HOST_EXECUTABLE: .build/dd-ci/Build/Products/Debug/Mado.app/Contents/MacOS/Mado
+          MADO_APP_RESULT_PATH: .build/app-result.json
+          MADO_APP_RESULT_ID: ${{ github.run_id }}-${{ github.run_attempt }}-app-${{ matrix.count }}-${{ matrix.index }}
+          COUNT: ${{ matrix.count }}
+          GROUP: ${{ matrix.index }}
+        run: |-
+          filter=$(node .pilot/.github/diagnostic/app.mjs select "$COUNT" "$GROUP")
+          test -n "$filter"
+          scripts/heavy-lock.sh node scripts/tdd/app-lane.mjs "$filter" >.build/group.out 2>.build/group.err
+      - name: Check App outcomes
+        env:
+          MADO_APP_LANE_NO_RETRY: "1"
+          MADO_HOST_OWNERSHIP_REQUIRED: "1"
+          MADO_HEAVY_LOCK_HELD: "1"
+          MADO_HEAVY_CI_TOP_LEVEL: "1"
+          MADO_HEAVY_LOCK_EXEC_SECS: "2400"
+          MADO_HEAVY_STATUS_PATH: .build/cleanup.json
+          MADO_HOST_EXECUTABLE: .build/dd-ci/Build/Products/Debug/Mado.app/Contents/MacOS/Mado
+          MADO_APP_RESULT_PATH: .build/app-result.json
+          MADO_APP_RESULT_ID: ${{ github.run_id }}-${{ github.run_attempt }}-app-${{ matrix.count }}-${{ matrix.index }}
+          COUNT: ${{ matrix.count }}
+          GROUP: ${{ matrix.index }}
+        run: |-
+          node .pilot/.github/diagnostic/app.mjs verify "$COUNT" "$GROUP" .build/group.out .build/group.err .build/app-result.json "$MADO_APP_RESULT_ID"
+          node -e 'const c=require("./.build/cleanup.json"); if(c.cleanup!=="complete"||c.timedOut!==false||c.drainExpired!==false||c.commandExit!==0) process.exit(1)'
+      - name: Upload app-${{ matrix.count }}-${{ matrix.index }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: app-${{ matrix.count }}-${{ matrix.index }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            .build/app-compare*
-            .build/app-repeat
-            .build/hosted-*
-            .build/host-ownership-integration.tap
+            .build/group.out
+            .build/group.err
+            .build/app-result.json
+            .build/cleanup.json
+            .build/hosted-*/process.json
+            .build/hosted-*/result.xcresult
+            .build/hosted-*/tests.json
+            .build/hosted-*/summary.json
+            .build/hosted-*/execution.log
+          if-no-files-found: error
+          retention-days: 1
           include-hidden-files: true
-          if-no-files-found: warn
+        if: always()
+  compare:
+    name: Check experiment outcomes
+    if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/1130-wave6-hosted-pilot' && github.run_attempt == '1' && (inputs.arm == 'control' || inputs.arm == 'reuse') && inputs.arm == 'reuse'
+    needs:
+      - changes
+      - ledger-check
+      - design-check
+      - spm-producer
+      - spm-macui
+      - spm-non-ui
+      - spm-aggregate
+      - app-producer
+      - app-group
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout measured source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: f3f411bfffe3a48070d887de963766572571eae8
+          persist-credentials: false
+      - name: Verify source and record runner
+        run: |-
+          test "$(git -C . rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "source=$SOURCE_SHA harness=$GITHUB_SHA id=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT arm=$ARM job=$GITHUB_JOB"
+          echo "runner=$RUNNER_NAME os=$RUNNER_OS arch=$RUNNER_ARCH image=${ImageOS:-unknown}/${ImageVersion:-unknown}"
+          uname -m
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Require all jobs and apply integration checks
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          CHANGES: ${{ needs.changes.result }}
+          NATIVE: ${{ needs.changes.outputs.native }}
+          LEDGER: ${{ needs.ledger-check.result }}
+          PACKAGE: ${{ needs.spm-non-ui.result }}
+          MACUI: ${{ needs.spm-macui.result }}
+          APP_JOB: ${{ needs.app-group.result }}
+          UNSIGNED_BUILD: ${{ needs.app-producer.outputs.unsigned }}
+          APP_TEST_STEP: ${{ needs.app-group.result }}
+          EVENT_NAME: ${{ github.event_name }}
+          APP_DIAGNOSTIC: "true"
+          APP_TESTS: "true"
+        run: |-
+          node -e 'const n=JSON.parse(process.env.RESULTS); if (Object.keys(n).length!==9||Object.values(n).some(j=>j.result!=="success")) throw Error("missing or failed pilot job")'
+          node scripts/ci/walking-skeleton.mjs
+          echo "Pilot execution only. Cross-run parity review still required."
