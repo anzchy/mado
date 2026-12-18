@@ -3,7 +3,8 @@ import MadoApplication
 import MadoCore
 
 @MainActor public enum GridWindowIdentity {
-    public static func showFolder(_ folder: URL, in window: NSWindow) {
+    /// Stub (600F-WI-1): `realFolder` is accepted and ignored.
+    public static func showFolder(_ folder: URL, in window: NSWindow, realFolder: URL? = nil) {
         window.representedURL = folder
         window.title = folder.lastPathComponent
     }
