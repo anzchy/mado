@@ -391,14 +391,17 @@ export function produceArtifact({ root, head, scratch, output, env = process.env
   const bin = version('swift', ['build', ...common, '--show-bin-path'], options);
   const binary = binaryPath(scratch, bin);
   const manifest = freezeProduct(scratch, { head, host, binary: path.relative(scratch, binary) });
+  // Listing tests may replan and mutate SwiftPM bookkeeping. Seal and verify
+  // the entire pristine build before discovery touches the working copy.
+  fs.writeFileSync(path.join(output, 'product.json'), JSON.stringify(manifest, null, 2) + '\n');
+  checkDiskBudget(availableBytes(), 'during');
+  const archive = archiveProduct(scratch, path.join(output, 'product.tar'), manifest);
   const listed = call('swift', ['test', ...common, 'list', '--skip-build'], options);
   const binaryIDs = parseTestList(listed.stdout);
   compareTests(binaryIDs, { macui: binaryIDs.filter(id => id.startsWith('MadoMacUITests.')),
     'non-ui': binaryIDs.filter(id => !id.startsWith('MadoMacUITests.')) });
   fs.writeFileSync(path.join(output, 'binary-test-list.log'), listed.stdout + listed.stderr);
-  fs.writeFileSync(path.join(output, 'product.json'), JSON.stringify(manifest, null, 2) + '\n');
-  checkDiskBudget(availableBytes(), 'during');
-  const archive = archiveProduct(scratch, path.join(output, 'product.tar'), manifest);
+  if (digest(binary) !== manifest.binarySha256) throw new Error('producer binary changed during discovery');
   const result = { head, host, manifest, binaryIDs, archive: { path: path.join(output, 'product.tar'), ...archive },
     build: { firstExit: build.firstExit, attempts: build.attempts, durationMs: build.durationMs } };
   fs.writeFileSync(path.join(output, 'producer.json'), JSON.stringify(result, null, 2) + '\n');
@@ -431,7 +434,36 @@ export function consumeArtifact({ root, head, producer, group, scratch, output, 
   const bin = version('swift', ['build', ...common, '--show-bin-path'], options);
   const binary = binaryPath(scratch, bin);
   if (digest(binary) !== producer.manifest.binarySha256) throw new Error('restored binary mismatch');
+  const codecov = path.join(bin, 'codecov');
+  const packageRaw = path.join(root, 'Packages', 'MadoKit', 'default.profraw');
+  const listingFiles = () => {
+    const stat = p => fs.lstatSync(p, { throwIfNoEntry: false });
+    const files = stat(packageRaw) ? [[packageRaw, 'package.profraw']] : [];
+    if (stat(codecov)) {
+      if (!stat(codecov).isDirectory() || fs.realpathSync(codecov) !== codecov)
+        throw new Error('invalid coverage directory');
+      for (const name of fs.readdirSync(codecov)) {
+        if (name.endsWith('.profraw') || name.endsWith('.profdata'))
+          files.push([path.join(codecov, name), name]);
+      }
+    }
+    return files;
+  };
+  if (listingFiles().length) throw new Error('pre-existing profile before discovery');
   const listed = call('swift', ['test', ...common, 'list', '--skip-build'], options);
+  if (digest(binary) !== producer.manifest.binarySha256) throw new Error('consumer binary changed during discovery');
+  // SwiftPM can profile enumeration. Preserve those files outside the measured lane.
+  const discovery = path.join(output, 'discovery');
+  fs.mkdirSync(discovery);
+  fs.writeFileSync(path.join(discovery, 'list.log'), listed.stdout + listed.stderr);
+  for (const [source, name] of listingFiles()) {
+    const stat = fs.lstatSync(source);
+    const dest = path.join(discovery, name);
+    if (!stat.isFile() || stat.nlink !== 1 || fs.realpathSync(source) !== source || fs.existsSync(dest))
+      throw new Error('unsafe or duplicate discovery profile');
+    fs.renameSync(source, dest);
+  }
+  if (listingFiles().length) throw new Error('unexpected profile after discovery');
   const binaryIDs = parseTestList(listed.stdout);
   if (!isDeepStrictEqual(binaryIDs, producer.binaryIDs)) throw new Error('restored binary test list mismatch');
   const selected = binaryIDs.filter(id => group === 'macui' ? id.startsWith('MadoMacUITests.') : !id.startsWith('MadoMacUITests.'));
