@@ -181,6 +181,8 @@ final class MainThreadSampler: @unchecked Sendable {
     private let lock = NSLock()
     private var lastLook: ContinuousClock.Instant?
     private var fired = false
+    /// The spawn that `fired` started has returned or thrown, so its run is registered (or its failure recorded).
+    private var settled = false
     private var result: String?
     /// The tick that started a sample and its output path; nil until one started, or when the spawn failed.
     private var window: (start: ContinuousClock.Instant, path: String)?
@@ -207,12 +209,12 @@ final class MainThreadSampler: @unchecked Sendable {
     /// Waits for this sampler's own sample to end (never for another run), at most `cap`. True when no own sample
     /// is still running at return; false when `cap` ran out first (i600-locate H1: callers assert this, not wall time).
     @discardableResult func waitForOwnSample(cap: Duration = .seconds(10)) async -> Bool {
-        guard let path = lock.withLock({ window?.path }) else { return false }
-        await runs.waitUntilEnded(path, cap: cap)
-        return false
+        guard let path = lock.withLock({ window?.path }) else { return true }
+        return await runs.waitUntilEnded(path, cap: cap)
     }
-    /// Whether this sampler has fired: it holds a sample path or `sample unavailable: <reason>` (i600-locate H1).
-    var hasResult: Bool { false }
+    /// Whether this sampler has fired and its spawn has settled: it holds a sample path (its run registered) or
+    /// `sample unavailable: <reason>` (i600-locate H1).
+    var hasResult: Bool { lock.withLock { fired && settled } }
     /// This sampler's sample outcome (`running`, `exit=<status> <stderr>`), or nil when none was started.
     func ownOutcome() -> String? {
         guard let path = lock.withLock({ window?.path }) else { return nil }
@@ -234,11 +236,12 @@ final class MainThreadSampler: @unchecked Sendable {
             return url
         }
         guard let output else { return }
-        do { try spawn(ProcessInfo.processInfo.processIdentifier, output) }
+        do { try spawn(ProcessInfo.processInfo.processIdentifier, output); lock.withLock { settled = true } }
         catch {
             lock.withLock {
                 result = "sample unavailable: \(String(describing: error))"
                 window = nil
+                settled = true
             }
         }
     }
@@ -308,18 +311,20 @@ final class SampleRuns: @unchecked Sendable {
     /// True when `path` is not running at return (ended or never started); false when `cap` ran out first.
     @discardableResult func waitUntilEnded(_ path: String, cap: Duration = .seconds(10)) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: cap)
-        while lock.withLock({ runs[path].map { $0.end == nil } ?? false }), ContinuousClock.now < deadline {
+        let running = { self.lock.withLock { self.runs[path].map { $0.end == nil } ?? false } }
+        while running(), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
-        return false
+        return !running()
     }
     /// Returns once no started run is still open, or after `cap`.
     /// True when no started run is open at return; false when `cap` ran out first.
     @discardableResult func waitUntilIdle(cap: Duration = .seconds(10)) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: cap)
-        while lock.withLock({ runs.values.contains { $0.end == nil } }), ContinuousClock.now < deadline {
+        let busy = { self.lock.withLock { self.runs.values.contains { $0.end == nil } } }
+        while busy(), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
-        return false
+        return !busy()
     }
 }
