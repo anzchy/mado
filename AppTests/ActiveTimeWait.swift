@@ -15,6 +15,10 @@ import Foundation
         var at: Duration
         var main: Duration
         var silent: Duration
+        /// i600-instr: time spent inside `between()` during this gap's poll (stub).
+        var between: Duration = .zero
+        /// i600-instr: the rest of the gap: the condition, the pause and main work queued during it (stub).
+        var rest: Duration { .zero }
         var description: String { "+\(Report.ms(at))ms main=\(Report.ms(main))ms heartbeatSilent=\(Report.ms(silent))ms" }
     }
     struct Report: CustomStringConvertible {
@@ -28,6 +32,8 @@ import Foundation
         var charged: [Duration] = []
         /// Every gap longer than the threshold, in order, for the failure diagnostic.
         var timeline: [Gap] = []
+        /// i600-instr: the main-thread sample this wait took, its path or `sample unavailable: <reason>` (stub).
+        var mainSample: String?
         var description: String {
             "held=\(held) polls=\(polls) active=\(Self.ms(active))ms wall=\(Self.ms(wall))ms " +
                 "stalls=[\(stalls.map { "\(Self.ms($0))ms" }.joined(separator: ", "))] " +
@@ -48,6 +54,8 @@ import Foundation
     var pause: @MainActor () async throws -> Void = { try await Task.sleep(for: .milliseconds(5)) }
     /// How long the off-main heartbeat was silent between two instants. Nil runs a real heartbeat thread for the wait.
     var heartbeatSilence: (@MainActor (ContinuousClock.Instant, ContinuousClock.Instant) -> Duration)?
+    /// i600-instr: samples the main thread once when it is silent too long during a real-heartbeat wait (stub).
+    var mainSampler: MainThreadSampler?
 
     func until(between: () -> Void = {}, _ condition: () -> Bool) async throws -> Report {
         let heartbeat = heartbeatSilence == nil ? OffMainHeartbeat.start() : nil
@@ -120,4 +128,22 @@ final class OffMainHeartbeat: @unchecked Sendable {
         }
         return total
     }
+}
+
+/// i600-instr stub: one main-thread sample per test case when the main thread is silent past `threshold`.
+final class MainThreadSampler: @unchecked Sendable {
+    typealias Spawn = @Sendable (_ pid: Int32, _ output: URL) throws -> Void
+    init(label: String, threshold: Duration = .seconds(1), directory: URL = MainThreadSampler.defaultDirectory(),
+         spawn: @escaping Spawn = MainThreadSampler.spawnSample) {}
+    func mainLooked(at instant: ContinuousClock.Instant) {}
+    func idle() {}
+    func heartbeat(at instant: ContinuousClock.Instant) {}
+    func takeResult() -> String? { nil }
+    static func defaultDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        URL(fileURLWithPath: NSTemporaryDirectory())
+    }
+    static func sampleCommand(pid: Int32, output: URL) -> (executable: URL, arguments: [String]) {
+        (URL(fileURLWithPath: "/"), [])
+    }
+    static let spawnSample: Spawn = { _, _ in }
 }

@@ -3,6 +3,8 @@
 /// number and a step name, never a path.
 struct FolderOpenLifecycleEvent: Equatable, Sendable, CustomStringConvertible {
     enum Kind: String, Sendable {
+        /// i600-instr stub.
+        case entered
         /// The task began running on the main actor.
         case started
         /// The folder scan was handed to the scanner.
