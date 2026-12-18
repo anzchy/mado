@@ -1,0 +1,1418 @@
+app-lane quarantine none
+app-lane known-flaky test=t231Fix2ProductionRecentRecordingSurvivesOverlappingInactiveMoves issue=#379
+app-lane known-flaky test=sidebarCancelRestoresPriorTreeAndWatchRefreshRemovesDeletedChild issue=#425
+app-lane known-flaky test=t229Fix2RecoveryFollowsRootMovedWhileReadable issue=#379
+◇ Test run started.
+◇ Test issue393RunsInsideRealAppWithLiveDispatchAndActivation() started.
+◇ Test issue1060HostedMinimumFeedbackUsesCompiledLocaleAndVisibleText() started.
+◇ Test issue521WindowDragPansFromCanvasAndTabFocusedTools(tabCount:) started.
+◇ Test case passing 1 argument tabCount → 0 to issue521WindowDragPansFromCanvasAndTabFocusedTools(tabCount:) started.
+◇ Test issue527NonCanvasPressPreservesFocusAndImage(target:) started.
+◇ Test case passing 1 argument target → "inspector" to issue527NonCanvasPressPreservesFocusAndImage(target:) started.
+◇ Test issue527InactiveFirstClickKeepsFocusConsistent() started.
+◇ Test issue527InspectorCloseCanvasPressPans() started.
+◇ Test issue564KeyWindowFixtureHandlesDelayedAndNeverKey() started.
+◇ Test retry442NativeKeyboardMatrix() started.
+hosted-app-lane result=/Users/runner/work/mado/mado/.build/hosted-ZQSq2X/result.xcresult
+Tests run: 1191, Failures: 0, Errors: 0, Skipped: 0
+◇ Test run started.
+◇ Test runsOnlyWithExplicitLaunchArgument() started.
+◇ Test probeAppLifecycleNeverTouchesProductState() started.
+◇ Test resultsLogUsesFixedMarkerInsteadOfContainerPath() started.
+◇ Test collectsSequentialFolderPicksUntilCancel() started.
+◇ Test storesBothBookmarkKindsAndWritesJSONLOnEveryRun() started.
+◇ Test t231NotFoundUsesPage26TwoButtonRenderedFrames(_:) started.
+◇ Test case passing 1 argument size → (1280.0, 800.0) to t231NotFoundUsesPage26TwoButtonRenderedFrames(_:) started.
+◇ Test case passing 1 argument size → (800.0, 680.0) to t231NotFoundUsesPage26TwoButtonRenderedFrames(_:) started.
+◇ Test t231RebindStripFramesAccessibilityAndKeyboard(_:) started.
+◇ Test case passing 1 argument size → (1280.0, 800.0) to t231RebindStripFramesAccessibilityAndKeyboard(_:) started.
+◇ Test case passing 1 argument size → (800.0, 680.0) to t231RebindStripFramesAccessibilityAndKeyboard(_:) started.
+◇ Test t231NotFoundCatalogTranslationsAreExact() started.
+◇ Test emptyRescanClearsAppWindowImageIdentity() started.
+◇ Test issue136WindowRoutesInspectorCommandTabAndEscape() started.
+◇ Test issue136SmokeInspectorMenuEquivalentPreservesGridSearchEditor() started.
+◇ Test issue136CombinedWindowSearchFocusEscapeAndInspectorToggle() started.
+◇ Test issue136CombinedWindowWatchedSearchRefreshUpdatesInspectorSynchronously() started.
+◇ Test issue136Combo2DirectSearchUpdatesInspectorWithoutWindowUpdate() started.
+◇ Test issue136Combo2TabVisitsFooterAndInspectorInBothDirections() started.
+◇ Test inspectorEscapeRoutesWithTextFieldFocusedAndUnfocused() started.
+◇ Test issue194ControllerInspectorSharesBudgetAcrossGridResizeAndRejectsLateOldThumbnail() started.
+◇ Test issue1011IconMenuItemsOrderAndLabelsInBothLanguages() started.
+◇ Test issue1011IconMenuRoutesShowOpenMadoAndQuit() started.
+◇ Test issue1011SystemIconClickShowsTheMenuNotARestore() started.
+◇ Test issue1011QuitChosenDuringACaptureWaitsForItToEnd() started.
+◇ Test issue1011HelperSwitchPortWritesTheSharedValueSettingsReads() started.
+◇ Test issue1011LaunchStartsExpandedAtTheSavedPositionEvenWhenSavedCollapsed() started.
+◇ Test issue1011LaunchKeepsABarCollapsedMeanwhile() started.
+◇ Test issue1011QuitChosenBeforeAnAdmittedCaptureReadsWaitsForIt() started.
+◇ Test issue1011QuitWaitsForAnAdmittedCaptureThatEndsWithoutReading() started.
+◇ Test issue1011QuitPendingRefusesANewCapture() started.
+◇ Test issue1011CollapsedIconIsNamedCaptureBarWithNoTooltipInBothLanguages() started.
+◇ Test issue1011QuitChosenDuringATableHandoffRunsAfterItOnce() started.
+◇ Test issue1011QuitChosenDuringTheReadWaitsForARefusedHandoff() started.
+◇ Test issue1011AFailedReadSkipsTheHandoffAndStillLetsQuitRun() started.
+◇ Test issue1011QuitPendingRefusesANewSelection() started.
+◇ Test issue1012BarMenuItemsOrderAndLabelsInBothLanguages() started.
+◇ Test issue1012MoreButtonIs34By32AtTheRightEnd(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue1012MoreButtonIs34By32AtTheRightEnd(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue1012MoreButtonIs34By32AtTheRightEnd(_:) started.
+◇ Test issue1012BarMetricsKeepPaddingGapAndAddOneButton(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue1012BarMetricsKeepPaddingGapAndAddOneButton(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue1012BarMetricsKeepPaddingGapAndAddOneButton(_:) started.
+◇ Test issue1012MoreButtonClickShowsTheBarMenuUnderIt() started.
+◇ Test issue1012RightClickAnywhereOnTheBarOffersTheSameMenu() started.
+◇ Test issue1012BarMenuItemsCallTheirActionOnce() started.
+◇ Test issue1012BarMenuRoutesCollapseAndOpenMadoThroughTheController() started.
+◇ Test issue1012BarMenuQuitIsTheControllersQuitAndWaitsForACapture() started.
+◇ Test issue1012MoreButtonDoesNotDragAndOpensFromTheKeyboard() started.
+◇ Test issue1012BarAtAScreenEdgeIsClampedWithTheNewWidth() started.
+◇ Test issue1021HelperStartedWithTheSwitchOffExitsWithoutABar() started.
+◇ Test issue1021SettingsRemovesALoginItemLeftWithTheSwitchOff() started.
+◇ Test issue1021SettingsAsksNoRemovalWhenNothingIsRegistered() started.
+◇ Test issue1021SettingsKeepsTheRetryRowWhenTheRemovalIsRefused() started.
+◇ Test issue1021SettingsShowsTheQuitWithoutAPaneSwitch() started.
+◇ Test issue1021MadoReadsTheSwitchTheHelperWroteInItsOwnProcess() started.
+◇ Test issue1021SettingsOverlappingRefreshesRemoveTheLoginItemOnce() started.
+◇ Test issue1021MadoLogsARefusedRemovalWithTheErrorTypeOnly() started.
+◇ Test issue1036ThumbnailShowsExistingNamesAfterDelay() started.
+◇ Test issue1036ThumbnailTooltipHidesOnExitPressMoveAndDismiss() started.
+◇ Test issue1036ThumbnailTooltipIsGoneBeforeDragStarts() started.
+◇ Test issue1036Fix1ActionButtonPressHidesShownAndPendingTooltip() started.
+◇ Test issue1036Fix1CloseButtonPressHidesWithoutInvokingClose() started.
+◇ Test issue1036Fix1RightClickHidesImageAndButtonTooltips() started.
+◇ Test issue1036Fix1ButtonRightPressHidesBeforeParentCanHandleIt() started.
+◇ Test issue1036Fix1ViewRemovalCancelsPendingAndShownTooltips() started.
+◇ Test issue1036Fix1BothWindowMoveEventsCancelTooltips() started.
+◇ Test issue1036Fix1TrackingAreaDeliversMovementWhileInactive() started.
+◇ Test issue1036ThumbnailAutoCloseCancelsPendingTooltip() started.
+◇ Test issue1036TooltipPanelCannotTakeFocus() started.
+◇ Test issue1048Fix1UndoControllerActionsReachTheRotation() started.
+◇ Test issue1048Fix1UndoEditMenuReachesTheRotation() started.
+◇ Test issue1048Fix1UndoAnnotateModeKeepsItsMarksUndo() started.
+◇ Test issue1048Fix1KeysRotateLikePhotos() started.
+◇ Test issue1049NativeFlipActionsViewAndMoreShareOneUndoRoute() started.
+◇ Test issue1049NativeFlipKeysUseNativeMenuAndApprovedLabels() started.
+◇ Test issue1049NativeFlipGuardsRejectUnavailableViewerContexts() started.
+◇ Test issue1049NativeFlipPreviewPixelsAndEditMenuHistory() started.
+◇ Test issue1049NativeFlipUnavailableFormatsSheetAndEmptyCanvas() started.
+◇ Test issue1049NativeFlipFirstEditDropsUndoWhenImageChanges() started.
+◇ Test issue1050TextReducedPreviewRightRotationOffsetCropSendsFullSourcePixels() started.
+◇ Test issue1050TextServiceReceivesCurrentRotatedPixels() started.
+◇ Test issue1050TextFullSourceOffsetCropUsesLiteralPayloadPixels() started.
+◇ Test issue1050TextRejectsNewActionAfterRenderFailureThenRecovers() started.
+◇ Test issue1050TextRecipeChangeDuringFullDecodeNeverSendsStalePixels() started.
+◇ Test issue1050TextViewChangesKeepRunButRecipeChangeRetiresLateService() started.
+◇ Test issue1050TextRecipeChangeBlocksEditedPanelCopy() started.
+◇ Test issue1050TextBoundedDecodeFallsBackToSuccessfulRecipePreview() started.
+◇ Test issue1050TextUndoRedoDuringEncodeNeverSendsOrCopiesOldPixels() started.
+◇ Test issue1060ViewerShortSavedNameRendersEveryGlyph() started.
+◇ Test issue1060IntegrationFileMenuHasViewerOnlyExportWithoutShortcut() started.
+◇ Test issue1060IntegrationMenuRejectsModalAndAnnotateMode() started.
+◇ Test issue1060IntegrationOptionsCancelAllowsRetryWithoutFeedback() started.
+◇ Test issue1060ViewerHostShowsSavedFilenameAndOwnsLifecycle() started.
+◇ Test issue1060ViewerLongFilenameFeedbackFitsAndKeepsActions() started.
+◇ Test issue1060ViewerSavedFeedbackFitsProductionMinimum() started.
+◇ Test issue1060ViewerMinimumWidthSweepAndShortNaturalFit() started.
+◇ Test issue1060ViewerSaveCopyStartedAtMinimumKeepsActions() started.
+◇ Test issue1060ViewerBilingualLongNamesFitExportAndSaveCopy() started.
+◇ Test issue1060ViewerMinimumFeedbackRetiresAfterReplacementAndSourceChange() started.
+◇ Test issue1060ViewerHostCancelHasNoVisibleConfirmation() started.
+◇ Test issue1060ViewerSaveCopyUsesSharedVisibleConfirmation() started.
+◇ Test issue1060OptionsDefaultsFollowEachInspection() started.
+◇ Test issue1060OptionsSizesUseEngineRoundingAndMinimumOnePixel() started.
+◇ Test issue1060OptionsReopeningStartsFreshAndSubmissionIsImmutable() started.
+◇ Test issue1060JPEGEstimateShowsActualBytesAndUnavailableError() started.
+◇ Test issue1060OldEstimateCannotReplaceNewerEvenWhenCancellationIgnored() started.
+◇ Test issue1060RapidEditsKeepOnlyNewestQueuedFullEncode() started.
+◇ Test issue1060PNGAndCloseHideEstimatesAndSubmissionStaysFixed() started.
+◇ Test issue1060WrongOwnershipMutantCannotPublishOlderBytes() started.
+◇ Test issue1060TwoWindowsKeepEstimatesSeparate() started.
+◇ Test issue1060PNGSessionDoesNotStartEstimateWork() started.
+◇ Test issue1060SheetCompiledExportSizeLabelMatchesApprovedCopy() started.
+◇ Test issue1060SheetShowsActualOptionsAndConditionalJPEGControls() started.
+◇ Test issue1060SheetSubmitsCurrentPopupChoicesOnce() started.
+◇ Test issue1060SheetCancelClosesOnlyItsModel() started.
+◇ Test issue1060SheetMeasuresNativeRowsAndActions() started.
+◇ Test issue1060SheetBothLocalesAndAppearancesFitNativeControls() started.
+◇ Test issue1060SheetBeginsWithFormatFocusAndRestoresPresenter() started.
+◇ Test issue1060SheetClosesBeforeHostReceivesSubmission() started.
+◇ Test issue1060SheetEstimateUsesActualResultAndNeverInventsUnavailableBytes() started.
+◇ Test issue1060NormalizedNewNameCarriesExclusiveCreateIntoWriter() started.
+◇ Test issue1060ConfirmedExistingTargetKeepsEarlierIdentity() started.
+◇ Test issue1060WrongInodeDuringNativeReplaceIsRejectedBeforeAcceptance() started.
+◇ Test issue1060TargetChangedAfterCompletionIsRefusedByWriter() started.
+◇ Test issue1060CancelledReplaceAndLaterSameNameNeedFreshSubmission() started.
+◇ Test issue1060SourceAndHardLinkAreRefusedButNewChoiceWorks() started.
+◇ Test issue1060MissingOrChangedEarlyURLCannotAuthorizeLaterSelection() started.
+◇ Test issue1060FileAppearingAfterNewNameCannotBecomeConfirmedReplacement() started.
+◇ Test issue1060SameNameRetryWithinPanelBindsSecondInode() started.
+◇ Test issue1060FlowClosesOptionsBeforeDestinationAndWritesCapturedOutput() started.
+◇ Test issue1060FlowRejectsStalePreparationBeforeShowingSheet() started.
+◇ Test issue1060FlowOptionsAndDestinationCancellationReleaseAdmission() started.
+◇ Test issue1060FlowPostSubmitContextChangeWritesButSuppressesFeedback() started.
+◇ Test issue1060FlowContextChangeWhileOptionsVisibleRetiresWithoutDestination() started.
+◇ Test issue1060FlowRejectsOccupiedModalSlotAndInvalidContext() started.
+◇ Test issue1060FlowDestinationFailureAndLateOldSheetCannotRetireRetry() started.
+◇ Test issue1060FlowInspectionFailureRetiresAdmissionWithoutSheet() started.
+◇ Test issue1060FlowSubmittedWriteFinishesAfterHostCloses() started.
+◇ Test issue1060FlowWindowCloseDismissesChoicesAndRetiresAdmission() started.
+◇ Test issue1060OperationInspectAndEstimateUseResolvedGrantAndRelease() started.
+◇ Test issue1060OperationWritesCapturedLosslessPixelsAndKeepsSource() started.
+◇ Test issue1060OperationAppliesChosenJPEGSizeQualityAndGPSPolicy() started.
+◇ Test issue1060OperationCanceledDestinationDoesNotEncodeOrWrite() started.
+◇ Test issue1060OperationRejectsTargetSwitchedAfterNativeChoice() started.
+◇ Test issue1060OperationFailureBoundariesPreserveExistingTarget() started.
+◇ Test issue1060OperationRootLeaseInspectsFileNotFolder() started.
+◇ Test issue1060OperationWriterRejectsSwapDuringCommitBoundary() started.
+◇ Test issue1060OperationUsesCapturedSourceAfterViewerSelectionChanges() started.
+◇ Test issue1061DirectCollisionNumbersWithoutReplacingExistingFile() started.
+◇ Test issue1061RepeatSavePlansUniqueNumberedCopy(_:) started.
+◇ Test case passing 1 argument grant → true to issue1061RepeatSavePlansUniqueNumberedCopy(_:) started.
+◇ Test case passing 1 argument grant → false to issue1061RepeatSavePlansUniqueNumberedCopy(_:) started.
+◇ Test issue1061HelpReopensShortcutWindowInViewerContext() started.
+◇ Test issue1061ShortcutCatalogNamesCurrentSaveContext() started.
+◇ Test issue1061AppKitCommandSUsesTheSingleFileItem() started.
+◇ Test issue1061NativeSaveHasOneKeyAndBilingualContextLabels() started.
+◇ Test issue1061NativeFileSaveRoutesViewerAndAnnotateContexts() started.
+◇ Test issue1061RegrantPresentationKeepsCopyPurposeInBothLocales() started.
+◇ Test issue1061ViewerRegrantRetriesTheSameRootOnce() started.
+◇ Test issue1061ViewerRegrantFallbackKeepsSource(_:) started.
+◇ Test case passing 1 argument answer → "retryRefused" to issue1061ViewerRegrantFallbackKeepsSource(_:) started.
+◇ Test case passing 1 argument answer → "otherFolder" to issue1061ViewerRegrantFallbackKeepsSource(_:) started.
+◇ Test issue1061QueuedCommandAbandonsChangedSourceAndRecipe() started.
+◇ Test issue1061CommandAdmissionAndRotatedPixels() started.
+◇ Test issue1061CommandRejectsSheetAnnotateAndUnsupportedStill() started.
+◇ Test issue1061CommandWritesCapturedLiteralPixelsOnce() started.
+◇ Test issue1061ViewerPNGCopyUsesCapturedRecipeAndPreservesSource() started.
+◇ Test issue1061FixedFormatsPixelsAndMetadata() started.
+◇ Test issue1061OpaqueHEICAndWebPUseFixedPNGFallback() started.
+◇ Test issue1061ExistingTargetAndPanelChoicesPreserveBytesAndEdits() started.
+◇ Test issue1061WriterFailureAndHeldSaveKeepCurrentViewer() started.
+◇ Test issue1061FixedOptionsAndOneFailureFeedback() started.
+◇ Test issue1061DeniedRootUsesPanelAndCancellationKeepsEdit() started.
+◇ Test issue1065AlertWordingAndKeys() started.
+◇ Test issue1065AnnotateEscAsksThroughTheSharedAlert() started.
+◇ Test issue1065NextAsksOnceAndCancelKeepsEverything() started.
+◇ Test issue1065DiscardLeavesAndCleanNeverAsks() started.
+◇ Test issue1065SaveCopyThenLeaves() started.
+◇ Test issue1065SaveFailureStaysWithTheEdits() started.
+◇ Test issue1065EveryPathAsksWhileDirty() started.
+◇ Test issue1065CloseSavesThenClosesAndOneDepartureAtATime() started.
+◇ Test issue1065MarksAndRotationAskOnce() started.
+◇ Test issue1065EditedDotFollowsRecipeAndSaveCopy() started.
+◇ Test issue1065EditedDotFollowsUnsavedMarks() started.
+◇ Test issue1065AnotherImageStartsACleanSession() started.
+◇ Test issue1065FixFailedOpenAfterDiscardKeepsTheEdits() started.
+◇ Test issue1065FixFailedOpenAfterSaveCopyStaysClean() started.
+◇ Test issue1065FixQuitAfterAnEarlierImagesSaveIsAnswered() started.
+◇ Test issue1065FixSaveCopyWaitsForThisImagesSave() started.
+◇ Test issue1065LifecycleSavePanelCancelEndsTheDeparture() started.
+◇ Test issue1065LifecycleFolderRefreshWhileAskingChangesNothing() started.
+◇ Test issue1065LifecycleExportKeepsTheDot() started.
+◇ Test issue1065LifecycleSidebarFolderSelectAsks() started.
+◇ Test issue1065LifecycleCancelKeepsZoomSelectionAndFocus() started.
+◇ Test issue1066LifecycleQuitDuringADepartureSave() started.
+◇ Test issue1065LifecycleLeftArrowAsks() started.
+◇ Test issue1065FixQuitCommitsPendingWorkBeforeChoosing() started.
+◇ Test issue1065FixQuitAsksForUncommittedText() started.
+◇ Test issue1065FixQuitAsksForAnUnappliedCrop() started.
+◇ Test issue1065FixRotationAndTypedTextAskOnce() started.
+◇ Test issue1065FixRotationAndCropAskOnceOnClose() started.
+◇ Test issue1065FixEditCommandsOffWhileSaveCopyRuns() started.
+◇ Test issue1065FixEditDuringDepartureSaveStaysAndAsksAgain() started.
+◇ Test issue1065Fix2DontSaveReleasesEdits() started.
+◇ Test issue1065Fix2DiskCachedImagesStayEditable(choice:) started.
+◇ Test case passing 1 argument choice → .discard to issue1065Fix2DiskCachedImagesStayEditable(choice:) started.
+◇ Test case passing 1 argument choice → .save to issue1065Fix2DiskCachedImagesStayEditable(choice:) started.
+◇ Test issue1065Fix2DiskCachedImageEditableWithoutEdits() started.
+◇ Test issue1065Fix2SaveCopyReleasesEdits() started.
+◇ Test issue1065Fix2CancelReleasesEdits() started.
+◇ Test issue1066SummaryWordingAndKeys() started.
+◇ Test issue1066ReviewInOrderAndCancelStops() started.
+◇ Test issue1066DiscardAllAndCancelOnTheSummary() started.
+◇ Test issue1066OneDirtyWindowAndNone() started.
+◇ Test issue1066WindowSavesThenQuits() started.
+◇ Test issue1066WindowSaveFailureStopsTheQuit() started.
+◇ Test issue1066DiscardWaitsForTheQuit() started.
+◇ Test issue1066QuitWhileADepartureIsPending() started.
+◇ Test issue1066QuitAddsTheNotRestoredSentence() started.
+◇ Test issue1066WindowQuitAlertSaysNotRestored() started.
+◇ Test issue1066HelpSaysNoRecovery() started.
+◇ Test issue114Fix1EscapeClosesPanelBeforeInspectorRule() started.
+◇ Test issue114Fix1TabStaysInPanelWithInspectorVisible() started.
+◇ Test issue114Fix1OutsideClickClosesPanelThroughWindow() started.
+◇ Test issue114SettingsEntryPointsEnabledNoBadge() started.
+◇ Test issue114SettingsControlsWriteStore() started.
+◇ Test issue114SettingsControlsPreserveConcurrentFields() started.
+◇ Test issue114SettingsSliderClampsAndSnaps() started.
+◇ Test issue114SettingsReflectExternalWrites() started.
+◇ Test issue114SettingsCrossSurfacePersistence() started.
+◇ Test issue114SettingsCanvasDisplayPanelEscAndRelaunchedGrid() started.
+◇ Test issue114SettingsAndOpenPanelSyncInProcess() started.
+◇ Test issue137ViewerEmptyFolderShowsPage22AndTileOpensSubfolder() started.
+◇ Test issue137Page22RefusesSearchCommandEntry() started.
+◇ Test issue140Combo136GridInspectorTracksRevisionsWithoutDuplicateReads() started.
+◇ Test issue140SearchedViewerRejectsOutOfSetFolderSuccessor() started.
+◇ Test issue140FrozenPreviewRejectsOutOfSetFolderSuccessorThenEmpties() started.
+◇ Test issue140BothRootImageOpenRoutesBeginOneCompletedScan() started.
+◇ Test issue140NativeOrdinaryDotTrashMoveKeepsViewerLive() started.
+◇ Test issue140NativeTrashThenSamePathReplacementShowsNewRevision() started.
+◇ Test issue140DisplayedFileGrantTrashClearsWithoutReconnectSheet() started.
+◇ Test issue140LoaderAccessRacingTheTrashRenameClearsWithoutReconnectSheet() started.
+◇ Test issue140SamePathReplacementBeforeTheDeferredProbeShowsTheReplacement() started.
+◇ Test issue140DeferredLoaderFailureWithLostAccessStillAsksToReconnect() started.
+◇ Test issue140SmokeWatchedRenameUpdatesViewedTitleLabelAndCurrentItem() started.
+◇ Test issue140SmokeWatchedAtomicReplacementReloadsPresentedRevision() started.
+◇ Test issue140SmokeWatchedDeleteUpdatesBottomImageCount() started.
+◇ Test issue140InspectorFollowsWatchedRenameReplacementAndDeletion() started.
+◇ Test issue144CopyPathReplacesPasteboardWithOneStoredPathPerLine() started.
+◇ Test issue144MenuCopyUsesCapturedUnselectedTargetAfterCurrentChanges() started.
+◇ Test issue144DeletedDiskTargetsCannotPreviewOrOpenInspectorFromStaleGrid() started.
+◇ Test issue144MenuQuickLookRestoresGridScrollLikeSpace() started.
+◇ Test issue144SingleImageMenuQuickLookKeepsCapturedFolderRange() started.
+◇ Test issue144LateMenuQuickLookDoesNotReplaceAnOpenedViewer() started.
+◇ Test issue150ClosingWindowDropsFolderEntryRestorePoint() started.
+◇ Test issue150ReusedWindowRecordsNewFolderEntryAfterClose() started.
+◇ Test issue150FolderEntryRightAfterCloseCancelsToEmptyState() started.
+◇ Test issue150OpenGrantedFolderCancelRestoresFilePreviewSet() started.
+◇ Test issue150OpenRecentCancelRestoresFilePreviewSet() started.
+◇ Test issue187OpenedGridTakesKeyboardFocusAndFirstDownMovesOneRow(granted:) started.
+◇ Test case passing 1 argument granted → false to issue187OpenedGridTakesKeyboardFocusAndFirstDownMovesOneRow(granted:) started.
+◇ Test case passing 1 argument granted → true to issue187OpenedGridTakesKeyboardFocusAndFirstDownMovesOneRow(granted:) started.
+◇ Test issue216AccessServicesGrantsForSessionOverFutureFiles() started.
+◇ Test issue218CacheShowsBusyStateBeforePendingRefreshAndClear() started.
+◇ Test issue218SettingsControlsUseDeclaredImplementedEntryPoints() started.
+◇ Test issue218AboutReportIssueOpensSharedEntryPointURL() started.
+◇ Test issue218AppearanceSelectionChangesPixelsAndAccessibleValue() started.
+◇ Test issue218RepeatedAppearanceChoiceRemainsSelectedWithPersistentStore() started.
+◇ Test issue218EveryButtonTitleFitsActualControlInBothLanguages(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue218EveryButtonTitleFitsActualControlInBothLanguages(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue218EveryButtonTitleFitsActualControlInBothLanguages(_:) started.
+◇ Test issue218DisplaySectionControlsAreLiveAndSelectingWritesNothing() started.
+◇ Test issue218SettingsTextFitsPinnedContentFrames() started.
+◇ Test issue882CapturePermissionNameAndNoteFitInBothLanguages() started.
+◇ Test issue218CommandCommaReusesSettingsWindow() started.
+◇ Test issue218PinnedSidebarSurfaceInLightAndDark() started.
+◇ Test issue218LongestCatalogLabelsFitPinnedColumnsInEnglishAndChinese() started.
+◇ Test issue218CacheClearRequiresConfirmation() started.
+◇ Test issue218SettingsAndMenuShareAppearanceAndTools() started.
+◇ Test issue218PinnedSettingsSidebarRenderedFrames() started.
+◇ Test issue863SettingsSidebarMetricsInBothLanguages(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue863SettingsSidebarMetricsInBothLanguages(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue863SettingsSidebarMetricsInBothLanguages(_:) started.
+◇ Test issue218SettingsSectionPersistsAcrossWindowInstances() started.
+◇ Test issue863Fix1SidebarFocusRingCoversTheWholeRow() started.
+◇ Test issue863Fix1SettingsPaneSpacingMatchesState35() started.
+◇ Test issue863Fix1SidebarDrawnTextGapAndCenter() started.
+◇ Test issue863Fix1SidebarUsesRealLocalizedTitlesAndSingleHitTarget(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue863Fix1SidebarUsesRealLocalizedTitlesAndSingleHitTarget(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue863Fix1SidebarUsesRealLocalizedTitlesAndSingleHitTarget(_:) started.
+◇ Test issue863Fix1SidebarKeepsAccessibilityTitle() started.
+◇ Test issue220AppDelegatePassesUpdatePortToSettings() started.
+◇ Test issue220AppDelegateWithoutPortShowsInertUpdateControls() started.
+◇ Test issue220ProductionPathWiresUpdatePortIntoSettings() started.
+◇ Test issue220CheckNowFollowsUpdaterAvailability() started.
+◇ Test issue220CheckNowAvailabilityIsIgnoredWithoutPort() started.
+◇ Test issue220EntitlementsAreExactlyTheSixDecidedKeys() started.
+◇ Test issue220InfoPlistConfiguresSparkleWithoutProfilingOrForcedChecks() started.
+◇ Test issue220ProjectPinsSparkleExactly() started.
+◇ Test issue220UpdatePaneMatchesPinnedFrames() started.
+◇ Test issue220LongestUpdateLabelsFitInEnglishAndChinese() started.
+◇ Test issue220UpdatePaneTextColoursInLightAndDark() started.
+◇ Test issue220UpdateControlsAreEnabledWithoutComingSoon() started.
+◇ Test issue220VersionLabelShowsPortVersionAndBuild(version:build:) started.
+◇ Test case passing 2 arguments version → "2.3.0", build → "57" to issue220VersionLabelShowsPortVersionAndBuild(version:build:) started.
+◇ Test case passing 2 arguments version → nil, build → "57" to issue220VersionLabelShowsPortVersionAndBuild(version:build:) started.
+◇ Test case passing 2 arguments version → "2.3.0", build → nil to issue220VersionLabelShowsPortVersionAndBuild(version:build:) started.
+◇ Test case passing 2 arguments version → nil, build → nil to issue220VersionLabelShowsPortVersionAndBuild(version:build:) started.
+◇ Test issue220AutomaticToggleRoundTripsThroughPort(seed:initial:) started.
+◇ Test case passing 2 arguments seed → 8705, initial → false to issue220AutomaticToggleRoundTripsThroughPort(seed:initial:) started.
+◇ Test case passing 2 arguments seed → 8706, initial → true to issue220AutomaticToggleRoundTripsThroughPort(seed:initial:) started.
+◇ Test issue220CheckNowChecksOncePerClickAndShowsResultDate() started.
+◇ Test issue220LastCheckedRendersDateOrUnknownAndRefreshesOnShow() started.
+◇ Test issue220NilPortDisablesUpdateControlsWithoutComingSoon() started.
+◇ Test issue221AboutLinksOpenDestinationsAndStayFocusable() started.
+◇ Test issue221AboutVersionAndBuildUseInjectedBundleInfo() started.
+◇ Test issue221AboutLicenceTextMatchesPinnedEnglishAndChinese() started.
+◇ Test issue221PinnedAboutIconTypographyAndParagraphRenderedFrames() started.
+◇ Test issue221PinnedAboutLinkSpacingAndLicenceWidthRenderedFrames() started.
+◇ Test issue221PinnedAboutMutedColorsInLightAndDark() started.
+◇ Test issue221LocalizedAboutControlsFitPaneInEnglishChineseLightAndDark() started.
+◇ Test issue299AboutLinkDeclarationsMatchThePaneEnabledState() started.
+◇ Test issue849AboutPrivacyTextNamesTheCloudRecognitionException() started.
+◇ Test issue849PrivacyBoxHoldsItsTextAsTheCellLaysItOut() started.
+◇ Test issue233HeldRenameDuringHeldReconcileReadFollowsWithoutSheet() started.
+◇ Test issue233DecodeFirstLossClearsAndRejectsLateWork() started.
+◇ Test issue233WakeAndVnodeDetectLossAndRetireObservers() started.
+◇ Test issue233ForegroundForwardingDetectsMissedFileGrantLoss() started.
+◇ Test issue233ReconnectSelectionAndCancelStayFileScoped() started.
+◇ Test issue233SupersededReconcileFailureNeverAlerts() started.
+◇ Test issue233ReconcileLossClearsBeforeSheet() started.
+◇ Test issue233R2InspectorOnlyPOSIXLossClearsBeforeSheet() started.
+◇ Test issue233R2LoaderExistingFilePOSIXLossClearsWhileReconcileHeld() started.
+◇ Test issue233R2StaleMetadataAndProbeNeverClearNewInput() started.
+◇ Test issue233R2ReadableMetadataAndCorruptDecodeErrorsNeverReconnectOrLoop() started.
+◇ Test issue233R2FreshReaderAfterRejectedInputStillDetectsLoss() started.
+◇ Test issue233R2ProbeMissingLeasePathPreservesRenameAndTrashRecovery() started.
+◇ Test issue233ReplacedProbeHeldCompletionsNeverDeliver(_:) started.
+◇ Test case passing 1 argument boundary → "failedReadRelease" to issue233ReplacedProbeHeldCompletionsNeverDeliver(_:) started.
+◇ Test case passing 1 argument boundary → "successfulReadRelease" to issue233ReplacedProbeHeldCompletionsNeverDeliver(_:) started.
+◇ Test case passing 1 argument boundary → "bookmarkSuccess" to issue233ReplacedProbeHeldCompletionsNeverDeliver(_:) started.
+◇ Test case passing 1 argument boundary → "bookmarkFailure" to issue233ReplacedProbeHeldCompletionsNeverDeliver(_:) started.
+◇ Test issue238ReadableRootShowsReadFailedInContentArea() started.
+◇ Test issue238RemovedRootShowsLostAccessWithoutReadFailedFlash() started.
+◇ Test issue238RemovedDescendantWithReadableRootShowsReadFailed() started.
+◇ Test issue238UnreadableSubfolderWithReadableRootShowsReadFailed() started.
+◇ Test issue238UnreadableChildScanShowsOnlyReadFailed() started.
+◇ Test issue238ViewerReadFailureKeepsImageAndArrowNavigation() started.
+◇ Test issue238RetrySucceedsThenRetryFailsReturnsToReadFailed() started.
+◇ Test issue238CancelDuringRetryRestoresReadFailedPage() started.
+◇ Test issue238ChooseOtherFolderRequestsOpenPanel() started.
+◇ Test issue238ScanLimitShowsReadFailedWithoutLosingRoot() started.
+◇ Test issue238RefreshFailureOnGridKeepsTheGridFooter() started.
+◇ Test issue273TrashDuringReconcileReadClearsWithoutReconnectSheet() started.
+◇ Test issue273DotTrashMoveDuringReconcileReadFollowsWithoutSheet() started.
+◇ Test issue257RenameDuringHeldReconcileReadFollowsWithoutSheet() started.
+◇ Test issue273TrashDuringLoaderDetailRequestClearsWithoutReconnectSheet() started.
+◇ Test issue273RemovalDuringReconcileReadStillShowsReconnectSheet() started.
+◇ Test issue273FailedReresolutionDuringReconcileReadStillShowsReconnectSheet() started.
+◇ Test issue281FooterFollowsTheOpenFolderPathUntruncated() started.
+◇ Test issue281RetryAfterFailedReadShowsTheReadingFooter() started.
+◇ Test i287SameIdentityWithoutReferenceRestoresOriginalRoot(_:) started.
+◇ Test case passing 1 argument moved → false to i287SameIdentityWithoutReferenceRestoresOriginalRoot(_:) started.
+◇ Test case passing 1 argument moved → true to i287SameIdentityWithoutReferenceRestoresOriginalRoot(_:) started.
+◇ Test i287DifferentIdentityWithoutReferenceOpensNewRootAndLeavesOriginalLost(_:) started.
+◇ Test case passing 1 argument kind → "other" to i287DifferentIdentityWithoutReferenceOpensNewRootAndLeavesOriginalLost(_:) started.
+◇ Test case passing 1 argument kind → "replacement" to i287DifferentIdentityWithoutReferenceOpensNewRootAndLeavesOriginalLost(_:) started.
+◇ Test i316PreScanFailureRestoresHome(error:) started.
+◇ Test case passing 1 argument error → .corruptStore to i316PreScanFailureRestoresHome(error:) started.
+◇ Test case passing 1 argument error → .startFailed to i316PreScanFailureRestoresHome(error:) started.
+◇ Test i316PreScanFailureRestoresPriorErrorViewer() started.
+◇ Test i331AppColdHomeHidesControls() started.
+◇ Test i331AppOpenImageShowsControlsAndReturnHomeHidesThem() started.
+◇ Test i331AppTwoControllersDecideIndependently() started.
+◇ Test i331AppHomeDisablesNavigationAndZoomCommands() started.
+◇ Test i331AppFolderLandsOnGridWithOverlayHidden() started.
+◇ Test issue344InstalledLoopMenuUsesSharedPreferenceAcrossGridPreviewAndFinder() started.
+◇ Test issue345GridSpaceMenuWrapEscapeReturnsVisibleCurrentItem(scenario:) started.
+◇ Test case passing 1 argument scenario → (0, true, false) to issue345GridSpaceMenuWrapEscapeReturnsVisibleCurrentItem(scenario:) started.
+◇ Test case passing 1 argument scenario → (1, true, true) to issue345GridSpaceMenuWrapEscapeReturnsVisibleCurrentItem(scenario:) started.
+◇ Test case passing 1 argument scenario → (2, true, true) to issue345GridSpaceMenuWrapEscapeReturnsVisibleCurrentItem(scenario:) started.
+◇ Test case passing 1 argument scenario → (0, false, false) to issue345GridSpaceMenuWrapEscapeReturnsVisibleCurrentItem(scenario:) started.
+◇ Test case passing 1 argument scenario → (1, false, false) to issue345GridSpaceMenuWrapEscapeReturnsVisibleCurrentItem(scenario:) started.
+◇ Test case passing 1 argument scenario → (2, false, false) to issue345GridSpaceMenuWrapEscapeReturnsVisibleCurrentItem(scenario:) started.
+◇ Test case passing 1 argument scenario → (1, false, true) to issue345GridSpaceMenuWrapEscapeReturnsVisibleCurrentItem(scenario:) started.
+◇ Test case passing 1 argument scenario → (2, false, true) to issue345GridSpaceMenuWrapEscapeReturnsVisibleCurrentItem(scenario:) started.
+◇ Test viewMenuShowsCmdZoomEquivalents() started.
+◇ Test cmdZoomKeysMatchBareKeysThroughMainMenu() started.
+◇ Test bareZoomKeysStillWorkWithToolFocus() started.
+◇ Test zoomItemsDisabledInGrid() started.
+◇ Test textFieldKeepsCmdZoomKeys() started.
+◇ Test textFieldKeepsCmdZoomKeysOnAnyLayout() started.
+◇ Test issue349RealWindowInstallsLargerImageIOThumbnailsAfterKeys() started.
+◇ Test issue349RealGridMenuKeysAndSearchPriority() started.
+◇ Test issue349TwoWindowsResizeWithoutLosingTheirCurrentSelection() started.
+◇ Test issue349SettingsSliderLiveKeysAndKeyboardAX() started.
+◇ Test issue349ViewerZoomKeepsThumbnailPreferenceAfterGridChange() started.
+◇ Test issue350AppPinchSynchronizesRenderedWindowsSettingsAndPersistence() started.
+◇ Test issue350ViewerNativePinchStillZoomsImageAfterGridPinch() started.
+◇ Test issue351SettingsSliderUpdatesAllRealViewersAndRestoresAfterReopen() started.
+◇ Test issue351SettingsSliderHasLiveKeyboardAXAndHiddenPaneExclusion() started.
+◇ Test issue351SettingsDisplayRowsKeepColumnsAndFullLocalizedLabels() started.
+◇ Test issue351SettingsEnglishAndChineseOpacityLabelsFitRealFrames() started.
+◇ Test titlesUseTheActualFolderForBothCauses() started.
+◇ Test issue359LaunchStartsUpdaterOnceAfterFirstWindowIsVisible() started.
+◇ Test issue359ActivationAndRelaunchDoNotStartUpdaterAgain() started.
+◇ Test issue359LaunchWithoutUpdatePortShowsWindowAndStartsNothing() started.
+◇ Test issue359SparklePortIsBuiltStoppedAndStartsThroughStartUpdater() started.
+◇ Test issue362MenuArrowKeysKeepRingAfterTabIn() started.
+◇ Test issue362NoOpArrowLeavesNoRingForLaterOpening() started.
+◇ Test issue362CommandIClosingInspectorShowsRing() started.
+◇ Test issue362EscapeClosingInspectorShowsRingThroughController() started.
+◇ Test i444CtrlCmdSTogglesTheViewersOwnSidebar() started.
+◇ Test i444SidebarMenuItemValidationTable() started.
+◇ Test i444ReturnToGridToolMatchesEscapeOnTwinControllers(index:) started.
+◇ Test case passing 1 argument index → 0 to i444ReturnToGridToolMatchesEscapeOnTwinControllers(index:) started.
+◇ Test case passing 1 argument index → 3 to i444ReturnToGridToolMatchesEscapeOnTwinControllers(index:) started.
+◇ Test case passing 1 argument index → 5 to i444ReturnToGridToolMatchesEscapeOnTwinControllers(index:) started.
+◇ Test i444MoreMenuStructureAndTwins() started.
+◇ Test i444MoreMenuItemsTakeEffect() started.
+◇ Test i444OpenAndInspectorStillReachableInViewer() started.
+◇ Test i444KeysWorkWithSidebarShown() started.
+◇ Test i444GridOnlyPathsInertInViewerWithSidebar() started.
+◇ Test i444SidebarVisibilityInvariantAcrossSourceTransitions(step:) started.
+◇ Test case passing 1 argument step → "single" to i444SidebarVisibilityInvariantAcrossSourceTransitions(step:) started.
+◇ Test case passing 1 argument step → "grid-return" to i444SidebarVisibilityInvariantAcrossSourceTransitions(step:) started.
+◇ Test i444MoreSubmenuCloseKeepsMenuLock() started.
+◇ Test i444SidebarRowClickInViewerOpensThatFoldersGrid() started.
+◇ Test i444TabReachesTheVisibleInspectorBothWays() started.
+◇ Test issue445SameSourceSortAndFilterMenuRefreshPositionWithoutReopening() started.
+◇ Test issue445SelectedThreeOfTwelvePreviewPagesInSetOrderAndPositions() started.
+◇ Test issue454ReadOwnerChildCancelIgnoresOldParentAndReleasesMask() started.
+◇ Test issue454ReadOwnerFailureRetryCancelAndCompletionUseActualFolder() started.
+◇ Test issue454RetryReadinessWaitsForParentRecount() started.
+◇ Test issue597StaleReadFailureDoesNotPromptDuringRetry() started.
+◇ Test issue597PreScanFailureStillRestoresAndOffersFolderAccess() started.
+◇ Test issue597StartedChildAccessErrorShowsReadFailedWithoutGrant() started.
+◇ Test issue597LostRootDuringStartedChildReadShowsLostAccessWithoutSheet(accessError:) started.
+◇ Test case passing 1 argument accessError → false to issue597LostRootDuringStartedChildReadShowsLostAccessWithoutSheet(accessError:) started.
+◇ Test case passing 1 argument accessError → true to issue597LostRootDuringStartedChildReadShowsLostAccessWithoutSheet(accessError:) started.
+◇ Test issue597CorruptStoreStillShowsAccessError(scanStarted:) started.
+◇ Test case passing 1 argument scanStarted → false to issue597CorruptStoreStillShowsAccessError(scanStarted:) started.
+◇ Test case passing 1 argument scanStarted → true to issue597CorruptStoreStillShowsAccessError(scanStarted:) started.
+◇ Test issue454RecountPendingRebuildInvalidatesRootChildAndSibling() started.
+◇ Test issue454RecountFailureCannotRevealOldCountWhenReadingEnds() started.
+◇ Test issue454RecountSupersededTwoCannotOverwriteFreshZero() started.
+◇ Test issue454SidebarCountStaysBlankWhileMainScanIsReading() started.
+◇ Test issue506CancelledReadRestoresFooterAndSource(previousCount:) started.
+◇ Test case passing 1 argument previousCount → 0 to issue506CancelledReadRestoresFooterAndSource(previousCount:) started.
+◇ Test case passing 1 argument previousCount → 3 to issue506CancelledReadRestoresFooterAndSource(previousCount:) started.
+◇ Test issue506SymlinkParentFolderCompletesNormally() started.
+◇ Test issue506NormalizedFolderCompletesNormally() started.
+◇ Test issue507FolderPathsComplete(legacyScanner:) started.
+◇ Test case passing 1 argument legacyScanner → false to issue507FolderPathsComplete(legacyScanner:) started.
+◇ Test case passing 1 argument legacyScanner → true to issue507FolderPathsComplete(legacyScanner:) started.
+◇ Test issue507EquivalentGrantsKeepOneRootAndRejectMissingTarget() started.
+◇ Test issue507LinkedFirstGrantKeepsCanonicalRootIdentity() started.
+◇ Test issue507DeliveredFoldersTakeTheFolderPanel(legacyScanner:) started.
+◇ Test case passing 1 argument legacyScanner → false to issue507DeliveredFoldersTakeTheFolderPanel(legacyScanner:) started.
+◇ Test case passing 1 argument legacyScanner → true to issue507DeliveredFoldersTakeTheFolderPanel(legacyScanner:) started.
+◇ Test issue507CancelledFolderPanelLeavesNoGrant() started.
+◇ Test issue507UnreadableDeliveredFolderKeepsTheSelectedURLForThePrompt() started.
+◇ Test issue507UnreadableDroppedLinkPromptsForItsTarget() started.
+◇ Test issue507NonFolderInputNeverPromptsForAFolder(input:) started.
+◇ Test case passing 1 argument input → "image" to issue507NonFolderInputNeverPromptsForAFolder(input:) started.
+◇ Test case passing 1 argument input → "link and image" to issue507NonFolderInputNeverPromptsForAFolder(input:) started.
+◇ Test case passing 1 argument input → "stale link" to issue507NonFolderInputNeverPromptsForAFolder(input:) started.
+◇ Test issue507FooterDirectoryBookmarkPreservesDirectoryHint(existing:) started.
+◇ Test case passing 1 argument existing → false to issue507FooterDirectoryBookmarkPreservesDirectoryHint(existing:) started.
+◇ Test case passing 1 argument existing → true to issue507FooterDirectoryBookmarkPreservesDirectoryHint(existing:) started.
+◇ Test issue507FooterBookmarkVerifiesRawSymlinkParentSelection() started.
+◇ Test issue512ChildReadKeepsTitleCurrentRowAndFailureDash() started.
+◇ Test issue520TrashBeforeGenericLoadFailureDoesNotReconnect() started.
+◇ Test issue520UnlinkedFileGenericLoadFailureStillReconnects() started.
+◇ Test issue520DeniedFileGenericLoadFailureStillReconnects() started.
+◇ Test issue520TrashClearedBeforeLateGenericFailureStaysEmpty() started.
+◇ Test issue520ReadableGenericLoadFailureDoesNotReconnect() started.
+◇ Test issue520CallbackProbeTrashClearsWithoutSheet() started.
+◇ Test issue520CallbackProbeUnlinkedFileReconnects() started.
+◇ Test issue520CallbackProbeMovedFileFollowsNewLocation() started.
+◇ Test issue630DeniedFixtureWaitsForOverlappingFailureRecovery() started.
+◇ Test issue550SettingsWithoutFeedKeepsBothControlsInertAfterClickAndRefresh() started.
+◇ Test issue550SettingsWithRealStoppedFeedKeepsAutomaticAvailableAndPrivacyHint() started.
+◇ Test issue550UnavailableUpdateExplanationHasEnglishAndChineseTextThatFits() started.
+◇ Test issue550MissingFeedDisablesUpdatesWithoutConstructingSparkle() started.
+◇ Test issue550ConfiguredFeedKeepsUpdateStateAndOperations() started.
+◇ Test issue550RealSparkleControllerCanBeConstructedStopped() started.
+◇ Test issue550RealMissingFeedPortStartAndCheckRemainUnavailable() started.
+◇ Test issue573DeniedSymlinkTargetShowsChooseFileRecovery() started.
+◇ Test issue573MixedDropDeniedFirstLinkOffersChooseFile() started.
+◇ Test issue573NavigatingFromPlainOntoDeniedLinkOffersChooseFile() started.
+◇ Test issue573NilSetMemberHasProvisionalGrantBeforeLoaderRuns() started.
+◇ Test issue695ChooseDeniedLinkTargetKeepsMultiFileSet() started.
+◇ Test issue695ChooseDeniedPlainTargetKeepsMultiFileSet() started.
+◇ Test issue695CancelRecoveryKeepsSetAndPreviousImage() started.
+◇ Test issue695SecondRecoveryKeepsFirstSheetAnswer() started.
+◇ Test issue695DeniedChosenFileKeepsSetAndShowsRecoveryNotice() started.
+◇ Test issue600ConditionTrueOnlyAfterTheChargedBudgetFails() started.
+◇ Test issue600HeartbeatOnlyStarvationDoesNotStopTheBudget() started.
+◇ Test issue600GuardConditionTrueWithinTheChargedBudgetPasses() started.
+◇ Test issue600GuardProcessWideStallStillNotCharged() started.
+◇ Test issue600MainOnlyGapIsChargedAndEndsTheWaitAtTwoSeconds() started.
+◇ Test issue600PartlySilentGapChargesOnlyTheRunningPart() started.
+◇ Test issue600WallCapIsCheckedBeforeASuccess() started.
+◇ Test issue600RealHeartbeatChargesABlockedMainThread() started.
+◇ Test issue600HeartbeatSilenceIsOnlyItsLongGapsInsideTheInterval() started.
+◇ Test issue600ProcessWideGapIsDiscounted() started.
+◇ Test issue600LifecycleRecordsAnOpenFromGrantToScanCompletion() started.
+◇ Test issue600LifecycleNamesAScanTaskCancelledByALaterOpen() started.
+◇ Test issue600LifecycleNamesAScanRefusedByLaterInput() started.
+◇ Test issue600LifecycleNamesAnOpenWhoseRootIsLost() started.
+◇ Test issue600LifecycleRefusedScanEndsWithItsRejectionOnly() started.
+◇ Test issue600StallIsNotChargedToTheActiveBudget() started.
+◇ Test issue600ActiveBudgetStillEndsAWaitThatNeverHolds() started.
+◇ Test issue600WallCapEndsAWaitThatOnlyStalls() started.
+◇ Test issue600StalledDeadlineStillSeesTheSymlinkScanComplete() started.
+◇ Test issue604FailedChildKeepsParentAndReadableSibling() started.
+◇ Test issue604ScanOnlyFailureKeepsRootDespiteSuccessfulSidebarLoad() started.
+◇ Test issue604ReadableChildRetainsExistingProjection() started.
+◇ Test issue604RetryKeepsFailureTreeThenRestoresRealCount() started.
+◇ Test issue604FailureSiblingCanOpen() started.
+◇ Test issue604SameOpenLateSidebarSuccessCannotReplaceFailureTree(holdCount:) started.
+◇ Test case passing 1 argument holdCount → false to issue604SameOpenLateSidebarSuccessCannotReplaceFailureTree(holdCount:) started.
+◇ Test case passing 1 argument holdCount → true to issue604SameOpenLateSidebarSuccessCannotReplaceFailureTree(holdCount:) started.
+◇ Test issue604LateOldResultsCannotRebuildNewTree(fails:) started.
+◇ Test case passing 1 argument fails → false to issue604LateOldResultsCannotRebuildNewTree(fails:) started.
+◇ Test case passing 1 argument fails → true to issue604LateOldResultsCannotRebuildNewTree(fails:) started.
+◇ Test issue604LeaveThenReopenSameFolderStartsNormalL0Fallback() started.
+◇ Test issue604RealWatchReloadKeepsFailedRootTree() started.
+◇ Test issue606FailureHookPrintsRedactedAlertStateSynchronouslyAndAsynchronously() started.
+◇ Test issue606StateOutputBoundsWindowsLinesAndAlertFields() started.
+◇ Test issue606StateFormatterRedactsPathsAndPreservesWindowFields() started.
+◇ Test issue606StateRedactionIsIdempotentAndKeepsSafeText() started.
+◇ Test issue606WaitFailuresIncludeAppKitState() started.
+◇ Test issue606FailureHookIncludesCurrentWindowsWithPreexistingWindows(preexistingWindowCount:) started.
+◇ Test case passing 1 argument preexistingWindowCount → 0 to issue606FailureHookIncludesCurrentWindowsWithPreexistingWindows(preexistingWindowCount:) started.
+◇ Test case passing 1 argument preexistingWindowCount → 25 to issue606FailureHookIncludesCurrentWindowsWithPreexistingWindows(preexistingWindowCount:) started.
+◇ Test issue611BuiltDebugConfigurationNeverConstructsOrStartsUpdater() started.
+◇ Test issue611DisabledDebugPreservesEveryStoredPreferenceCombination() started.
+◇ Test issue611ReleaseAndLegacyConfigurationKeepExistingUpdateBehavior() started.
+◇ Test issue611RealDisabledDebugPortIsUnavailable() started.
+◇ Test issue611DisabledDebugSettingsReuseUnavailableStateAfterClicksAndRefresh() started.
+◇ Test issue630DelayedNativeAccessFailureAfterTrashDoesNotReconnect() started.
+◇ Test issue630DelayedNativeAccessFailureAfterUnlinkReconnects() started.
+◇ Test issue630DelayedNativeAccessFailureFollowsReadableMove() started.
+◇ Test issue682CIDeferredCaptureControlsAreExactAndRejectUnknownDisabledControls() started.
+◇ Test issue682CaptureLabelsUseLocalizedValues() started.
+◇ Test issue682CaptureSettingsTabPrecedesUpdatesAndStartsOff() started.
+◇ Test issue682CaptureSettingsFirstShowStartsAtTop() started.
+◇ Test issue682CaptureDesignRowsMatchPinnedSettings() started.
+◇ Test issue682CaptureSettingsReadsInjectedSwitchAndPermission() started.
+◇ Test issue682SettingsControlTitlesFitInEnglishAndChinese() started.
+◇ Test issue682CaptureBarMatchesPinnedInternalLayout() started.
+◇ Test issue682ScreenPortProducesNativePixelsOnTwoTimesDisplay() started.
+◇ Test issue682FirstPermissionRequestIsNotCalledDenied() started.
+◇ Test issue683CaptureBarEnablesRegionAndWindowButLeavesTextDisabled() started.
+◇ Test issue683Round2GoneOverlaysAreSkippedForEveryTarget() started.
+◇ Test issue683Round2ListedOverlayIsStillExcluded() started.
+◇ Test issue683Round2MissingBarStillFails() started.
+◇ Test issue683Round2ResolveWindowsDropsGoneOverlaysAndReturnsPlan() started.
+◇ Test issue683Round2NeverShownBarWindowIsOptional() started.
+◇ Test issue683Round2FullScreenRequestKeepsNeverShownWindowsOptional() started.
+◇ Test issue683Round2OverlayReleasedBeforeResolveStillCaptures() started.
+◇ Test issue683Round2DisplayFilterGetsExactlyResolvedWindows() started.
+◇ Test issue683Round2DisplayFilterRefusesMissingBarWithoutBuilding() started.
+◇ Test issue683Round2RealSCWindowsReachTheRealFilterInitializer() started.
+◇ Test issue683Round2CapturePNGBuildsItsFilterThroughTheFactory() started.
+◇ Test issue683Round2EscapeMidDragThenMouseUpDoesNotCapture() started.
+◇ Test issue683Round2RegionFinishesOnlyOnce() started.
+◇ Test issue683Round2NormalDragStillCapturesOnce() started.
+◇ Test issue683Round2WindowPickFinishesOnlyOnce() started.
+◇ Test issue683Fix3CapturesExcludeThePointer() started.
+◇ Test issue683Fix3HoveredWindowIsNotClickThrough() started.
+◇ Test issue683Fix3RegionDragRectIsNotClickThrough() started.
+◇ Test issue683WindowHoverTracksThroughPanelEventPath() started.
+◇ Test issue683WindowOverlayAcceptsFirstClickOnAnotherDisplay() started.
+◇ Test issue683WindowEscapeCancelsThroughPanelEventPath() started.
+◇ Test issue683WindowEscapeTearsDownOverlayBeforeCancelCallback() started.
+◇ Test issue683FilterPlanPreservesExclusionsForAllTargets() started.
+◇ Test issue683FilterPlanRefusesMissingExcludedWindow() started.
+◇ Test issue683FilterPlanReturnsActualExcludedWindowObjects() started.
+◇ Test issue683RequestUsesActualBarAndOverlayWindowNumbers() started.
+◇ Test issue683WindowSelectionAdmissionRejectsSecondPressDuringLoad() started.
+◇ Test issue683EscapeCancelsRegionSelectionBeforeCapture() started.
+◇ Test issue683ZeroDragCancelsRegionSelectionBeforeCapture() started.
+◇ Test issue684SettingsSwitchesDefaultOnPersistAndGrey() started.
+◇ Test issue684ThumbnailCornerAndSize() started.
+◇ Test issue684CornerUsesCapturedDisplayVisibleFrame() started.
+◇ Test issue684ThumbnailHoverActions() started.
+◇ Test issue684ThumbnailStatusStrings() started.
+◇ Test issue684ThumbnailTimerUsesInjectedClock() started.
+◇ Test issue684ThumbnailHoverViewEvents() started.
+◇ Test issue684NewThumbnailReplacesOld() started.
+◇ Test issue684ThumbnailNeverKeyAndExcluded() started.
+◇ Test issue684ThumbnailExcludedFromEveryCaptureKind() started.
+◇ Test issue684PasteboardCopyAndNoCopy() started.
+◇ Test issue684DragPayloadWriters() started.
+◇ Test issue684DragAfterSaveGivesFileAndCopyOnly() started.
+◇ Test issue684ThumbnailActionsReachTheModel() started.
+◇ Test issue684TrashAdapterMovesToTrashOnly() started.
+◇ Test issue684FixThumbnailStaysOnCapturedDisplayWhenPointerMoves() started.
+◇ Test issue684FixPointerInMenuBarStripPicksThatDisplay() started.
+◇ Test issue684FixTickKeepsButtonsAndDecodesOnce() started.
+◇ Test issue685CarbonHotKeyIsExclusiveAndReleasable() started.
+◇ Test issue685CarbonModifierFlags() started.
+◇ Test issue685CaptureBarCollapseButtonAndShortcutTooltips() started.
+◇ Test issue685CollapseShowsOneMenuBarIconAndRestoreBringsTheBarBack() started.
+◇ Test issue685CollapsedIconIsHiddenUntilGoneDuringACaptureAndComesBack() started.
+◇ Test issue685CollapsedIconComesBackWhenTheCaptureFailsOrIsCancelled() started.
+◇ Test issue685CaptureWithTheBarShownTouchesNoIcon() started.
+◇ Test issue685IconThatNeverLeavesDoesNotHoldTheCaptureForever() started.
+◇ Test issue685IconRestoredDuringACaptureStaysRemoved() started.
+◇ Test issue685IconMadeDuringACaptureStartsHidden() started.
+◇ Test issue685ScreenReadWaitsTheSettleAfterTheIconLeavesTheList() started.
+◇ Test issue685IconAlreadyGoneStillWaitsTheSettle() started.
+◇ Test issue685IconThatNeverLeavesStillWaitsTheSettleAndLogsOnce() started.
+◇ Test issue685CaptureWithTheBarShownGetsNoSettleDelay() started.
+◇ Test issue685ShortcutFieldsShowBindingsAndMatchTheDesign() started.
+◇ Test issue685RecordingAShortcutRebindsPersistsAndTellsTheHelper() started.
+◇ Test issue685RecordingRefusesSystemAndTakenCombosWithAMessage() started.
+◇ Test issue685ComboTheHelperCouldNotRegisterIsNamed() started.
+◇ Test issue685RestoreDefaultsPutsEveryShortcutBack() started.
+◇ Test issue685FolderRowShowsTheChosenFolderAndAsksTheHelperToChange() started.
+◇ Test issue685LoginSwitchFollowsTheSystemStatusAndApproval() started.
+◇ Test issue966LoginHintReflowsWhenApprovalAppears() started.
+◇ Test issue685CaptureBarOffGreysTheNewRows() started.
+◇ Test issue685MacOS15LineIsTheExactText() started.
+◇ Test issue685NewStringsAreTranslated() started.
+◇ Test issue685ShortcutFieldNamesKeysWithoutTheirModifiers() started.
+◇ Test issue685LoginItemLeftAfterBarOffIsNamedAndRetried() started.
+◇ Test issue685OptionOnlyShortcutIsRefusedWithTheReason() started.
+◇ Test issue685ChangeFolderYieldsActivationToTheHelperFirst() started.
+◇ Test issue685LoginSwitchTurnsOnFromNotFoundAndNamesARefusal() started.
+◇ Test issue685RecordingEndsWhenTheFieldResignsFirstResponder() started.
+◇ Test issue685RecordingEndsWhenTheSettingsWindowResignsKey() started.
+◇ Test issue685RecordingEndsWhenMadoDeactivates() started.
+◇ Test issue685RecordingEndsOnAClickOutsideTheField() started.
+◇ Test issue685ClickInsideTheRecordingFieldKeepsRecordingAndElsewhereEndsIt() started.
+◇ Test issue685OverlappingCollapsedCapturesShareTheSettleAndTakeTurns() started.
+◇ Test issue685ACaptureThatArrivesDuringAnotherWaitsItsTurn() started.
+◇ Test issue685OverlappingCapturesRestoreTheIconOnceWhenOneFails() started.
+◇ Test issue685ACollapsedCaptureAfterTheQueueDrainsHidesAndSettlesAgain() started.
+◇ Test issue685ACancelledWaiterDoesNotBlockTheNextCapture() started.
+◇ Test issue685AQueuedRegionCaptureLeavesOutTheThumbnailPresentedWhileItWaited() started.
+◇ Test issue685SecondHelperExitsBeforeTheBarOrHotKeys() started.
+◇ Test issue685RealHelperLockIsExclusiveAndReleasable() started.
+◇ Test issue685MadoDoesNotOpenARunningHelper() started.
+◇ Test issue686CaptureOpensWithoutPromptAndPagingAsksWithCaptureWording() started.
+◇ Test issue686DeclineKeepsTheCaptureAndIsNotAskedAgain() started.
+◇ Test issue686GrantMakesAnOrdinaryAccessRootAndLaterCapturesPageAtOnce() started.
+◇ Test issue686OtherFoldersKeepTheGenericPromptAndAskAgain() started.
+◇ Test issue842DefaultDownloadsCancelKeepsImageAndBothArrowsQuiet() started.
+◇ Test issue842InputFolderDeclineDoesNotSilenceDownloadsPaging() started.
+◇ Test issue842AttachedSheetDefersDefaultDownloadsPrompt() started.
+◇ Test issue842AbandonedPagingDoesNotTurnInputDeclineIntoPagingDecline() started.
+◇ Test issue842StalePagingDeclineCannotSuppressCurrentPaging() started.
+◇ Test issue842PresentedPagingKeepsItsDeclineProvenance() started.
+◇ Test issue842MismatchRepromptKeepsPagingDeclineProvenance() started.
+◇ Test issue686PromptTextsUseCaptureWording() started.
+◇ Test issue686ThumbnailShowsOpenInMadoInDesignOrder() started.
+◇ Test issue686ThumbnailOpenInMadoOpensTheFileAndCloses() started.
+◇ Test issue686ThumbnailSaveOffWritesOnceThenOpens() started.
+◇ Test issue686ThumbnailSaveFailureShowsItAndDoesNotOpen() started.
+◇ Test issue686ThumbnailOpenFailureShowsItAndStays() started.
+◇ Test issue686LauncherUsesTheEnclosingMado() started.
+◇ Test issue686BarOpenMadoIsEnabledAndCallsItsAction() started.
+◇ Test issue686OpenInMadoStringsAreLocalized() started.
+◇ Test issue686MadoEntitlementsAreUnchanged() started.
+◇ Test issue686FailedMadoOpenIsLoggedWithoutPaths() started.
+◇ Test issue686QueuedCaptureSkipsThumbnailClosedBeforeEnumeration() started.
+◇ Test captureBarTextButtonEnabledOnlyWithRecognizeAction() started.
+◇ Test captureBarTextButtonRoutesOnlyToRecognize() started.
+◇ Test captureHelperCommandMapsEveryShortcutAction() started.
+◇ Test captureSelectionOutcomeRoutesPurposeAndTarget() started.
+◇ Test captureHelperWindowsExcludeRecogniseTextPanel() started.
+◇ Test captureHelperWindowsResolverSeesPanelCreatedLater() started.
+◇ Test captureHelperWindowsDefaultOthersUnchanged() started.
+◇ Test issue687CaptureFix1DismissDuringReadPresentsNothing() started.
+◇ Test issue687CaptureFix1LaterRecogniseKeepsItsResult() started.
+◇ Test issue687CaptureFix1StaleReadFailureIsDropped() started.
+◇ Test issue687CaptureFix1CurrentReadPresents() started.
+◇ Test issue687CaptureFix2DismissBeforeStartPresentsNothing() started.
+◇ Test issue687CaptureFix2LateStartKeepsTheNewerResult() started.
+◇ Test issue687CaptureFix2QuitBeforeStartReportsNothing() started.
+◇ Test issue687CaptureFix1EditKeyEquivalentsMap() started.
+◇ Test issue687CaptureFix2EditKeysOnNonLatinLayouts() started.
+◇ Test issue687CaptureFix1PanelEditorAnswersSelectAllAndUndo() started.
+◇ Test issue687CaptureFix1EditKeysNeedAnAnsweringEditor() started.
+◇ Test captureRecogniseLayoutPrimaryDisplay() started.
+◇ Test captureRecogniseLayoutSecondaryDisplayNegativeOrigin() started.
+◇ Test captureRecogniseLayoutHoldsCornerInvariant() started.
+◇ Test PinnedDesignCaptureRecogniseNoticeAtScreenCorner() started.
+◇ Test PinnedDesignCaptureRecognisePanelAtScreenCorner() started.
+◇ Test PinnedDesignCaptureRecogniseNoTextHasNoEngineAndDoesNotOpen() started.
+◇ Test PinnedDesignCaptureRecogniseEngineTagBothAppearances() started.
+◇ Test issue687CapturePresenterCopiesPlainTextOnly() started.
+◇ Test issue687CapturePresenterNoTextLeavesClipboardByteIdentical() started.
+◇ Test issue687CapturePresenterVisionFailureLeavesClipboard() started.
+◇ Test issue687CapturePresenterStaleRunNeverCopies() started.
+◇ Test issue687CapturePresenterDismissWhilePendingNeverCopiesOrShows() started.
+◇ Test issue687CapturePresenterPanelIsKeyWithEditorFirstResponder() started.
+◇ Test issue687CapturePresenterPanelCopiesEditedText() started.
+◇ Test issue687CapturePresenterEscAndCloseOrderOut() started.
+◇ Test issue687CapturePresenterNoticeDismissalOrdersOut() started.
+◇ Test issue687CaptureNoticeNeverTakesKeyboardFocusInHelper() started.
+◇ Test issue687CapturePresenterPendingNoticeDismissalSparesPanel() started.
+◇ Test issue687CapturePresenterWindowTracksSurface() started.
+◇ Test issue687CapturePresenterReplacingOrDismissingOpenPanelDropsKey() started.
+◇ Test issue687CapturePresenterSecondPresentReplacesFirstWindowState() started.
+◇ Test issue687CaptureHostPanelProperties() started.
+◇ Test issue687CaptureNoticeAcceptsFirstMouseOnlyInHelper() started.
+◇ Test issue687CaptureTextNeverCreatesThumbnail() started.
+◇ Test issue687CapturePresenterCreatesItsPanelEagerly() started.
+◇ Test issue687CapturePresenterAnnouncesOncePerPresent() started.
+◇ Test issue687CapturePresenterDefaultRecogniserIsRealOnDeviceVision() started.
+◇ Test issue687CaptureFlowRegionUsesItsDisplayAndWritesNothing() started.
+◇ Test issue687CaptureFlowDisplayRuleTable() started.
+◇ Test issue687CaptureFlowPropagatesBusy() started.
+◇ Test issue687Fix4SuccessNoticeJoinsKeyboardAndAXFocusLoop() started.
+◇ Test issue687Fix4WarningHasNoAXPress() started.
+◇ Test issue687Fix4ReturnOpensFocusedNotice() started.
+◇ Test issue687Fix4PanelEditorAllowsAnnotateMenuAndShortcut() started.
+◇ Test issue687Fix5EditorAllowsAnnotateMenuAndShortcutWithInspectorShownOrHidden() started.
+◇ Test issue687Fix5FocusedNoticeDismissalReturnsFocusToCanvas() started.
+◇ Test issue687Fix5FocusedPanelRemovalReturnsFocusToCanvas() started.
+◇ Test issue687Fix5NoticePressReturnsBeforeTheNoticeIsReplaced() started.
+◇ Test issue687Fix5ComposingEditorKeepsKeysAndPanel() started.
+◇ Test issue687Fix5PanelControlsJoinTheKeyLoop() started.
+◇ Test issue687Fix5EditorTypingUndoIsScopedToTheEditor() started.
+◇ Test issue687Fix5FocusExitInputMatrix() started.
+◇ Test issue687Fix5ComposingOtherTextInputKeepsEscWithPanelOpen() started.
+◇ Test issue687Fix5PanelRemovalLeavesInspectorFocusAlone() started.
+◇ Test issue687Fix5EditorUndoMenuFollowsTheEditorStack() started.
+◇ Test issue687Fix5bCopiedCountUsesTheEnglishSingular() started.
+◇ Test issue687Fix5bFailedCopyReportsWhetherTheClipboardSurvived() started.
+◇ Test issue687Fix5bViewerNoticeSaysTheClipboardMayHaveChanged() started.
+◇ Test issue687Fix5bKeyboardFocusHoldsTheNotice() started.
+◇ Test issue687Fix5bVoiceOverFocusHoldsTheNotice() started.
+◇ Test issue687Fix5bEachRecognitionIsAnnouncedOnce() started.
+◇ Test issue687Fix5bNoticeAndPanelStayLeftOfTheInspector() started.
+◇ Test issue687Fix5bInspectorToggleMovesTheNoticeAndPanel() started.
+◇ Test issue687Fix5bNoticeAndPanelSitAboveTheZoomGroup() started.
+◇ Test issue687Fix5bZoomClickWhileTheNoticeShowsZooms() started.
+◇ Test issue687Fix5bNoticeUnderARestingPointerIsHovered() started.
+◇ Test issue687Fix6PanelNarrowsLeftOfTheInspectorDownToTheFloor() started.
+◇ Test issue687Fix6UnderTheFloorKeepsTheWindowEdge() started.
+◇ Test issue688ReadingOrderAndPartialCharacterRanges() started.
+◇ Test issue688ImageTextBoxesFollowCanvasTransformForRotationsFlipsZoomAndPan() started.
+◇ Test issue688DeviceGapDirectionGuard() started.
+◇ Test issue688DeviceOuterOvershootGuard() started.
+◇ Test issue688DeviceRotatedGapClampsToDepartedLine() started.
+◇ Test issue688DeviceHelloMadoOvershootStaysOnLowerRow() started.
+◇ Test issue688DeviceReverseDragIntoUpperGapStartsAtSIDE() started.
+◇ Test issue688DeviceAndOrientedImageGapKeepDraggedLine() started.
+◇ Test issue688DeviceGapWithNeighborLineBaselineKeepsDeparture() started.
+◇ Test issue688ShortLineOvershootStaysOnItsVerticalRow() started.
+◇ Test issue688NextRowMarginsSelectThatRow() started.
+◇ Test issue688ThreeLinesOnOneRowClampToLineBeforeGap() started.
+◇ Test issue688PriceLayoutKeepsUpperLineAtBothOvershoots() started.
+◇ Test issue688TallLineDoesNotPullLowerOvershootToUpper() started.
+◇ Test issue688TallBridgeDoesNotChainSeparateRows() started.
+◇ Test issue688RowEndUsesLargestMaxX() started.
+◇ Test issue688ForwardDragIntoNextRowGapStopsBeforeGap() started.
+◇ Test issue688RSWireUpCountersExamplesThroughSelection() started.
+◇ Test issue688RSWireUpCacheFollowsLinesAndGeometry() started.
+◇ Test issue688EscapeMenuKeyClearsSelectionBeforeReturningToFolder() started.
+◇ Test issue688EscapeClosesOCRPanelAndClearsSelectionFromKeyAndMenu(viaMenu:) started.
+◇ Test case passing 1 argument viaMenu → false to issue688EscapeClosesOCRPanelAndClearsSelectionFromKeyAndMenu(viaMenu:) started.
+◇ Test case passing 1 argument viaMenu → true to issue688EscapeClosesOCRPanelAndClearsSelectionFromKeyAndMenu(viaMenu:) started.
+◇ Test issue688SelectionCopyFailurePreservesClipboard() started.
+◇ Test issue688LateRecognitionAfterItemSwitchIsDropped() started.
+◇ Test issue688WindowCloseCancelsPendingSelection() started.
+◇ Test issue688AnnotateSuppressesRecognitionAndSelectionOverlay() started.
+◇ Test issue688NoTextLeavesCanvasUnchanged() started.
+◇ Test issue688FailedRecognitionDoesNotRepeatOnPan() started.
+◇ Test issue688RecognitionWaitsForLastBackdropPublish() started.
+◇ Test issue688CopySelectionAndLegacyNoSelection() started.
+◇ Test issue688PressOutsideTextKeepsCanvasPan() started.
+◇ Test issue689RealKeychainRoundTripOnATestService() started.
+◇ Test issue689KeychainQueriesNameTheGenericPasswordAndNoSync() started.
+◇ Test issue689AppServicesUseTheBaiduServiceAndStandardDefaults() started.
+◇ Test issue886CloudTabLoopKeepsRestoreBeforeSwitch(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue886CloudTabLoopKeepsRestoreBeforeSwitch(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue886CloudTabLoopKeepsRestoreBeforeSwitch(_:) started.
+◇ Test issue886CloudCatalogHasNoOrphanAllowKey(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue886CloudCatalogHasNoOrphanAllowKey(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue886CloudCatalogHasNoOrphanAllowKey(_:) started.
+◇ Test issue886CloudIsFirstLevelBeforeEditableTextAndTable(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue886CloudIsFirstLevelBeforeEditableTextAndTable(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue886CloudIsFirstLevelBeforeEditableTextAndTable(_:) started.
+◇ Test issue689SettingsCloudGroupMatchesDesignWithoutKeys(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue689SettingsCloudGroupMatchesDesignWithoutKeys(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue689SettingsCloudGroupMatchesDesignWithoutKeys(_:) started.
+◇ Test issue689SettingsSwitchNeedsSavedKeysThenConsent() started.
+◇ Test issue689SettingsKeychainFailureIsShown() started.
+◇ Test issue689BaiduTermsAddressIsUnchanged() started.
+◇ Test issue689ConsentDialogNamesBaiduTheOneImageAndTheTerms(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue689ConsentDialogNamesBaiduTheOneImageAndTheTerms(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue689ConsentDialogNamesBaiduTheOneImageAndTheTerms(_:) started.
+◇ Test issue689SettingsReadsSavedStateOnOpen() started.
+◇ Test issue832SettingsNamesTheBaiduProductToEnable(_:keyedAndOn:) started.
+◇ Test case passing 2 arguments locale → "zh-Hans", keyedAndOn → false to issue832SettingsNamesTheBaiduProductToEnable(_:keyedAndOn:) started.
+◇ Test case passing 2 arguments locale → "zh-Hans", keyedAndOn → true to issue832SettingsNamesTheBaiduProductToEnable(_:keyedAndOn:) started.
+◇ Test case passing 2 arguments locale → "en", keyedAndOn → false to issue832SettingsNamesTheBaiduProductToEnable(_:keyedAndOn:) started.
+◇ Test case passing 2 arguments locale → "en", keyedAndOn → true to issue832SettingsNamesTheBaiduProductToEnable(_:keyedAndOn:) started.
+◇ Test issue689RecogniseTextUsesBaiduWhenAllowed() started.
+◇ Test issue689RecogniseTextFallsBackWithoutAllowance(enabled:consent:keys:online:) started.
+◇ Test case passing 4 arguments enabled → false, consent → true, keys → true, online → true to issue689RecogniseTextFallsBackWithoutAllowance(enabled:consent:keys:online:) started.
+◇ Test case passing 4 arguments enabled → true, consent → false, keys → true, online → true to issue689RecogniseTextFallsBackWithoutAllowance(enabled:consent:keys:online:) started.
+◇ Test case passing 4 arguments enabled → true, consent → nil, keys → true, online → true to issue689RecogniseTextFallsBackWithoutAllowance(enabled:consent:keys:online:) started.
+◇ Test case passing 4 arguments enabled → true, consent → true, keys → false, online → true to issue689RecogniseTextFallsBackWithoutAllowance(enabled:consent:keys:online:) started.
+◇ Test case passing 4 arguments enabled → true, consent → true, keys → true, online → false to issue689RecogniseTextFallsBackWithoutAllowance(enabled:consent:keys:online:) started.
+◇ Test issue689RecogniseTextFallsBackOnBaiduErrors(failure:) started.
+◇ Test case passing 1 argument failure → .cloudQuota to issue689RecogniseTextFallsBackOnBaiduErrors(failure:) started.
+◇ Test case passing 1 argument failure → .cloudAuth to issue689RecogniseTextFallsBackOnBaiduErrors(failure:) started.
+◇ Test case passing 1 argument failure → .cloudOffline to issue689RecogniseTextFallsBackOnBaiduErrors(failure:) started.
+◇ Test case passing 1 argument failure → .cloudFailure to issue689RecogniseTextFallsBackOnBaiduErrors(failure:) started.
+◇ Test issue689RecogniseTextDefaultUsesTheAppServices() started.
+◇ Test issue689bSavedKeyLineShowsInFull(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue689bSavedKeyLineShowsInFull(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue689bSavedKeyLineShowsInFull(_:) started.
+◇ Test issue689bEmptyErrorSlotTakesNoSpace(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue689bEmptyErrorSlotTakesNoSpace(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue689bEmptyErrorSlotTakesNoSpace(_:) started.
+◇ Test issue690CommandEEntersAndEscapeExits() started.
+◇ Test issue690BrowsingMenuItemsDisabled() started.
+◇ Test issue690UndoRedoAndCopyFollowTheDocument() started.
+◇ Test issue690CopyPutsFlattenedImageOnPasteboard() started.
+◇ Test issue690SaveTwiceWritesAnnotatedAndAnnotated2() started.
+◇ Test issue690UnwritableFolderFallsBackToPanel() started.
+◇ Test issue690SourceDeletedReportsAndStays() started.
+◇ Test issue690CloseAsksAndFollowsTheAnswer() started.
+◇ Test issue690CloseDiscardCloses() started.
+◇ Test issue690QuitAsksAndReplies() started.
+◇ Test issue690ExternalOpenAsksAndCancelKeeps() started.
+◇ Test issue690WindowFitStripAndRoundTrip() started.
+◇ Test issue690WindowResizeKeepsReserve() started.
+◇ Test issue690LeaveAfterResizeRefits() started.
+◇ Test issue690DragOnOverlayAddsSelectedMark() started.
+◇ Test issue690VClickArrowNudgesWithoutChangingImage() started.
+◇ Test issue690ArrowWithoutSelectionChangesNothing() started.
+◇ Test issue690KeysReleasedAfterLeaving() started.
+◇ Test issue690StripButtonsDriveSession() started.
+◇ Test issue690StripFollowsKeys() started.
+◇ Test issue690SaveShowsConfirmationAndStays() started.
+◇ Test issue690SecondSaveReplacesConfirmation() started.
+◇ Test issue690RevealReceivesSavedURL() started.
+◇ Test issue690ConfirmationDismissals() started.
+◇ Test issue690EscShowsDepartureAlert() started.
+◇ Test issue690AlertSaveWritesNextFreeName() started.
+◇ Test issue690AlertBlocksKeysAndMenus() started.
+◇ Test issue690AlertChoices() started.
+◇ Test issue690EveryExitTearsDown() started.
+◇ Test issue690CatalogZhHans() started.
+◇ Test issue690DeniedRootRegrantsAndWritesDirectly() started.
+◇ Test issue690RegrantFallsBackToThePanel(_:) started.
+◇ Test case passing 1 argument answer → "cancel" to issue690RegrantFallsBackToThePanel(_:) started.
+◇ Test case passing 1 argument answer → "deniedAgain" to issue690RegrantFallsBackToThePanel(_:) started.
+◇ Test case passing 1 argument answer → "otherFolder" to issue690RegrantFallsBackToThePanel(_:) started.
+◇ Test case passing 1 argument answer → "notAFolder" to issue690RegrantFallsBackToThePanel(_:) started.
+◇ Test issue690AlertSaveNamesFromFreshListing() started.
+◇ Test issue690NameTakenWhileAskingReplans() started.
+◇ Test issue690FileGrantSecondSaveProposesAnnotated2() started.
+◇ Test issue690FlattenRunsOffTheMainActor() started.
+◇ Test issue690CopyJoinsTheGridAndLaterPreviewSets() started.
+◇ Test issue692LettersChooseToolsOnlyInAnnotateMode() started.
+◇ Test issue692TypingGoesToTheTextNotTheShortcuts() started.
+◇ Test issue692EscapeDuringADragCancelsOnlyTheDrag() started.
+◇ Test issue692DeleteUndoRedoAndRenumber() started.
+◇ Test issue692ArrowKeysNudgeAndNeverChangeImages() started.
+◇ Test issue692SaveWhileTypingWritesTheText() started.
+◇ Test issue692AfterSavingAClickLeavesButAMoveAsks() started.
+◇ Test issue692LeavingAndReenteringStartsFresh() started.
+◇ Test issue692StripToolChangeAndCloseCommitTheText() started.
+◇ Test issue692ToolLabelsInChineseAndEnglish() started.
+◇ Test issue692KeysDuringAHeldMoveChangeNothing() started.
+◇ Test issue692KeysDuringAHeldResizeChangeNothing() started.
+◇ Test issue692AccessibilitySelectAndDeleteAMark() started.
+◇ Test issue692MarkAccessibilityStringsInChineseAndEnglish() started.
+◇ Test issue692EscapeWhileComposingKeepsTyping() started.
+◇ Test issue692EditMenuUndoRedoFollowTheMarksThroughTheResponderChain() started.
+◇ Test issue692OutsideAnnotateModeTheWindowKeepsUndoRedo() started.
+◇ Test issue692TypingUndoActsOnTheTextNotTheMarks() started.
+◇ Test issue692StripSaveFollowsPendingText() started.
+◇ Test issue693LinkClickKeepsAnnotateKeys() started.
+◇ Test issue693StaleSourceReadDoesNotReachANewerSession() started.
+◇ Test issue693FailedSourceReadRetriesOnTheNextRedaction() started.
+◇ Test issue693ReturnDuringACropDragIsIgnored() started.
+◇ Test issue693ClickOnTheHintKeepsAnnotateKeys() started.
+◇ Test issue693MAndCChooseToolsOnlyInAnnotateMode() started.
+◇ Test issue693RedactionDefaultHintAndSwitchToSolid() started.
+◇ Test issue693StrengthChangeOnASelectedRedaction() started.
+◇ Test issue693CropApplyCancelClearAndUndo() started.
+◇ Test issue693SaveAndCopyUseTheCroppedSize() started.
+◇ Test issue693RedactionStringsInChineseAndEnglish() started.
+◇ Test issue694ThumbnailShowsAnnotateInDesignOrder() started.
+◇ Test issue694OverlayGridMatchesDesign() started.
+◇ Test issue694WideCaptureKeepsEveryActionInsideTheThumb() started.
+◇ Test issue694AnnotateButtonMatchesSiblings() started.
+◇ Test issue694OverlayColorsInDark() started.
+◇ Test issue694ThumbnailAnnotateOpensAndCloses() started.
+◇ Test issue694ThumbnailSaveOffAnnotateWritesThenOpens() started.
+◇ Test issue694AnnotateOpenFailureKeepsThumbnail() started.
+◇ Test issue694TimeoutDuringPendingAnnotateStillOpens() started.
+◇ Test issue694AnnotateStringsAreLocalized() started.
+◇ Test issue694ColdOpenEntersAnnotateMode() started.
+◇ Test issue694WarmOpenReplacesImageThenAnnotates() started.
+◇ Test issue694PlainOpenOnlyViews() started.
+◇ Test issue694IntentSurvivesLeavePromptRetry() started.
+◇ Test issue694CancelDropsIntent() started.
+◇ Test issue694IntentDroppedOnLaterOpen() started.
+◇ Test issue694IntentDroppedOnWindowClose() started.
+◇ Test issue694LoadFailureDropsIntentInWindow() started.
+◇ Test issue694Fix1SheetEndEntersAnnotateMode() started.
+◇ Test issue694Fix1FocusReturnEntersAnnotateMode() started.
+◇ Test issue694Fix1RefusedThenOtherOpenNeverAnnotates() started.
+◇ Test issue694Fix1DelegateOpenWithRecordEntersAnnotateMode() started.
+◇ Test issue694Fix1DelegateOpenWithoutRecordOnlyViews() started.
+◇ Test issue717FreshSettingsShowTheControlOptionDefaults() started.
+◇ Test issue717RestoreDefaultsSetsAllFiveToControlOption() started.
+◇ Test issue717BindingTheUserChangedIn685IsKeptAfterTheUpdate() started.
+◇ Test issue717ControlOptionDefaultHeldByAnotherAppIsNamedOnItsRow() started.
+◇ Test issue717CaptureBarTooltipsShowTheControlOptionDefaults() started.
+◇ Test issue717DefaultsDoNotCollideWithMadoMenuShortcuts() started.
+◇ Test issue728RecogniseTextAvailableAfterCloseAndReopen() started.
+◇ Test issue728LateResultAfterCloseNeverCopiesEvenAfterReopen() started.
+◇ Test issue728AdmissionStaysClosedDuringWillClose() started.
+◇ Test issue839f1NestedMouseDownKeepsTheOuterDeliveryException() started.
+◇ Test issue839f1ExceptionClosesAfterAClick() started.
+◇ Test issue839f1ClickOnAWarningNoticeOpensNothing() started.
+◇ Test issue839ClickOnTheNoticeThroughThePanelOpensTheEditablePanel() started.
+◇ Test issue841ReopenWithNoWindowShowsTheViewerWindow() started.
+◇ Test issue841ReopenWithAVisibleWindowOpensNoNewWindow() started.
+◇ Test issue841ReopenMiniaturizedViewerRestoresWindow() started.
+◇ Test issue841ReopenDeferredViewerWithSettingsVisibleStartsUpdatesOnce() started.
+◇ Test issue841ReopenInactiveAppActivatesIt() started.
+◇ Test issue966CaptureHintsStayInValueColumnAt760Points(_:dark:) started.
+◇ Test case passing 2 arguments locale → "zh-Hans", dark → false to issue966CaptureHintsStayInValueColumnAt760Points(_:dark:) started.
+◇ Test case passing 2 arguments locale → "zh-Hans", dark → true to issue966CaptureHintsStayInValueColumnAt760Points(_:dark:) started.
+◇ Test case passing 2 arguments locale → "en", dark → false to issue966CaptureHintsStayInValueColumnAt760Points(_:dark:) started.
+◇ Test case passing 2 arguments locale → "en", dark → true to issue966CaptureHintsStayInValueColumnAt760Points(_:dark:) started.
+◇ Test issue870CaptureBarHintIsAtMostTwoLinesWithScreenRecordingHelpLink(_:dark:) started.
+◇ Test case passing 2 arguments locale → "zh-Hans", dark → false to issue870CaptureBarHintIsAtMostTwoLinesWithScreenRecordingHelpLink(_:dark:) started.
+◇ Test case passing 2 arguments locale → "zh-Hans", dark → true to issue870CaptureBarHintIsAtMostTwoLinesWithScreenRecordingHelpLink(_:dark:) started.
+◇ Test case passing 2 arguments locale → "en", dark → false to issue870CaptureBarHintIsAtMostTwoLinesWithScreenRecordingHelpLink(_:dark:) started.
+◇ Test case passing 2 arguments locale → "en", dark → true to issue870CaptureBarHintIsAtMostTwoLinesWithScreenRecordingHelpLink(_:dark:) started.
+◇ Test issue870ScreenRecordingNoteIsOneLine(_:dark:) started.
+◇ Test case passing 2 arguments locale → "zh-Hans", dark → false to issue870ScreenRecordingNoteIsOneLine(_:dark:) started.
+◇ Test case passing 2 arguments locale → "zh-Hans", dark → true to issue870ScreenRecordingNoteIsOneLine(_:dark:) started.
+◇ Test case passing 2 arguments locale → "en", dark → false to issue870ScreenRecordingNoteIsOneLine(_:dark:) started.
+◇ Test case passing 2 arguments locale → "en", dark → true to issue870ScreenRecordingNoteIsOneLine(_:dark:) started.
+◇ Test issue870TextRecognitionKeepsOnlyShortLinesAndLinksBaiduHelp(_:dark:) started.
+◇ Test case passing 2 arguments locale → "zh-Hans", dark → false to issue870TextRecognitionKeepsOnlyShortLinesAndLinksBaiduHelp(_:dark:) started.
+◇ Test case passing 2 arguments locale → "zh-Hans", dark → true to issue870TextRecognitionKeepsOnlyShortLinesAndLinksBaiduHelp(_:dark:) started.
+◇ Test case passing 2 arguments locale → "en", dark → false to issue870TextRecognitionKeepsOnlyShortLinesAndLinksBaiduHelp(_:dark:) started.
+◇ Test case passing 2 arguments locale → "en", dark → true to issue870TextRecognitionKeepsOnlyShortLinesAndLinksBaiduHelp(_:dark:) started.
+◇ Test issue870RemovedDetailLivesOnTheLinkedHelpPages() started.
+◇ Test issue870ConsentDialogStillCarriesTheBaiduDisclosure(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue870ConsentDialogStillCarriesTheBaiduDisclosure(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue870ConsentDialogStillCarriesTheBaiduDisclosure(_:) started.
+◇ Test issue968ImageDestinationHintUsesState35ChineseWording() started.
+◇ Test issue968ImageDestinationSizingUsesTheShownChineseWording() started.
+◇ Test issue871WI5GroupFollowsTextRecognitionWithoutASwitch() started.
+◇ Test issue871WI5DefaultCaseMatchesState35(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue871WI5DefaultCaseMatchesState35(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue871WI5DefaultCaseMatchesState35(_:) started.
+◇ Test issue871WI5LinksOpenTheHelpSite() started.
+◇ Test issue871WI5SavedCaseShowsTheMaskedKeyReplaceAndRemove() started.
+◇ Test issue871WI5TestResultsInPlainWords(_:_:) started.
+◇ Test case passing 2 arguments testCase → "ok", line → "✓ 测试成功，可以识别示例表格。" to issue871WI5TestResultsInPlainWords(_:_:) started.
+◇ Test case passing 2 arguments testCase → "key", line → "⚠ 密钥不被接受，请更换密钥。" to issue871WI5TestResultsInPlainWords(_:_:) started.
+◇ Test case passing 2 arguments testCase → "address", line → "⚠ 无法连接这个地址，请检查「高级」里的地址。" to issue871WI5TestResultsInPlainWords(_:_:) started.
+◇ Test case passing 2 arguments testCase → "model", line → "⚠ 这个模型不支持图片，请换一个模型。" to issue871WI5TestResultsInPlainWords(_:_:) started.
+◇ Test case passing 2 arguments testCase → "offline", line → "⚠ 无法联网，请检查网络后重试。" to issue871WI5TestResultsInPlainWords(_:_:) started.
+◇ Test case passing 2 arguments testCase → "quota", line → "⚠ 额度不足，请到服务账户检查。" to issue871WI5TestResultsInPlainWords(_:_:) started.
+◇ Test case passing 2 arguments testCase → "unknown", line → "⚠ 测试未通过。" to issue871WI5TestResultsInPlainWords(_:_:) started.
+◇ Test issue871WI5TestingCaseShowsCancelAndCancelSendsNoResult() started.
+◇ Test issue871WI5AdvancedShowsAddressAndModelAndModelChangeClearsTheResult() started.
+◇ Test issue871WI5CustomOpensAdvancedAndNeedsBoth() started.
+◇ Test issue871WI5TestAsksConsentNamingTheHost() started.
+◇ Test issue871WI5SwitchOffTestSaysSoAndSendsNothing() started.
+◇ Test issue871Fix1EveryCaseFitsWithoutOverlapInBothLanguages(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue871Fix1EveryCaseFitsWithoutOverlapInBothLanguages(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue871Fix1EveryCaseFitsWithoutOverlapInBothLanguages(_:) started.
+◇ Test issue871Fix1AddressAndModelFailuresOpenAdvanced(_:) started.
+◇ Test case passing 1 argument testCase → "address" to issue871Fix1AddressAndModelFailuresOpenAdvanced(_:) started.
+◇ Test case passing 1 argument testCase → "model" to issue871Fix1AddressAndModelFailuresOpenAdvanced(_:) started.
+◇ Test issue871Fix1OtherFailuresLeaveAdvancedClosed() started.
+◇ Test issue871Fix1TestSendsTheModelTheFieldShows() started.
+◇ Test issue871Fix1TestNeverSendsToTheOldAddressWhileANewOneIsTyped() started.
+◇ Test issue871Fix1ChangingTheAddressRemovesTheKeyAndSaysSo() started.
+◇ Test issue871Fix1CustomSavesAKeyOnlyOnceAddressAndModelAreFilled() started.
+◇ Test issue871Fix1ClickingTheAdvancedTitleToggles() started.
+◇ Test issue871Fix2AFailedKeyRemovalKeepsTheAddressAndSaysSo(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue871Fix2AFailedKeyRemovalKeepsTheAddressAndSaysSo(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue871Fix2AFailedKeyRemovalKeepsTheAddressAndSaysSo(_:) started.
+◇ Test issue871Fix2TestWithATypedAddressSendsNothingWhenTheKeyCannotBeRemoved() started.
+◇ Test issue871Fix3TypedModelThenOneTestClickSendsIt(_:) started.
+◇ Test case passing 1 argument keyboardNavigation → false to issue871Fix3TypedModelThenOneTestClickSendsIt(_:) started.
+◇ Test case passing 1 argument keyboardNavigation → true to issue871Fix3TypedModelThenOneTestClickSendsIt(_:) started.
+◇ Test issue871Fix3TypedAddressThenOneTestClickSendsIt(_:) started.
+◇ Test case passing 1 argument keyboardNavigation → false to issue871Fix3TypedAddressThenOneTestClickSendsIt(_:) started.
+◇ Test case passing 1 argument keyboardNavigation → true to issue871Fix3TypedAddressThenOneTestClickSendsIt(_:) started.
+◇ Test issue871Fix3TypedNewAddressThenOneTestClickCommitsItAndSendsNothing(_:) started.
+◇ Test case passing 1 argument keyboardNavigation → false to issue871Fix3TypedNewAddressThenOneTestClickCommitsItAndSendsNothing(_:) started.
+◇ Test case passing 1 argument keyboardNavigation → true to issue871Fix3TypedNewAddressThenOneTestClickCommitsItAndSendsNothing(_:) started.
+◇ Test issue871Fix3CommittingTheStoredAddressAfterARefusalSaysNothing() started.
+◇ Test issue871Fix4EveryLabelHoldsEitherLanguage(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue871Fix4EveryLabelHoldsEitherLanguage(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue871Fix4EveryLabelHoldsEitherLanguage(_:) started.
+◇ Test issue871Fix5HintLinksShareTheLineWhenTheShownTextFits(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue871Fix5HintLinksShareTheLineWhenTheShownTextFits(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue871Fix5HintLinksShareTheLineWhenTheShownTextFits(_:) started.
+◇ Test issue874Fix1NavigatingAwayMidRequestShowsNoPanelAndCopiesNothing() started.
+◇ Test issue874Fix1NavigatingAwayAtConsentEndsTheRunAndALateAgreeSendsNothing() started.
+◇ Test issue874Fix1TheWorkingSheetSaysSentOnlyOnceTheRequestIsWithTheService() started.
+◇ Test issue874Fix1ARefusalBeforeSendingNeverShowsTheSentLine() started.
+◇ Test issue874Fix1TheTitleBarCloseRunsTheSamePathAsCloseAndEsc() started.
+◇ Test issue874Fix1PanelWordsFitAtTheMinimumSizeInBothLanguages(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue874Fix1PanelWordsFitAtTheMinimumSizeInBothLanguages(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue874Fix1PanelWordsFitAtTheMinimumSizeInBothLanguages(_:) started.
+◇ Test issue874Fix1PanelColoursFollowALightDarkSwitchWhileOpen() started.
+◇ Test issue874Fix1AnAcceptedFileGoesAsItsOwnBytesAndOtherFormatsAsPNG() started.
+◇ Test issue874Fix1ClosingTheViewerAtConsentSendsNothingEvenIfAgreedLate() started.
+◇ Test issue874Fix1ClosingTheViewerDuringTheRequestCancelsItAndOpensNothing() started.
+◇ Test issue874Fix2CancelWhileTheTransportHoldsTheRequestAtItsEntryNeverShowsTheSentLine() started.
+◇ Test issue874Fix2ATransportRefusalNeverShowsTheSentLine() started.
+◇ Test issue874Fix2AStartQueuedBeforeMovingToAnotherImageNeverShowsTheSentLine() started.
+◇ Test issue874Fix2ATaggedFilesMetadataNeverReachesTheRequest() started.
+◇ Test issue874Fix2CopyTableStillWorksAfterTheViewerMovesOnWithThePanelOpen() started.
+◇ Test issue874Fix2ALongCustomHostFitsTheSentLineInBothLanguages(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue874Fix2ALongCustomHostFitsTheSentLineInBothLanguages(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue874Fix2ALongCustomHostFitsTheSentLineInBothLanguages(_:) started.
+◇ Test issue874Fix3CancelWhileTheTransportReportsTheStartNeverShowsTheSentLine() started.
+◇ Test issue874Fix3TheSentLineShowsOnceTheLoadStarts() started.
+◇ Test issue874ViewMenuOffersRecogniseTableAfterRecogniseTextWithEllipsisAndNoShortcut() started.
+◇ Test issue874TablePasteboardWritesHTMLAndTabSeparatedTextOnOneItem() started.
+◇ Test issue874ConsentNamesTheHostThenTheResultPanelOpensWithoutCopying() started.
+◇ Test issue874DecliningConsentSendsNothingAndOpensNothing() started.
+◇ Test issue874SwitchOffOrNoKeySendsNothingAndSaysSo() started.
+◇ Test issue874CancelInTheWorkingSheetStopsTheRequestWithoutRetryOrClipboardChange() started.
+◇ Test issue874CopyTableWritesOnceAndOnlyThenSaysTableCopiedAndThePanelStays() started.
+◇ Test issue874PanelIsResizableAndKeepsTheState41LayoutAtAnySize() started.
+◇ Test issue874PanelIsKeyboardOperableAndReturnsFocusOnClose() started.
+◇ Test issue876TextOnlyRunsOnlyAfterItsOwnFailureButtonIsClicked() started.
+◇ Test issue876Fix1TextOnlyUsesLocalServiceAndNoCloudTransport() started.
+◇ Test issue876ViewerCannotOfferSelectAgainBeforeCaptureEntryExists() started.
+◇ Test issue876Fix1EveryFailureHasANeutralCancelThatDoesNothing() started.
+◇ Test issue876Fix1OfflineWordsMatchWhetherTheTransportStarted() started.
+◇ Test issue876Fix1RetryStartsANewRequestAndChecksConsentAgain() started.
+◇ Test issue876Fix1OpenSettingsFromKeyAndOfflineUsesTableGroup() started.
+◇ Test issue876ComingSoonLabelFitsBothLanguagesAndAppearances() started.
+◇ Test issue876ReducedPreviewWithoutOriginalIsRefusedBeforeSending() started.
+◇ Test issue876FailureWordsFitBothLanguagesAndAppearancesAtMinimumContentWidth() started.
+◇ Test issue874EveryStringIsLocalisedAndTheChineseMatchesState41() started.
+◇ Test issue874StatusLineCountsRowsAndColumnsAndNamesTheService() started.
+◇ Test issue875PanelCellsAreEditableTextViewsThatReportTheirRowAndColumn() started.
+◇ Test issue875PanelEditedCellIsWhatCopyTableCopies() started.
+◇ Test issue875PanelLeavingACellCommitsItAndClearsTableCopied() started.
+◇ Test issue875PanelInputMethodTextIsCommittedOnlyAsComposed() started.
+◇ Test issue875PanelCellsAreInTheKeyLoopAndTabReturnAndEscWorkInACell() started.
+◇ Test issue875PanelReturnAndEscPressedInACellStayWithTheCellNotCopyTableOrClose() started.
+◇ Test issue875PanelUndoRestoresThePreviousCellTextAndTheHintCountsChangedCells() started.
+◇ Test issue875PanelMoreOffersTheFourItemsOfState41InOrder() started.
+◇ Test issue875PanelCopyMarkdownAndCopyForSpreadsheetCarryTheEdit() started.
+◇ Test issue875PanelEditMarkdownReplacesTheCellsOnlyWithTheSameRowsAndColumns() started.
+◇ Test issue875PanelRecogniseTextOnlyRunsOnlyWhenClickedAndSendsNothing() started.
+◇ Test issue875RecogniseTextOnlyUsesOnlyTheOnDeviceEngine() started.
+◇ Test issue875EveryNewStringIsLocalisedAndTheChineseMatchesState41() started.
+◇ Test issue876EachFailureHasState41MessageAndExplicitNextSteps() started.
+◇ Test issue877NoKeyShowsTheFirstUseDialogAndSetUpWaitsForContinue() started.
+◇ Test issue877ContinueWithoutSetupShowsTheFirstUseDialogAgain() started.
+◇ Test issue877SwitchOffShowsTheOffDialogAndOpenSettingsWaitsForContinue() started.
+◇ Test issue877CancelAtEitherDialogSendsNothingAndRecogniseTableIsAvailableAgain(_:) started.
+◇ Test case passing 1 argument kind → "setup" to issue877CancelAtEitherDialogSendsNothingAndRecogniseTableIsAvailableAgain(_:) started.
+◇ Test case passing 1 argument kind → "off" to issue877CancelAtEitherDialogSendsNothingAndRecogniseTableIsAvailableAgain(_:) started.
+◇ Test issue877MovingToAnotherImageWhileWaitingEndsTheRunAndItsDialog() started.
+◇ Test issue877DialogWordsAreStateFortyOnesInSimplifiedChinese() started.
+◇ Test issue877BothDialogsFitInBothLanguagesAndAppearances(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue877BothDialogsFitInBothLanguagesAndAppearances(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue877BothDialogsFitInBothLanguagesAndAppearances(_:) started.
+◇ Test issue877SetUpOpensTableRecognitionAndOpenSettingsOpensCloudRecognition() started.
+◇ Test issue877ASwitchRefusalAtSendTimeBringsBackTheOffDialog() started.
+◇ Test issue877MovingToAnotherImageAtTheFirstDialogEndsItAndALateSetUpOpensNothing(_:) started.
+◇ Test case passing 1 argument kind → "setup" to issue877MovingToAnotherImageAtTheFirstDialogEndsItAndALateSetUpOpensNothing(_:) started.
+◇ Test case passing 1 argument kind → "off" to issue877MovingToAnotherImageAtTheFirstDialogEndsItAndALateSetUpOpensNothing(_:) started.
+◇ Test issue877ClosingTheWindowWhileWaitingSendsNothing() started.
+◇ Test issue877RevealScrollsTheScreenshotsSectionToTheGroupItOpensFor(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue877RevealScrollsTheScreenshotsSectionToTheGroupItOpensFor(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue877RevealScrollsTheScreenshotsSectionToTheGroupItOpensFor(_:) started.
+◇ Test issue878BarIsIconOnlyInStateThirtySevensOrderAndSize(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue878BarIsIconOnlyInStateThirtySevensOrderAndSize(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue878BarIsIconOnlyInStateThirtySevensOrderAndSize(_:) started.
+◇ Test issue878TooltipsCarryNameAndShortcutInBothLanguages() started.
+◇ Test issue878TableButtonIsEnabledOnlyWithItsActionAndRoutesOnlyToIt() started.
+◇ Test issue878NothingConfiguredShowsSetupBeforeTheRegionSelection() started.
+◇ Test issue878CloudOffShowsItsDialogAndCancelSelectsNothing() started.
+◇ Test issue878ReadyGoesStraightToTheRegionSelectionAndStaleRequestsAreDropped() started.
+◇ Test issue878CapturedRegionGoesThroughConsentAndTheFlowAsItsOwnBytes() started.
+◇ Test issue878FailureSelectAgainAndTextOnlyGoBackToTheHelper() started.
+◇ Test issue878HelperRoutesTheTableShortcutToMadoAndTheSelectionToTable() started.
+◇ Test issue878RapidRepeatedRequestsPostOneRegionSelection() started.
+◇ Test issue878ReceiverLogsEachDroppedRequestByKindOnly() started.
+◇ Test issue878SenderWritesTellsAndWakesMado() started.
+◇ Test issue878SenderDiscardsItsRequestWhenMadoCannotBeReached() started.
+◇ Test issue878SenderDiscardsAnUntakenRequestAfterAMinuteButNotANewerOne() started.
+◇ Test issue878SenderWithoutAWrittenRequestTellsNobody() started.
+◇ Test issue878SenderSweepsAStaleRequest() started.
+◇ Test issue878SenderLogsEachFailureByKindOnly() started.
+◇ Test issue878SetupRequestNeverBringsMadoForward() started.
+◇ Test issue878ImageRequestLeavesARunningMadoInactiveAndNeedsTheContainingApp() started.
+◇ Test issue878MadoRecognisesAHandoffLaunch() started.
+◇ Test issue878SettingsHasTheTableRowBetweenTextAndToggleWithItsDefault(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue878SettingsHasTheTableRowBetweenTextAndToggleWithItsDefault(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue878SettingsHasTheTableRowBetweenTextAndToggleWithItsDefault(_:) started.
+◇ Test issue964SystemShortcutHintFitsBesideOrAboveRestoreAtDefaultWidth(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue964SystemShortcutHintFitsBesideOrAboveRestoreAtDefaultWidth(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue964SystemShortcutHintFitsBesideOrAboveRestoreAtDefaultWidth(_:) started.
+◇ Test issue878TableRowRefusesTakenCombosRebindsClearsAndRestores() started.
+◇ Test issue878TableRowIsGreyedWhileTheCaptureBarIsOff() started.
+◇ Test issue879BusyDropOfAnImageRequestLogsKindAndReasonOnly() started.
+◇ Test issue879HeldImageGoesOnceRecogniseTextOnlyTakesIt() started.
+◇ Test issue879HeldImageGoesWhenItsSendFails() started.
+◇ Test issue879ImageRequestLaunchesAMadoThatIsNotRunningInTheBackground() started.
+◇ Test issue879TextOnlyOnTheFirstResultUsesItsOwnImageAfterASecondImageRequest() started.
+◇ Test issue879HelperGivesTheHeldImageOnlyToTheRequestItWasSentWith() started.
+◇ Test issue879FailureTextOnlyNamesTheRunsRequest() started.
+◇ Test issue879HelperKeepsOnlyTheRunsImageAndTheNewestOne() started.
+◇ Test issue879TextOnlyClaimIsTakenOnce() started.
+◇ Test issue879CapturePanelShowsRecogniseAsTableBetweenHintAndCopy() started.
+◇ Test issue879CapturePanelRecogniseAsTableSendsTheRunImageAndKeepsTextAndClipboard() started.
+◇ Test issue879CapturePresenterKeepsTheImageOnlyWhileItsResultCanOpen() started.
+◇ Test issue879PanelFooterFitsInEnglishWideAndNarrow() started.
+◇ Test issue879ViewerPanelOffersRecogniseAsTableInTheTabOrder() started.
+◇ Test issue879ViewerPanelRecogniseAsTableRunsTheFlowAndLeavesTextAndClipboard() started.
+◇ Test issue879ThumbnailHoverShowsRecogniseTableInTheDesignOrder() started.
+◇ Test issue879ThumbnailRecogniseTableSendsTheCapturedImageAndChangesNothingElse() started.
+◇ Test issue912FailedFitWritesBoundedGeometryRecordAndImage() started.
+◇ Test issue912DetachedViewSaysCaptureUnavailable() started.
+◇ Test issue912NonFiniteGeometryIsNotWrittenAndDoesNotCrash() started.
+◇ Test issue912MetricsFingerprintIsOneLineWithMeasuredWidths() started.
+◇ Test issue912ButtonFitNeedsMarginOverTheTitle() started.
+◇ Test issue912DefaultMarginRejectsTheHostedFailureOfPR909() started.
+◇ Test issue912LabelFitNeedsMarginOverTheLine() started.
+◇ Test issue912SharedAssertionNamesTheMeasuredNumbers() started.
+◇ Test issue912PrintsTheMetricsFingerprintForThisRun() started.
+◇ Test issue962TwoMadoResultsEachInvokeLocalOCRWithTheirOwnImage() started.
+◇ Test issue962FailureFallbackUsesTheOwningMadosImage() started.
+◇ Test issue962LateResultActionCannotTakeAnotherRun() started.
+◇ Test issue962DismissingFailureClearsUnrequestedClaim() started.
+◇ Test issue962Fix1RequestedImageSurvivesNextAcceptedImageUntilDelivery() started.
+◇ Test issue962Fix1ReplacingDisplayedFailureKeepsNewClaimAndImage() started.
+◇ Test issue962Fix1StalledSignalsHaveBoundedHeldImages() started.
+◇ Test issue967NoTableRequestBringsMadoForward() started.
+◇ Test issue967Fix1OnlyACaptureResultBringsMadoForward() started.
+◇ Test issue973CancelOnTheSetupDialogGivesTheFrontBack() started.
+◇ Test issue973CancelOnTheThumbnailsCloudOffDialogGivesTheFrontBack() started.
+◇ Test issue973DeclinedConsentAndAnsweredFailureGiveTheFrontBack() started.
+◇ Test issue973ResultAndOpenSettingsKeepMadoInFront() started.
+◇ Test issue973RetryKeepsTheHostUpAndCancelGivesTheFrontBackOnce() started.
+◇ Test issue973AnAppActivatedWhileTheDialogIsUpGetsTheFrontBack() started.
+◇ Test issue973TheFrontGoesBackOnlyToARunningShownAppAndOnce() started.
+◇ Test issue973R1ColdSetupGivesTheFrontToTheAppTheRequestNames() started.
+◇ Test issue973R1ColdImageGivesTheFrontToTheAppTheRequestNames() started.
+◇ Test issue973R1WarmTheRequestsAppComesBeforeTheNote() started.
+◇ Test issue973R1ARequestNamingMadoGivesNothingBack() started.
+◇ Test issue973R1TheNoteWeighsTheRequestsApp() started.
+◇ Test issue973R1AnAppThatIsNotARegularAppIsNeverNoted() started.
+◇ Test issue973R1TheHelperNamesTheAppBeforeItTakesTheFront() started.
+◇ Test issue973R1LaunchStartsTheNoteOnWorkspaceActivations() started.
+◇ Test issue973R1TheAdaptersDefaultsGoThroughFrontApps() started.
+◇ Test issue973Fix2TheNoteSkipsTheCaptureHelper() started.
+◇ Test issue973Fix2TheCaptureHelperIsKnownByItsBundleIdentifier() started.
+◇ Test issue973Fix2CancelWithTheHelperStillInFrontGivesTheFrontToThePreviousApp() started.
+◇ Test issue973Fix2TheHelpersLateActivationDoesNotReplaceTheNote() started.
+◇ Test issue973Fix2RetryThenCancelGivesTheFrontToThePreviousApp() started.
+◇ Test issue973Fix2TheUserWasInMadoSoNothingIsGivenBack() started.
+◇ Test issue973R1MadoActivatedJustAfterTheGiveBackGivesTheFrontBackAgain() started.
+◇ Test issue973R1MadoActivatedAfterTheWindowIsTheUsersOwn() started.
+◇ Test issue973R1NothingIsWatchedWhenNothingIsGivenBack() started.
+◇ Test issue973R1ANewHostEndsTheEarlierWatch() started.
+◇ Test issue973R1TheHostAsksForMadosActivationOnlyWithNoOtherAppInFront() started.
+◇ Test issue973R1HostUpIsLoggedByRoleOnly() started.
+◇ Test issue977Fix1SecondCaptureStartedWithTheHelperInFrontNamesTheAppTheUserWasIn(earlier:user:) started.
+◇ Test case passing 2 arguments earlier → "Google Chrome", user → "Warp" to issue977Fix1SecondCaptureStartedWithTheHelperInFrontNamesTheAppTheUserWasIn(earlier:user:) started.
+◇ Test case passing 2 arguments earlier → "Warp", user → "Google Chrome" to issue977Fix1SecondCaptureStartedWithTheHelperInFrontNamesTheAppTheUserWasIn(earlier:user:) started.
+◇ Test issue977Fix1BarStartedSelectionAndTableRequestNameTheAppTheUserWasIn() started.
+◇ Test issue977Fix1ThumbnailClickNamesTheCapturesAppUnlessAnotherRegularAppIsInFront() started.
+◇ Test issue977ThumbnailRecogniseTableCancelGivesTheFrontToTheAppTheCaptureStartedIn() started.
+◇ Test issue985PanelIsBorderlessNonActivatingAndNeverKey() started.
+◇ Test issue985PanelLayoutPlacesNameAndShortcutWithPadding(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue985PanelLayoutPlacesNameAndShortcutWithPadding(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue985PanelLayoutPlacesNameAndShortcutWithPadding(_:) started.
+◇ Test issue985PanelSizeIsMonotoneInContentAndEqualsPreparedFrame() started.
+◇ Test issue985PanelUsesTokenFontsAndColorsInLightAndDark() started.
+◇ Test issue985PanelPrepareStaysOffScreenAndHideIsSafeTwice() started.
+◇ Test issue985BarUsesTheRealPanelByDefault() started.
+◇ Test issue985BarWithTheRealPanelPreparesTheTooltipAtTheModelOrigin() started.
+◇ Test issue985TooltipBackgroundLayerTakesThePanelColour() started.
+◇ Test issue985BarInstallsOneTrackingAreaPerControl() started.
+◇ Test issue985EnterShowsNothingUntilTheDelayFiresThenOneTooltip() started.
+◇ Test issue985ExitIsRoutedByTrackingAreaNotPointerLocation() started.
+◇ Test issue985TooltipNamesComeFromTheCatalogForAllNineControls(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue985TooltipNamesComeFromTheCatalogForAllNineControls(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue985TooltipNamesComeFromTheCatalogForAllNineControls(_:) started.
+◇ Test issue985TooltipOriginIsTheModelOriginFromTheControlsScreenRect() started.
+◇ Test issue985VisibleFramesAreReadAtShowTime() started.
+◇ Test issue985DefaultVisibleFramesAreTheScreensVisibleFrames() started.
+◇ Test issue985RebindAndClearUpdateAPendingAndAShownTooltip() started.
+◇ Test issue985SetShortcutsNeverShowsAHiddenOrPendingTooltip() started.
+◇ Test issue985EveryHideEventCancelsBeforeShowAndHidesAfterShow() started.
+◇ Test issue985ButtonActionsRunWithTheTooltipAlreadyHidden() started.
+◇ Test issue985OpeningTheBarMenuHidesTheTooltip() started.
+◇ Test issue985Fix1NoTooltipWhileTheBarMenuTracks() started.
+◇ Test issue985Fix1StraddlingBarKeepsTheTooltipOnTheBarsDisplay() started.
+◇ Test issue985Fix1SelectionStartHidesTheTooltip() started.
+◇ Test issue985Fix1HelperStartSelectionHidesTheTooltipFirst() started.
+◇ Test issue985HideIsIdempotentAndReEnterShowsAgain() started.
+◇ Test issue985LateExitFromAPreviousControlDoesNotAffectTheCurrentOne() started.
+◇ Test issue985DisabledControlsStillShowTheirTooltip() started.
+◇ Test issue985BarWithoutAWindowNeverShowsATooltip() started.
+◇ Test issue985ToolTipAndAccessibilityLabelsAreUnchangedAndNoNewKey(_:) started.
+◇ Test case passing 1 argument locale → "en" to issue985ToolTipAndAccessibilityLabelsAreUnchangedAndNoNewKey(_:) started.
+◇ Test case passing 1 argument locale → "zh-Hans" to issue985ToolTipAndAccessibilityLabelsAreUnchangedAndNoNewKey(_:) started.
+◇ Test issue985PropertyControllerMatchesTheReferenceModelOverSeededSequences() started.
+◇ Test issue985DefaultSchedulerFiresOnceAfterItsDelayAndNeverAfterCancel() started.
+◇ Test issue985MovingTheBarWindowHidesTheTooltip() started.
+◇ Test issue985PressingADisabledControlHidesTheTooltip() started.
+◇ Test t229StaleReaderFailureCannotLoseExplicitReplacementGrant() started.
+◇ Test t229CancelledReaderRootCheckDoesNotRevokeReadableGrant() started.
+◇ Test t229ExplicitGrantCompletionCannotMaskNewerUnmount() started.
+◇ Test t229ReauthorizationCannotBindOldUUIDToNewlyVerifiedReplacementGrant() started.
+◇ Test t229FinalMountAwaitCannotRecoverSupersededLostGrant() started.
+◇ Test t229FinalMountAwaitCannotKeepSupersededReadableGrant() started.
+◇ Test t229CancelledExplicitNoUUIDReauthorizationStillVerifiesUnreadableRoot() started.
+◇ Test t229RecoveryRestoresTwoIndependentPositionsAfterRootMoves() started.
+◇ Test t229RecoveryFallsBackToRootGridWhenOriginalPositionIsGone(_:) started.
+◇ Test case passing 1 argument missing → .childGone to t229RecoveryFallsBackToRootGridWhenOriginalPositionIsGone(_:) started.
+◇ Test case passing 1 argument missing → .itemGone to t229RecoveryFallsBackToRootGridWhenOriginalPositionIsGone(_:) started.
+◇ Test case passing 1 argument missing → .childReplaced to t229RecoveryFallsBackToRootGridWhenOriginalPositionIsGone(_:) started.
+◇ Test case passing 1 argument missing → .itemReplaced to t229RecoveryFallsBackToRootGridWhenOriginalPositionIsGone(_:) started.
+◇ Test t229RecoveryFailedRootVerificationStaysUnknownThenRetriesSavedBookmark() started.
+◇ Test t229RecoveryGeneratedNavigationAndSecondEjectInterleavings(_:) started.
+◇ Test case passing 1 argument trace → RecoveryInterleaving(duringScan: false, secondEject: false) to t229RecoveryGeneratedNavigationAndSecondEjectInterleavings(_:) started.
+◇ Test case passing 1 argument trace → RecoveryInterleaving(duringScan: false, secondEject: true) to t229RecoveryGeneratedNavigationAndSecondEjectInterleavings(_:) started.
+◇ Test case passing 1 argument trace → RecoveryInterleaving(duringScan: true, secondEject: false) to t229RecoveryGeneratedNavigationAndSecondEjectInterleavings(_:) started.
+◇ Test case passing 1 argument trace → RecoveryInterleaving(duringScan: true, secondEject: true) to t229RecoveryGeneratedNavigationAndSecondEjectInterleavings(_:) started.
+◇ Test t229RecoveryCancelReadingAnotherRootRestoresWaitingPosition() started.
+◇ Test t229RecoveryAnnouncementBudgetRestartsAfterNavigationAway() started.
+◇ Test t229FixPerWindowRestoreFailureFallsBackToRootGridWithoutReannouncingLoss() started.
+◇ Test t229Fix2RecoveryFollowsRootMovedWhileReadable() started.
+◇ Test t229Fix2CancelReadingBackToReadableGridKeepsItsRecoveryIdentity() started.
+◇ Test t229Fix2PanelLeftOpenDuringRecoveryAnnouncesLossAndRecoveryOnce() started.
+◇ Test t229DiagnosticsAppRefusalThenRecoveryPublishesTruthfulState() started.
+◇ Test t229DiagnosticsSupersededRecoveryRefusesPublication() started.
+◇ Test t229R2GridRestoresNonFirstCurrentItemAfterMountTokenChanges() started.
+◇ Test t230SameIdentityReselectRestoresOriginalPosition(_:) started.
+◇ Test case passing 1 argument renamed → false to t230SameIdentityReselectRestoresOriginalPosition(_:) started.
+◇ Test case passing 1 argument renamed → true to t230SameIdentityReselectRestoresOriginalPosition(_:) started.
+◇ Test t230DifferentIdentitySelectionOpensNormallyPreservingLostRoot(_:) started.
+◇ Test case passing 1 argument kind → "other" to t230DifferentIdentitySelectionOpensNormallyPreservingLostRoot(_:) started.
+◇ Test case passing 1 argument kind → "replacement" to t230DifferentIdentitySelectionOpensNormallyPreservingLostRoot(_:) started.
+◇ Test case passing 1 argument kind → "missing-proof" to t230DifferentIdentitySelectionOpensNormallyPreservingLostRoot(_:) started.
+◇ Test t230ExpiredPanelCancelPreservesStateAndButtons() started.
+◇ Test t230AccessExpiredCatalogHasPinnedChineseAndEnglishCopy() started.
+◇ Test t231Fix1ForegroundFollowsInactiveRootThenRebindRemapsHistoricalRecent() started.
+◇ Test t231NotFoundCopyAndCancelLeaveRecoveryActions() started.
+◇ Test t231AppFreshRebindMergeAndUndoRestoreLostPosition(_:) started.
+◇ Test case passing 1 argument merge → false to t231AppFreshRebindMergeAndUndoRestoreLostPosition(_:) started.
+◇ Test case passing 1 argument merge → true to t231AppFreshRebindMergeAndUndoRestoreLostPosition(_:) started.
+◇ Test t231OtherFolderOpensNormallyAndOriginalRemainsLost() started.
+◇ Test t231StripPerWindowDismissAndUndoRetiresLaterGrantAuthority() started.
+◇ Test t231RebindFailureAndUndoFailureRemainRecoverable() started.
+◇ Test t231StripSurvivesResizeAndCloseRetiresControls() started.
+◇ Test t231StripStaysAboveGridAfterFooterStatusRelayout() started.
+◇ Test issue314AppGridStaysUnderBottomBarThroughControllerLayout() started.
+◇ Test t281Fix5LostAccessPageFooterIsNotReading() started.
+◇ Test t332CancelReadingRestoresLostAccessFooterAndSidebar(reselect:) started.
+◇ Test case passing 1 argument reselect → false to t332CancelReadingRestoresLostAccessFooterAndSidebar(reselect:) started.
+◇ Test case passing 1 argument reselect → true to t332CancelReadingRestoresLostAccessFooterAndSidebar(reselect:) started.
+◇ Test t231NotFoundRealShellFramesAndLanguages() started.
+◇ Test t231StaleSelectionNavigationAndClosedWindowCannotCommit() started.
+◇ Test t231MergeKeepsReadableDestinationWindowAuthority() started.
+◇ Test t231ExplicitTrashGrantAdmitsButAutomaticCheckRejects() started.
+◇ Test t231CommittedDestinationReadFailureKeepsUndo() started.
+◇ Test t231ExplicitTrashRebindOpensGridThenForegroundLosesAndUndoRestores() started.
+◇ Test t333ForegroundPhaseCancellationRemovesObserverBeforeHeldBReturns() started.
+◇ Test t231Fix2ProductionRecentRecordingSurvivesOverlappingInactiveMoves() started.
+◇ Test t231Fix2ServiceRecordingPathsPersistCurrentRootProvenance() started.
+◇ Test t231Fix2MatchingReselectRefreshesRecordedRootProvenance() started.
+◇ Test t231ReadForegroundWakeReportNotFoundAndInvalidateOldWork(_:_:) started.
+◇ Test case passing 2 arguments event → "reader", trash → false to t231ReadForegroundWakeReportNotFoundAndInvalidateOldWork(_:_:) started.
+◇ Test case passing 2 arguments event → "reader", trash → true to t231ReadForegroundWakeReportNotFoundAndInvalidateOldWork(_:_:) started.
+◇ Test case passing 2 arguments event → "foreground", trash → false to t231ReadForegroundWakeReportNotFoundAndInvalidateOldWork(_:_:) started.
+◇ Test case passing 2 arguments event → "foreground", trash → true to t231ReadForegroundWakeReportNotFoundAndInvalidateOldWork(_:_:) started.
+◇ Test case passing 2 arguments event → "wake", trash → false to t231ReadForegroundWakeReportNotFoundAndInvalidateOldWork(_:_:) started.
+◇ Test case passing 2 arguments event → "wake", trash → true to t231ReadForegroundWakeReportNotFoundAndInvalidateOldWork(_:_:) started.
+◇ Test t231OfflineLaunchWithMountedMissingBookmarkRegistersNotFound() started.
+◇ Test t229FixDecodeFailuresNeverStartRootChecks() started.
+◇ Test t229FixConcurrentAccessFailuresShareOneRootCheck() started.
+◇ Test t229FixRepeatedActivationChecksEachRootOnce() started.
+◇ Test t229FixWakeRechecksSavedRootsOnce() started.
+◇ Test t229Fix2MissingSourceFailuresStartOneRootCheck() started.
+◇ Test t229Fix3DeniedOrIndeterminateSourceIsNotMissing(_:) started.
+◇ Test case passing 1 argument code → 1 to t229Fix3DeniedOrIndeterminateSourceIsNotMissing(_:) started.
+◇ Test case passing 1 argument code → 13 to t229Fix3DeniedOrIndeterminateSourceIsNotMissing(_:) started.
+◇ Test case passing 1 argument code → 5 to t229Fix3DeniedOrIndeterminateSourceIsNotMissing(_:) started.
+◇ Test t229Fix3BlockedSourceProbeIsScopedResponsiveAndRejectsLateResult(_:) started.
+◇ Test case passing 1 argument stale → false to t229Fix3BlockedSourceProbeIsScopedResponsiveAndRejectsLateResult(_:) started.
+◇ Test case passing 1 argument stale → true to t229Fix3BlockedSourceProbeIsScopedResponsiveAndRejectsLateResult(_:) started.
+◇ Test t229Fix3StaleAndCancelledReportsNeverProbe() started.
+◇ Test t229Fix3ConcurrentSourceReportsCoalesceAndCancellationIsPerCaller() started.
+◇ Test t229Fix3ContentProbeDoesNotSwallowOtherSourcesOrAccessEvidence() started.
+◇ Test t230RealRootDenialOnForegroundAndWakeInvalidatesHeldPermit(_:) started.
+◇ Test case passing 1 argument event → "foreground" to t230RealRootDenialOnForegroundAndWakeInvalidatesHeldPermit(_:) started.
+◇ Test case passing 1 argument event → "wake" to t230RealRootDenialOnForegroundAndWakeInvalidatesHeldPermit(_:) started.
+◇ Test case passing 1 argument event → "reader" to t230RealRootDenialOnForegroundAndWakeInvalidatesHeldPermit(_:) started.
+◇ Test t230ReaderSourcesVerifyRootRatherThanUnreadableChild() started.
+◇ Test t230ConcurrentReaderForegroundWakeShareOneLossEpisode(_:) started.
+◇ Test case passing 1 argument supersede → false to t230ConcurrentReaderForegroundWakeShareOneLossEpisode(_:) started.
+◇ Test case passing 1 argument supersede → true to t230ConcurrentReaderForegroundWakeShareOneLossEpisode(_:) started.
+◇ Test t232LostAccessSidebarAcrossCausesAgreesWithoutReads(_:) started.
+◇ Test case passing 1 argument cause → .diskNotConnected to t232LostAccessSidebarAcrossCausesAgreesWithoutReads(_:) started.
+◇ Test case passing 1 argument cause → .notFound to t232LostAccessSidebarAcrossCausesAgreesWithoutReads(_:) started.
+◇ Test case passing 1 argument cause → .accessExpired to t232LostAccessSidebarAcrossCausesAgreesWithoutReads(_:) started.
+◇ Test case passing 1 argument cause → .unknown to t232LostAccessSidebarAcrossCausesAgreesWithoutReads(_:) started.
+◇ Test t232RecoveryRestoresNormalTreesAndCountsAcrossCauses(_:) started.
+◇ Test case passing 1 argument cause → .diskNotConnected to t232RecoveryRestoresNormalTreesAndCountsAcrossCauses(_:) started.
+◇ Test case passing 1 argument cause → .notFound to t232RecoveryRestoresNormalTreesAndCountsAcrossCauses(_:) started.
+◇ Test case passing 1 argument cause → .accessExpired to t232RecoveryRestoresNormalTreesAndCountsAcrossCauses(_:) started.
+◇ Test case passing 1 argument cause → .unknown to t232RecoveryRestoresNormalTreesAndCountsAcrossCauses(_:) started.
+◇ Test t232LostSidebarRefinementKeepsEveryWindowCauseCurrentWithoutReads() started.
+◇ Test t229LossClearsBothWindowsAndKeepsUnrelatedRootReadable() started.
+◇ Test t229ReaderFailureChecksRootInsteadOfLosingReadableRootForMissingChild() started.
+◇ Test t229RootCoveredStandaloneViewerClearsPixelsAndPrivateIdentityOnUnmount() started.
+◇ Test t229ClosedControllerCannotReopenDetachedPrivateGridWithoutRootAssociation() started.
+◇ Test t229CancelReadingRestoresRootAssociationBeforeUnrelatedDiskLoss() started.
+◇ Test t229FormerReconnectRouteShowsUnknownPageAndPanelsCancelWithoutLeavingIt() started.
+◇ Test t229VolumePageFocusAndOneAnnouncementAcrossWindowsAndDuplicateLoss() started.
+◇ Test t229UnavailableChildPageCannotRevokeReadableRootOrOtherWindow() started.
+◇ Test t229WaitingPulseFollowsLiveApplicationReduceMotionPolicy() started.
+◇ Test PinnedDesignRecogniseNoticeRendersCapsuleAndEngineAtWindowCorner() started.
+◇ Test PinnedDesignRecognisePanelKeepsTextAreaFixedAndShrinksAtMinimumWidth() started.
+◇ Test PinnedDesignWarningHasNoEngineAndNoticeUsesMutedInk() started.
+◇ Test recogniseNoticeHoverHoldsThenDismissesFiveSecondsAfterExit() started.
+◇ Test recognisePanelEditingCopyCloseAndCanvasHitPassThrough() started.
+◇ Test PinnedDesignMaterialTintTracksBothAppearancesAboveBlur() started.
+◇ Test PinnedDesignFloatingControlsRefreshInnerColorsAcrossAppearanceChanges() started.
+◇ Test PinnedDesignLongTextScrollsWithinFixedEditorAndFiveDigitNoticeStaysOneLine() started.
+◇ Test recogniseNoticeRealHitTargetOpensFromItsWholeCapsule() started.
+◇ Test recogniseNoticeAccessibilityAndKeyboardActivateEditablePanel() started.
+◇ Test issue687bVisibleNoticeIsInAccessibilityChildrenAndPressOpensPanel() started.
+◇ Test PinnedDesignNarrowPanelKeepsHeaderAndFooterControlsApart() started.
+◇ Test recogniseNoticeStaysInsideMinimumWindowForLongEnglishAndNoText() started.
+◇ Test issue215HelpMenuMovesDiagnosticsAndReportsBugTemplate() started.
+◇ Test issue219HelpOpensOneShortcutWindowAndCommandWClosesIt() started.
+◇ Test issue219RealMainMenuCatalogListsEverySourceExactlyOnce() started.
+◇ Test issue219AppDelegateShowShortcutsReusesItsCachedWindow() started.
+◇ Test issue751ScanSubscriptionAfterArmingStillDeliversDuringOwnedRead() started.
+◇ Test issue751GateLeavesItsArmToTheNextCallerWhenTheCallerIsAlreadyCancelled() started.
+◇ Test issue751CanonicalLoadCancellingTheHeldRegistrationStillDeliversDuringCapturedRead() started.
+◇ Test issue751CanonicalLoadCancellingTheHeldRegistrationStillDeliversAfterOldSubscriptionRetires() started.
+◇ Test issue751CanonicalLoadCancellingTheHeldRegistrationStillRefreshesDuringOwnedRead() started.
+◇ Test issue495T232SidebarWaitThrowsWhenItsTaskIsCancelled() started.
+◇ Test sidebarABARevisitRejectsStaleBlockedCount() started.
+◇ Test sidebarCloseCancelsBlockedCountAndTakesNoChildLease() started.
+◇ Test sidebarCancelRestoresPriorTreeAndWatchRefreshRemovesDeletedChild() started.
+◇ Test sidebarWatchHandoffDeliversChangeDuringCapturedRead() started.
+◇ Test sidebarWatchHandoffDeliversPendingChangeAfterOldSubscriptionRetires() started.
+◇ Test sidebarWatchCallbackDuringOwnedReadTriggersFollowUpRefresh() started.
+◇ Test sidebar425DiagnosticStateSanitizesRowsAndScanAcrossPrivateRoots() started.
+◇ Test sidebar425TeardownIncludesAcquireBeforeAnyLeaseExists() started.
+◇ Test sidebar425TeardownJoinsDuplicateCancelEvenForCancelledCaller(cancelled:) started.
+◇ Test case passing 1 argument cancelled → false to sidebar425TeardownJoinsDuplicateCancelEvenForCancelledCaller(cancelled:) started.
+◇ Test case passing 1 argument cancelled → true to sidebar425TeardownJoinsDuplicateCancelEvenForCancelledCaller(cancelled:) started.
+◇ Test sidebar425TeardownTimeoutRetainsRootAndOriginalErrorWithoutThrowing() started.
+◇ Test fixtureLaunchArgumentIsIgnoredWithoutTestBuildFlag() started.
+◇ Test viewerRecogniseTextDetailLimitedUsesDeliveredPixels() started.
+◇ Test viewerRecogniseTextReducedPreviewUsesHeldFullResolutionSource() started.
+◇ Test viewerRecogniseTextRefineOfSamePresentedItemStillCopies() started.
+◇ Test viewerRecogniseTextMenuHasNoShortcutAndRequiresShownPixels() started.
+◇ Test issue687Fix3PanelClosesBeforeAnnotateConsumesKeys() started.
+◇ Test issue687Fix3NoticeClosesOnAnnotateEntry() started.
+◇ Test issue687Fix3AnnotateEscapeAndUndoAfterOCRPanel() started.
+◇ Test viewerRecogniseTextDecodeErrorFallsBackAndNextActionDecodesAgain() started.
+◇ Test viewerRecogniseTextMenuRunsExplicitServiceOnDecodedPixels() started.
+◇ Test viewerRecogniseTextDoesNotReadDifferentFileWhenShownPixelsAreReduced() started.
+◇ Test viewerRecogniseTextBusyStaleImageAndCloseNeverCopyOldText() started.
+◇ Test viewerRecogniseTextNoticeOpensEditablePanelCopyAndEscape() started.
+◇ Test issue687bInspectorNoticeKeepsEditorFirstResponderForTyping() started.
+◇ Test viewerRecogniseTextFailedPasteboardWriteNeverClaimsCopy() started.
+◇ Test viewerRecogniseTextCopiesGraphemeCountAndCloudLabel() started.
+◇ Test viewerRecogniseTextWhitespaceAndErrorNeverWrite() started.
+◇ Test viewerRecogniseTextDropsChangedImageAndClosedWindow() started.
+◇ Test viewerRecogniseTextCancellationShowsNothingAndRepeatReplacesNotice() started.
+◇ Test viewerRecogniseTextPrivatePasteboardPreservesNoTextAndCopiesPlainString() started.
+◇ Test viewerRecogniseTextNativeWriteFailurePreservesPreviousClipboard() started.
+◇ Test viewerRecogniseTextDestinationWriteFailureRestoresPreviousItems() started.
+◇ Test viewerRecogniseTextRealProviderUsesPrivateNamedPasteboard() started.
