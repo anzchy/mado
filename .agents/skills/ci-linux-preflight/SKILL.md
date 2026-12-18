@@ -11,8 +11,8 @@ Use this before pushing changes matching `scripts/**/*.{mjs,cjs,js,py,sh,zsh}`, 
 |---|---|---|
 | Agent tooling | `ubuntu-latest` | yes; prior measured compatibility run: 274 s test time and peak RSS about 84 MB with git ≥ 2.36 |
 | Design check | `ubuntu-latest` | later, after a measured run |
-| PR body Gates, Native inputs, Package coverage, Walking skeleton | `ubuntu-latest` | no; Gates uses trusted-base validation; the rest classify or aggregate macOS outputs |
-| Package tests ×2, Ledger HTML check, App tests, App host comparison | `macos-26` | no; owner gates on the Mac cover these locally |
+| PR body Gates, Native inputs, Package coverage, App tests, Walking skeleton | `ubuntu-latest` | no; Gates uses trusted-base validation; the rest classify or aggregate macOS outputs (App tests verifies the App group union, #1140) |
+| Package tests ×2, Ledger HTML check, App build, App group 1 and 2, App host comparison | `macos-26` | no; owner gates on the Mac cover these locally |
 
 ## Run
 
@@ -35,7 +35,7 @@ The repro uses a full-history bundle, detached checkout with a HEAD check for ea
 | Agent tooling portable Node/Python checks, including heavy-lock AC-4 | yes | Run the exact repo check at each commit; host and GitHub Ubuntu versions can differ. |
 | Design check portable Node/Python checks, including the app-compare crash fixture | yes, one command at a time | Repro runs a named check, not the whole job or browser appearance. |
 | PR body Gates, Native inputs, Package coverage, Walking skeleton | only a portable repo command | Workflow aggregation and trusted-base inputs need CI context. |
-| Swift, AppKit, Vision, Package tests, App tests, App host comparison, ledger HTML check on macOS | no | They require macOS frameworks, Xcode, or the app host. |
+| Swift, AppKit, Vision, Package tests, App build and App groups, App host comparison, ledger HTML check on macOS | no | They require macOS frameworks, Xcode, or the app host. |
 
 ## Never
 
