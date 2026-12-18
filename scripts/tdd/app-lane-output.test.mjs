@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startedLabels } from '../ci/app-union.mjs';
+import { fixtureEnv } from './fixture-env.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fragment = readFileSync(path.join(here, '../ci/fixtures/app-union/interleaved-50346652523-1-group-2.log'), 'utf8');
@@ -29,8 +30,8 @@ function temp(t) {
 /** Run `script` with stdout and stderr on one pipe whose reader starts late, as `{ … } 2>&1 | tee` does on a busy runner. */
 function sharedSlowPipe(dir, script, env = {}) {
   const out = path.join(dir, 'out.log');
-  const base = { ...process.env };
-  delete base.MADO_APP_FILTER; delete base.MADO_APP_RESULT_PATH;
+  // When the node lane itself runs under the heavy lock, its HELD handoff must not reach this fixture (#705).
+  const base = fixtureEnv({ MADO_APP_FILTER: undefined, MADO_APP_RESULT_PATH: undefined });
   const r = spawnSync('bash', ['-c', '"$NODE" "$SCRIPT" 2>&1 | { sleep 0.5; cat; } > "$OUT"; exit ${PIPESTATUS[0]}'],
     { env: { ...base, NODE: process.execPath, SCRIPT: script, OUT: out, ...env }, encoding: 'utf8', timeout: 60000 });
   assert.ifError(r.error);
@@ -86,7 +87,10 @@ test('App lane run on a shared pipe: the real fragment\'s tests stay whole and t
   const launcher = path.join(dir, 'lane.mjs');
   writeFileSync(launcher, `import { runAppLane } from ${JSON.stringify(new URL('./app-lane.mjs', import.meta.url).href)};\n` +
     `process.exitCode = runAppLane({ evidencePath: ${JSON.stringify(path.join(dir, 'attempt1.log'))} });\n`);
-  const r = sharedSlowPipe(dir, launcher, { PATH: `${dir}:${process.env.PATH}`, MADO_APP_LANE_NO_RETRY: '1' });
+  // The lane launches xctest through heavy-lock.sh: give it a private lock (as app-lane.test.mjs does), never the
+  // machine lock the node lane already holds.
+  const r = sharedSlowPipe(dir, launcher, { PATH: `${dir}:${process.env.PATH}`, MADO_APP_LANE_NO_RETRY: '1',
+    MADO_HEAVY_LOCK: path.join(dir, 'heavy.lock'), MADO_MDPRO_LOCK: 'off' });
   assert.equal(r.status, 0, r.out.slice(-300));
   assert.equal(r.out.includes(stream), true, 'the relayed test stream is contiguous');
   const lines = r.out.trimEnd().split('\n');
