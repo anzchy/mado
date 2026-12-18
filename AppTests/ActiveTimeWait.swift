@@ -204,11 +204,15 @@ final class MainThreadSampler: @unchecked Sendable {
     func lookedAt() -> ContinuousClock.Instant? { lock.withLock { lastLook } }
     /// Main is about to read the clock for a look; ticks are ignored until `mainLooked` records it.
     func mainLooking() { lock.withLock { looking = true } }
-    /// Waits for this sampler's own sample to end (never for another run), at most `cap`.
-    func waitForOwnSample(cap: Duration = .seconds(10)) async {
-        guard let path = lock.withLock({ window?.path }) else { return }
+    /// Waits for this sampler's own sample to end (never for another run), at most `cap`. True when no own sample
+    /// is still running at return; false when `cap` ran out first (i600-locate H1: callers assert this, not wall time).
+    @discardableResult func waitForOwnSample(cap: Duration = .seconds(10)) async -> Bool {
+        guard let path = lock.withLock({ window?.path }) else { return false }
         await runs.waitUntilEnded(path, cap: cap)
+        return false
     }
+    /// Whether this sampler has fired: it holds a sample path or `sample unavailable: <reason>` (i600-locate H1).
+    var hasResult: Bool { false }
     /// This sampler's sample outcome (`running`, `exit=<status> <stderr>`), or nil when none was started.
     func ownOutcome() -> String? {
         guard let path = lock.withLock({ window?.path }) else { return nil }
@@ -301,17 +305,21 @@ final class SampleRuns: @unchecked Sendable {
     /// `running`, `exit=<status> <stderr on one line>`, or nil for a run never started.
     func outcome(of path: String) -> String? { lock.withLock { runs[path].map { $0.outcome ?? "running" } } }
     /// Returns once the run for `path` has ended (or was never started), or after `cap`.
-    func waitUntilEnded(_ path: String, cap: Duration = .seconds(10)) async {
+    /// True when `path` is not running at return (ended or never started); false when `cap` ran out first.
+    @discardableResult func waitUntilEnded(_ path: String, cap: Duration = .seconds(10)) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: cap)
         while lock.withLock({ runs[path].map { $0.end == nil } ?? false }), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
+        return false
     }
     /// Returns once no started run is still open, or after `cap`.
-    func waitUntilIdle(cap: Duration = .seconds(10)) async {
+    /// True when no started run is open at return; false when `cap` ran out first.
+    @discardableResult func waitUntilIdle(cap: Duration = .seconds(10)) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: cap)
         while lock.withLock({ runs.values.contains { $0.end == nil } }), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
+        return false
     }
 }
