@@ -85,21 +85,36 @@ def serviced_scan(query, timeout, service):
     deadline = time.monotonic() + timeout
     chunks = {query.stdout.fileno(): [], query.stderr.fileno(): []}
     pending = list(chunks)
+
+    def read(wait):
+        readable, _, _ = select.select(pending, [], [], wait)
+        for fd in readable:
+            chunk = os.read(fd, 65536)
+            if chunk:
+                chunks[fd].append(chunk)
+            else:
+                pending.remove(fd)
+        return bool(readable)
+
+    def output():
+        return b''.join(chunks[query.stdout.fileno()]).decode(errors='replace')
     while True:
         service()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            # Serving one request may have taken the scan past its deadline after ps had already
+            # finished (#1152 review L1). Take what is already written, without waiting; only a
+            # scan that has really finished by now is used, so the deadline is never extended.
+            for _ in range(256):
+                if not pending or not read(0):
+                    break
+            if not pending and query.poll() is not None:
+                return output()
             raise subprocess.TimeoutExpired(query.args, timeout)
         if pending:
-            readable, _, _ = select.select(pending, [], [], min(remaining, 0.01))
-            for fd in readable:
-                chunk = os.read(fd, 65536)
-                if chunk:
-                    chunks[fd].append(chunk)
-                else:
-                    pending.remove(fd)
+            read(min(remaining, 0.01))
         elif query.poll() is not None:
-            return b''.join(chunks[query.stdout.fileno()]).decode(errors='replace')
+            return output()
         else:
             time.sleep(min(remaining, 0.005))
 
