@@ -488,7 +488,9 @@ if p==0:
   assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
 }, {timeout:7000});
 
-redTest('orphanedGuardianWithoutRootReleasesFlockAndLeavesDiagnostics', async () => {
+// #1146: the fixture publishes the guardian pid as write_text does (truncate, then write); publishDelay widens
+// that window so a reader that trusts the file's existence alone reads '' (pid 0) on every run.
+async function orphanedGuardianScenario({publishDelay=0}={}) {
   const env={...environment(),MADO_MDPRO_LOCK:'off'};
   const pidFile=path.join(env.HOME,'guardian-pid');
   const fixture=`import fcntl,os,pathlib,subprocess,sys,time
@@ -502,13 +504,15 @@ with open(log,'ab',buffering=0) as error:
  guardian=subprocess.Popen([sys.executable,'scripts/tdd/heavy-lock.py','--guardian',str(updates_r),str(ready_w)],env=guardian_env,pass_fds=(updates_r,ready_w,fd),start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=error)
 os.close(updates_r);os.close(ready_w)
 assert os.read(ready_r,1)==b'R'
-pathlib.Path(sys.argv[1]).write_text(str(guardian.pid))
+with open(sys.argv[1],'w') as published:
+ time.sleep(float(sys.argv[2]));published.write(str(guardian.pid))
 time.sleep(30)`;
-  const supervisor=spawn('python3',['-c',fixture,pidFile],{env,cwd:root,stdio:'ignore'});
+  const supervisor=spawn('python3',['-c',fixture,pidFile,String(publishDelay)],{env,cwd:root,stdio:'ignore'});
   let guardianPid;
   try {
     await until(()=>existsSync(pidFile),'guardian ready');
     guardianPid=Number(readFileSync(pidFile,'utf8'));
+    assert.ok(guardianPid>0,`guardian pid read before its publication completed (read ${JSON.stringify(readFileSync(pidFile,'utf8'))} as ${guardianPid})`);
     supervisor.kill('SIGKILL');
     await new Promise(resolve=>supervisor.once('close',resolve));
     const contender=await run(['true'],{...env,MADO_HEAVY_LOCK_WAIT_SECS:'1'});
@@ -520,9 +524,13 @@ time.sleep(30)`;
     assert.match(readFileSync(path.join(env.HOME,'.mado/locks/heavy.lock.guardian-repro.log'),'utf8'),/root was never published/);
   } finally {
     supervisor.kill('SIGKILL');
-    if(guardianPid) try {process.kill(guardianPid,'SIGKILL');} catch(error) {if(error.code!=='ESRCH')throw error;}
+    if(guardianPid>0) try {process.kill(guardianPid,'SIGKILL');} catch(error) {if(error.code!=='ESRCH')throw error;}
   }
-}, {timeout:7000});
+}
+
+redTest('orphanedGuardianWithoutRootReleasesFlockAndLeavesDiagnostics', () => orphanedGuardianScenario(), {timeout:7000});
+
+redTest('orphanedGuardianPidIsReadOnlyAfterItsPublicationCompletes', () => orphanedGuardianScenario({publishDelay:0.3}), {timeout:7000});
 
 redTest('orphanedGuardianDiagnosticsNeverPersistJobArguments', async () => {
   const env=environment();
