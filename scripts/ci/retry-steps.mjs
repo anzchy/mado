@@ -1,4 +1,4 @@
-// #788 item 3, i788a-fix1: retry.sh and Acquire::Retries are allowed only in these install steps, each with exactly this
+// #788 item 3, i788a-fix1 (#1149 adds zsh): retry.sh and Acquire::Retries are allowed only in these install steps, each with exactly this
 // text, so a retry can never wrap a test or assertion (scripts/ci/retry.test.mjs runs the check over every workflow).
 export const RETRY_STEPS = Object.freeze({
   'ci.yml\u0000Install Playwright Chromium': [
@@ -6,6 +6,14 @@ export const RETRY_STEPS = Object.freeze({
     '        run: |',
     `          echo 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/80-mado-retries`,
     '          scripts/ci/retry.sh 3 20 npx playwright install --with-deps chromium',
+  ].join('\n') + '\n',
+  // #1149: zsh for the Agent skill tests job (the runner has none).
+  'ci.yml\u0000Install zsh for the skill scripts': [
+    '      - name: Install zsh for the skill scripts',
+    '        run: |',
+    "          if command -v zsh >/dev/null; then echo 'install: zsh already present'; exit 0; fi",
+    '          scripts/ci/retry.sh 3 15 sudo apt-get -o Acquire::Retries=3 update',
+    '          scripts/ci/retry.sh 3 15 sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y zsh',
   ].join('\n') + '\n',
   'pr-body.yml\u0000Install portable device test tools': [
     '      - name: Install portable device test tools',
