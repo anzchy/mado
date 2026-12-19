@@ -778,6 +778,9 @@ def supervised_main():
             print(f'[heavy-lock] host registration refused: parent reply {reply!r}', file=sys.stderr, flush=True)
             return 70
         return 0
+    if command == ['--control-client']:
+        print('[heavy-lock] control client: not implemented (#1152 stub)', file=sys.stderr, flush=True)
+        return 70
     if command == ['--mark-host-unknown']:
         if not inherited_control:
             return 70
