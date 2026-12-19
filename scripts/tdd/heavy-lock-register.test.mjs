@@ -231,3 +231,50 @@ test('supervisorScanKeepsAFinishedScanAfterASlowService',async()=>{
   assert.ok(Array.isArray(value.rows)&&value.rows.length>0,`the finished ps output is kept: ${JSON.stringify(value)}`);
   assert.equal(value.childRunning,false);
 });
+
+// #1152 review: the supervisor loop passes its control servicing into the post-exit scan. The first
+// exit query hangs for the whole 1 s scan (the existing exit-query plan seam); a grandchild sends
+// `host-unknown` once that scan has started. Serviced, the ACK comes long before the scan ends;
+// without servicing it waits for the scan's 1 s deadline. Monotonic times from both processes.
+test('supervisorAnswersControlDuringThePostExitScan',async t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'hl-register-loop-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const {writeFileSync,readFileSync,existsSync}=await import('node:fs');
+  const plan=path.join(dir,'plan');writeFileSync(plan,'timeout real');
+  const record=path.join(dir,'ack.json');
+  const grandchild=path.join(dir,'grandchild.py');
+  writeFileSync(grandchild,`import importlib.util, json, os, sys, time
+spec = importlib.util.spec_from_file_location('hl', sys.argv[1]); hl = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(hl)
+until = time.monotonic() + 10
+while time.monotonic() < until:
+    try:
+        if 'timeout' in open(sys.argv[2]).read().split():
+            break
+    except OSError:
+        pass
+    time.sleep(0.01)
+sent = time.monotonic()
+reply = hl.send_control(int(os.environ['MADO_HEAVY_CONTROL_FD']), {'kind': 'host-unknown'})
+with open(sys.argv[3], 'w') as out:
+    json.dump({'sent': sent, 'ack': time.monotonic(), 'reply': (reply or b'').decode(errors='replace')}, out)
+`);
+  const leader=path.join(dir,'leader.py');
+  writeFileSync(leader,`import os, subprocess, sys
+fd = int(os.environ['MADO_HEAVY_CONTROL_FD'])
+subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]], pass_fds=(fd,))
+`);
+  const env={...cleanEnv(dir),MADO_HEAVY_LOCK_HELD:'1',MADO_HEAVY_CI_TOP_LEVEL:'1',MADO_HEAVY_CI_TEST:'1',
+    MADO_HEAVY_LOCK_EXEC_SECS:'30',MADO_HEAVY_FAULT_EXIT_QUERY_PLAN:plan};
+  const child=spawn(lock,['python3',leader,grandchild,heavyLockPy,`${plan}.log`,record],{env,stdio:['ignore','pipe','pipe']});
+  let err='';child.stderr.on('data',c=>{err+=c;});child.stdout.resume();
+  await new Promise(resolve=>child.on('close',resolve));
+  assert.ok(existsSync(record),err);
+  const ack=JSON.parse(readFileSync(record,'utf8'));
+  assert.equal(ack.reply,'OK',err);
+  const log=readFileSync(`${plan}.log`,'utf8').trim().split('\n').map(line=>line.split(' '));
+  const scanStart=Number(log.find(([token])=>token==='timeout')?.[1]);
+  assert.ok(Number.isFinite(scanStart),readFileSync(`${plan}.log`,'utf8'));
+  assert.ok(ack.sent>=scanStart,'the request is sent after the hanging scan has started');
+  assert.ok(ack.ack-scanStart<0.9,`answered during the 1 s scan, not after it: ${JSON.stringify({scanStart,...ack})}`);
+});
