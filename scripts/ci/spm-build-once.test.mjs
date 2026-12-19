@@ -566,14 +566,16 @@ const COVERAGE_FLAGS = `--enable-code-coverage ${coverageAtomicSwiftArgs.join(' 
 const PACKAGE = `--package-path Packages/MadoKit --scratch-path ${coverageAtomicScratchPath}`;
 const SOFT = "${{ env.COVERAGE_ENFORCE != 'true' }}";
 const AFTER_BUILD = "${{ !cancelled() && steps.build.outcome == 'success' }}";
-// Review Low-3: non-UI waits for its own profile clear, so MacUI's profiles can never merge into non-UI coverage.
-const AFTER_CLEAR = "${{ !cancelled() && steps.clear-nonui.outcome == 'success' }}";
+// Review Low-3: the second group (MacUI, owner 2026-12-19: non-UI first) waits for its own profile clear, so non-UI's
+// profiles can never merge into MacUI coverage.
+const AFTER_CLEAR = "${{ !cancelled() && steps.clear-macui.outcome == 'success' }}";
 const STEP_ORDER = [
   'Checkout', 'Record job start', 'Set up Xcode', 'Verify coverage atomic instrumentation', 'SwiftPM cache key',
   'Restore SwiftPM build', 'Report SwiftPM cache restore', 'Build package tests', 'List package tests',
+  'Clear stale coverage profile (non-UI)', 'Record non-UI coverage test start',
+  'Swift Testing (Core, Application, Infrastructure)', 'Export non-UI Package coverage',
   'Clear stale coverage profile (MacUI)', 'Record MacUI coverage test start', 'Swift Testing (MacUI, serial)',
-  'Export MacUI Package coverage', 'Clear stale coverage profile (non-UI)', 'Record non-UI coverage test start',
-  'Swift Testing (Core, Application, Infrastructure)', 'Export non-UI Package coverage', 'Check MacUI execution',
+  'Export MacUI Package coverage', 'Check MacUI execution',
   'Check non-UI execution', 'Upload MacUI Package coverage', 'Upload non-UI Package coverage', 'Upload build logs',
   'Upload MacUI test logs', 'Upload non-UI test logs', 'Package test results', 'Save SwiftPM build',
 ];
@@ -590,7 +592,7 @@ test('1157 WI-4 one job package-tests named Package tests; the MacUI job is gone
   assert.doesNotMatch(workflow, /needs\.package-macui-tests|needs: \[[^\]]*package-macui-tests/);
   assert.deepEqual(stepsOf(body).map(step => step.name), STEP_ORDER);
   assert.equal(stepsOf(body).filter(step => /^        id: /m.test(step.text)).map(step => step.text.match(/^        id: (.+)$/m)[1]).join(' '),
-    'spm-key spm-restore build list macui export-macui clear-nonui nonui export-nonui check-macui check-nonui');
+    'spm-key spm-restore build list nonui export-nonui clear-macui macui export-macui check-macui check-nonui');
 });
 
 test('1157 WI-4 one cold build; both groups --skip-build with the build\'s flags; MacUI serial; today\'s selection', () => {
@@ -613,16 +615,16 @@ test('1157 WI-4 one cold build; both groups --skip-build with the build\'s flags
   assert.equal(readWorkflow().match(/node scripts\/ci\/coverage-atomic-verify\.mjs/g).length, 1, 'one compiler probe');
 });
 
-test('1157 WI-4 step guards: non-UI runs after a MacUI failure; checks follow their group; results always', () => {
+test('1157 WI-4 step guards: MacUI runs after a non-UI failure; checks follow their group; results always', () => {
   const body = pkg();
   const expected = {
-    // Review Medium-2: MacUI needs only the build; a failed list step costs the execution checks, not the MacUI run.
-    'Build package tests': undefined, 'List package tests': undefined, 'Clear stale coverage profile (MacUI)': AFTER_BUILD,
-    'Record MacUI coverage test start': AFTER_BUILD, 'Swift Testing (MacUI, serial)': AFTER_BUILD,
-    'Export MacUI Package coverage': "${{ !cancelled() && steps.macui.outcome == 'success' }}",
-    'Clear stale coverage profile (non-UI)': AFTER_BUILD, 'Record non-UI coverage test start': AFTER_CLEAR,
-    'Swift Testing (Core, Application, Infrastructure)': AFTER_CLEAR,
+    // Review Medium-2: non-UI needs only the build; a failed list step costs the execution checks, not the non-UI run.
+    'Build package tests': undefined, 'List package tests': undefined, 'Clear stale coverage profile (non-UI)': AFTER_BUILD,
+    'Record non-UI coverage test start': AFTER_BUILD, 'Swift Testing (Core, Application, Infrastructure)': AFTER_BUILD,
     'Export non-UI Package coverage': "${{ !cancelled() && steps.nonui.outcome == 'success' }}",
+    'Clear stale coverage profile (MacUI)': AFTER_BUILD, 'Record MacUI coverage test start': AFTER_CLEAR,
+    'Swift Testing (MacUI, serial)': AFTER_CLEAR,
+    'Export MacUI Package coverage': "${{ !cancelled() && steps.macui.outcome == 'success' }}",
     'Check MacUI execution': "${{ !cancelled() && steps.macui.outcome == 'success' && steps.list.outcome == 'success' }}",
     'Check non-UI execution': "${{ !cancelled() && steps.nonui.outcome == 'success' && steps.list.outcome == 'success' }}",
     'Upload MacUI Package coverage': "${{ !cancelled() && steps.export-macui.outcome == 'success' }}",
@@ -715,13 +717,13 @@ test('1157 WI-4 coverage exports and uploads keep their shard, position and arte
     assert.match(text, new RegExp(`^          name: ${artefact}\\n          path: ${path}\\n          if-no-files-found: warn$`, 'm'), name);
   }
   const names = stepsOf(body).map(step => step.name);
-  assert.ok(names.indexOf('Export MacUI Package coverage') < names.indexOf('Clear stale coverage profile (non-UI)'));
-  assert.ok(names.indexOf('Clear stale coverage profile (non-UI)') < names.indexOf('Swift Testing (Core, Application, Infrastructure)'));
+  assert.ok(names.indexOf('Export non-UI Package coverage') < names.indexOf('Clear stale coverage profile (MacUI)'));
+  assert.ok(names.indexOf('Clear stale coverage profile (MacUI)') < names.indexOf('Swift Testing (MacUI, serial)'));
   assert.equal([...body.matchAll(/--timeout-seconds (\d+)/g)].map(m => m[1]).join(), '1500,1500,1500,1500');
   assert.equal([...body.matchAll(/--deadline-epoch (\S+)/g)].map(m => m[1]).join(), Array(4).fill('$((JOB_STARTED').join());
 });
 
-test('1157 WI-4 both clear steps run the real clear script and remove MacUI profiles before non-UI', t => {
+test('1157 WI-4 both clear steps run the real clear script and remove non-UI profiles before MacUI', t => {
   const body = pkg();
   for (const name of ['Clear stale coverage profile (MacUI)', 'Clear stale coverage profile (non-UI)'])
     assert.equal(runOf(stepNamed(body, name)), 'node scripts/ci/package-coverage-clear.mjs', name);
@@ -734,7 +736,7 @@ test('1157 WI-4 both clear steps run the real clear script and remove MacUI prof
   writeFileSync(join(codecov, 'Swift Testing123.profraw'), 'x');
   writeFileSync(join(codecov, 'default.profdata'), 'x');
   writeFileSync(join(codecov, 'keep.json'), '{}');
-  const run = runStep(t, stepNamed(body, 'Clear stale coverage profile (non-UI)'), {}, work);
+  const run = runStep(t, stepNamed(body, 'Clear stale coverage profile (MacUI)'), {}, work);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(existsSync(join(codecov, 'Swift Testing123.profraw')), false);
   assert.equal(existsSync(join(codecov, 'default.profdata')), false);
