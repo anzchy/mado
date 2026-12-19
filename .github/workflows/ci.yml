@@ -128,8 +128,6 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - name: Test help-site checker
-        run: node --test scripts/site/check.test.mjs
       - name: Check help-site content
         run: node scripts/site/check.mjs
 
@@ -150,8 +148,6 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Record job start
         run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
-      - name: Watchdog script tests
-        run: node --test scripts/ci/*.test.mjs
       - name: Set up Xcode
         uses: ./.github/actions/xcode-setup
       - name: Verify coverage atomic instrumentation
@@ -359,6 +355,10 @@ jobs:
       - name: Test macOS device tools
         timeout-minutes: 2
         run: node --test scripts/device/tests/macos.test.cjs
+      # #1148: scripts/ci files that need macOS: darwin-only cases (cache-key, test-watchdog) and the host-ownership
+      # process supervision that fails on Linux (app-repeat-process). name-checks-ci runs in Test identity checks above.
+      - name: Test macOS-only CI scripts
+        run: node --test scripts/ci/app-repeat-process.test.mjs scripts/ci/cache-key.test.mjs scripts/ci/test-watchdog.test.mjs
       - name: Check tracked code identity
         run: node scripts/name-checks/code-name.mjs
       - name: Check generated feature ledger HTML
@@ -832,6 +832,42 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # #1148 (#1145 1a): every pull request runs the CI script and help-site checker tests here, on Linux and before
+      # npm ci, as package-tests and Help-site content did (without node_modules). Files that need macOS run in
+      # ledger-check; owner-gates-tools ci-gaps reports a new scripts/ci test that is in neither list.
+      - name: Test CI scripts and the help-site checker
+        run: >-
+          node --test
+          scripts/ci/app-compare.test.mjs
+          scripts/ci/app-crash-evidence.test.mjs
+          scripts/ci/app-evidence.test.mjs
+          scripts/ci/app-groups.test.mjs
+          scripts/ci/app-host-inspector.test.mjs
+          scripts/ci/app-host-ownership.test.mjs
+          scripts/ci/app-inputs-hash.test.mjs
+          scripts/ci/app-repeat.test.mjs
+          scripts/ci/app-seal.test.mjs
+          scripts/ci/app-union.test.mjs
+          scripts/ci/attempt-history.test.mjs
+          scripts/ci/ci-workflow.test.mjs
+          scripts/ci/coverage-atomic-parity.test.mjs
+          scripts/ci/coverage-atomic.test.mjs
+          scripts/ci/device-tools-workflow.test.mjs
+          scripts/ci/flaky-gate.test.mjs
+          scripts/ci/for-where-ban.test.mjs
+          scripts/ci/hosted-build.test.mjs
+          scripts/ci/hosted-cancel-probe.test.mjs
+          scripts/ci/issue358-coverage-check.test.mjs
+          scripts/ci/native-inputs-standalone.test.mjs
+          scripts/ci/native-inputs.test.mjs
+          scripts/ci/package-coverage-clear.test.mjs
+          scripts/ci/package-coverage-export.test.mjs
+          scripts/ci/package-coverage-workflow.test.mjs
+          scripts/ci/package-coverage.test.mjs
+          scripts/ci/remove-393.test.mjs
+          scripts/ci/retry.test.mjs
+          scripts/ci/walking-skeleton.test.mjs
+          scripts/site/check.test.mjs
       - name: Install pinned npm dev dependencies
         run: npm ci --ignore-scripts
       - name: Playwright version

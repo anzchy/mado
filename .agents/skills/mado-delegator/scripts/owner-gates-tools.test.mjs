@@ -776,3 +776,17 @@ test('1148 WI-1 adversary: a step always() inside a skipped job does not run', t
     assert.deepEqual(prClassGaps(dir, [text], [], []), ['agents-only: scripts/ci/a.test.mjs', 'docs-only: scripts/ci/a.test.mjs'], stepIf);
   }
 });
+
+// #1148 WI-3 (ticket AC-2): on this repository every local node lane file runs in CI on every PR class, except the
+// .agents files on the 1b pending list (#1149); the list holds nothing else and nothing stale.
+test('1148 WI-3 every lane file runs in CI on docs-only, agents-only and native PRs, except the 1b pending list', () => {
+  const exceptions = readExceptions(NODE_LANE_EXCEPTIONS);
+  assert.deepEqual(prClassGaps(repo, workflowTexts(), exceptions, readPending(NODE_LANE_CI_PENDING)), []);
+  const unfiltered = prClassGaps(repo, workflowTexts(), exceptions, []);
+  assert.ok(unfiltered.length > 0, 'the 1b list still has work; #1149 replaces this case');
+  for (const line of unfiltered) assert.match(line, /^(docs-only|agents-only|native): \.agents\//);
+  for (const entry of readPending(NODE_LANE_CI_PENDING)) assert.equal(entry.ticket, '#1149', entry.file);
+  const cli = spawnSync(process.execPath, [new URL('./owner-gates-tools.mjs', import.meta.url).pathname, 'ci-gaps', repo], {encoding: 'utf8'});
+  assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+  assert.equal(cli.stdout, '');
+});
