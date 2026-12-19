@@ -16,9 +16,10 @@ export const REGISTRATION_TIMEOUT_MILLISECONDS=2000;
 const DEFAULT_READY_TIMEOUT_MILLISECONDS=20000;
 
 /** Start the helper; returns {pid, ready, request(kind,pid,{timeoutMs}), close()}.
- * `fds` lists inherited descriptors passed at the same number (the heavy-lock control socket). */
+ * `fds` lists inherited descriptors passed at the same number (the heavy-lock control socket).
+ * `now` is the monotonic clock in ms (tests inject it); the limit is checked at the timer and when a reply is handled. */
 export function startRegistrar({command,args=[],env=process.env,fds=[],
-  readyTimeoutMs=DEFAULT_READY_TIMEOUT_MILLISECONDS,onEvent=()=>{}}={}){
+  readyTimeoutMs=DEFAULT_READY_TIMEOUT_MILLISECONDS,onEvent=()=>{},now=()=>performance.now()}={}){
   const stdio=['pipe','pipe','pipe'];
   for(const fd of fds){while(stdio.length<=fd)stdio.push('ignore');stdio[fd]=fd;}
   const child=spawn(command,args,{env,stdio});
@@ -56,6 +57,13 @@ export function startRegistrar({command,args=[],env=process.env,fds=[],
       const entry=Number.isInteger(message?.id)?pending.get(message.id):undefined;
       if(!entry){onEvent({kind:'late',id:message?.id??null,ok:message?.ok===true,reply:message?.reply??null});continue;}
       pending.delete(message.id);
+      // The limit is checked where the reply is handled too: a reply and the timer can fall due in the same
+      // loop turn, and libuv may run the read first. A reply after the limit is late, never credited.
+      if(now()-entry.started>=entry.timeoutMs){
+        entry.finish(false,'timeout',null);
+        onEvent({kind:'late',id:message.id,ok:message.ok===true,reply:message.reply??null});
+        continue;
+      }
       const accepted=message.ok===true&&message.reply==='OK';
       entry.finish(accepted,accepted?'registered':'refused',{pid:message.pid,reply:message.reply??null,
         error:message.error??null,receivedAt:message.receivedAt??null,sentAt:message.sentAt??null,ackAt:message.ackAt??null});
@@ -63,14 +71,14 @@ export function startRegistrar({command,args=[],env=process.env,fds=[],
   });
   function request(kind,pid,{timeoutMs=REGISTRATION_TIMEOUT_MILLISECONDS}={}){
     const id=nextId++;
-    const dispatchAt=Date.now(),started=performance.now();
+    const dispatchAt=Date.now(),started=now();
     const base={id,kind,pid:pid??null,dispatchAt,timeoutMilliseconds:timeoutMs};
-    const done=(ok,reason,helper)=>({...base,ok,reason,helper,elapsedMilliseconds:+(performance.now()-started).toFixed(1)});
+    const done=(ok,reason,helper)=>({...base,ok,reason,helper,elapsedMilliseconds:+(now()-started).toFixed(1)});
     if(state==='starting')return Promise.resolve(done(false,'not-ready',null));
     if(state!=='ready')return Promise.resolve(done(false,'helper-unavailable',null));
     return new Promise(resolve=>{
       let timer;
-      pending.set(id,{finish:(ok,reason,helper)=>{clearTimeout(timer);resolve(done(ok,reason,helper));}});
+      pending.set(id,{started,timeoutMs,finish:(ok,reason,helper)=>{clearTimeout(timer);resolve(done(ok,reason,helper));}});
       timer=setTimeout(()=>{if(pending.delete(id))resolve(done(false,'timeout',null));},timeoutMs);
       child.stdin.write(JSON.stringify(kind==='host'?{id,kind,pid}:{id,kind})+'\n');
     });
