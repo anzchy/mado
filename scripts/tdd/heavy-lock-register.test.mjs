@@ -113,3 +113,68 @@ test('controlClientWithoutControlSocketExitsBeforeReady',async t=>{
   }
   assert.equal(existsSync(path.join(dir,'heavy.lock')),false,'the helper never enters the lock queue');
 });
+
+// WI-2: a supervisor answers control requests while a process scan runs, without a stale snapshot.
+const harness=fileURLToPath(new URL('./fixtures/scan-service.py',import.meta.url));
+const heavyLockPy=fileURLToPath(new URL('./heavy-lock.py',import.meta.url));
+function scanCase(name){
+  return new Promise(resolve=>{
+    const env={...process.env};delete env.MADO_HEAVY_FAULT_EXIT_QUERY_PLAN;delete env.MADO_HEAVY_FAULT_QUERY;
+    const child=spawn('python3',[harness,heavyLockPy,name],{env,stdio:['ignore','pipe','pipe']});
+    let out='',err='';child.stdout.on('data',c=>{out+=c;});child.stderr.on('data',c=>{err+=c;});
+    child.on('close',code=>{let value;try{value=JSON.parse(out);}catch{value={unparsed:out};}resolve({code,value,err});});
+  });
+}
+const order=events=>events.map(event=>event[0]==='ack'?`ack:${event[1]}`:event[0]);
+
+test('supervisorScanAnswersControlBeforeTheScanEnds',async()=>{
+  const {code,value,err}=await scanCase('scan-with-service');
+  assert.equal(code,0,err);
+  assert.deepEqual(order(value.events),['ack:OK','scan-done'],`a host request sent during a slow scan is ACKed before it ends ${err}`);
+  assert.equal(value.hostRegistered,true);
+});
+
+test('supervisorScanWithoutServiceKeepsTodaysOrder',async()=>{
+  const {code,value,err}=await scanCase('scan-without-service');
+  assert.equal(code,0,err);
+  assert.deepEqual(order(value.events),['scan-done','ack:OK'],err);
+  assert.equal(value.hostRegistered,true);
+});
+
+test('supervisorRequeriesWhenMembershipGrowsDuringAScan',async()=>{
+  const {code,value,err}=await scanCase('requery-after-growth');
+  assert.equal(code,0,err);
+  assert.equal(value.calls,2,'a snapshot that predates a new member is replaced by a new query');
+  assert.equal(value.serviceForwarded,true,'owned_state passes its service to the query');
+  assert.equal(value.hostKept,true,'a host registered during the scan is not pruned by the stale snapshot');
+  assert.equal(value.rows.length,1,JSON.stringify(value.rows));
+});
+
+test('supervisorEndlessMembershipGrowthIsUnknownNotEmpty',async()=>{
+  const {code,value,err}=await scanCase('endless-growth');
+  assert.equal(code,0,err);
+  assert.equal(value.rows,null,'never a stale [] while membership keeps changing');
+  assert.ok(value.calls>=2&&value.calls<=5,`bounded re-queries, got ${value.calls}`);
+});
+
+test('supervisorScanTimeoutHoldsUnderSteadyControlTraffic',async()=>{
+  const {code,value,err}=await scanCase('scan-timeout-under-traffic');
+  assert.equal(code,0,err);
+  assert.equal(value.rows,null,'a scan that outlives its timeout is unknown, never an empty snapshot');
+  assert.equal(value.scanReturncode,-9,'the scan child is killed at the unchanged 1 s timeout');
+  assert.ok(value.ackedDuringScan>=1,`requests are still served during the scan: ${JSON.stringify(value.events)}`);
+});
+
+test('supervisorExitQueryForwardsTheService',async()=>{
+  const {code,value,err}=await scanCase('exit-query-service');
+  assert.equal(code,0,err);
+  assert.equal(value.rows,null,'the timeout substitute still fails the query');
+  assert.deepEqual(order(value.events),['ack:OK','scan-done'],err);
+});
+
+test('supervisorRequeriesWhenAHostJoinsDuringTheAlternateScan',async()=>{
+  const {code,value,err}=await scanCase('growth-during-alternate-scan');
+  assert.equal(code,0,err);
+  assert.equal(value.hostKept,true,'a host registered during the alternate scan is kept');
+  assert.equal(value.calls,2,'the snapshot is re-taken after the membership change');
+});
