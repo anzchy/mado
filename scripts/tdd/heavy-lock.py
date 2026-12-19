@@ -59,7 +59,7 @@ def safe_job_name(command):
     return f'argc={len(command)}'
 
 
-def process_rows(command=None):
+def process_rows(command=None, service=None):
     """Return live PID/PGID rows, or None when the query cannot prove absence.
 
     `command` replaces /bin/ps only for the exit-query test plan (exit_query)."""
@@ -151,7 +151,7 @@ EXIT_QUERY_SUBSTITUTES = {'error': ['/usr/bin/false'], 'empty': ['/usr/bin/true'
 exit_query_plan = {'tokens': None, 'next': 0}
 
 
-def exit_query():
+def exit_query(service=None):
     """The process query used after the leader exits."""
     plan = os.environ.get('MADO_HEAVY_FAULT_EXIT_QUERY_PLAN')
     if not plan:
@@ -594,7 +594,7 @@ def release_shared(lock):
             pass
 
 
-def owned_state(root, groups, hosts, excluded=0, query=process_rows):
+def owned_state(root, groups, hosts, excluded=0, query=process_rows, service=None):
     rows = query()
     if rows is None:
         return None
@@ -681,7 +681,7 @@ def proc_group_rows(root, groups, hosts, excluded=0):
         return None
 
 
-def ps_group_rows(root, groups, hosts, excluded=0):
+def ps_group_rows(root, groups, hosts, excluded=0, service=None):
     """Resolve a non-Linux empty snapshot without treating zombies as workers."""
     try:
         query = subprocess.Popen(['/bin/ps', '-axo', 'pid=,pgid=,stat='],
