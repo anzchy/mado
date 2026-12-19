@@ -91,7 +91,7 @@ const verdictScript = () => {
   assert.ok(match, 'the verdict step has a run block');
   return match[1].replace(/^ {10}/gm, '');
 };
-const allSucceeded = { CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', PACKAGE: 'success', MACUI: 'success',
+const allSucceeded = { CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'success', MACUI: 'success',
   APP_JOB: 'success', UNSIGNED_BUILD: 'success', APP_TEST_STEP: 'success', APP_RETRIED: 'false', APP_FORMAL: 'true', APP_DIAGNOSTIC: 'false', EVENT_NAME: 'push' };
 const runVerdict = (t, env, { trustedScript = false, baseFixture = false } = {}) => {
   const directory = mkdtempSync(join(tmpdir(), 'mado-walking-skeleton-'));
@@ -128,7 +128,7 @@ test('with the trusted script, the step follows its verdict', t => {
   assert.equal(diagnostic.status, 0, diagnostic.stdout + diagnostic.stderr);
   assert.match(diagnostic.stdout, /tests not run/);
   assert.match(diagnostic.stdout, /formal App evidence: false/);
-  const docs = runVerdict(t, { CHANGES: 'success', NATIVE: 'false', LEDGER: 'success', PACKAGE: 'skipped',
+  const docs = runVerdict(t, { CHANGES: 'success', NATIVE: 'false', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'skipped',
     MACUI: 'skipped', APP_JOB: 'skipped', UNSIGNED_BUILD: '', APP_TEST_STEP: '' }, { trustedScript: true });
   assert.equal(docs.status, 0, docs.stdout + docs.stderr);
 });
@@ -149,7 +149,7 @@ test('a base without the script falls back to requiring every job and the build 
     const result = runVerdict(t, { ...allSucceeded, NATIVE: native });
     assert.equal(result.status, 1, `NATIVE=${native}`);
   }
-  const docsOnly = runVerdict(t, { CHANGES: 'success', NATIVE: 'false', LEDGER: 'success', PACKAGE: 'skipped',
+  const docsOnly = runVerdict(t, { CHANGES: 'success', NATIVE: 'false', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'skipped',
     MACUI: 'skipped', APP_JOB: 'skipped', UNSIGNED_BUILD: '' });
   assert.equal(docsOnly.status, 1, 'the fallback never accepts a docs-only skip');
 });
@@ -410,7 +410,7 @@ test('independent App minimum preserves trusted-base decisions for other require
     assert.match(run.stdout, /walking-skeleton: FAIL/);
     assert.doesNotMatch(run.stdout, /App minimum/);
   }
-  const docs = { CHANGES: 'success', NATIVE: 'false', LEDGER: 'success', PACKAGE: 'skipped', MACUI: 'skipped',
+  const docs = { CHANGES: 'success', NATIVE: 'false', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'skipped', MACUI: 'skipped',
     APP_JOB: 'skipped', UNSIGNED_BUILD: '', APP_TEST_STEP: '', EVENT_NAME: 'pull_request' };
   const skipped = runVerdict(t, docs, { baseFixture: true });
   assert.equal(skipped.status, 0, skipped.stdout + skipped.stderr);

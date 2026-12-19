@@ -769,7 +769,7 @@ jobs:
   walking-skeleton:
     name: Walking skeleton
     if: always()
-    needs: [changes, ledger-check, package-tests, package-macui-tests, package-coverage, app-tests]
+    needs: [changes, ledger-check, agents-tests, package-tests, package-macui-tests, package-coverage, app-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -786,6 +786,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
           LEDGER: ${{ needs.ledger-check.result }}
+          AGENTS: ${{ needs.agents-tests.result }}
           PACKAGE: ${{ needs.package-tests.result }}
           MACUI: ${{ needs.package-macui-tests.result }}
           COVERAGE: ${{ needs.package-coverage.result }}
@@ -823,15 +824,20 @@ jobs:
               exit 1
             fi
           fi
+          # #1149: enforce Agent skill tests on every event even while the trusted base verdict predates the job.
+          if [ "$AGENTS" != success ]; then
+            echo "walking-skeleton: FAIL (Agent skill tests: job=${AGENTS:-(none)}; success required)"
+            exit 1
+          fi
           if [ -f trusted/scripts/ci/walking-skeleton.mjs ]; then
             node trusted/scripts/ci/walking-skeleton.mjs
           else
-            echo "changes=$CHANGES native=$NATIVE ledger=$LEDGER package-tests=$PACKAGE package-macui-tests=$MACUI app-tests=$APP_JOB unsigned-build-step=${UNSIGNED_BUILD:-(none)} app-test-step=${APP_TEST_STEP:-(none)}"
+            echo "changes=$CHANGES native=$NATIVE ledger=$LEDGER agents=$AGENTS package-tests=$PACKAGE package-macui-tests=$MACUI app-tests=$APP_JOB unsigned-build-step=${UNSIGNED_BUILD:-(none)} app-test-step=${APP_TEST_STEP:-(none)}"
             if [ "$NATIVE" != true ]; then
               echo 'walking-skeleton: FAIL (strict fallback: base has no verdict script and native was not true)'
               exit 1
             fi
-            for result in "$CHANGES" "$LEDGER" "$PACKAGE" "$MACUI" "$APP_JOB" "$UNSIGNED_BUILD" "$APP_TEST_STEP"; do
+            for result in "$CHANGES" "$LEDGER" "$AGENTS" "$PACKAGE" "$MACUI" "$APP_JOB" "$UNSIGNED_BUILD" "$APP_TEST_STEP"; do
               if [ "$result" != success ]; then
                 echo 'walking-skeleton: FAIL (strict fallback: base has no verdict script and a job, the unsigned build or the App test step did not succeed)'
                 exit 1

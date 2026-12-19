@@ -190,7 +190,7 @@ test('#1124 restored DerivedData still gets one unsigned, incrementally hashed b
       'node', 'scripts/name-checks/built-product.mjs', '.build/dd-ci/Build/Products/Debug/Mado.app',
       '--entitlements', 'App/Resources/Mado.entitlements',
     ], event);
-    const result = verdict({ CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', PACKAGE: 'success',
+    const result = verdict({ CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'success',
       MACUI: 'success', APP_JOB: 'success', UNSIGNED_BUILD: 'success', EVENT_NAME: event,
       APP_TESTS: String(tests ?? ''), APP_TEST_STEP: execute ? 'success' : 'skipped',
       APP_RETRIED: 'false', APP_FORMAL: String(execute) });
