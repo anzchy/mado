@@ -511,6 +511,7 @@ time.sleep(30)`;
   let guardianPid;
   try {
     await until(()=>existsSync(pidFile),'guardian ready');
+    await readPid(pidFile,'guardian pid published'); // #1146: the file exists before its pid is written
     guardianPid=Number(readFileSync(pidFile,'utf8'));
     assert.ok(guardianPid>0,`guardian pid read before its publication completed (read ${JSON.stringify(readFileSync(pidFile,'utf8'))} as ${guardianPid})`);
     supervisor.kill('SIGKILL');
