@@ -1,0 +1,115 @@
+// #1152: the persistent registration helper (heavy-lock.py --control-client) and supervisor control servicing.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtempSync,readFileSync,existsSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const lock=fileURLToPath(new URL('../heavy-lock.sh',import.meta.url));
+const parentFixture=fileURLToPath(new URL('./fixtures/control-parent.py',import.meta.url));
+
+function cleanEnv(dir){
+  const env={...process.env,MADO_HEAVY_LOCK:path.join(dir,'heavy.lock'),MADO_MDPRO_LOCK:'off'};
+  for(const name of ['MADO_HEAVY_CONTROL_FD','MADO_HEAVY_FLOCK_FD','MADO_HEAVY_LOCK_HELD','MADO_HEAVY_CI_TOP_LEVEL',
+    'MDPRO_HEAVY_LOCK_HELD','NODE_TEST_CONTEXT','MADO_HEAVY_STATUS_PATH'])delete env[name];
+  return env;
+}
+/** Start the helper under the fake parent; lines() yields parsed stdout lines in order. */
+function startHelper(t,plan,{args=['--control-client'],command=[lock]}={}){
+  const dir=mkdtempSync(path.join(tmpdir(),'hl-register-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const log=path.join(dir,'parent.log');
+  const child=spawn('python3',[parentFixture,plan,log,...command,...args],{env:cleanEnv(dir),stdio:['pipe','pipe','pipe']});
+  t.after(()=>{try{child.kill('SIGKILL');}catch{}});
+  let buffer='',stderr='';const queue=[],waiters=[];
+  child.stdout.on('data',chunk=>{buffer+=chunk;let at;
+    while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at);buffer=buffer.slice(at+1);
+      let value;try{value=JSON.parse(line);}catch{value={unparsed:line};}
+      const waiter=waiters.shift();if(waiter)waiter(value);else queue.push(value);}});
+  child.stderr.on('data',chunk=>{stderr+=chunk;});
+  const exited=new Promise(resolve=>child.on('close',(code,signal)=>resolve({code,signal})));
+  const next=(ms=6000)=>queue.length?Promise.resolve(queue.shift()):new Promise(resolve=>{
+    const timer=setTimeout(()=>{const i=waiters.indexOf(done);if(i>=0)waiters.splice(i,1);resolve({missing:true});},ms);
+    const done=value=>{clearTimeout(timer);resolve(value);};waiters.push(done);});
+  const send=value=>child.stdin.write((typeof value==='string'?value:JSON.stringify(value))+'\n');
+  const requests=()=>existsSync(log)?readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)):[];
+  return {child,next,send,requests,exited,stderr:()=>stderr};
+}
+
+test('controlClientServesRequestsOverOneProcessWithUnchangedWire',async t=>{
+  const helper=startHelper(t,'ok');
+  const ready=await helper.next();
+  assert.equal(ready.ready,true,`ready line expected first: ${JSON.stringify(ready)} ${helper.stderr()}`);
+  assert.ok(Number.isInteger(ready.pid)&&ready.pid>0,'ready names the helper PID');
+  const replies=[];
+  for(const request of [{id:1,kind:'host',pid:4242},{id:2,kind:'host',pid:4343},{id:3,kind:'host-unknown'}]){
+    helper.send(request);replies.push(await helper.next());
+  }
+  assert.deepEqual(replies.map(reply=>[reply.id,reply.ok,reply.reply]),[[1,true,'OK'],[2,true,'OK'],[3,true,'OK']],
+    JSON.stringify(replies)+helper.stderr());
+  for(const reply of replies){
+    assert.equal(reply.pid,ready.pid,'every request is served by the one helper process');
+    assert.ok(reply.receivedAt<=reply.sentAt&&reply.sentAt<=reply.ackAt,`ordered step times ${JSON.stringify(reply)}`);
+  }
+  assert.deepEqual(helper.requests().map(request=>[JSON.parse(request.data),request.fds]),
+    [[{kind:'host',pid:4242},1],[{kind:'host',pid:4343},1],[{kind:'host-unknown'},1]],
+    'the parent receives exactly today\'s wire messages, each with one private reply FD');
+  helper.child.stdin.end();
+  assert.deepEqual(await helper.exited,{code:0,signal:null},'stdin EOF ends the helper cleanly');
+});
+
+test('controlClientReportsRefusedAndDroppedRepliesAsNotOk',async t=>{
+  const helper=startHelper(t,'no,drop,ok');
+  assert.equal((await helper.next()).ready,true,helper.stderr());
+  helper.send({id:7,kind:'host',pid:4242});const refused=await helper.next();
+  helper.send({id:8,kind:'host',pid:4242});const dropped=await helper.next();
+  helper.send({id:9,kind:'host',pid:4242});const accepted=await helper.next();
+  assert.deepEqual([refused.id,refused.ok,refused.reply],[7,false,'NO'],JSON.stringify(refused));
+  assert.deepEqual([dropped.id,dropped.ok],[8,false],JSON.stringify(dropped));
+  assert.equal(typeof dropped.error,'string','a missing reply carries an error text');
+  assert.deepEqual([accepted.id,accepted.ok],[9,true],'the helper keeps serving after a refusal');
+  assert.equal(helper.requests().length,3,'one datagram per request: the helper never retries');
+});
+
+test('controlClientUnansweredRequestIsNotOkAndHelperStaysUsable',async t=>{
+  const helper=startHelper(t,'hold,ok');
+  assert.equal((await helper.next()).ready,true,helper.stderr());
+  helper.send({id:1,kind:'host',pid:4242});
+  const held=await helper.next(8000);
+  assert.deepEqual([held.id,held.ok],[1,false],JSON.stringify(held));
+  helper.send({id:2,kind:'host',pid:4242});
+  const after=await helper.next();
+  assert.deepEqual([after.id,after.ok],[2,true],JSON.stringify(after));
+  assert.equal(helper.requests().length,2,'one datagram per request: the helper never retries');
+});
+
+test('controlClientRefusesAnythingButHostRequestsWithoutSending',async t=>{
+  const helper=startHelper(t,'ok');
+  assert.equal((await helper.next()).ready,true,helper.stderr());
+  const bad=[{id:1,kind:'group',pid:4242},{id:2,kind:'host',pid:0},{id:3,kind:'host',pid:'12'},
+    {kind:'host',pid:4242},{id:5,kind:'host',pid:-3},{id:6,kind:'complete'},'not json'];
+  const replies=[];
+  for(const request of bad){helper.send(request);replies.push(await helper.next());}
+  assert.deepEqual(replies.map(reply=>reply.ok),bad.map(()=>false),JSON.stringify(replies));
+  assert.deepEqual(replies.map(reply=>reply.id??null),[1,2,3,null,5,6,null]);
+  helper.send({id:9,kind:'host',pid:4242});
+  assert.equal((await helper.next()).ok,true);
+  assert.deepEqual(helper.requests().map(request=>JSON.parse(request.data)),[{kind:'host',pid:4242}],
+    'only the valid host request reached the parent');
+});
+
+test('controlClientWithoutControlSocketExitsBeforeReady',async t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'hl-register-nofd-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  for(const control of [undefined,'0','9999']){
+    const env=cleanEnv(dir);if(control!==undefined)env.MADO_HEAVY_CONTROL_FD=control;
+    const child=spawn(lock,['--control-client'],{env,stdio:['pipe','pipe','pipe']});
+    let out='';child.stdout.on('data',chunk=>{out+=chunk;});
+    const result=await new Promise(resolve=>child.on('close',(code,signal)=>resolve({code,signal})));
+    assert.deepEqual(result,{code:70,signal:null},`control=${control}`);
+    assert.equal(out,'',`no ready line without a control socket (control=${control})`);
+  }
+  assert.equal(existsSync(path.join(dir,'heavy.lock')),false,'the helper never enters the lock queue');
+});
