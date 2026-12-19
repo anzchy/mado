@@ -1540,3 +1540,36 @@ for (const [label, abortAfterPrompt, reason] of [
     assert.equal(gpt.fallback, undefined);
   });
 }
+
+// #1149 fix2 (`#1019 fix1 G2/G3` failed once with ENOTEMPTY in its cleanup): at the /clear deadline dispatch-audit.sh
+// kills the herdr call it is waiting on. No fake may outlive that kill, or it writes into the fixture directory while the
+// test removes it. holdListAfterClear parks the Codex half of every post-/clear agent list call until the test releases
+// it, so the deadline always falls inside that call. The deadline (2 s) only has to outlast one fake's start-up.
+const settle1149 = (done, what) => {
+  const until = Date.now() + 10000;
+  while (!done()) {
+    if (Date.now() > until) assert.fail(`${what} did not happen within 10 s`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+};
+const alive1149 = pid => {
+  try { process.kill(pid, 0); return true; } catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+};
+
+test('#1149 fix2 a herdr call killed at the /clear deadline leaves no fake running to write after the helper returns', t => {
+  const hold = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1149-hold-'));
+  t.after(() => fs.rmSync(hold, { recursive: true, force: true }));
+  let pid;
+  try {
+    const run = opusOnly(t, { hudNoContext: true, halfCleared: 'user', holdListAfterClear: true },
+      { MADO_DISPATCH_CLEAR_SECS: '2', MADO_DISPATCH_START_SECS: '2', MADO_FIXTURE_HOLD_DIR: hold });
+    assertOpusRefused(run, '1149');
+    assert.ok(fs.existsSync(path.join(hold, 'held')), 'the post-/clear agent list call never reached the hold');
+    pid = Number(fs.readFileSync(path.join(hold, 'held'), 'utf8'));
+    assert.ok(pid > 1, `held pid ${pid}`);
+    assert.equal(alive1149(pid), false, `fake pid ${pid}, parked inside the killed agent list call, outlived the helper`);
+  } finally {
+    fs.writeFileSync(path.join(hold, 'release'), '');
+    if (pid > 1) settle1149(() => !alive1149(pid), `fake pid ${pid} exiting (cleanup)`);
+  }
+});

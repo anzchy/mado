@@ -34,7 +34,7 @@ export function fresh(t, scenario = {}, initial = {}, extraEnv = {}) {
   const count = name => state().events.filter(e => e === name).length;
   // The fake on its own, for its fidelity contract (i1031-fix1).
   const herdr = (...args) => spawnSync(path.join(bin, 'herdr'), args, { env, encoding: 'utf8', timeout: 10000 });
-  return { run, state, start, promptOnly, count, herdr };
+  return { run, state, start, promptOnly, count, herdr, dir, stateFile };
 }
 
 export const oneLine = r => (r.stderr + r.stdout).trim().split('\n').length === 1;

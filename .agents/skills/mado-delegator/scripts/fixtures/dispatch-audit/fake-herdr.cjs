@@ -20,8 +20,8 @@ fs.writeFileSync = (file, data, ...rest) => {
 const args = process.argv.slice(2);
 const action = args.slice(0, 2).join(' ');
 const save = () => fs.writeFileSync(statePath, JSON.stringify(state));
-const codex = () => {
-  const r = spawnSync(process.execPath, [codexFake, ...args], { encoding: 'utf8', env: process.env });
+const codex = (extraEnv = {}) => {
+  const r = spawnSync(process.execPath, [codexFake, ...args], { encoding: 'utf8', env: { ...process.env, ...extraEnv } });
   return r;
 };
 const opusPane = args[2] === 'w1:p6' || (action === 'agent prompt' && args[2] === state.name && state.name !== process.env.MADO_FIXTURE_CODEX_NAME);
@@ -111,7 +111,9 @@ if (action === 'agent list' && state.phase !== 'old' && state.phase !== 'clearin
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, scenario.slowRead * 1000);
 }
 if (action === 'agent list') {
-  const r = codex();
+  // i1149-fix2 test hook: holdListAfterClear parks the Codex fake inside every agent list call once /clear was taken
+  // (MADO_FIXTURE_HOLD_DIR names the hold directory; see ../fresh-codex/fake-herdr.cjs).
+  const r = codex(isAfter() && scenario.holdListAfterClear ? { MADO_FIXTURE_HOLD_AT: 'agent-list' } : {});
   if (r.status !== 0) { process.stderr.write(r.stderr); process.exit(r.status); }
   const envelope = JSON.parse(r.stdout);
   // #1020: the opus state may set `agent` (default claude) to put another agent kind on w1:p6.
