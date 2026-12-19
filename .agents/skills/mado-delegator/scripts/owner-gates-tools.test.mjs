@@ -503,6 +503,8 @@ const isGapLine = line => /^(docs-only|agents-only|native): /.test(line);
 const classesOf = lines => [...new Set(lines.filter(isGapLine).map(line => line.split(':')[0]))].sort();
 const problemsOf = lines => lines.filter(line => !isGapLine(line) && !line.startsWith('stale pending: '));
 const ALL = ['agents-only', 'docs-only', 'native'];
+// #1149: fixture text built at run time, so this file's own source has no darwin-skip marker and ci-gaps lets it run on Linux.
+const DARWIN = 'darwin';
 const NOT_NATIVE = ['agents-only', 'docs-only'];
 
 test('1148 WI-1 AC-1: a test only in a native-gated job is uncovered on docs-only and agents-only PRs', t => {
@@ -636,8 +638,8 @@ test('1148 WI-1 a step condition gates only its own step', t => {
 
 test('1148 WI-1 a test named macos or skipping off darwin must run in a macOS job', t => {
   const dir = gapTree(t, {[A]: '', 'scripts/ci/b-macos.test.mjs': '',
-    'scripts/ci/c.test.mjs': "test('x', { skip: process.platform !== 'darwin' }, () => {});\n",
-    'scripts/ci/d.test.mjs': 'const real = process.platform!=="darwin" ? "needs macOS" : false;\n'});
+    'scripts/ci/c.test.mjs': `test('x', { skip: process.platform !== '${DARWIN}' }, () => {});\n`,
+    'scripts/ci/d.test.mjs': `const real = process.platform!=="${DARWIN}" ? "needs macOS" : false;\n`});
   const mac = ['scripts/ci/b-macos.test.mjs', 'scripts/ci/c.test.mjs', 'scripts/ci/d.test.mjs'];
   assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {})])], [], []), ALL.flatMap(c => mac.map(f => `${c}: ${f}`)).sort());
   assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {runsOn: 'macos-26'})])], [], []), []);
@@ -749,7 +751,7 @@ test('1148 WI-1 P3 determinism: order, repetition and duplicates do not change t
 // Spec adversary (2026-12-18) gaps 1-3: the macOS run must be of the same file on the same class; the real darwin markers
 // are recognised; a step condition never revives a skipped job.
 test('1148 WI-1 adversary: a macOS job covers only the macOS files it runs, on the classes it runs', t => {
-  const dir = gapTree(t, {[A]: '', 'scripts/ci/b-macos.test.mjs': '', 'scripts/ci/c.test.mjs': "test('x', { skip: process.platform !== 'darwin' }, () => {});\n"});
+  const dir = gapTree(t, {[A]: '', 'scripts/ci/b-macos.test.mjs': '', 'scripts/ci/c.test.mjs': `test('x', { skip: process.platform !== '${DARWIN}' }, () => {});\n`});
   const mac = ['scripts/ci/b-macos.test.mjs', 'scripts/ci/c.test.mjs'];
   const linux = jobYaml('t', {});
   assert.deepEqual(prClassGaps(dir, [wf([linux, jobYaml('m', {runsOn: 'macos-26', steps: [{run: `node --test ${A}`}]})])], [], []),
@@ -777,16 +779,30 @@ test('1148 WI-1 adversary: a step always() inside a skipped job does not run', t
   }
 });
 
-// #1148 WI-3 (ticket AC-2): on this repository every local node lane file runs in CI on every PR class, except the
-// .agents files on the 1b pending list (#1149); the list holds nothing else and nothing stale.
-test('1148 WI-3 every lane file runs in CI on docs-only, agents-only and native PRs, except the 1b pending list', () => {
+// #1148 WI-3 (ticket AC-2), replaced by #1149 (#1145 1b) as it asked: on this repository every local node lane file runs
+// in CI on docs-only, agents-only and native PRs and on a CI dispatch, the 1b pending list is empty, and ci-gaps prints
+// nothing. CI runs this file (Agent skill tests), so a new scripts/ci test in no CI list fails a pull request (#1148 M2).
+test('1149 WI-1 every lane file runs in CI on every PR class with an empty 1b pending list; ci-gaps prints nothing', () => {
   const exceptions = readExceptions(NODE_LANE_EXCEPTIONS);
-  assert.deepEqual(prClassGaps(repo, workflowTexts(), exceptions, readPending(NODE_LANE_CI_PENDING)), []);
-  const unfiltered = prClassGaps(repo, workflowTexts(), exceptions, []);
-  assert.ok(unfiltered.length > 0, 'the 1b list still has work; #1149 replaces this case');
-  for (const line of unfiltered) assert.match(line, /^(docs-only|agents-only|native): \.agents\//);
-  for (const entry of readPending(NODE_LANE_CI_PENDING)) assert.equal(entry.ticket, '#1149', entry.file);
+  assert.deepEqual(readPending(NODE_LANE_CI_PENDING), []);
+  assert.deepEqual(prClassGaps(repo, workflowTexts(), exceptions, []), []);
   const cli = spawnSync(process.execPath, [new URL('./owner-gates-tools.mjs', import.meta.url).pathname, 'ci-gaps', repo], {encoding: 'utf8'});
   assert.equal(cli.status, 0, cli.stdout + cli.stderr);
   assert.equal(cli.stdout, '');
+});
+
+// #1149 WI-1: the .agents files run in one Linux job of CI that no condition skips, serially as in the local node lane.
+test('1149 WI-1 CI runs both .agents test globs serially in an ungated ubuntu job', () => {
+  const ci = fs.readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8');
+  const job = /\n  agents-tests:\n([\s\S]*?)(?=\n  [A-Za-z0-9_-]+:\n|$)/.exec(ci)?.[1];
+  assert.ok(job, 'ci.yml has an agents-tests job');
+  assert.match(job, /^    name: Agent skill tests$/m);
+  assert.match(job, /^    runs-on: ubuntu-latest$/m);
+  assert.match(job, /^    timeout-minutes: \d+$/m);
+  assert.doesNotMatch(job, /^    (if|needs):/m, 'no job condition or need can skip it');
+  const run = job.split('\n').find(line => /node --test /.test(line)) ?? '';
+  assert.match(run, /--test-concurrency=1\b/);
+  for (const glob of ['.agents/skills/mado-delegator/scripts/*.test.mjs', '.agents/skills/mado-verify/tests/*.test.mjs'])
+    assert.ok(run.split(/\s+/).includes(glob), glob);
+  for (const step of job.split(/\n      - /).slice(1)) assert.doesNotMatch(step, /^ {8}if:/m, `no step condition: ${step.split('\n')[0]}`);
 });

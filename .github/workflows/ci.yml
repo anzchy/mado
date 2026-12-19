@@ -364,6 +364,27 @@ jobs:
       - name: Check generated feature ledger HTML
         run: node scripts/ledger/build.mjs --check
 
+  # #1149 (#1145 1b): the .agents skill tests (mado-delegator scripts, mado-verify tests) run on every event, on Linux,
+  # one file at a time as in the local node lane. No job or step condition: Walking skeleton requires this job.
+  agents-tests:
+    name: Agent skill tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Test .agents skill scripts
+        run: node --test --test-concurrency=1 .agents/skills/mado-delegator/scripts/*.test.mjs .agents/skills/mado-verify/tests/*.test.mjs
+
   # #1140: the App tests run as one build and two test groups. App build runs the one unsigned build-for-testing (with
   # incremental hashing and the product identity check), plans the groups from the built bundle's own enumerated test IDs
   # and the checked-in whole-file rule (scripts/ci/app-groups.json), and seals Build/Products, including the .xctestrun,
