@@ -6,7 +6,7 @@ import MadoInfrastructure
 import MadoMacUI
 
 /// Page 39's views while Annotate Mode is on (#690 WI-6). The strip and the overlay live for the whole mode; the
-/// confirmation comes and goes. Unsaved marks are asked about by the shared departure alert (#1065).
+/// confirmation and the sheet come and go.
 /// i694-fix1: re-judges an annotate-on-show intent refused by ⌘E admission when a sheet ends, the first responder
 /// changes or the window updates, until the intent enters or ends.
 @MainActor final class AnnotateAdmissionWatch {
@@ -34,27 +34,29 @@ struct AnnotateWindowViews {
     var confirmation: AnnotateSaveConfirmationView?
     /// The marks the confirmation reported; any change to them dismisses it.
     var confirmedMarks: [AnnotationMark]?
+    var sheet: AnnotateLeaveSheetView?
     /// The chrome's own hidden state before the mode stepped it aside.
     var chromeWasHidden: Bool?
     /// Names this window saved in the folder; the scan may not have seen them yet.
     var savedNames: [String] = []
+    /// The copy name the unsaved-marks sheet shows; 存储 writes it while it is still free (gpt M1, opus M2).
+    var shownName: AnnotatedCopyName?
 }
 
-/// The window's surfaces: the shared departure alert on this window (#1065) and page 39's 「已存储为」
-/// confirmation. The save panel and the failure alert stay native (`AlertAnnotateUI`).
+/// Page 39's in-window surfaces: the unsaved-marks sheet and the 「已存储为」 confirmation. The save panel and the
+/// failure alert stay native (`AlertAnnotateUI`).
 @MainActor final class InWindowAnnotateUI: AnnotateNativeUI {
     private weak var controller: CanvasWindowController?
     private let native = AlertAnnotateUI()
 
     init(controller: CanvasWindowController) { self.controller = controller }
 
-    func askToLeave(_ prompt: EditDeparturePrompt, window: NSWindow?,
+    func askToLeave(_ reason: AnnotateLeaveReason, window: NSWindow?,
                     answer: @escaping @MainActor (AnnotateLeaveChoice) -> Void) {
-        guard let controller else {
-            native.askToLeave(prompt, window: window, answer: answer)
+        guard let controller, controller.presentAnnotateLeaveSheet(answer: answer) else {
+            native.askToLeave(reason, window: window, answer: answer)
             return
         }
-        controller.presentEditDepartureAlert(prompt, answer: answer)
     }
 
     func chooseSaveLocation(folder: URL, name: String, type: UTType, window: NSWindow?) async -> URL? {
@@ -81,8 +83,7 @@ extension CanvasWindowController {
     /// Page 39: the fit gives up 64 pt on the right (strip 48 + 12 to the edge + 4).
     static let annotateStripReserve: CGFloat = 64
 
-    /// The departure alert is up: keys, menus and the canvas wait for its answer.
-    var departureAlertShown: Bool { editState.prompting || editState.departing }
+    var annotateSheetShown: Bool { annotateViews.sheet != nil }
 
     /// Keeps page 39's views in step with the Session: installs them on entering, refreshes the strip and the
     /// marks, dismisses a confirmation whose marks changed, and tears everything down on leaving.
@@ -174,9 +175,10 @@ extension CanvasWindowController {
     }
 
     private func tearDownAnnotateUI() {
-        guard annotateViews.strip != nil || annotateViews.overlay != nil || annotateViews.confirmation != nil else { return }
+        guard annotateViews.strip != nil || annotateViews.overlay != nil || annotateViews.sheet != nil
+            || annotateViews.confirmation != nil else { return }
         for view: NSView? in [annotateViews.overlay, annotateViews.strip, annotateViews.redactionOptions,
-                              annotateViews.confirmation] {
+                              annotateViews.confirmation, annotateViews.sheet] {
             view?.removeFromSuperview()
         }
         let chromeWasHidden = annotateViews.chromeWasHidden
@@ -220,7 +222,11 @@ extension CanvasWindowController {
         let view = AnnotateSaveConfirmationView(fileName: url.lastPathComponent)
         view.onReveal = { [weak self] in self?.annotateRevealInFinder(url) }
         view.onClose = { [weak self] in self?.dismissAnnotateConfirmation() }
-        content.addSubview(view)
+        if let sheet = annotateViews.sheet {
+            content.addSubview(view, positioned: .below, relativeTo: sheet)
+        } else {
+            content.addSubview(view)
+        }
         annotateViews.confirmation = view
         annotateViews.confirmedMarks = state.document.marks
     }
@@ -231,12 +237,69 @@ extension CanvasWindowController {
         annotateViews.confirmedMarks = nil
     }
 
-    /// Remembers a saved name in the original's folder for the next copy's planned name.
+    /// Remembers a saved name in the original's folder for the sheet's planned name.
     func annotateRecordSaved(_ url: URL) {
         guard let source = session.annotateMode?.fileURL,
               url.deletingLastPathComponent().standardizedFileURL.path
                 == source.deletingLastPathComponent().standardizedFileURL.path else { return }
         annotateViews.savedNames.append(url.lastPathComponent)
+    }
+
+    // MARK: Sheet (page 39 `?sheet=unsaved`)
+
+    /// Shows the in-window sheet over everything; false when there is no window content or original to name.
+    func presentAnnotateLeaveSheet(answer: @escaping @MainActor (AnnotateLeaveChoice) -> Void) -> Bool {
+        guard let content = window?.contentView, let source = session.annotateMode?.fileURL else { return false }
+        annotateViews.sheet?.removeFromSuperview()
+        let scanned = annotateScannedName(for: source)
+        let sheet = AnnotateLeaveSheetView(originalName: source.lastPathComponent, plannedName: scanned.name)
+        sheet.onChoice = { [weak self, weak sheet] choice in
+            guard let self, let sheet, self.annotateViews.sheet === sheet else { return }
+            sheet.removeFromSuperview()
+            self.annotateViews.sheet = nil
+            if choice != .save { self.annotateViews.shownName = nil }
+            answer(choice)
+            self.syncAnnotateUI()
+        }
+        content.addSubview(sheet)
+        annotateViews.sheet = sheet
+        annotateViews.shownName = scanned
+        syncAnnotateUI()
+        refreshAnnotateSheetName(sheet, source: source)
+        return true
+    }
+
+    /// Replaces the scan's name with one planned from a fresh listing, the way the save plans it.
+    private func refreshAnnotateSheetName(_ sheet: AnnotateLeaveSheetView, source: URL) {
+        Task { [weak self, weak sheet] in
+            guard let self, let services = try? await self.accessServices.value else { return }
+            let root = await services.files.rootCovering(source)
+            let fresh = await self.annotatePlannedCopyName(for: source, services: services, root: root)
+            guard let sheet, self.annotateViews.sheet === sheet else { return }
+            sheet.plannedName = fresh.name
+            self.annotateViews.shownName = fresh
+        }
+    }
+
+    /// Keys while the sheet is up: Esc is 取消, Return is 存储, and nothing else reaches the mode.
+    func consumeAnnotateSheetKey(_ event: NSEvent) -> Bool {
+        guard let sheet = annotateViews.sheet else { return false }
+        switch event.keyCode {
+        case 53: sheet.cancelButton.performClick(nil)
+        case 36, 76: sheet.saveButton.performClick(nil)
+        default: break
+        }
+        return true
+    }
+
+    /// The name shown at once, from the folder scan and this window's saves, until the fresh listing arrives.
+    private func annotateScannedName(for source: URL) -> AnnotatedCopyName {
+        let folder = source.deletingLastPathComponent().standardizedFileURL.path
+        let scanned = session.folderScan?.sourceSnapshot?.entries
+            .filter { $0.url.deletingLastPathComponent().standardizedFileURL.path == folder }
+            .map(\.url.lastPathComponent) ?? []
+        return AnnotatedCopyPlan.name(for: source.lastPathComponent, existing: scanned + annotateViews.savedNames,
+                                      writableTypes: ImageIOWritableTypes.all)
     }
 
     /// The Session also leaves Annotate Mode on its own (a failed image, a folder change); the views follow.
