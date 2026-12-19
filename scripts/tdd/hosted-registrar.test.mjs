@@ -155,3 +155,28 @@ test('registrarLimitIgnoresHelperReportedTimes',async t=>{
   const result=await registrar.request('host',4242);
   assert.deepEqual([result.ok,result.reason],[false,'timeout'],'helper timestamps never shorten the measured wait');
 });
+
+// #1152 review M1: a reply handled after the limit has passed is refused even when its timer has not
+// run yet (under load, libuv can deliver the reply in the same loop turn the timer falls due). The
+// injected clock jumps past the limit right after the write; the real timer is far away.
+test('registrarRefusesAReplyHandledAfterTheLimit',async t=>{
+  let offset=0;
+  const {registrar,events}=start(t,'delay100',{now:()=>performance.now()+offset});
+  await registrar.ready;
+  const pending=registrar.request('host',4242);
+  offset=REGISTRATION_TIMEOUT_MILLISECONDS+1;
+  const result=await pending;
+  assert.deepEqual([result.ok,result.reason,result.timeoutMilliseconds],[false,'timeout',2000],JSON.stringify(result));
+  assert.ok(result.elapsedMilliseconds>2000,JSON.stringify(result));
+  assert.deepEqual(events.filter(event=>event.kind==='late').map(event=>event.id),[result.id],JSON.stringify(events));
+});
+
+test('registrarAcceptsAReplyHandledJustInsideTheLimit',async t=>{
+  let offset=0;
+  const {registrar}=start(t,'ok',{now:()=>performance.now()+offset});
+  await registrar.ready;
+  const pending=registrar.request('host',4242);
+  offset=REGISTRATION_TIMEOUT_MILLISECONDS-500;
+  const result=await pending;
+  assert.deepEqual([result.ok,result.reason],[true,'registered'],JSON.stringify(result));
+});
