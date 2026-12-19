@@ -922,8 +922,6 @@ public enum AnnotatePaint {
     public let closeButton: NSButton = AnnotateButton(style: .icon)
     public var onReveal: (() -> Void)?
     public var onClose: (() -> Void)?
-    private var viewerFitting = false
-    private var viewerCompact = false
 
     public init(fileName: String) {
         self.fileName = fileName
@@ -962,53 +960,6 @@ public enum AnnotatePaint {
 
     public override var isFlipped: Bool { true }
 
-    /// Viewer alone opts into a two-row confirmation when the measured one-row message cannot
-    /// retain both ends of the filename. Annotate keeps its original intrinsic layout and dock.
-    public func fitViewer(to contentWidth: CGFloat) {
-        viewerFitting = true
-        let font = messageField.font ?? NSFont.systemFont(ofSize: 12)
-        let renderedTextWidth = ceil((messageField.stringValue as NSString).size(withAttributes: [.font: font]).width)
-        let natural = max(ceil(messageField.intrinsicContentSize.width), renderedTextWidth)
-        let headroom = ceil(natural * 0.01)
-        let fixed = tick.frame.minX + tick.frame.width + 10 + 10
-            + revealButton.frame.width + 10 + closeButton.frame.width + 6
-        let stem = (fileName as NSString).deletingPathExtension
-        let ext = (fileName as NSString).pathExtension
-        let abbreviatedName = stem.count > 6
-            ? String(stem.prefix(3)) + "…" + String(stem.suffix(3)) + (ext.isEmpty ? "" : "." + ext)
-            : fileName
-        let meaningful = String(format: String(localized: "Saved as %@"), abbreviatedName)
-        let meaningfulWidth = ceil((meaningful as NSString).size(withAttributes: [.font: font]).width * 1.01)
-        let oneRowWidth = max(0, contentWidth - 64)
-        viewerCompact = oneRowWidth < fixed + min(natural + headroom, meaningfulWidth)
-
-        if viewerCompact {
-            let minControls = revealButton.frame.width + closeButton.frame.width + 22
-            let width = min(contentWidth, max(minControls, natural + headroom + 44))
-            tick.frame.origin = NSPoint(x: 12, y: 9)
-            messageField.frame = NSRect(x: 38, y: (30 - messageField.intrinsicContentSize.height) / 2,
-                                        width: max(0, width - 44), height: messageField.intrinsicContentSize.height)
-            closeButton.frame.origin = NSPoint(x: width - closeButton.frame.width - 6, y: 32)
-            revealButton.frame.origin = NSPoint(x: closeButton.frame.minX - revealButton.frame.width - 10, y: 32)
-            setFrameSize(NSSize(width: width, height: 62))
-        } else {
-            let messageWidth = min(natural + headroom, max(0, oneRowWidth - fixed))
-            tick.frame.origin = NSPoint(x: 12, y: 10)
-            messageField.frame = NSRect(x: 38, y: (36 - messageField.intrinsicContentSize.height) / 2,
-                                        width: messageWidth, height: messageField.intrinsicContentSize.height)
-            revealButton.frame.origin = NSPoint(x: messageField.frame.maxX + 10, y: 6)
-            closeButton.frame.origin = NSPoint(x: revealButton.frame.maxX + 10, y: 6)
-            setFrameSize(NSSize(width: closeButton.frame.maxX + 6, height: 36))
-        }
-        // AppKit's middle-truncating cell can elide glyphs even when the complete line
-        // draws in the allocated field. Use clipping for a measured natural fit and
-        // reserve middle truncation for names that actually exceed the available width.
-        let fullNameFits = messageField.frame.width >= natural + headroom
-        messageField.lineBreakMode = fullNameFits ? .byClipping : .byTruncatingMiddle
-        messageField.cell?.truncatesLastVisibleLine = !fullNameFits
-        dock()
-    }
-
     @objc private func reveal() { onReveal?() }
     @objc private func close() { onClose?() }
 
@@ -1021,17 +972,14 @@ public enum AnnotatePaint {
         follow(self, #selector(superviewFrameChanged))
         dock()
     }
-    @objc private func superviewFrameChanged() {
-        if viewerFitting, let superview { fitViewer(to: superview.bounds.width) }
-        else { dock() }
-    }
+    @objc private func superviewFrameChanged() { dock() }
     public override func resize(withOldSuperviewSize oldSize: NSSize) { dock() }
 
     private func dock() {
         guard let superview else { return }
         let width = frame.width
-        let centre = ((superview.bounds.width - (viewerCompact ? 0 : 64)) / 2).rounded()
-        place(self, topLeft: CGRect(x: centre - width / 2, y: 12, width: width, height: frame.height))
+        let centre = ((superview.bounds.width - 64) / 2).rounded()
+        place(self, topLeft: CGRect(x: centre - width / 2, y: 12, width: width, height: 36))
     }
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -1039,6 +987,131 @@ public enum AnnotatePaint {
             DesignColor.popoverBackground.nsColor.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
         }
+    }
+}
+
+// MARK: - Unsaved-marks sheet
+
+/// The unsaved-marks sheet: a scrim over the whole window and a 400-wide panel attached to the top, centred (B10).
+/// The scrim takes every click, so nothing behind the sheet responds while it is up.
+@MainActor public final class AnnotateLeaveSheetView: NSView {
+    public let scrim: NSView = ScrimView()
+    public let panel: NSView = SheetPanelView()
+    public let titleField = NSTextField(labelWithString: "")
+    public let bodyField = NSTextField(wrappingLabelWithString: "")
+    public let discardButton: NSButton = AnnotateButton(style: .bordered)
+    public let cancelButton: NSButton = AnnotateButton(style: .bordered)
+    public let saveButton: NSButton = AnnotateButton(style: .primary)
+    public var onChoice: ((AnnotateLeaveChoice) -> Void)?
+    /// The copy 存储 writes, named in the body; a fresh plan replaces it in place.
+    public var plannedName: String { didSet { showPlannedName() } }
+
+    public init(originalName: String, plannedName: String) {
+        self.plannedName = plannedName
+        super.init(frame: .zero)
+        setAccessibilityIdentifier("annotate.leave-sheet")
+        panelBackground(panel)
+        panel.setAccessibilityElement(true)
+        panel.setAccessibilityRole(.sheet)
+        panel.setAccessibilityLabel(String(format: String(localized: "Save the annotations on “%@”?"), originalName))
+        titleField.stringValue = String(format: String(localized: "Save the annotations on “%@”?"), originalName)
+        titleField.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        titleField.textColor = DesignColor.textPrimary.nsColor
+        titleField.lineBreakMode = .byTruncatingMiddle
+        showPlannedName()
+        discardButton.title = String(localized: "Don't Save")
+        cancelButton.title = String(localized: "Cancel")
+        saveButton.title = String(localized: "Save")
+        cancelButton.keyEquivalent = "\u{1b}"
+        saveButton.keyEquivalent = "\r"
+        for button in [discardButton, cancelButton, saveButton] {
+            button.target = self
+            button.action = #selector(choose(_:))
+            panel.addSubview(button)
+        }
+        panel.addSubview(titleField)
+        panel.addSubview(bodyField)
+        addSubview(scrim)
+        addSubview(panel)
+        layoutPanel()
+    }
+    private func showPlannedName() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = 18
+        paragraph.maximumLineHeight = 18
+        bodyField.attributedStringValue = NSAttributedString(
+            string: String(format: String(localized: "Save keeps the original unchanged and saves a copy as %@. Don't Save discards these marks."),
+                           plannedName),
+            attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: DesignColor.textSecondary.nsColor,
+                         .paragraphStyle: paragraph])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    public override var isFlipped: Bool { true }
+
+    @objc private func choose(_ sender: NSButton) {
+        let choice: AnnotateLeaveChoice = sender === saveButton ? .save : sender === cancelButton ? .cancel : .discard
+        onChoice?(choice)
+    }
+
+    /// Padding 18 20 16, gap 8, the actions 8 further down (page 39 CSS).
+    private func layoutPanel() {
+        let inner: CGFloat = 400 - 40
+        let titleHeight = titleField.intrinsicContentSize.height.rounded(.up)
+        titleField.frame = NSRect(x: 20, y: 18, width: inner, height: titleHeight)
+        let bodyHeight = bodyField.attributedStringValue.boundingRect(with: NSSize(width: inner, height: 1000),
+            options: [.usesLineFragmentOrigin]).height.rounded(.up)
+        bodyField.preferredMaxLayoutWidth = inner
+        bodyField.frame = NSRect(x: 20, y: titleField.frame.maxY + 8, width: inner, height: bodyHeight)
+        let actions = bodyField.frame.maxY + 16
+        func width(_ button: NSButton) -> CGFloat { (button.attributedTitle.size().width + 24).rounded(.up) }
+        discardButton.frame = NSRect(x: 20, y: actions, width: width(discardButton), height: 28)
+        saveButton.frame = NSRect(x: 400 - 20 - width(saveButton), y: actions, width: width(saveButton), height: 28)
+        cancelButton.frame = NSRect(x: saveButton.frame.minX - 8 - width(cancelButton), y: actions,
+                                    width: width(cancelButton), height: 28)
+        panel.setFrameSize(NSSize(width: 400, height: actions + 28 + 16))
+    }
+
+    public override func viewWillMove(toSuperview newSuperview: NSView?) {
+        stopFollowing(self)
+        super.viewWillMove(toSuperview: newSuperview)
+    }
+    public override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        follow(self, #selector(superviewFrameChanged))
+        fill()
+    }
+    @objc private func superviewFrameChanged() { fill() }
+    public override func resize(withOldSuperviewSize oldSize: NSSize) { fill() }
+
+    private func fill() {
+        guard let superview else { return }
+        frame = superview.bounds
+        scrim.frame = bounds
+        panel.setFrameOrigin(NSPoint(x: ((bounds.width - 400) / 2).rounded(), y: 0))
+    }
+
+    /// Square at the top where it meets the title bar, 12 rounded at the bottom (page 39 CSS).
+    private final class SheetPanelView: NSView {
+        override var isFlipped: Bool { true }
+        override func draw(_ dirtyRect: NSRect) {
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                DesignColor.popoverBackground.nsColor.setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+                NSRect(x: 0, y: 0, width: bounds.width, height: min(12, bounds.height)).fill()
+            }
+        }
+    }
+
+    private final class ScrimView: NSView {
+        override func draw(_ dirtyRect: NSRect) {
+            DesignColor.scrim.nsColor.setFill()
+            bounds.fill()
+        }
+        override func mouseDown(with event: NSEvent) {}
+        override func rightMouseDown(with event: NSEvent) {}
+        override func scrollWheel(with event: NSEvent) {}
     }
 }
 

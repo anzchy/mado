@@ -2,19 +2,6 @@ import CoreGraphics
 import Foundation
 import MadoCore
 
-/// The parts of one Edit Session that differ from its last saved checkpoint (#1065, P5-07).
-public struct EditSessionUnsavedParts: OptionSet, Hashable, Sendable {
-    public let rawValue: Int
-    public init(rawValue: Int) { self.rawValue = rawValue }
-
-    /// Rotation, flip or a confirmed crop on the viewer's EditRecipe.
-    public static let recipe = EditSessionUnsavedParts(rawValue: 1 << 0)
-    /// Annotate Mode marks or its applied crop.
-    public static let annotations = EditSessionUnsavedParts(rawValue: 1 << 1)
-    /// A valid crop rectangle that was drawn but not confirmed.
-    public static let cropDraft = EditSessionUnsavedParts(rawValue: 1 << 2)
-}
-
 /// One source revision shown by one window. `pixelRevision` stays bound to the loaded pixels.
 public struct EditSessionImage: Equatable, Sendable {
     public var id: UUID
@@ -156,17 +143,6 @@ public struct EditSession {
                             transients: transients, sourceStatus: sourceStatus, isDirty: contents != checkpoint,
                             isEditable: !image.isAnimated, isFrozen: pendingDeparture?.phase == .saving,
                             editRevision: editRevision)
-    }
-
-    /// Which parts differ from the last saved checkpoint (#1065).
-    public var unsavedParts: EditSessionUnsavedParts {
-        var parts: EditSessionUnsavedParts = []
-        if recipe != checkpoint.recipe { parts.insert(.recipe) }
-        if annotations.marks != checkpoint.marks || annotations.crop != checkpoint.annotationCrop {
-            parts.insert(.annotations)
-        }
-        if cropDraft != checkpoint.cropDraft { parts.insert(.cropDraft) }
-        return parts
     }
 
     private var contents: Contents {
