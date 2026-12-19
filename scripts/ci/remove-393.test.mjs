@@ -15,11 +15,15 @@ test('removed legacy mode is rejected before native work at each entry point', (
   assert.equal(launched,0);
 });
 
+// #1148 (#1145 1a): the CI script tests moved from package-tests to the jobs every pull request runs: design-check
+// (Linux) and ledger-check (the macOS-only files). Neither may need a historical object fetch.
 test('required CI script tests need no historical object fetch', () => {
   const yaml=readFileSync(new URL('../../.github/workflows/ci.yml',import.meta.url),'utf8');
-  const required=yaml.split('  package-tests:')[1].split('  package-macui-tests:')[0];
-  assert.match(required,/node --test scripts\/ci\/\*\.test\.mjs/);
-  assert.doesNotMatch(required,/git fetch|c5a087f5949e0f087b96f19d0f4c58a8310a8960/);
+  const job=id=>yaml.split(`\n  ${id}:\n`)[1].split(/\n  [a-z][a-z0-9-]*:\n/)[0];
+  assert.match(job('design-check'),/node --test\n(?: {10}scripts\/ci\/[\w-]+\.test\.mjs\n)+/);
+  assert.match(job('ledger-check'),/run: node --test scripts\/ci\/app-repeat-process\.test\.mjs /);
+  for(const id of ['design-check','ledger-check','package-tests'])
+    assert.doesNotMatch(job(id),/git fetch|c5a087f5949e0f087b96f19d0f4c58a8310a8960/,id);
 });
 
 test('removed dispatch inputs and one-shot job are unavailable', () => {

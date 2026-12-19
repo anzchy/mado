@@ -139,7 +139,8 @@ const VALUE_FLAGS = new Set(['--test-reporter', '--test-reporter-destination', '
   '--conditions', '-C', '--env-file', '--input-type']);
 const NODE_TEST = /(?:^|[\s;&|(])node((?:\s+-\S+)*)\s+(--test(?=\s|$)|scripts\/tdd\/node-lane\.mjs(?=\s|$))(.*)$/;
 
-function runBlocks(text) {
+// Steps with their run blocks, step `if:` and working directory; checkouts are shared by the steps of one text.
+function runSteps(text) {
   const lines = text.split('\n'), steps = [], checkouts = new Set();
   let step = null;
   const flush = () => {
@@ -151,13 +152,14 @@ function runBlocks(text) {
     const line = lines[i];
     if (/^\s*#/.test(line) || !line.trim()) continue;
     const item = /^(\s*)-\s+(.*)$/.exec(line);
-    if (item) { flush(); step = {runs: [], indent: item[1].length + 2}; }
+    if (item) { flush(); step = {runs: [], indent: item[1].length + 2, checkouts}; }
     const body = item ? `${' '.repeat(item[1].length + 2)}${item[2]}` : line;
     const key = /^(\s*)([A-Za-z-]+):\s*(.*)$/.exec(body);
     if (!key) continue;
     const [, indent, name, value] = key;
-    step ??= {runs: []};
-    if (name === 'uses') step.uses = scalar(value);
+    step ??= {runs: [], checkouts};
+    if (name === 'if' && indent.length === step.indent) step.if = scalar(value);
+    else if (name === 'uses') step.uses = scalar(value);
     else if (name === 'path') step.path = scalar(value);
     else if (name === 'working-directory') step.workingDirectory = scalar(value);
     else if (name === 'run') {
@@ -171,12 +173,12 @@ function runBlocks(text) {
     }
   }
   flush();
-  return steps.flatMap(s => s.runs.map(run => ({run, workingDirectory: s.workingDirectory, checkouts})));
+  return steps;
 }
 
-export function parseWorkflowNodeTests(text) {
+function nodeTestPaths(steps) {
   const paths = [], problems = [];
-  for (const {run, workingDirectory, checkouts} of runBlocks(text)) {
+  for (const {run, workingDirectory, checkouts} of steps.flatMap(s => s.runs.map(run => ({run, workingDirectory: s.workingDirectory, checkouts: s.checkouts})))) {
     let cd = false;
     for (const line of run.replace(/\\\n\s*/g, ' ').split('\n')) {
       const match = NODE_TEST.exec(line);
@@ -205,6 +207,7 @@ export function parseWorkflowNodeTests(text) {
   }
   return {paths, problems};
 }
+export function parseWorkflowNodeTests(text) { return nodeTestPaths(runSteps(text)); }
 export function workflowNodeTests(text) { return parseWorkflowNodeTests(text).paths; }
 
 // `dir/name` or `dir/*.test.mjs` (one `*` level, as the workflows use); returns existing files, repo-relative, sorted.
@@ -254,6 +257,193 @@ export function uncoveredWorkflowTests(root, texts, exceptions, selection = {age
   }
   const {files, excepted} = nodeLaneFiles(root, selection, exceptions);
   return [...ci.filter(file => !files.includes(file) && !excepted.includes(file)).sort(), ...problems];
+}
+
+// #1148 (#1145 1a): the reverse direction. Every local node lane file must run in CI on every PR class.
+export const PR_CLASSES = Object.freeze({'docs-only': ['docs/notes.md'], 'agents-only': ['.agents/skills/x/SKILL.md'],
+  native: ['App/MadoApp.swift']});
+export const NODE_LANE_CI_PENDING = path.join(path.dirname(fileURLToPath(import.meta.url)), 'node-lane-ci-pending-1b.json');
+export function readPending(file) {
+  const list = JSON.parse(fs.readFileSync(file, 'utf8')).pending;
+  if (!Array.isArray(list)) throw new Error(`invalid node lane CI pending list in ${file}`);
+  for (const entry of list)
+    if (typeof entry?.file !== 'string' || !entry.file || typeof entry.reason !== 'string' || entry.reason.trim().length < 20 ||
+        typeof entry.ticket !== 'string' || !/^#[1-9]\d*$/.test(entry.ticket))
+      throw new Error(`invalid node lane CI pending entry ${JSON.stringify(entry)}: needs file, reason and ticket (#n)`);
+  return list;
+}
+
+// Text match like runBlocks, no YAML parser: `on:`, then each job's needs, if and runs-on (four spaces), then its steps.
+const listValue = value => value.trim().replace(/^\[|\]$/g, '').split(',').map(v => v.trim().replace(/^(["'])(.*)\1$/, '$2')).filter(Boolean);
+function blockList(lines, i, indent) {
+  const items = [];
+  while (i + 1 < lines.length && new RegExp(`^ {${indent},}- `).test(lines[i + 1])) items.push(...listValue(lines[++i].replace(/^\s*-\s+/, '')));
+  return [items, i];
+}
+function parseTrigger(lines) {
+  const at = lines.findIndex(line => /^["']?on["']?:/.test(line));
+  if (at < 0) return {pr: false};
+  const inline = lines[at].replace(/^["']?on["']?:\s*/, '').replace(/\s+#.*$/, '');
+  if (inline) return {pr: listValue(inline).includes('pull_request'), filters: {}};
+  const filters = {}, unknown = [];
+  let pr = false;
+  for (let i = at + 1; i < lines.length && !/^\S/.test(lines[i]); i++) {
+    const event = /^ {2}([A-Za-z_]+):/.exec(lines[i]);
+    if (event) { pr ||= event[1] === 'pull_request'; continue; }
+    const key = /^ {4}([A-Za-z_-]+):\s*(.*)$/.exec(lines[i]);
+    if (!key || !pr || !lines.slice(at, i).reverse().find(l => /^ {2}\S/.test(l))?.startsWith('  pull_request:')) continue;
+    let values = listValue(key[2]);
+    if (!key[2].trim()) [values, i] = blockList(lines, i, 6);
+    if (['types', 'paths', 'paths-ignore', 'branches', 'branches-ignore'].includes(key[1])) filters[key[1]] = values;
+    else unknown.push(key[1]);
+  }
+  return {pr, filters, unknown};
+}
+function parseJobs(lines) {
+  const at = lines.findIndex(line => /^jobs:\s*$/.test(line)), jobs = new Map();
+  if (at < 0) return jobs;
+  let job = null;
+  for (let i = at + 1; i < lines.length && !/^\S/.test(lines[i]); i++) {
+    const id = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(lines[i]);
+    if (id) { job = {id: id[1], needs: [], lines: []}; jobs.set(job.id, job); continue; }
+    if (!job) continue;
+    job.lines.push(lines[i]);
+    const key = /^ {4}(needs|if|runs-on):\s*(.*?)\s*$/.exec(lines[i]);
+    if (!key) continue;
+    if (key[1] === 'needs') { if (key[2]) job.needs = listValue(key[2]); else [job.needs, i] = blockList(lines, i, 6); }
+    else job[key[1] === 'if' ? 'iff' : 'runsOn'] = key[2].replace(/^(["'])(.*)\1$/, '$2');
+  }
+  for (const value of jobs.values()) value.steps = runSteps(value.lines.join('\n'));
+  return jobs;
+}
+
+// GitHub expressions: literals, context references, ==, !=, !, &&, ||, parentheses and the status functions. Anything
+// else, and every reference the PR-class model does not define, throws; the caller reports it and counts nothing as run.
+const EXPR_TOKEN = /\s*(&&|\|\||==|!=|[!()]|'(?:[^']|'')*'|-?\d+(?:\.\d+)?\b|[A-Za-z_][\w.-]*(?:\s*\()?|\S)/y;
+function evaluate(source, resolve) {
+  const text = source.trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
+  const tokens = [];
+  EXPR_TOKEN.lastIndex = 0;
+  for (let m; EXPR_TOKEN.lastIndex < text.length && (m = EXPR_TOKEN.exec(text));) tokens.push(m[1].replace(/\s+/g, ''));
+  let k = 0;
+  const fail = what => { throw new Error(what); };
+  const truthy = v => !(v === '' || v === false || v === null || v === 0);
+  const equal = (a, b) => typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : Number(a) === Number(b);
+  const primary = () => {
+    const t = tokens[k++];
+    if (t === undefined) fail('unexpected end');
+    if (t === '(') { const v = or(); if (tokens[k++] !== ')') fail('( without )'); return v; }
+    if (t === '!') return !truthy(primary());
+    if (t.startsWith("'")) return t.slice(1, -1).replace(/''/g, "'");
+    if (/^-?\d/.test(t)) return Number(t);
+    if (t === 'true' || t === 'false') return t === 'true';
+    if (t === 'null') return null;
+    if (t.endsWith('(')) { if (tokens[k++] !== ')') fail(`function ${t.slice(0, -1)}`); return resolve(`${t})`); }
+    if (/^[A-Za-z_]/.test(t)) return resolve(t);
+    return fail(`token ${t}`);
+  };
+  const comparison = () => {
+    let v = primary();
+    while (tokens[k] === '==' || tokens[k] === '!=') { const op = tokens[k++], w = primary(); v = op === '==' ? equal(v, w) : !equal(v, w); }
+    return v;
+  };
+  const and = () => { let v = comparison(); while (tokens[k] === '&&') { k++; const w = comparison(); v = truthy(v) ? w : v; } return v; };
+  const or = () => { let v = and(); while (tokens[k] === '||') { k++; const w = and(); v = truthy(v) ? v : w; } return v; };
+  const value = or();
+  if (k !== tokens.length) fail(`unexpected ${tokens[k]}`);
+  return truthy(value);
+}
+const STATUS_FUNCTION = /\b(?:always|success|failure|cancelled)\s*\(/;
+const SITE_INPUT = /^(site\/|scripts\/site\/|\.github\/workflows\/ci\.yml$)/; // ci.yml "Classify help-site changes"
+const MAC_ONLY = /process\.platform\s*[!=]==?\s*["']darwin["']/;
+const globRe = glob => new RegExp(`^${glob.split(/(\*\*\/?|\*)/).map(part => part === '**' || part === '**/' ? '.*' : part === '*' ? '[^/]*'
+  : part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('')}$`);
+
+// Does a pull request with these changed files start the workflow? Filters other than the five known ones fail closed.
+function triggerRuns({pr, filters}, files) {
+  if (!pr) return false;
+  const any = (globs, list) => list.some(file => globs.some(glob => globRe(glob).test(file)));
+  if (filters.paths && !any(filters.paths, files)) return false;
+  if (filters['paths-ignore'] && files.every(file => any(filters['paths-ignore'], [file]))) return false;
+  if (filters.branches && !any(filters.branches, ['main'])) return false;
+  if (filters['branches-ignore'] && any(filters['branches-ignore'], ['main'])) return false;
+  return true;
+}
+
+// The reverse direction: per PR class, the local node lane files no CI step runs. A file whose test skips off darwin
+// (or named macos) counts only where a macos-* job runs it. Lines: `<class>: <file>`, problems, then `stale pending:`.
+export function prClassGaps(root, texts, exceptions, pending = []) {
+  const {files} = nodeLaneFiles(root, null, exceptions);
+  const needsMac = new Set(files.filter(file => /macos/i.test(path.basename(file)) || MAC_ONLY.test(fs.readFileSync(path.join(root, file), 'utf8'))));
+  const problems = new Set(), gaps = [];
+  const workflows = texts.map(text => {
+    const lines = text.split('\n');
+    const name = /^name:\s*(.+?)\s*$/m.exec(text)?.[1].replace(/^(["'])(.*)\1$/, '$2') ?? '(unnamed)';
+    const trigger = parseTrigger(lines);
+    for (const key of trigger.unknown ?? []) problems.add(`unreadable trigger: ${name}: pull_request.${key}`);
+    return {name, trigger: trigger.unknown?.length ? {pr: false} : trigger, jobs: parseJobs(lines)};
+  });
+  for (const [cls, classFiles] of Object.entries(PR_CLASSES)) {
+    const outputs = {'changes.native': classFiles.every(skippable) ? 'false' : 'true',
+      'changes.site': classFiles.some(file => SITE_INPUT.test(file)) ? 'true' : 'false', 'tooling-decision.run': 'true'};
+    const covered = new Set(), coveredMac = new Set();
+    for (const {name, trigger, jobs} of workflows) {
+      if (!triggerRuns(trigger, classFiles)) continue;
+      const state = new Map();
+      const condition = (where, job, source, needsRan) => {
+        const resolve = ref => {
+          if (ref === 'always()') return true;
+          if (ref === 'success()') return needsRan;
+          if (ref === 'failure()' || ref === 'cancelled()') return false;
+          if (ref === 'github.event_name') return 'pull_request';
+          if (/^inputs\.[\w-]+$/.test(ref)) return '';
+          const need = /^needs\.([\w-]+)\.(result|outputs\.([\w-]+))$/.exec(ref);
+          if (need && job.needs.includes(need[1])) {
+            if (need[2] === 'result') return runs(need[1]) ? 'success' : 'skipped';
+            const value = outputs[`${need[1]}.${need[3]}`];
+            if (value !== undefined) return runs(need[1]) ? value : '';
+          }
+          throw new Error(`unknown ${ref}`);
+        };
+        try { return evaluate(source, resolve); }
+        catch (error) { problems.add(`unreadable condition: ${where}: ${source} (${error.message})`); return false; }
+      };
+      const runs = id => {
+        if (state.has(id)) return state.get(id);
+        state.set(id, false);
+        const job = jobs.get(id);
+        let result = false;
+        if (!job) problems.add(`unreadable needs: ${name}: no job ${id}`);
+        else {
+          const needsRan = job.needs.map(runs).every(Boolean);
+          const source = job.iff ?? '';
+          const status = STATUS_FUNCTION.test(source);
+          result = (status || needsRan) && (!source || condition(`${name}/${id}`, job, source, needsRan));
+        }
+        state.set(id, result);
+        return result;
+      };
+      for (const [id, job] of jobs) {
+        const testSteps = job.steps.filter(step => nodeTestPaths([step]).paths.length);
+        if (!testSteps.length || !runs(id)) continue;
+        const mac = /^macos-/.test(job.runsOn ?? '');
+        for (const step of testSteps) {
+          if (step.if && !condition(`${name}/${id}/step`, job, step.if, true)) continue;
+          for (const file of nodeTestPaths([step]).paths.flatMap(p => expandPattern(root, p))) { covered.add(file); if (mac) coveredMac.add(file); }
+        }
+      }
+    }
+    for (const file of files) if (!(needsMac.has(file) ? coveredMac : covered).has(file)) gaps.push(`${cls}: ${file}`);
+  }
+  const removed = new Set(), stale = [];
+  for (const entry of pending) {
+    const glob = typeof entry === 'string' ? entry : entry.file;
+    const matched = new Set(expandPattern(root, glob));
+    const hits = gaps.filter(line => matched.has(line.slice(line.indexOf(': ') + 2)));
+    if (!hits.length) stale.push(`stale pending: ${glob}`);
+    for (const line of hits) removed.add(line);
+  }
+  return [...new Set([...gaps.filter(line => !removed.has(line)), ...problems, ...stale])].sort();
 }
 
 // #760: machine facts before any lane. A loaded machine gives "no evidence" (exit 2), never a red lane.
@@ -385,6 +575,13 @@ async function main() {
     if (process.env.MADO_GATES_PREFLIGHT === 'off') console.log('preflight-guard=off');
     for (const note of verdict.notes) console.log(note);
     if (verdict.refuse && process.env.MADO_GATES_PREFLIGHT !== 'off') { console.log(`refuse: ${verdict.refuse}`); process.exitCode = 2; }
-  } else { console.error('usage: owner-gates-tools.mjs select|fact|rerun-plan|preflight|node-suites|source-scans|load-preflight'); process.exitCode = 2; }
+  } else if (cmd === 'ci-gaps') {
+    const [wt] = args;
+    const dir = path.join(wt, '.github/workflows');
+    const texts = fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8'));
+    const lines = prClassGaps(wt, texts, readExceptions(NODE_LANE_EXCEPTIONS), readPending(NODE_LANE_CI_PENDING));
+    for (const line of lines) console.log(line);
+    if (lines.length) process.exitCode = 1;
+  } else { console.error('usage: owner-gates-tools.mjs select|fact|rerun-plan|preflight|node-suites|source-scans|load-preflight|ci-gaps'); process.exitCode = 2; }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
