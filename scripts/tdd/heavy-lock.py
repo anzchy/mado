@@ -59,7 +59,67 @@ def safe_job_name(command):
     return f'argc={len(command)}'
 
 
-def process_rows(command=None):
+def scan_output(query, timeout, service=None):
+    """Like query.communicate(timeout=timeout)[0], but call `service` while the scan runs (#1152).
+
+    The supervisor answers control requests (host registration ACKs) between scans. A slow `ps`
+    used to hold a request for up to the whole scan, once per supervisor hop. With a service, the
+    scan's output is read with select in slices of at most 10 ms and `service` runs on every
+    slice. The deadline is fixed when the scan starts; serving requests never extends it.
+    Raises subprocess.TimeoutExpired like communicate."""
+    if service is None:
+        output, _ = query.communicate(timeout=timeout)
+        return output
+    try:
+        return serviced_scan(query, timeout, service)
+    except BaseException:
+        # Whatever escapes (a timeout, an error while serving a request) never leaves the scan child
+        # running; the caller turns it into an unknown snapshot (#1152 review L2).
+        if query.poll() is None:
+            query.kill()
+        query.communicate()
+        raise
+
+
+def serviced_scan(query, timeout, service):
+    deadline = time.monotonic() + timeout
+    chunks = {query.stdout.fileno(): [], query.stderr.fileno(): []}
+    pending = list(chunks)
+
+    def read(wait):
+        readable, _, _ = select.select(pending, [], [], wait)
+        for fd in readable:
+            chunk = os.read(fd, 65536)
+            if chunk:
+                chunks[fd].append(chunk)
+            else:
+                pending.remove(fd)
+        return bool(readable)
+
+    def output():
+        return b''.join(chunks[query.stdout.fileno()]).decode(errors='replace')
+    while True:
+        service()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            # Serving one request may have taken the scan past its deadline after ps had already
+            # finished (#1152 review L1). Take what is already written, without waiting; only a
+            # scan that has really finished by now is used, so the deadline is never extended.
+            for _ in range(256):
+                if not pending or not read(0):
+                    break
+            if not pending and query.poll() is not None:
+                return output()
+            raise subprocess.TimeoutExpired(query.args, timeout)
+        if pending:
+            read(min(remaining, 0.01))
+        elif query.poll() is not None:
+            return output()
+        else:
+            time.sleep(min(remaining, 0.005))
+
+
+def process_rows(command=None, service=None):
     """Return live PID/PGID rows, or None when the query cannot prove absence.
 
     `command` replaces /bin/ps only for the exit-query test plan (exit_query)."""
@@ -71,7 +131,7 @@ def process_rows(command=None):
         query = subprocess.Popen(command or ['/bin/ps', '-axo', 'pid=,pgid=,stat='],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
-            output, _ = query.communicate(timeout=1)
+            output = scan_output(query, 1, service)
         except subprocess.TimeoutExpired:
             query.kill()
             query.communicate()
@@ -151,11 +211,11 @@ EXIT_QUERY_SUBSTITUTES = {'error': ['/usr/bin/false'], 'empty': ['/usr/bin/true'
 exit_query_plan = {'tokens': None, 'next': 0}
 
 
-def exit_query():
+def exit_query(service=None):
     """The process query used after the leader exits."""
     plan = os.environ.get('MADO_HEAVY_FAULT_EXIT_QUERY_PLAN')
     if not plan:
-        return process_rows()
+        return process_rows(service=service)
     if exit_query_plan['tokens'] is None:
         try:
             exit_query_plan['tokens'] = Path(plan).read_text().replace(',', ' ').split()
@@ -163,7 +223,7 @@ def exit_query():
             exit_query_plan['tokens'] = []
     tokens = exit_query_plan['tokens']
     if exit_query_plan['next'] >= len(tokens):
-        return process_rows()
+        return process_rows(service=service)
     token = tokens[exit_query_plan['next']]
     exit_query_plan['next'] += 1
     try:
@@ -172,8 +232,8 @@ def exit_query():
     except OSError:
         pass
     if token == 'real':
-        return process_rows()
-    return process_rows(EXIT_QUERY_SUBSTITUTES.get(token, ['/usr/bin/false']))
+        return process_rows(service=service)
+    return process_rows(EXIT_QUERY_SUBSTITUTES.get(token, ['/usr/bin/false']), service=service)
 
 
 def send_control(fd, message, expect_fd=False):
@@ -201,6 +261,60 @@ def send_control(fd, message, expect_fd=False):
             control.close()
     except (OSError, ValueError, json.JSONDecodeError):
         return (b'', None) if expect_fd else b''
+
+
+def control_client_main(inherited_control):
+    """Persistent registration helper (#1152): one process serves every host registration.
+
+    Started once by hosted-xcode-owner.mjs before it launches xcodebuild. It prints one ready line,
+    then reads one JSON request per stdin line, {"id": n, "kind": "host", "pid": p} or
+    {"id": n, "kind": "host-unknown"}, sends exactly the message --register-host or
+    --mark-host-unknown would send through send_control (same private reply socket and 2 s
+    receive timeout), and writes one JSON reply line. It never retries and never forwards any
+    other kind. stdin EOF ends it. Times are epoch milliseconds for comparison with Node.
+    """
+    try:
+        control_fd = int(inherited_control or '')
+        if control_fd < 3 or not stat.S_ISSOCK(os.fstat(control_fd).st_mode):
+            raise ValueError('control FD is not a socket')
+    except (OSError, ValueError) as error:
+        print(f'[heavy-lock] control client refused: {error}', file=sys.stderr, flush=True)
+        return 70
+    now = lambda: time.time() * 1000
+    def write(record):
+        sys.stdout.write(json.dumps({**record, 'pid': os.getpid()}) + '\n')
+        sys.stdout.flush()
+    try:
+        write({'ready': True, 'at': now()})
+        for line in sys.stdin:
+            received_at = now()
+            request_id = None
+            try:
+                request = json.loads(line)
+                request_id = request.get('id') if isinstance(request, dict) else None
+                if not isinstance(request_id, int) or isinstance(request_id, bool):
+                    request_id = None
+                    raise ValueError('request id must be an integer')
+                kind, pid = request.get('kind'), request.get('pid')
+                if kind == 'host' and isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+                    message = {'kind': 'host', 'pid': pid}
+                elif kind == 'host-unknown':
+                    message = {'kind': 'host-unknown'}
+                else:
+                    raise ValueError('only host with a positive PID or host-unknown is accepted')
+            except (ValueError, TypeError, json.JSONDecodeError, AttributeError) as error:
+                write({'id': request_id, 'ok': False, 'reply': None, 'error': str(error),
+                       'receivedAt': received_at, 'sentAt': None, 'ackAt': None})
+                continue
+            sent_at = now()
+            reply = send_control(control_fd, message)
+            ack_at = now()
+            write({'id': request_id, 'ok': reply == b'OK', 'reply': reply.decode(errors='replace'),
+                   'error': None if reply else 'no reply from parent (closed or 2 s timeout)',
+                   'receivedAt': received_at, 'sentAt': sent_at, 'ackAt': ack_at})
+    except (BrokenPipeError, KeyboardInterrupt):
+        return 70
+    return 0
 
 
 def guardian_send(fd, kind, pid=0):
@@ -313,6 +427,11 @@ def receive_control(control, groups, hosts, session, guardian_fd=None, flock_req
             return
         if not data:
             return
+        received_at = time.time() * 1000
+        received = time.monotonic()
+        forward_ms = 0.0
+        kind = None
+        pid = 0
         fds = array('i')
         for level, kind, payload in ancillary:
             if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
@@ -339,14 +458,18 @@ def receive_control(control, groups, hosts, session, guardian_fd=None, flock_req
                     grant_flock = flock_required
             elif kind == 'host' and pid > 0:
                 os.kill(pid, 0)
+                forward_start = time.monotonic()
                 forwarded = ancestor_control_fd is None or send_control(ancestor_control_fd, request) == b'OK'
+                forward_ms = (time.monotonic() - forward_start) * 1000
                 if forwarded and guardian_send(guardian_fd, 'host', pid):
                     hosts.add(pid)
                     answer = b'OK'
             elif kind == 'host-unknown':
                 if unknown is not None:
                     unknown[0] = True
+                forward_start = time.monotonic()
                 forwarded = ancestor_control_fd is None or send_control(ancestor_control_fd, request) == b'OK'
+                forward_ms = (time.monotonic() - forward_start) * 1000
                 if forwarded and guardian_send(guardian_fd, 'host-unknown'):
                     answer = b'OK'
         except (ValueError, TypeError, OSError, json.JSONDecodeError):
@@ -366,6 +489,11 @@ def receive_control(control, groups, hosts, session, guardian_fd=None, flock_req
                 pass
             finally:
                 os.close(fd)
+        if kind in ('host', 'host-unknown'):
+            # #1152: per-request timing, so a slow registration shows which hop spent the time.
+            print(f'[heavy-lock] control {kind} pid={pid if kind == "host" else 0} answer={"OK" if answer == b"OK" else "NO"} '
+                f'receivedAt={received_at:.0f} forwardMs={forward_ms:.1f} '
+                f'replyMs={(time.monotonic() - received) * 1000:.1f}', file=sys.stderr, flush=True)
 
 
 def publish_status(path, invocation, cleanup, result, timed_out, drain_expired=False):
@@ -594,60 +722,83 @@ def release_shared(lock):
             pass
 
 
-def owned_state(root, groups, hosts, excluded=0, query=process_rows):
-    rows = query()
-    if rows is None:
-        return None
-    live = [(pid, pgid) for pid, pgid in rows
-            if pid != excluded and pgid > 0 and (pgid == root or pgid in groups or pid in hosts)]
-    # A ps snapshot can straddle a fork. Probe every owned group missing from
-    # that snapshot, including a nested invocation's own root group (the
-    # supervisor itself is excluded from member scans).
-    active = set()
-    for pgid in {root, *groups}:
-        if pgid <= 0 or any(group == pgid for _, group in live):
-            continue
-        try:
-            os.killpg(pgid, 0)
-        except ProcessLookupError:
-            continue
-        except PermissionError:
-            # macOS can report EPERM for an unreaped zombie group.
-            pass
-        active.add(pgid)
-    if active:
-        scanner = proc_group_rows if sys.platform.startswith('linux') else ps_group_rows
-        alternate = scanner(root, groups, hosts, excluded)
-        if alternate is None:
+# A snapshot is re-taken at most this many times when membership keeps growing during it (#1152).
+OWNED_STATE_ATTEMPTS = 4
+
+
+def owned_state(root, groups, hosts, excluded=0, query=process_rows, service=None):
+    """Live owned (pid, pgid) rows, or None when absence cannot be proved.
+
+    With `service` (the supervisor's control servicing, #1152), the scans answer control requests
+    while they run. A request served during a scan can add a group or host that the snapshot
+    predates; such a snapshot is neither returned nor used to prune, and the query runs again.
+    Still growing after OWNED_STATE_ATTEMPTS snapshots is unknown (None), never a stale []."""
+    for _ in range(OWNED_STATE_ATTEMPTS if service else 1):
+        members = (set(groups), set(hosts))
+        grew = lambda: bool(groups - members[0] or hosts - members[1])
+        rows = query(service=service) if service else query()
+        if rows is None:
             return None
-        found, zombies = alternate
-        live.extend(row for row in found if row not in live)
-        if not found:
-            # /proc enumerates names and reads stat files separately. A child
-            # born after that enumeration can be missed while its parent is Z.
-            # Require a second complete scan before accepting absence.
-            alternate = scanner(root, groups, hosts, excluded)
+        if grew():
+            continue
+        live = [(pid, pgid) for pid, pgid in rows
+                if pid != excluded and pgid > 0 and (pgid == root or pgid in groups or pid in hosts)]
+        # A ps snapshot can straddle a fork. Probe every owned group missing from
+        # that snapshot, including a nested invocation's own root group (the
+        # supervisor itself is excluded from member scans).
+        active = set()
+        for pgid in {root, *groups}:
+            if pgid <= 0 or any(group == pgid for _, group in live):
+                continue
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                continue
+            except PermissionError:
+                # macOS can report EPERM for an unreaped zombie group.
+                pass
+            active.add(pgid)
+        if active:
+            scanner = proc_group_rows if sys.platform.startswith('linux') else ps_group_rows
+            alternate = scanner(root, groups, hosts, excluded, service=service) if service else \
+                scanner(root, groups, hosts, excluded)
             if alternate is None:
                 return None
-            found, more_zombies = alternate
+            if grew():
+                continue
+            found, zombies = alternate
             live.extend(row for row in found if row not in live)
-            zombies = zombies or more_zombies
-            if not live and not (sys.platform.startswith('linux') or zombies or excluded):
-                return None
-    for pgid in tuple(groups):
-        if pgid not in active and not any(group == pgid for _, group in live):
-            groups.discard(pgid)
-    for pid in tuple(hosts):
-        if not any(member == pid for member, _ in live):
-            hosts.discard(pid)
-    return live
+            if not found:
+                # /proc enumerates names and reads stat files separately. A child
+                # born after that enumeration can be missed while its parent is Z.
+                # Require a second complete scan before accepting absence.
+                alternate = scanner(root, groups, hosts, excluded, service=service) if service else \
+                    scanner(root, groups, hosts, excluded)
+                if alternate is None:
+                    return None
+                if grew():
+                    continue
+                found, more_zombies = alternate
+                live.extend(row for row in found if row not in live)
+                zombies = zombies or more_zombies
+                if not live and not (sys.platform.startswith('linux') or zombies or excluded):
+                    return None
+        for pgid in tuple(groups):
+            if pgid not in active and not any(group == pgid for _, group in live):
+                groups.discard(pgid)
+        for pid in tuple(hosts):
+            if not any(member == pid for member, _ in live):
+                hosts.discard(pid)
+        return live
+    return None
 
 
-def proc_group_rows(root, groups, hosts, excluded=0):
+def proc_group_rows(root, groups, hosts, excluded=0, service=None):
     """Independently check owned Linux members when ps reported none.
 
     Return (live rows, saw owned zombies), or None if /proc is unavailable.
-    A vanished PID during enumeration is an ordinary fork/exit race.
+    A vanished PID during enumeration is an ordinary fork/exit race. `service` is
+    accepted for symmetry with ps_group_rows; reading /proc starts no process.
     """
     live = []
     zombies = False
@@ -681,13 +832,13 @@ def proc_group_rows(root, groups, hosts, excluded=0):
         return None
 
 
-def ps_group_rows(root, groups, hosts, excluded=0):
+def ps_group_rows(root, groups, hosts, excluded=0, service=None):
     """Resolve a non-Linux empty snapshot without treating zombies as workers."""
     try:
         query = subprocess.Popen(['/bin/ps', '-axo', 'pid=,pgid=,stat='],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
-            output, _ = query.communicate(timeout=1)
+            output = scan_output(query, 1, service)
         except subprocess.TimeoutExpired:
             query.kill()
             query.communicate()
@@ -778,6 +929,8 @@ def supervised_main():
             print(f'[heavy-lock] host registration refused: parent reply {reply!r}', file=sys.stderr, flush=True)
             return 70
         return 0
+    if command == ['--control-client']:
+        return control_client_main(inherited_control)
     if command == ['--mark-host-unknown']:
         if not inherited_control:
             return 70
@@ -1015,12 +1168,16 @@ def supervised_main():
         heartbeat = None
         exit_retry = QueryRetry()
         query_state = None
-        while True:
-            result = child.poll()
+        control_flock = fd if fd is not None else int(inherited_flock) if inherited_flock else None
+        def serve_control():
+            # The same servicing as the top of the loop, also run while a scan waits (#1152).
             receive_control(parent_control, groups, hosts, session, guardian_write, flock_required,
                             execution_deadline, ancestor_control_fd=ancestor_control_fd,
                             shared_owned=acquired or parent_shared, unknown=unknown,
-                            flock_fd=fd if fd is not None else int(inherited_flock) if inherited_flock else None)
+                            flock_fd=control_flock)
+        while True:
+            result = child.poll()
+            serve_control()
             if guardian is not None and guardian.poll() is not None:
                 guardian_lost = True
                 print('[heavy-lock] guardian disappeared before cleanup', file=sys.stderr, flush=True)
@@ -1029,7 +1186,7 @@ def supervised_main():
                                                    flock_required, ancestor_control_fd, unknown) else 'incomplete'
                 break
             if result is None:
-                rows = owned_state(root, groups, hosts, excluded)
+                rows = owned_state(root, groups, hosts, excluded, service=serve_control)
             elif received:
                 rows = None  # the stop below runs its own queries
             else:
@@ -1039,7 +1196,7 @@ def supervised_main():
                 query_state = exit_retry.next_action()
                 rows = None
                 if query_state == 'query':
-                    rows = owned_state(root, groups, hosts, excluded, query=exit_query)
+                    rows = owned_state(root, groups, hosts, excluded, query=exit_query, service=serve_control)
                     query_state = exit_retry.observe(rows)
             if received:
                 cleanup = 'complete' if stop_owned(child, root, groups, hosts, grace,

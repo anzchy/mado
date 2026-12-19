@@ -5,6 +5,7 @@ import {realpathSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {queryHostProcesses} from '../ci/app-host-ownership.mjs';
 import {createHostedOwnerCertainty} from './hosted-owner-certainty.mjs';
+import {startRegistrar} from './hosted-registrar.mjs';
 
 const lock=fileURLToPath(new URL('../heavy-lock.sh',import.meta.url));
 const [command,...args]=process.argv.slice(2);
@@ -26,12 +27,31 @@ stdio[control]=control;
 const flock=Number(process.env.MADO_HEAVY_FLOCK_FD);
 if(Number.isInteger(flock)&&flock>=3&&flock<=64){while(stdio.length<=flock)stdio.push('ignore');stdio[flock]=flock;}
 const identities=new Map();
+// #1152: ACKed by both supervisors but not yet seen again. The next clean snapshot must show the same
+// (pid, birth) with this run's marker and executable, or the run is refused: the ACK alone cannot prove the
+// supervisors registered this host rather than a process that reused its PID.
+const pending=new Map();
 const certainty=createHostedOwnerCertainty();
 let observed=false,childExited=false,childCode=null,childSignal=null,stopping=false,hostPresent=false;
 let lastSnapshot=null;
 const blockingReasons=new Set();
 const emit=(event,details)=>process.stderr.write(`hosted-owner: ${event} ${JSON.stringify({at:Date.now(),...details})}\n`);
 const block=reason=>{certainty.block();blockingReasons.add(reason);};
+// #1152: one registration helper for the whole run, ready before xcodebuild starts. Registration used to start
+// env, bash and python per call inside its 2000 ms limit.
+const registrar=startRegistrar({command:lock,args:['--control-client'],env:process.env,fds:[control],
+  onEvent:event=>emit(event.kind==='late'?'registration-late':'registrar',event)});
+try{
+  const ready=await registrar.ready;
+  emit('registrar-ready',{pid:ready.pid,helperAt:ready.at??null});
+}catch(error){
+  emit('registrar',{kind:'not-ready',message:error.message});
+  await registrar.close();
+  process.stderr.write('hosted-owner: registration helper not ready; cleanup incomplete\n');
+  process.exit(70);
+}
+const timing=result=>({id:result.id,reason:result.reason,dispatchAt:result.dispatchAt,
+  elapsedMilliseconds:result.elapsedMilliseconds,timeoutMilliseconds:result.timeoutMilliseconds,helper:result.helper});
 const child=spawn(command,args,{env:process.env,stdio:['ignore','pipe','pipe']});
 child.stdout.pipe(process.stdout);child.stderr.pipe(process.stderr);
 child.on('error',error=>{block('native-launch-failed');childExited=true;
@@ -44,6 +64,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const settledAt=()=>Date.now()+30000;
 let drainDeadline=null;
 while(true){
+  let confirmNow=false;
   const snapshot=queryHostProcesses({token,executable:canonical});
   const matching=snapshot.processes.filter(row=>row.marker===token);
   lastSnapshot={complete:snapshot.complete,unknown:snapshot.unknown,
@@ -59,22 +80,32 @@ while(true){
     const current=snapshot.processes.filter(p=>p.marker===token&&p.executable===canonical&&
       p.pid!==process.pid&&p.pid!==child.pid);
     hostPresent=current.length>0;
+    for(const [pid,acked] of pending){
+      pending.delete(pid);
+      const seen=current.find(row=>row.pid===pid);
+      if(seen&&seen.birth===acked.identity.birth){
+        identities.set(pid,acked.identity);
+        emit('registration',{pid,result:'registered',birth:acked.identity.birth,...timing(acked.result)});
+      }else{
+        block('host-identity-unconfirmed');
+        emit('registration',{pid,result:'unconfirmed',birth:acked.identity.birth,seenBirth:seen?.birth??null,
+          ...timing(acked.result)});
+      }
+    }
     for(const identity of current){
       observed=true;
       const prior=identities.get(identity.pid);
       if(prior&&prior.birth!==identity.birth){block('host-identity-changed');
         emit('registration',{pid:identity.pid,result:'identity-changed',birth:identity.birth,registeredBirth:prior.birth});
         continue;}
-      if(!prior){
-        const run=spawnSync(lock,['--register-host',String(identity.pid)],
-          {env:process.env,stdio,timeout:2000});
-        if(run.status!==0||run.error){
+      if(!prior&&!pending.has(identity.pid)){
+        const result=await registrar.request('host',identity.pid);
+        if(!result.ok){
           block('host-registration-failed');
-          emit('registration',{pid:identity.pid,result:'failed',status:run.status,
-            signal:run.signal,error:run.error?.message??null});
+          emit('registration',{pid:identity.pid,result:'failed',birth:identity.birth,...timing(result)});
         }else{
-          identities.set(identity.pid,identity);
-          emit('registration',{pid:identity.pid,result:'registered',birth:identity.birth});
+          pending.set(identity.pid,{identity,result});confirmNow=true;
+          emit('registration-acked',{pid:identity.pid,birth:identity.birth,...timing(result)});
         }
       }
     }
@@ -82,8 +113,10 @@ while(true){
   }
   if(childExited&&drainDeadline===null)drainDeadline=settledAt();
   if(drainDeadline!==null&&Date.now()>=drainDeadline){block('drain-deadline-expired');break;}
-  await sleep(100);
+  if(!confirmNow)await sleep(100);
 }
+if(pending.size){block('host-identity-unconfirmed');
+  for(const pid of pending.keys())emit('registration',{pid,result:'unconfirmed',seenBirth:null});}
 const complete=certainty.canComplete({observed,hostPresent,childExited,childSignal,stopping});
 const lastClean=lastSnapshot?.complete===true&&Array.isArray(lastSnapshot.unknown)&&lastSnapshot.unknown.length===0;
 const refusedBy=[...blockingReasons];
@@ -100,11 +133,18 @@ emit('decision',{result:complete?'complete':'refused',observed,registeredPids:[.
   lastSnapshot,hostAlive:lastClean?hostPresent:null,child:{pid:child.pid,exited:childExited,code:childCode,
     signal:childSignal},stopping,refusedBy});
 if(!complete){
-  const mark=spawnSync(lock,['--mark-host-unknown'],{env:process.env,stdio,timeout:2000});
-  emit('unknown-cleanup-mark',{status:mark.status,signal:mark.signal,error:mark.error?.message??null});
-  if(mark.status!==0||mark.error)
-    process.stderr.write('hosted-owner: supervisor could not record unknown host cleanup\n');
+  const result=await registrar.request('host-unknown');
+  let marked=result.ok;
+  emit('unknown-cleanup-mark',{via:'helper',status:result.ok?0:70,...timing(result)});
+  if(!marked){
+    // The helper is dead or stalled: one one-shot command, as before #1152, so the supervisor still learns it.
+    const mark=spawnSync(lock,['--mark-host-unknown'],{env:process.env,stdio,timeout:2000});
+    marked=mark.status===0&&!mark.error;
+    emit('unknown-cleanup-mark',{via:'command',status:mark.status,signal:mark.signal,error:mark.error?.message??null});
+  }
+  if(!marked)process.stderr.write('hosted-owner: supervisor could not record unknown host cleanup\n');
 }
+await registrar.close();
 if(!complete){
   process.stderr.write('hosted-owner: host cleanup incomplete or unregistered; refusing result\n');
   process.exitCode=70;
