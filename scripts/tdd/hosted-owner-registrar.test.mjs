@@ -36,7 +36,8 @@ function workspace(t,{helper='real'}={}){
     ` exec /usr/bin/python3 ${JSON.stringify(fileURLToPath(new URL('./heavy-lock.py',import.meta.url)))} "$@";; esac\n`+
     'exec /usr/bin/python3 "$@"\n',{mode:0o755});
   const invocations=()=>existsSync(log)?readFileSync(log,'utf8').split('\n').filter(Boolean):[];
-  return {dir,bin,pids,invocations,go:path.join(dir,'go'),marker:path.join(dir,'runner-ran')};
+  return {dir,bin,pids,invocations,go:path.join(dir,'go'),marker:path.join(dir,'runner-ran'),
+    foreignFlag:path.join(dir,'foreign-on'),foreignCount:path.join(dir,'foreign-injected')};
 }
 /** The xcodebuild stand-in: optionally waits for a go file, then starts detached token-marked hosts in turn. */
 function runner(w,{hosts=[700],waitForGo=false}={}){
@@ -86,9 +87,12 @@ function runOwner(w,runnerFile,{loader,parentPlan,onLine=()=>{},timeout=40000}={
 }
 const hostPids=w=>existsSync(w.pids)?readFileSync(w.pids,'utf8').split('\n').filter(Boolean).map(Number):[];
 const count=(lines,flag)=>lines.filter(line=>line.split(' ')[0]===flag).length;
-/** Write a loader that replaces the registrar and/or the ownership query with a wrapper around the real module. */
-function loaderFile(w,{registrar,query}){
+/** Write a loader that replaces the registrar and/or the ownership query with a wrapper around the real module.
+ *  `foreign` adds unknown entries to every complete snapshot while the file `w.foreignFlag` exists: what GitHub's
+ *  Linux runner reports for processes of its own user whose /proc/<pid>/exe it cannot read (#1152 fix1). */
+function loaderFile(w,{registrar,query,foreign}){
   const file=path.join(w.dir,'loader.mjs');
+  const wrapQuery=Boolean(query)||Boolean(foreign);
   writeFileSync(file,`export async function load(url,context,nextLoad){
   if(url===${JSON.stringify(registrarURL)}&&${JSON.stringify(Boolean(registrar))})return {format:'module',shortCircuit:true,source:
     'import {startRegistrar as real,REGISTRATION_TIMEOUT_MILLISECONDS} from '+JSON.stringify(url+'?real')+';'+
@@ -96,9 +100,13 @@ function loaderFile(w,{registrar,query}){
     'export function startRegistrar(options){const registrar=real(options);const request=registrar.request;'+
     'registrar.request=async(kind,pid,opts)=>{'+${JSON.stringify(registrar?.before??'')}+
     'const result=await request(kind,pid,opts);'+${JSON.stringify(registrar?.after??'')}+'return result;};return registrar;}'};
-  if(url===${JSON.stringify(ownershipURL)}&&${JSON.stringify(Boolean(query))})return {format:'module',shortCircuit:true,source:
+  if(url===${JSON.stringify(ownershipURL)}&&${JSON.stringify(wrapQuery)})return {format:'module',shortCircuit:true,source:
     'export * from '+JSON.stringify(url+'?real')+';import {queryHostProcesses as real} from '+JSON.stringify(url+'?real')+';'+
-    'export function queryHostProcesses(options){const snapshot=real(options);'+${JSON.stringify(query??'')}+'return snapshot;}'};
+    'import {appendFileSync as __madoAppend,existsSync as __madoExists} from "node:fs";'+
+    'export function queryHostProcesses(options){let snapshot=real(options);'+
+    ${JSON.stringify(foreign?`if(snapshot.complete&&__madoExists(${JSON.stringify(w.foreignFlag)})){`+
+      `__madoAppend(${JSON.stringify(w.foreignCount)},".");snapshot={...snapshot,unknown:[...snapshot.unknown,...${JSON.stringify(foreign)}]};}`:'')}+
+    ${JSON.stringify(query??'')}+'return snapshot;}'};
   return nextLoad(url,context);
 }\n`);
   return file;
@@ -250,6 +258,27 @@ test('ownerQueryTimeoutAfterRegistrationDoesNotRefuse',{skip:!supported},async t
   const run=await runOwner(w,runner(w,{hosts:[1500]}),{loader});
   const queries=ownerEvents(run.stderr,'query');
   assert.ok(queries.some(event=>event.snapshot.transport?.errorCode==='ETIMEDOUT'),'the timeout was injected while the host lived');
+  assert.equal(run.status,0,run.stderr);
+  assert.equal(ownerEvents(run.stderr,'decision')[0]?.result,'complete');
+});
+
+// #1152 fix1: GitHub's ubuntu runner owns processes whose /proc/<pid>/exe its user cannot read, so the real inspector
+// lists them as unknown in every snapshot. They predate the run and are not part of it; a host must still be
+// observed and registered beside them. This simulates that runner on any OS. If the run cannot register the host, a
+// valve removes the foreign entries after 10 s so the failing run ends quickly instead of at the 30 s drain deadline.
+test('ownerRegistersHostsBesideAnUnreadableProcessThatPredatesTheRun',{skip:!supported},async t=>{
+  const w=workspace(t);
+  writeFileSync(w.foreignFlag,'on');
+  const loader=loaderFile(w,{foreign:[{pid:1,reason:"[Errno 13] Permission denied: '/proc/1/exe'"}]});
+  let valveAt=null;
+  const valve=setTimeout(()=>{valveAt=Date.now();rmSync(w.foreignFlag,{force:true});},10000);
+  const run=await runOwner(w,runner(w,{hosts:[700]}),{loader});
+  clearTimeout(valve);
+  const [host]=hostPids(w);
+  const registered=ownerEvents(run.stderr,'registration').find(event=>event.pid===host&&event.result==='registered');
+  assert.ok(registered,`the host is registered while the foreign entry is listed: ${run.stderr}`);
+  assert.ok(valveAt===null||registered.at<valveAt,'registered before the valve removed the foreign entry');
+  assert.ok(existsSync(w.foreignCount)&&readFileSync(w.foreignCount,'utf8').length>0,'the foreign entry was injected');
   assert.equal(run.status,0,run.stderr);
   assert.equal(ownerEvents(run.stderr,'decision')[0]?.result,'complete');
 });
