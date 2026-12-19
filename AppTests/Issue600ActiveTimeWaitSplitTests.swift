@@ -224,8 +224,10 @@ func issue600SamplerCommandAndDirectory() {
 
 /// AC-3 on the real heartbeat thread and the real `sample` tool: a main block over 1 s during a wait is named in the
 /// report, as a path or as `sample unavailable: <reason>`. Evidence only: a spawn failure never fails this test.
-/// i600-locate H1: the block lasts until the sampler has fired (cap 20 s), so a runner stall that discounts part of
-/// it only makes it longer; no wall-time bound decides pass or fail, and a `sample` that cannot attach still passes.
+/// i600-locate H1: the block lasts until the sampler has fired, so a runner stall that discounts part of it only makes
+/// it longer; no wall-time bound decides pass or fail, and a `sample` that cannot attach still passes.
+/// i600-audfix1 M2: the block's raw cap is twice the shared floor, so a stall as long as the floor itself still leaves
+/// a full floor for the 1 s threshold and the spawn. L5: the test owns this sample, so it asserts that it ended.
 @Test(.timeLimit(.minutes(2))) @MainActor
 func issue600RealSamplerNamesAMainBlockOverOneSecond() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("i600-sample-\(UUID())", isDirectory: true)
@@ -239,17 +241,18 @@ func issue600RealSamplerNamesAMainBlockOverOneSecond() async throws {
     let report = try await wait.until(between: {
         guard !blocked else { return }
         blocked = true
-        let cap = ContinuousClock.now.advanced(by: .seconds(20))
+        let cap = ContinuousClock.now.advanced(by: ActiveTimeWait.wallFloor * 2)
         repeat { Thread.sleep(forTimeInterval: 0.05) } while !sampler.hasResult && ContinuousClock.now < cap
         endedBySampler = sampler.hasResult
     }) { blocked }
     print("[i600-sample] \(report)")
     #expect(endedBySampler, "the block ends when the sampler fires, not at its cap: \(report)")
-    let sample = try #require(report.mainSample, "the sampler never fired during a 20 s main block: \(report)")
+    let sample = try #require(report.mainSample, "the sampler never fired during a 40 s main block: \(report)")
     #expect(sample.hasPrefix(dir.path) || sample.hasPrefix("sample unavailable: "), "\(sample)")
     #expect(report.description.contains("mainSample="), "\(report)")
     let ended = await sampler.waitForOwnSample(cap: .seconds(30))
     print("[i600-sample] outcome ended=\(ended) \(sampler.ownOutcome() ?? "none")")
+    #expect(ended, "the test's own sample was still running after 30 s: \(sampler.ownOutcome() ?? "none")")
 }
 
 /// i600-instr WI-4: `sample` suspends the whole process while it attaches and samples, so the heartbeat goes silent

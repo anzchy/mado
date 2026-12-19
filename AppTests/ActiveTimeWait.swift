@@ -51,9 +51,12 @@ import Foundation
 
     var budget: Duration = .seconds(2)
     var stallThreshold: Duration = .milliseconds(250)
-    /// 20 s is above the longest main-actor silence recorded on CI (16.4 s, #620 round g) plus the 2 s budget. Callers
-    /// running several waits under one test time limit pass a share of that limit instead.
-    var wallCap: Duration = .seconds(20)
+    /// The shared wall floor: 20 s is above the longest main-actor silence recorded on CI (16.4 s, #620 round g) plus
+    /// the 2 s budget. No wait in the #507/#600 tests caps its wall time below it (i600-audfix1 M2).
+    nonisolated static let wallFloor: Duration = .seconds(20)
+    /// Defaults to `wallFloor`. Callers running several waits under one test time limit pass a share of that limit
+    /// instead, never below the floor.
+    var wallCap: Duration = ActiveTimeWait.wallFloor
     var now: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }
     var pause: @MainActor () async throws -> Void = { try await Task.sleep(for: .milliseconds(5)) }
     /// How long the off-main heartbeat was silent between two instants. Nil runs a real heartbeat thread for the wait.
@@ -208,7 +211,7 @@ final class MainThreadSampler: @unchecked Sendable {
     func mainLooking() { lock.withLock { looking = true } }
     /// Waits for this sampler's own sample to end (never for another run), at most `cap`. True when no own sample
     /// is still running at return; false when `cap` ran out first (i600-locate H1: callers assert this, not wall time).
-    @discardableResult func waitForOwnSample(cap: Duration = .seconds(10)) async -> Bool {
+    @discardableResult func waitForOwnSample(cap: Duration = ActiveTimeWait.wallFloor) async -> Bool {
         guard let path = lock.withLock({ window?.path }) else { return true }
         return await runs.waitUntilEnded(path, cap: cap)
     }
@@ -309,7 +312,7 @@ final class SampleRuns: @unchecked Sendable {
     func outcome(of path: String) -> String? { lock.withLock { runs[path].map { $0.outcome ?? "running" } } }
     /// Returns once the run for `path` has ended (or was never started), or after `cap`.
     /// True when `path` is not running at return (ended or never started); false when `cap` ran out first.
-    @discardableResult func waitUntilEnded(_ path: String, cap: Duration = .seconds(10)) async -> Bool {
+    @discardableResult func waitUntilEnded(_ path: String, cap: Duration = ActiveTimeWait.wallFloor) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: cap)
         let running = { self.lock.withLock { self.runs[path].map { $0.end == nil } ?? false } }
         while running(), ContinuousClock.now < deadline {
@@ -319,7 +322,7 @@ final class SampleRuns: @unchecked Sendable {
     }
     /// Returns once no started run is still open, or after `cap`.
     /// True when no started run is open at return; false when `cap` ran out first.
-    @discardableResult func waitUntilIdle(cap: Duration = .seconds(10)) async -> Bool {
+    @discardableResult func waitUntilIdle(cap: Duration = ActiveTimeWait.wallFloor) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: cap)
         let busy = { self.lock.withLock { self.runs.values.contains { $0.end == nil } } }
         while busy(), ContinuousClock.now < deadline {

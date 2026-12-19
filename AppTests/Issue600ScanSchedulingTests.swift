@@ -61,15 +61,16 @@ private func fixture600S() throws -> (base: URL, actual: URL, symlink: URL) {
     return (base, actual, symlink)
 }
 
-/// Polls with a 5 ms pause and nothing else until `condition` holds or `cap` of wall time has passed.
-@MainActor private func wallWait(cap: Duration, between: () -> Void = {}, _ condition: () -> Bool) async throws -> Bool {
-    let end = ContinuousClock.now.advanced(by: cap)
-    while !condition() {
-        if ContinuousClock.now >= end { return false }
-        between()
-        try await Task.sleep(for: .milliseconds(5))
-    }
-    return true
+/// i600-audfix1 M2: every wait in this file is an `ActiveTimeWait` whose charged budget is its wall cap, so only the
+/// cap ends it, and the cap is never below `ActiveTimeWait.wallFloor`. A process-wide stall the off-main heartbeat
+/// shares is not charged, and any stall an existing #507/#600 wait (2 s budget, same floor) survives, this one survives
+/// too. These tests print times; they set no new threshold.
+@MainActor private func scanWait(cap: Duration = ActiveTimeWait.wallFloor, between: () -> Void = {},
+                                 _ condition: () -> Bool) async throws -> ActiveTimeWait.Report {
+    var wait = ActiveTimeWait()
+    wait.wallCap = max(cap, ActiveTimeWait.wallFloor)
+    wait.budget = wait.wallCap
+    return try await wait.until(between: between, condition)
 }
 
 /// AC-2: the scan task's first instruction is reported before it builds its presentation authority and reports
@@ -81,8 +82,8 @@ func issue600ScanTaskReportsEnteredBeforeStarted() async throws {
     let rig = try Sched600Rig(base: fixture.base, index: 0)
     defer { rig.close() }
     rig.controller.openGrantedFolder(fixture.actual)
-    let done = try await wallWait(cap: .seconds(20)) { rig.scanComplete && rig.names.contains("scan#2 completed") }
-    #expect(done, "events: \(rig.names)")
+    let done = try await scanWait { rig.scanComplete && rig.names.contains("scan#2 completed") }
+    #expect(done.held, "events: \(rig.names); wait \(done)")
     let entered = try #require(rig.index("scan#2 entered"), "events: \(rig.names)")
     let started = try #require(rig.index("scan#2 started"), "events: \(rig.names)")
     #expect(entered < started, "events: \(rig.names)")
@@ -93,7 +94,7 @@ func issue600ScanTaskReportsEnteredBeforeStarted() async throws {
 /// AC-4 evidence (#600, #1142): main-actor time from openFolder's return (`grant#1 completed`) to the scan task's
 /// first instruction, for each input on a fresh controller, with and without `window.update()` right after the open
 /// and between polls. It asserts only that the scan starts and completes within the wall cap; the times are printed.
-@Test(.timeLimit(.minutes(3)), arguments: [false, true]) @MainActor
+@Test(.timeLimit(.minutes(4)), arguments: [false, true]) @MainActor
 func issue600ScanTaskSchedulingAfterOpen(update: Bool) async throws {
     let fixture = try fixture600S()
     defer { try? FileManager.default.removeItem(at: fixture.base) }
@@ -107,8 +108,8 @@ func issue600ScanTaskSchedulingAfterOpen(update: Bool) async throws {
     } catch {
         print("[i600-sched] Finder alias fixture unavailable: \(error)")
     }
-    // Two waits per input share its part of the 3-minute limit.
-    let cap = Duration.seconds(180) / (inputs.count + 1) / 2
+    // Two waits per input share its part of the 4-minute limit, each at least the shared floor (24 s with four inputs).
+    let cap = max(ActiveTimeWait.wallFloor, Duration.seconds(240) / (inputs.count + 1) / 2)
     for (index, input) in inputs.enumerated() {
         let rig = try Sched600Rig(base: fixture.base, index: index)
         defer { rig.close() }
@@ -124,10 +125,7 @@ func issue600ScanTaskSchedulingAfterOpen(update: Bool) async throws {
         rig.controller.openGrantedFolder(input.1)
         // Main-actor time, not wall time: the real heartbeat names process-wide stalls apart (review M5). The budget is
         // the wall cap, so only the cap can end it; this test sets no new threshold.
-        var wait = ActiveTimeWait()
-        wait.budget = cap
-        wait.wallCap = cap
-        let report = try await wait.until(between: {
+        let report = try await scanWait(cap: cap, between: {
             guard update else { return }
             let before = ContinuousClock.now
             rig.window.update()
@@ -135,12 +133,13 @@ func issue600ScanTaskSchedulingAfterOpen(update: Bool) async throws {
             pollUpdates += spent; slowestPollUpdate = max(slowestPollUpdate, spent)
         }) { rig.at("entered") != nil }
         let entered = report.held
-        let complete = try await wallWait(cap: cap) { rig.scanComplete }
+        let completion = try await scanWait(cap: cap) { rig.scanComplete }
+        let complete = completion.held
         let opened = rig.at("grant#1 completed"), enteredAt = rig.at("entered"), startedAt = rig.at("started")
         let line = "\(input.0) update=\(update): openToEntered=\(rig.ms(opened, enteredAt)) " +
             "enteredToStarted=\(rig.ms(enteredAt, startedAt)) updateCall=\(updateCall.map { "\(ActiveTimeWait.Report.ms($0))ms" } ?? "none") " +
             "pollUpdates=\(ActiveTimeWait.Report.ms(pollUpdates))ms slowestPollUpdate=\(ActiveTimeWait.Report.ms(slowestPollUpdate))ms " +
-            "complete=\(complete) wait \(report) events [\(rig.events.map { "+\(ActiveTimeWait.Report.ms(rig.start.duration(to: $0.1)))ms \($0.0)" }.joined(separator: ", "))]"
+            "complete=\(complete) wait \(report) completeWait \(completion) events [\(rig.events.map { "+\(ActiveTimeWait.Report.ms(rig.start.duration(to: $0.1)))ms \($0.0)" }.joined(separator: ", "))]"
         print("[i600-sched] \(line)")
         #expect(entered, "the scan task never entered within the wall cap: \(line)")
         #expect(complete, "the scan did not complete within the wall cap: \(line)")
@@ -170,8 +169,8 @@ func issue600FolderProxyPointsToTheRealFolder(kind: String) async throws {
     }
     rig.controller.openGrantedFolder(input)
     // Generous cap for the scan to finish; the assertions below do not depend on how long it took.
-    let done = try await wallWait(cap: .seconds(20)) { rig.scanComplete && rig.names.contains("scan#2 completed") }
-    #expect(done, "\(kind): scan did not complete: \(rig.names)")
+    let done = try await scanWait { rig.scanComplete && rig.names.contains("scan#2 completed") }
+    #expect(done.held, "\(kind): scan did not complete: \(rig.names); wait \(done)")
     let opened = try #require(atOpen, "\(kind): no grant#1 completed: \(rig.names)")
     #expect(opened.proxy == fixture.actual.path, "\(kind) at open: proxy \(opened.proxy ?? "nil") is not the real folder")
     #expect(opened.title == title, "\(kind) at open: title \(opened.title)")
