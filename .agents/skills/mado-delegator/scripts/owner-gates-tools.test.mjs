@@ -503,6 +503,8 @@ const isGapLine = line => /^(docs-only|agents-only|native): /.test(line);
 const classesOf = lines => [...new Set(lines.filter(isGapLine).map(line => line.split(':')[0]))].sort();
 const problemsOf = lines => lines.filter(line => !isGapLine(line) && !line.startsWith('stale pending: '));
 const ALL = ['agents-only', 'docs-only', 'native'];
+// #1149: fixture text built at run time, so this file's own source has no darwin-skip marker and ci-gaps lets it run on Linux.
+const DARWIN = 'darwin';
 const NOT_NATIVE = ['agents-only', 'docs-only'];
 
 test('1148 WI-1 AC-1: a test only in a native-gated job is uncovered on docs-only and agents-only PRs', t => {
@@ -636,8 +638,8 @@ test('1148 WI-1 a step condition gates only its own step', t => {
 
 test('1148 WI-1 a test named macos or skipping off darwin must run in a macOS job', t => {
   const dir = gapTree(t, {[A]: '', 'scripts/ci/b-macos.test.mjs': '',
-    'scripts/ci/c.test.mjs': "test('x', { skip: process.platform !== 'darwin' }, () => {});\n",
-    'scripts/ci/d.test.mjs': 'const real = process.platform!=="darwin" ? "needs macOS" : false;\n'});
+    'scripts/ci/c.test.mjs': `test('x', { skip: process.platform !== '${DARWIN}' }, () => {});\n`,
+    'scripts/ci/d.test.mjs': `const real = process.platform!=="${DARWIN}" ? "needs macOS" : false;\n`});
   const mac = ['scripts/ci/b-macos.test.mjs', 'scripts/ci/c.test.mjs', 'scripts/ci/d.test.mjs'];
   assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {})])], [], []), ALL.flatMap(c => mac.map(f => `${c}: ${f}`)).sort());
   assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {runsOn: 'macos-26'})])], [], []), []);
@@ -749,7 +751,7 @@ test('1148 WI-1 P3 determinism: order, repetition and duplicates do not change t
 // Spec adversary (2026-12-18) gaps 1-3: the macOS run must be of the same file on the same class; the real darwin markers
 // are recognised; a step condition never revives a skipped job.
 test('1148 WI-1 adversary: a macOS job covers only the macOS files it runs, on the classes it runs', t => {
-  const dir = gapTree(t, {[A]: '', 'scripts/ci/b-macos.test.mjs': '', 'scripts/ci/c.test.mjs': "test('x', { skip: process.platform !== 'darwin' }, () => {});\n"});
+  const dir = gapTree(t, {[A]: '', 'scripts/ci/b-macos.test.mjs': '', 'scripts/ci/c.test.mjs': `test('x', { skip: process.platform !== '${DARWIN}' }, () => {});\n`});
   const mac = ['scripts/ci/b-macos.test.mjs', 'scripts/ci/c.test.mjs'];
   const linux = jobYaml('t', {});
   assert.deepEqual(prClassGaps(dir, [wf([linux, jobYaml('m', {runsOn: 'macos-26', steps: [{run: `node --test ${A}`}]})])], [], []),
@@ -777,16 +779,181 @@ test('1148 WI-1 adversary: a step always() inside a skipped job does not run', t
   }
 });
 
-// #1148 WI-3 (ticket AC-2): on this repository every local node lane file runs in CI on every PR class, except the
-// .agents files on the 1b pending list (#1149); the list holds nothing else and nothing stale.
-test('1148 WI-3 every lane file runs in CI on docs-only, agents-only and native PRs, except the 1b pending list', () => {
+// #1148 WI-3 (ticket AC-2), replaced by #1149 (#1145 1b) as it asked: on this repository every local node lane file runs
+// in CI on docs-only, agents-only and native PRs and on a CI dispatch, the 1b pending list is empty, and ci-gaps prints
+// nothing. CI runs this file (Agent skill tests), so a new scripts/ci test in no CI list fails a pull request (#1148 M2).
+test('1149 WI-1 every lane file runs in CI on every PR class with an empty 1b pending list; ci-gaps prints nothing', () => {
   const exceptions = readExceptions(NODE_LANE_EXCEPTIONS);
-  assert.deepEqual(prClassGaps(repo, workflowTexts(), exceptions, readPending(NODE_LANE_CI_PENDING)), []);
-  const unfiltered = prClassGaps(repo, workflowTexts(), exceptions, []);
-  assert.ok(unfiltered.length > 0, 'the 1b list still has work; #1149 replaces this case');
-  for (const line of unfiltered) assert.match(line, /^(docs-only|agents-only|native): \.agents\//);
-  for (const entry of readPending(NODE_LANE_CI_PENDING)) assert.equal(entry.ticket, '#1149', entry.file);
+  assert.deepEqual(readPending(NODE_LANE_CI_PENDING), []);
+  assert.deepEqual(prClassGaps(repo, workflowTexts(), exceptions, []), []);
   const cli = spawnSync(process.execPath, [new URL('./owner-gates-tools.mjs', import.meta.url).pathname, 'ci-gaps', repo], {encoding: 'utf8'});
   assert.equal(cli.status, 0, cli.stdout + cli.stderr);
   assert.equal(cli.stdout, '');
+});
+
+// #1149 WI-1: the .agents files run in one Linux job of CI that no condition skips, serially as in the local node lane.
+test('1149 WI-1 CI runs both .agents test globs serially in an ungated ubuntu job', () => {
+  const ci = fs.readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8');
+  const job = /\n  agents-tests:\n([\s\S]*?)(?=\n  [A-Za-z0-9_-]+:\n|$)/.exec(ci)?.[1];
+  assert.ok(job, 'ci.yml has an agents-tests job');
+  assert.match(job, /^    name: Agent skill tests$/m);
+  assert.match(job, /^    runs-on: ubuntu-latest$/m);
+  assert.match(job, /^    timeout-minutes: \d+$/m);
+  assert.doesNotMatch(job, /^    (if|needs):/m, 'no job condition or need can skip it');
+  const run = job.split('\n').find(line => /node --test /.test(line)) ?? '';
+  assert.match(run, /--test-concurrency=1\b/);
+  for (const glob of ['.agents/skills/mado-delegator/scripts/*.test.mjs', '.agents/skills/mado-verify/tests/*.test.mjs'])
+    assert.ok(run.split(/\s+/).includes(glob), glob);
+  for (const step of job.split(/\n      - /).slice(1)) assert.doesNotMatch(step, /^ {8}if:/m, `no step condition: ${step.split('\n')[0]}`);
+  // #1149 fix1 (amended): the ubuntu runner sets no TMPDIR, so os.tmpdir() is /tmp, which the fixtures refuse on purpose
+  // (#941). A step after the zsh install and before the tests makes a TMPDIR under $RUNNER_TEMP, refuses /tmp, and
+  // exports it through $GITHUB_ENV. No step env and no ${{ in it; the test step keeps its single-line run and no env.
+  const steps = job.split(/\n      - /).slice(1);
+  const names = steps.map(step => /^name: (.*)$/m.exec(step)?.[1]);
+  const at = name => names.indexOf(name);
+  assert.ok(at(TMPDIR_STEP) > at('Install zsh for the skill scripts') && at('Install zsh for the skill scripts') >= 0, names.join(' | '));
+  assert.equal(at('Test .agents skill scripts'), at(TMPDIR_STEP) + 1, names.join(' | '));
+  const scratch = steps[at(TMPDIR_STEP)];
+  assert.doesNotMatch(scratch, /^ {8}(env|if|shell|working-directory):/m);
+  assert.ok(!scratch.includes('${{'), 'no expression in the scratch step');
+  const script = tmpdirStepScript(job);
+  assert.match(script, /mktemp -d "\$RUNNER_TEMP\//);
+  assert.match(script, /realpath /);
+  assert.match(script, /\/private\/tmp/, 'refuses the macOS spelling too');
+  assert.match(script, /^echo "TMPDIR=\$real" >> "\$GITHUB_ENV"$/m);
+  const testStep = steps[at('Test .agents skill scripts')];
+  assert.doesNotMatch(testStep, /^ {8}env:/m, 'the test step has no env');
+  assert.match(testStep, /^ {8}run: node --test /m, 'the test step keeps its single-line run');
+});
+
+const TMPDIR_STEP = 'Make a TMPDIR outside /tmp';
+function tmpdirStepScript(job) {
+  const step = job.split(/\n      - /).find(s => s.startsWith(`name: ${TMPDIR_STEP}\n`)) ?? '';
+  const block = /^ {8}run: \|\n((?: {10}.*\n?|\n)+)/m.exec(step)?.[1] ?? '';
+  return block.split('\n').map(line => line.slice(10)).join('\n');
+}
+
+// #1149 fix1 (amended): run the step's own script with bash -eo pipefail as GitHub does. Stand-in realpath/mktemp
+// let it see real paths that cannot be created here; the /tmp comparison is by path component, so /tmp-x passes.
+test('1149 WI-6 the TMPDIR step exports a writable dir under RUNNER_TEMP and refuses /tmp by path component', t => {
+  const ci = fs.readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8');
+  const job = /\n  agents-tests:\n([\s\S]*?)(?=\n  [A-Za-z0-9_-]+:\n|$)/.exec(ci)?.[1] ?? '';
+  const script = tmpdirStepScript(job);
+  assert.ok(script.trim(), `ci.yml agents-tests has a "${TMPDIR_STEP}" step with a run block`);
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1149-tmpdir-')));
+  t.after(() => { spawnSync('chmod', ['-R', 'u+w', dir]); fs.rmSync(dir, { recursive: true, force: true }); });
+  const fakes = path.join(dir, 'fakes');
+  fs.mkdirSync(fakes);
+  fs.writeFileSync(path.join(fakes, 'realpath'), '#!/bin/sh\nprintf "%s\\n" "$FAKE_REAL"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(fakes, 'mktemp'), '#!/bin/sh\nprintf "%s\\n" "$FAKE_MKTEMP"\n', { mode: 0o755 });
+  let n = 0;
+  const run = (env, { fakeReal, fakeMktemp } = {}) => {
+    const runnerTemp = path.join(dir, `rt-${++n}`);
+    fs.mkdirSync(runnerTemp);
+    const ghEnv = path.join(dir, `github-env-${n}`);
+    fs.writeFileSync(ghEnv, '');
+    const fake = fakeReal !== undefined || fakeMktemp !== undefined;
+    const r = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+      encoding: 'utf8',
+      env: { PATH: fake ? `${fakes}:${process.env.PATH}` : process.env.PATH, RUNNER_TEMP: runnerTemp, GITHUB_ENV: ghEnv,
+        FAKE_REAL: fakeReal ?? '', FAKE_MKTEMP: fakeMktemp ?? path.join(runnerTemp, 'made'), ...env },
+    });
+    if (fake && fakeMktemp === undefined) fs.mkdirSync(path.join(runnerTemp, 'made'), { recursive: true });
+    return { ...r, runnerTemp, exported: fs.readFileSync(ghEnv, 'utf8') };
+  };
+
+  // Real tools: a fresh agent-skill-tests.* directory directly under RUNNER_TEMP, exported by its real path.
+  const ok = run({});
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  const m = /^TMPDIR=(.+)\n$/.exec(ok.exported);
+  assert.ok(m, `one TMPDIR line in GITHUB_ENV: ${JSON.stringify(ok.exported)}`);
+  assert.equal(path.dirname(m[1]), fs.realpathSync(ok.runnerTemp));
+  assert.match(path.basename(m[1]), /^agent-skill-tests\./);
+  assert.ok(fs.statSync(m[1]).isDirectory());
+  assert.equal(run({}).exported === ok.exported, false, 'each run makes its own directory');
+
+  // RUNNER_TEMP unset: refused, nothing exported.
+  const unset = run({ RUNNER_TEMP: '' });
+  assert.notEqual(unset.status, 0);
+  assert.equal(unset.exported, '');
+
+  // A real path that is /tmp or /private/tmp, or inside them, is refused and nothing is exported.
+  for (const real of ['/tmp', '/tmp/', '/tmp/x', '/tmp/a/b', '/private/tmp', '/private/tmp/x']) {
+    const made = path.join(dir, `made-${++n}`);
+    fs.mkdirSync(made);
+    const r = run({}, { fakeReal: real, fakeMktemp: made });
+    assert.notEqual(r.status, 0, real);
+    assert.match(r.stdout + r.stderr, /under \/tmp/, real);
+    assert.equal(r.exported, '', real);
+  }
+  // Other names that only start like /tmp pass.
+  for (const real of ['/tmp-x/s', '/tmpx', '/private/tmpx/s', '/var/tmp/s', '/home/runner/work/_temp/agent-skill-tests.ab12']) {
+    const made = path.join(dir, `made-${++n}`);
+    fs.mkdirSync(made);
+    const r = run({}, { fakeReal: real, fakeMktemp: made });
+    assert.equal(r.status, 0, `${real}: ${r.stdout}${r.stderr}`);
+    assert.equal(r.exported, `TMPDIR=${real}\n`, real);
+  }
+  // Not a directory, or not writable: refused.
+  const file = path.join(dir, 'a-file');
+  fs.writeFileSync(file, '');
+  const notDir = run({}, { fakeReal: '/home/runner/x', fakeMktemp: file });
+  assert.notEqual(notDir.status, 0);
+  assert.equal(notDir.exported, '');
+  if (process.getuid?.() !== 0) {
+    const ro = path.join(dir, 'read-only');
+    fs.mkdirSync(ro, { mode: 0o555 });
+    const r = run({}, { fakeReal: '/home/runner/y', fakeMktemp: ro });
+    assert.notEqual(r.status, 0);
+    assert.equal(r.exported, '');
+  }
+});
+
+// #1149 WI-2 (#1148 M1): a workflow that a manual dispatch can start must run, on a dispatch, every lane file it runs on a
+// native PR (native=true and site unset there, as the CI classifier and help-site step give). Gap lines: `dispatch: <file>`.
+const onPrAndDispatch = 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      x:\n        default: \'\'\n';
+const NOT_ON_DISPATCH = "github.event_name != 'workflow_dispatch'";
+test('1149 WI-2 a file run on native PRs but skipped on dispatch is a dispatch gap (job or step condition)', t => {
+  const dir = gapTree(t);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: NOT_ON_DISPATCH})], onPrAndDispatch)], [], []), [`dispatch: ${A}`]);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {steps: [{run: `node --test ${A}`, iff: NOT_ON_DISPATCH}]})], onPrAndDispatch)], [], []),
+    [`dispatch: ${A}`]);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {})], onPrAndDispatch)], [], []), [], 'an ungated job runs on dispatch');
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: "github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'"})], onPrAndDispatch)], [], []), []);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: NOT_ON_DISPATCH})])], [], []), [], 'no workflow_dispatch trigger: no dispatch requirement');
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: NOT_ON_DISPATCH})], 'on: [pull_request, workflow_dispatch]\n')], [], []), [`dispatch: ${A}`]);
+});
+
+test('1149 WI-2 dispatch sets native=true and leaves site unset; a dispatch-only job counts', t => {
+  const dir = gapTree(t);
+  const native = wf([jobYaml('t', {iff: "needs.changes.outputs.native == 'true'"})], onPrAndDispatch);
+  assert.deepEqual(prClassGaps(dir, [native], [], []), NOT_NATIVE.map(c => `${c}: ${A}`), 'a native-gated job runs on dispatch');
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: "needs.changes.outputs.site != 'true'"})], onPrAndDispatch)], [], []), []);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: "needs.changes.outputs.site == 'false'"})], onPrAndDispatch)], [], []),
+    [`dispatch: ${A}`], 'site is empty on dispatch, never false');
+  const split = wf([jobYaml('pr', {iff: NOT_ON_DISPATCH}), jobYaml('manual', {iff: "github.event_name == 'workflow_dispatch'"})], onPrAndDispatch);
+  assert.deepEqual(prClassGaps(dir, [split], [], []), []);
+});
+
+test('1149 WI-2 a macOS-only file needs a macOS job on dispatch too; only dispatchable workflows are required', t => {
+  const mac = 'scripts/ci/c-macos.test.mjs';
+  const dir = gapTree(t, {[A]: '', [mac]: ''});
+  const m = (iff, on = onPrAndDispatch) => wf([jobYaml('l', {}), jobYaml('m', {runsOn: 'macos-26', iff, steps: [{run: `node --test ${mac}`}]})], on);
+  assert.deepEqual(prClassGaps(dir, [m('')], [], []), []);
+  assert.deepEqual(prClassGaps(dir, [m(NOT_ON_DISPATCH)], [], []), [`dispatch: ${mac}`]);
+  const linuxOnDispatch = wf([jobYaml('l', {}), jobYaml('m', {runsOn: 'macos-26', iff: NOT_ON_DISPATCH, steps: [{run: `node --test ${mac}`}]}),
+    jobYaml('x', {iff: "github.event_name == 'workflow_dispatch'", steps: [{run: `node --test ${mac}`}]})], onPrAndDispatch);
+  assert.deepEqual(prClassGaps(dir, [linuxOnDispatch], [], []), [`dispatch: ${mac}`], 'a Linux run of a macOS file is no dispatch coverage');
+  const prOnly = wf([jobYaml('p', {steps: [{run: `node --test ${A}`}]})]);
+  assert.deepEqual(prClassGaps(dir, [prOnly, m(NOT_ON_DISPATCH)], [], []).filter(l => l.startsWith('dispatch: ')), [`dispatch: ${mac}`],
+    'a file only a PR-only workflow runs is not required on dispatch');
+});
+
+test('1149 WI-2 ci-gaps on this repository: CI runs on dispatch every file it runs on a native PR', () => {
+  const ci = fs.readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8');
+  assert.deepEqual(prClassGaps(repo, [ci], readExceptions(NODE_LANE_EXCEPTIONS), []).filter(l => l.startsWith('dispatch: ')), []);
+  const before = ci.replace(/(\n  design-check:\n    name: Design check\n)/, `$1    if: ${NOT_ON_DISPATCH}\n`);
+  assert.notEqual(before, ci, 'the #1148 job-level dispatch skip is gone');
+  const gaps = prClassGaps(repo, [before], readExceptions(NODE_LANE_EXCEPTIONS), []).filter(l => l.startsWith('dispatch: '));
+  assert.ok(gaps.includes('dispatch: scripts/ci/walking-skeleton.test.mjs') && gaps.includes('dispatch: scripts/site/check.test.mjs'), gaps.join('\n'));
 });

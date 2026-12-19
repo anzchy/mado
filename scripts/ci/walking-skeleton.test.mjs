@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { verdict } from './walking-skeleton.mjs';
 
-const nativeRun = { CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', PACKAGE: 'success', MACUI: 'success',
+const nativeRun = { CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'success', MACUI: 'success',
   APP_JOB: 'success', UNSIGNED_BUILD: 'success', APP_TEST_STEP: 'success', APP_RETRIED: 'false', APP_FORMAL: 'true', APP_DIAGNOSTIC: 'false', EVENT_NAME: 'push' };
-const skippedRun = { CHANGES: 'success', NATIVE: 'false', LEDGER: 'success', PACKAGE: 'skipped', MACUI: 'skipped',
+const skippedRun = { CHANGES: 'success', NATIVE: 'false', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'skipped', MACUI: 'skipped',
   APP_JOB: 'skipped', UNSIGNED_BUILD: '', APP_TEST_STEP: '' };
 const ok = env => verdict(env).ok;
 const unsuccessful = ['failure', 'cancelled', 'skipped', '', undefined, 'neutral'];
@@ -132,4 +133,36 @@ test('structured evidence is required and diagnostic dispatches cannot claim for
     assert.equal(r.ok,true);assert.equal(r.formalAppEvidence,false);assert.match(r.reason,/diagnostic/);
   }
   assert.equal(verdict({...nativeRun,APP_FORMAL:'false',APP_DIAGNOSTIC:'true'}).ok,false);
+});
+
+// #1149 (#1145 1b): the Agent skill tests job (the .agents tests) blocks merge through Walking skeleton on every event.
+test('1149 WI-3 Agent skill tests must succeed on native, docs-only and diagnostic runs', () => {
+  const diagnostic = { ...nativeRun, EVENT_NAME: 'workflow_dispatch', APP_TESTS: 'false', APP_TEST_STEP: 'skipped' };
+  for (const base of [nativeRun, skippedRun, diagnostic]) {
+    assert.equal(ok({ ...base, AGENTS: 'success' }), true);
+    for (const value of unsuccessful) {
+      const result = verdict({ ...base, AGENTS: value });
+      assert.equal(result.ok, false, `agents=${value}`);
+      assert.equal(result.formalAppEvidence, false, `agents=${value}`);
+      assert.match(result.reason, /Agent skill tests/, `agents=${value}`);
+    }
+  }
+  assert.match(verdict({ ...nativeRun, AGENTS: 'success' }).facts, /\bagents=success\b/);
+});
+
+// The verdict script binds from the trusted base only after merge; the head workflow's own minimum and the strict
+// fallback require the job until then, as the App minimum does.
+test('1149 WI-3 ci.yml wires Agent skill tests into Walking skeleton: needs, env, head minimum and strict fallback', () => {
+  const ci = fs.readFileSync(fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta.url)), 'utf8');
+  const job = /\n  walking-skeleton:\n([\s\S]*?)(?=\n  [A-Za-z0-9_-]+:\n|$)/.exec(ci)?.[1] ?? '';
+  const needs = /^    needs: \[(.*)\]$/m.exec(job)?.[1].split(',').map(s => s.trim()) ?? [];
+  assert.ok(needs.includes('agents-tests'), `needs: ${needs}`);
+  assert.match(job, /^ {10}AGENTS: \$\{\{ needs\.agents-tests\.result \}\}$/m);
+  const script = job.slice(job.indexOf('run: |'));
+  const minimum = script.indexOf('if [ "$AGENTS" != success ]; then');
+  const trusted = script.indexOf('if [ -f trusted/scripts/ci/walking-skeleton.mjs ]; then');
+  assert.ok(minimum >= 0 && trusted > minimum, 'head minimum for AGENTS before the trusted verdict');
+  assert.match(script.slice(minimum, trusted), /exit 1/);
+  const loop = /for result in ([^;]*); do/.exec(script.slice(trusted))?.[1] ?? '';
+  assert.ok(loop.split(/\s+/).includes('"$AGENTS"'), `strict fallback loop: ${loop}`);
 });

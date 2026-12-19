@@ -12,6 +12,16 @@ const script = path.join(skill, 'scripts/reuse-check.mjs');
 const evidence = path.join(skill, 'scripts/evidence.mjs');
 const policy = path.join(skill, 'scripts/gate-policy.mjs');
 const verifierScripts = fileURLToPath(new URL('../../mado-delegator/scripts/', import.meta.url));
+// #1149: reuse-policy fingerprints the toolchain with `xcodebuild -version` and `swift --version`. Where they are missing
+// (the Linux Agent skill tests job) the fixtures put fixed stand-ins first on PATH, so every case sees one stable
+// toolchain, as it does on a Mac; the fingerprint values themselves are never asserted. A Mac keeps its real tools.
+if (spawnSync('xcodebuild', ['-version']).error || spawnSync('swift', ['--version']).error) {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-reuse-toolchain-'));
+  for (const [name, text] of [['xcodebuild', 'Xcode 0.0 (stand-in)'], ['swift', 'Swift version 0.0 (stand-in)']])
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho '${text}'\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+  process.on('exit', () => fs.rmSync(bin, { recursive: true, force: true }));
+}
 const gateNames = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design', 'source-scans'];
 const run = (cwd, command, args) => spawnSync(command, args, { cwd, encoding: 'utf8' });
 function git(cwd, ...args) {

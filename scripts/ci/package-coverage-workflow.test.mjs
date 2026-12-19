@@ -53,7 +53,7 @@ test('Linux aggregation downloads both shards and reports their exact gate', () 
 
 test('Walking skeleton has one disabled rollout switch and enforces coverage before an old trusted verdict when enabled', t => {
   const body = job('walking-skeleton');
-  assert.match(body, /needs: \[changes, ledger-check, package-tests, package-macui-tests, package-coverage, app-tests\]/);
+  assert.match(body, /needs: \[changes, ledger-check, agents-tests, package-tests, package-macui-tests, package-coverage, app-tests\]/);
   assert.match(body, /^          COVERAGE: \$\{\{ needs\.package-coverage\.result \}\}$/m);
   // #788 item 2 moved the one switch to the workflow env so the shard jobs read it too; the verdict inherits it.
   assert.match(workflow, /^  COVERAGE_ENFORCE: 'false' # #631: switch to true only after ten accepted cold runs$/m);
@@ -63,7 +63,7 @@ test('Walking skeleton has one disabled rollout switch and enforces coverage bef
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, 'trusted/scripts/ci'), { recursive: true });
   copyFileSync(fileURLToPath(new URL('./fixtures/walking-skeleton-b213bb18.mjs', import.meta.url)), join(dir, 'trusted/scripts/ci/walking-skeleton.mjs'));
-  const base = { PATH: process.env.PATH, CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', PACKAGE: 'success', MACUI: 'success', APP_JOB: 'success', UNSIGNED_BUILD: 'success', APP_TEST_STEP: 'success', APP_RETRIED: 'false', APP_FORMAL: 'true', APP_DIAGNOSTIC: 'false', EVENT_NAME: 'pull_request' };
+  const base = { PATH: process.env.PATH, CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'success', MACUI: 'success', APP_JOB: 'success', UNSIGNED_BUILD: 'success', APP_TEST_STEP: 'success', APP_RETRIED: 'false', APP_FORMAL: 'true', APP_DIAGNOSTIC: 'false', EVENT_NAME: 'pull_request' };
   const invoke = (coverage, enforce, native = 'true') => spawnSync('bash', ['-e', '-c', verdict], { cwd: dir, env: { ...base, NATIVE: native, COVERAGE: coverage, COVERAGE_ENFORCE: enforce }, encoding: 'utf8' });
   assert.equal(invoke('success', 'true').status, 0);
   for (const state of ['failure', 'cancelled', 'skipped', '']) {

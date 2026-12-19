@@ -282,14 +282,14 @@ function blockList(lines, i, indent) {
 }
 function parseTrigger(lines) {
   const at = lines.findIndex(line => /^["']?on["']?:/.test(line));
-  if (at < 0) return {pr: false};
+  if (at < 0) return {pr: false, dispatch: false};
   const inline = lines[at].replace(/^["']?on["']?:\s*/, '').replace(/\s+#.*$/, '');
-  if (inline) return {pr: listValue(inline).includes('pull_request'), filters: {}};
+  if (inline) return {pr: listValue(inline).includes('pull_request'), dispatch: listValue(inline).includes('workflow_dispatch'), filters: {}};
   const filters = {}, unknown = [];
-  let pr = false;
+  let pr = false, dispatch = false;
   for (let i = at + 1; i < lines.length && !/^\S/.test(lines[i]); i++) {
     const event = /^ {2}([A-Za-z_]+):/.exec(lines[i]);
-    if (event) { pr ||= event[1] === 'pull_request'; continue; }
+    if (event) { pr ||= event[1] === 'pull_request'; dispatch ||= event[1] === 'workflow_dispatch'; continue; }
     const key = /^ {4}([A-Za-z_-]+):\s*(.*)$/.exec(lines[i]);
     if (!key || !pr || !lines.slice(at, i).reverse().find(l => /^ {2}\S/.test(l))?.startsWith('  pull_request:')) continue;
     let values = listValue(key[2]);
@@ -297,7 +297,7 @@ function parseTrigger(lines) {
     if (['types', 'paths', 'paths-ignore', 'branches', 'branches-ignore'].includes(key[1])) filters[key[1]] = values;
     else unknown.push(key[1]);
   }
-  return {pr, filters, unknown};
+  return {pr, dispatch, filters, unknown};
 }
 function parseJobs(lines) {
   const at = lines.findIndex(line => /^jobs:\s*$/.test(line)), jobs = new Map();
@@ -371,7 +371,9 @@ function triggerRuns({pr, filters}, files) {
 }
 
 // The reverse direction: per PR class, the local node lane files no CI step runs. A file whose test skips off darwin
-// (or named macos) counts only where a macos-* job runs it. Lines: `<class>: <file>`, problems, then `stale pending:`.
+// (or named macos) counts only where a macos-* job runs it. #1149 (#1148 M1): the workflows a manual dispatch can start
+// must also run, on a dispatch, every file they run on a native PR (`dispatch: <file>`). Lines: `<class>: <file>`, problems,
+// then `stale pending:`.
 export function prClassGaps(root, texts, exceptions, pending = []) {
   const {files} = nodeLaneFiles(root, null, exceptions);
   const needsMac = new Set(files.filter(file => /macos/i.test(path.basename(file)) || MAC_ONLY.test(fs.readFileSync(path.join(root, file), 'utf8'))));
@@ -381,21 +383,20 @@ export function prClassGaps(root, texts, exceptions, pending = []) {
     const name = /^name:\s*(.+?)\s*$/m.exec(text)?.[1].replace(/^(["'])(.*)\1$/, '$2') ?? '(unnamed)';
     const trigger = parseTrigger(lines);
     for (const key of trigger.unknown ?? []) problems.add(`unreadable trigger: ${name}: pull_request.${key}`);
-    return {name, trigger: trigger.unknown?.length ? {pr: false} : trigger, jobs: parseJobs(lines)};
+    return {name, trigger: trigger.unknown?.length ? {pr: false, dispatch: trigger.dispatch} : trigger, jobs: parseJobs(lines)};
   });
-  for (const [cls, classFiles] of Object.entries(PR_CLASSES)) {
-    const outputs = {'changes.native': classFiles.every(skippable) ? 'false' : 'true',
-      'changes.site': classFiles.some(file => SITE_INPUT.test(file)) ? 'true' : 'false', 'tooling-decision.run': 'true'};
+  // The files the given workflows run for one event and classifier outputs: all of them, and those run on macOS.
+  const coverage = (event, outputs, started) => {
     const covered = new Set(), coveredMac = new Set();
     for (const {name, trigger, jobs} of workflows) {
-      if (!triggerRuns(trigger, classFiles)) continue;
+      if (!started(trigger)) continue;
       const state = new Map();
       const condition = (where, job, source, needsRan) => {
         const resolve = ref => {
           if (ref === 'always()') return true;
           if (ref === 'success()') return needsRan;
           if (ref === 'failure()' || ref === 'cancelled()') return false;
-          if (ref === 'github.event_name') return 'pull_request';
+          if (ref === 'github.event_name') return event;
           if (/^inputs\.[\w-]+$/.test(ref)) return '';
           const need = /^needs\.([\w-]+)\.(result|outputs\.([\w-]+))$/.exec(ref);
           if (need && job.needs.includes(need[1])) {
@@ -433,8 +434,20 @@ export function prClassGaps(root, texts, exceptions, pending = []) {
         }
       }
     }
-    for (const file of files) if (!(needsMac.has(file) ? coveredMac : covered).has(file)) gaps.push(`${cls}: ${file}`);
+    return {covered, coveredMac};
+  };
+  const ran = ({covered, coveredMac}, file) => (needsMac.has(file) ? coveredMac : covered).has(file);
+  const classOutputs = classFiles => ({'changes.native': classFiles.every(skippable) ? 'false' : 'true',
+    'changes.site': classFiles.some(file => SITE_INPUT.test(file)) ? 'true' : 'false', 'tooling-decision.run': 'true'});
+  for (const [cls, classFiles] of Object.entries(PR_CLASSES)) {
+    const run = coverage('pull_request', classOutputs(classFiles), trigger => triggerRuns(trigger, classFiles));
+    for (const file of files) if (!ran(run, file)) gaps.push(`${cls}: ${file}`);
   }
+  // A dispatch: the classifier gives native=true for every non-PR event, and the help-site step runs only on PRs.
+  const dispatchable = trigger => Boolean(trigger.dispatch);
+  const onNativePr = coverage('pull_request', classOutputs(PR_CLASSES.native), trigger => dispatchable(trigger) && triggerRuns(trigger, PR_CLASSES.native));
+  const onDispatch = coverage('workflow_dispatch', {'changes.native': 'true', 'changes.site': '', 'tooling-decision.run': 'true'}, dispatchable);
+  for (const file of files) if (ran(onNativePr, file) && !ran(onDispatch, file)) gaps.push(`dispatch: ${file}`);
   const removed = new Set(), stale = [];
   for (const entry of pending) {
     const glob = typeof entry === 'string' ? entry : entry.file;

@@ -100,7 +100,7 @@ test('788 no workflow retries a test or assertion step: retry.sh appears only in
     assert.match(name, /^Install /, `${file}: ${name} retries`);
     installs++;
   }
-  assert.equal(installs, 2, 'the two install steps');
+  assert.equal(installs, 3, 'the three install steps (#1149 adds zsh for Agent skill tests)');
 });
 
 // i788a-fix1 (opus M1, gpt M2): every step of every workflow (split on `      - `, named or not) that uses retry.sh or
@@ -110,7 +110,7 @@ import { RETRY_STEPS, retryStepViolations, workflowSteps } from './retry-steps.m
 const allWorkflows = () => Object.fromEntries(readdirSync(workflows).filter(name => /\.ya?ml$/.test(name)).map(name => [name, read(name)]));
 
 test('788 fix1 the retry allowlist is exactly the two install steps and the workflows match it', () => {
-  assert.deepEqual(Object.keys(RETRY_STEPS).sort(), ['ci.yml\u0000Install Playwright Chromium', 'pr-body.yml\u0000Install portable device test tools']);
+  assert.deepEqual(Object.keys(RETRY_STEPS).sort(), ['ci.yml\u0000Install Playwright Chromium', 'ci.yml\u0000Install zsh for the skill scripts', 'pr-body.yml\u0000Install portable device test tools']);
   assert.deepEqual(retryStepViolations(allWorkflows()), []);
   const found = Object.entries(allWorkflows()).flatMap(([file, text]) => workflowSteps(text).filter(s => /retry\.sh|Acquire::Retries/.test(s.text)).map(s => `${file}\u0000${s.name}`));
   assert.deepEqual(found.sort(), Object.keys(RETRY_STEPS).sort());
@@ -146,4 +146,16 @@ test('788 fix1 retry messages name the command and its first argument (opus L1)'
   assert.match(r.stderr, /^retry: try 1\/2 of .*flaky\.sh install failed with exit 5; next try in 0 s$/m);
   assert.match(r.stderr, /^retry: .*flaky\.sh install failed 2 times; last exit 5$/m);
   assert.doesNotMatch(r.stderr, /--with-deps/);
+});
+
+// #1149: GitHub's ubuntu runner has no zsh, and the .agents tests run zsh scripts (owner-gates.sh, rebase-verify.sh). The
+// Agent skill tests job installs it with the same bounded retry as Agent tooling, before its only test step.
+test('1149 Agent skill tests installs zsh with the bounded install retry before running the tests', () => {
+  const job = jobOf(read('ci.yml'), 'agents-tests');
+  const names = steps(job).map(s => s.name);
+  const install = names.indexOf('Install zsh for the skill scripts'), tests = names.indexOf('Test .agents skill scripts');
+  assert.ok(install >= 0 && tests > install, names.join(', '));
+  assert.match(steps(job)[install].body, /^          if command -v zsh >\/dev\/null; then echo 'install: zsh already present'; exit 0; fi$/m);
+  assert.match(steps(job)[install].body, /^          scripts\/ci\/retry\.sh 3 15 sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y zsh$/m);
+  assert.match(steps(job)[tests].body, /^        run: node --test (?!.*retry)/m, 'the test step itself is not retried');
 });
