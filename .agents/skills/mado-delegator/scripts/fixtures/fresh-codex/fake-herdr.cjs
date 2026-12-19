@@ -29,11 +29,14 @@ const hold = point => {
 };
 // orphan: this fake has killed the helper (abortAfterPrompt 'signal'), so it outlives the process the test waits on.
 let orphan = false;
+// i1149-fix2: a state save writes a temporary file beside the state, then renames it over the state, so a reader (the
+// test's state(), another fake call) sees the old or the new state, never a truncated file. The dispatch-audit fake
+// does the same (#1019 fix1).
 const save = () => {
-  const fd = fs.openSync(statePath, 'w');  // as writeFileSync: truncate, then write
+  const tmp = `${statePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state));
   if (orphan) hold('orphan-save');
-  fs.writeSync(fd, JSON.stringify(state));
-  fs.closeSync(fd);
+  fs.renameSync(tmp, statePath);
 };
 const event = value => state.events.push(value);
 const shownCwd = () => (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~');
@@ -195,7 +198,9 @@ switch (action) {
           process.kill(pid, 'SIGTERM');
           orphan = true;
           if (holdDir) process.on('exit', () => fs.writeFileSync(path.join(holdDir, 'orphan-exited'), String(process.pid)));
-          break;
+          // i1149-fix2: the state was saved above, before the kill. Nobody reads this call's output any more, and the
+          // test may already be reading or removing the fixture directory: exit now, with no further write.
+          process.exit(0);
         }
         pid = Number(ppid);
       }
