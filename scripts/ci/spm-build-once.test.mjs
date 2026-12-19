@@ -167,6 +167,25 @@ test('1157 WI-1 parseXunit refuses a testcase without classname or name', () => 
   assert.ok(new XunitFormatError('x') instanceof Error);
 });
 
+test('1157 WI-1 parseXunit refuses a character reference outside Unicode as malformed, not a crash', () => {
+  for (const [xml, message] of [
+    ['<testcase classname="M" name="a(&#x110000;)"/>', 'testcase 1: invalid character reference &#x110000;'],
+    ['<testcase classname="M" name="a()"/><testcase classname="M&#99999999;" name="b()"/>', 'testcase 2: invalid character reference &#99999999;'],
+  ]) assert.throws(() => parseXunit(xml), { name: 'XunitFormatError', message }, xml);
+});
+
+test('1157 WI-1 check reports an out-of-range character reference as malformed xUnit (exit 2)', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'spm-build-once-entity-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'tests.txt'), 'MadoMacUITests.a()\n');
+  writeFileSync(join(dir, 'xunit-swift-testing.xml'), '<testcase classname="MadoMacUITests" name="a(&#x110000;)"/>');
+  const run = spawnSync(process.execPath, [helper, 'check', '--group', 'macui', '--list', join(dir, 'tests.txt'), '--xunit-dir', dir],
+    { encoding: 'utf8' });
+  assert.equal(run.status, 2, run.stderr);
+  assert.equal(run.stderr.split('\n')[0],
+    `spm-build-once: malformed xUnit in ${join(dir, 'xunit-swift-testing.xml')}: testcase 1: invalid character reference &#x110000;`);
+});
+
 test('1157 WI-1 parseXunit round-trip with an independent printer; both parsers agree (property, 200 seeds)', () => {
   for (let seed = 0; seed < 200; seed++) {
     const r = prng(seed);
