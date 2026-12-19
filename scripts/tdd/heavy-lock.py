@@ -400,6 +400,11 @@ def receive_control(control, groups, hosts, session, guardian_fd=None, flock_req
             return
         if not data:
             return
+        received_at = time.time() * 1000
+        received = time.monotonic()
+        forward_ms = 0.0
+        kind = None
+        pid = 0
         fds = array('i')
         for level, kind, payload in ancillary:
             if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
@@ -426,14 +431,18 @@ def receive_control(control, groups, hosts, session, guardian_fd=None, flock_req
                     grant_flock = flock_required
             elif kind == 'host' and pid > 0:
                 os.kill(pid, 0)
+                forward_start = time.monotonic()
                 forwarded = ancestor_control_fd is None or send_control(ancestor_control_fd, request) == b'OK'
+                forward_ms = (time.monotonic() - forward_start) * 1000
                 if forwarded and guardian_send(guardian_fd, 'host', pid):
                     hosts.add(pid)
                     answer = b'OK'
             elif kind == 'host-unknown':
                 if unknown is not None:
                     unknown[0] = True
+                forward_start = time.monotonic()
                 forwarded = ancestor_control_fd is None or send_control(ancestor_control_fd, request) == b'OK'
+                forward_ms = (time.monotonic() - forward_start) * 1000
                 if forwarded and guardian_send(guardian_fd, 'host-unknown'):
                     answer = b'OK'
         except (ValueError, TypeError, OSError, json.JSONDecodeError):
@@ -453,6 +462,11 @@ def receive_control(control, groups, hosts, session, guardian_fd=None, flock_req
                 pass
             finally:
                 os.close(fd)
+        if kind in ('host', 'host-unknown'):
+            # #1152: per-request timing, so a slow registration shows which hop spent the time.
+            print(f'[heavy-lock] control {kind} pid={pid if kind == "host" else 0} answer={"OK" if answer == b"OK" else "NO"} '
+                f'receivedAt={received_at:.0f} forwardMs={forward_ms:.1f} '
+                f'replyMs={(time.monotonic() - received) * 1000:.1f}', file=sys.stderr, flush=True)
 
 
 def publish_status(path, invocation, cleanup, result, timed_out, drain_expired=False):
