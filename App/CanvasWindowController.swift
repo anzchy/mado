@@ -1682,6 +1682,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         navigationTask?.cancel()
         let current = generation
         navigationTask = Task { [self] in
+            lifecycle(.entered, nil)
             var scanStarted = false
             var ended = false // one terminal lifecycle event per task (#600)
             do {
@@ -2263,7 +2264,7 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
             // Reveal the wrapped return item only as far as needed from the saved Grid viewport.
             if currentChanged, let returnedCurrent { gridView.reveal(returnedCurrent) }
         } else { showGrid() }
-        if let window { GridWindowIdentity.showFolder(folder, in: window) }
+        if let window { GridWindowIdentity.showFolder(folder, in: window, realFolder: gridProjection.snapshot?.version.folder) }
     }
     func showGrid(reading: Bool = false) {
         if waitingAccessPosition != nil { showWaitingAccessState(); return }
@@ -2410,7 +2411,7 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
                 gridSearch.setTerm(priorSearchTerm, currentItemID: priorCurrent)
                 gridShell.setSearchTerm(priorSearchTerm)
                 completeGridDisplay(snapshot, currentItemID: priorCurrent, offset: offset)
-                if let window { GridWindowIdentity.showFolder(snapshot.version.folder, in: window) }
+                if let window { GridWindowIdentity.showFolder(snapshot.version.folder, in: window, realFolder: snapshot.version.folder) }
             case .viewer(let file):
                 // A grid preview reopens inside its restored grid; Esc still returns there.
                 presentation.viewerSidebarAvailable = session.canToggleViewerSidebar
@@ -2817,7 +2818,7 @@ extension CanvasWindowController: FolderScanHost {
                 followRecoveryPosition(to: snapshot.version.folder, rootID: snapshot.version.rootID)
                 loadSidebarTree(snapshot.version.folder, rootID: snapshot.version.rootID, count: nil)
                 if session.mode == .browsing, let window {
-                    GridWindowIdentity.showFolder(presentationFolder, in: window)
+                    GridWindowIdentity.showFolder(presentationFolder, in: window, realFolder: snapshot.version.folder)
                 }
             }
             else if previous?.version != snapshot.version {
