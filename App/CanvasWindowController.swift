@@ -223,17 +223,14 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     /// #1061: the Viewer copy uses an independent encoder and writer hook so native tests can hold the operation.
     var editedCopyEngine: any ExportEngine = ExportEncoder()
     var editedCopyWriterHook: ExportWriter.StepHook?
-    var editedCopyTask: Task<SaveEditedCopyResult, Never>? {
-        didSet { editedCopyTaskChanged(editedCopyTask, previous: oldValue) }
-    }
-    /// #1065: the window's Edit Session and its departure (CanvasWindowController+EditSession.swift).
-    let editState = EditSessionWindowState()
+    var editedCopyTask: Task<SaveEditedCopyResult, Never>?
     var editedCopyInFlight: UUID?
     var editedCopySequence: (source: URL, generation: UUID, nextNumber: Int)?
     var editedCopyPanel: (@MainActor (URL, String, UTType, NSWindow?) async -> URL?)?
     var editedCopyFeedback: (@MainActor (SaveEditedCopyResult) -> Void)?
     var annotatePendingLeave: AnnotatePendingLeave?
     var annotatePasteboard: NSPasteboard = .general
+    var annotateTerminateReply: (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
     /// 在访达中显示 on page 39's confirmation; tests record it instead of driving Finder.
     var annotateRevealInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
@@ -327,7 +324,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
             // A viewer page-22 tile has no grid root yet; the empty folder's scan root covers its children.
             guard let self, let rootID = self.gridFolderRoot ?? self.session.folderScan?.sourceSnapshot?.version.rootID
             else { return }
-            guard self.editAllowsImageChange(retry: { [weak self] in self?.gridShell.onSelectFolder?(folder) }) else { return }
+            guard self.annotateAllowsImageChange(retry: { [weak self] in self?.gridShell.onSelectFolder?(folder) }) else { return }
             self.openFolder(folder, rootID: rootID)
         }
         gridShell.session = session
@@ -402,7 +399,6 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         gridShell.mainContent.addSubview(lostAccessView)
         observeAccessMotionPolicy()
         observeAnnotateMode()
-        observeEditSessionInputs()
         content.addSubview(stateHost, positioned: .above, relativeTo: gridShell)
         content.addSubview(inspectorHost, positioned: .above, relativeTo: stateHost)
         content.addSubview(chromeOverlay, positioned: .above, relativeTo: inspectorHost)
@@ -1591,7 +1587,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func openRecent(_ folder: RecentFolder) {
-        guard editAllowsImageChange(retry: { [weak self] in self?.openRecent(folder) }) else { return }
+        guard annotateAllowsImageChange(retry: { [weak self] in self?.openRecent(folder) }) else { return }
         // A folder entry records the File Preview Set before ending it, so Cancel Reading can walk it again.
         inputIntent.invalidate()
         let operation = accessIntent.begin()
@@ -1610,7 +1606,6 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func openGrantedFolder(_ folder: URL) {
-        guard editAllowsImageChange(retry: { [weak self] in self?.openGrantedFolder(folder) }) else { return }
         inputIntent.invalidate()
         let operation = accessIntent.begin()
         showWindow(nil)
@@ -2697,10 +2692,7 @@ extension CanvasWindowController: AccessRecoveryHost {
 extension CanvasWindowController: ViewerInputHost {
     /// #694: `annotate` is a Capture from the thumbnail's 标注; it enters Annotate Mode once it shows.
     func openInput(_ urls: [URL], annotate: URL? = nil) {
-        // #1065: the image already shown, with unsaved edits, is not opened again (that would drop them).
-        if annotate == nil, urls.count == 1, editState.session?.snapshot.isDirty == true,
-           urls[0].standardizedFileURL == session.imageLoader.fileURL?.standardizedFileURL { return }
-        guard editAllowsImageChange(retry: { [weak self] in self?.openInput(urls, annotate: annotate) }) else { return }
+        guard annotateAllowsImageChange(retry: { [weak self] in self?.openInput(urls, annotate: annotate) }) else { return }
         if let annotate { requestAnnotateOnShow(annotate) }
         let operation = inputIntent.begin()
         Task { [weak self] in

@@ -33,8 +33,8 @@ enum FolderRegrantPurpose {
 
 /// The native surfaces Annotate Mode asks through; tests replace them.
 @MainActor protocol AnnotateNativeUI: AnyObject {
-    /// 保存副本/不保存/取消 for unsaved edits (#1065: the one departure alert).
-    func askToLeave(_ prompt: EditDeparturePrompt, window: NSWindow?,
+    /// 存储/不存储/取消 for unsaved marks.
+    func askToLeave(_ reason: AnnotateLeaveReason, window: NSWindow?,
                     answer: @escaping @MainActor (AnnotateLeaveChoice) -> Void)
     /// A save panel prefilled with the original's folder and the planned name; nil when cancelled.
     func chooseSaveLocation(folder: URL, name: String, type: UTType, window: NSWindow?) async -> URL?
@@ -56,19 +56,31 @@ struct AnnotatePendingLeave {
     var value: Bool?
 }
 
-/// The native surfaces: the departure alert, a standard NSSavePanel and failure alert. Page 39's confirmation
-/// (`InWindowAnnotateUI`) falls back to the announcement when the window has no content.
+/// The native surfaces: a standard NSSavePanel and failure alert. Page 39's sheet and confirmation
+/// (`InWindowAnnotateUI`) fall back to the alert and the announcement when the window has no content.
 @MainActor final class AlertAnnotateUI: AnnotateNativeUI {
-    /// The shared departure alert (#1065), run on its own when no window controller asks.
-    func askToLeave(_ prompt: EditDeparturePrompt, window: NSWindow?,
+    func askToLeave(_ reason: AnnotateLeaveReason, window: NSWindow?,
                     answer: @escaping @MainActor (AnnotateLeaveChoice) -> Void) {
-        let alert = EditDepartureAlert.make(prompt, localize: EditDepartureAlert.localized)
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Save the annotated copy before leaving?")
+        alert.informativeText = String(localized: "Your marks will be lost if you don't save them.")
+        alert.addButton(withTitle: String(localized: "Save"))
+        alert.addButton(withTitle: String(localized: "Don't Save"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         if let window, window.isVisible {
             alert.beginSheetModal(for: window) { response in
-                MainActor.assumeIsolated { answer(EditDepartureAlert.choice(for: response)) }
+                MainActor.assumeIsolated { answer(Self.choice(response)) }
             }
         } else {
-            answer(EditDepartureAlert.choice(for: alert.runModal()))
+            answer(Self.choice(alert.runModal()))
+        }
+    }
+
+    nonisolated static func choice(_ response: NSApplication.ModalResponse) -> AnnotateLeaveChoice {
+        switch response {
+        case .alertFirstButtonReturn: .save
+        case .alertSecondButtonReturn: .discard
+        default: .cancel
         }
     }
 
@@ -149,8 +161,7 @@ extension CanvasWindowController {
         let responder = window?.firstResponder
         let fromOCREditor = recogniseTextAdapter.panelEditor.map { responder === $0 } ?? false
         let isOtherTextInput = responder is NSTextInputClient && !fromOCREditor
-        guard !session.isAnnotating, !isOtherTextInput, window?.attachedSheet == nil,
-              !editsHeldForSave else { return false }
+        guard !session.isAnnotating, !isOtherTextInput, window?.attachedSheet == nil else { return false }
         guard fromOCREditor else { return session.canEnterAnnotateMode }
         // #687 fix r5 (F5): a composition belongs to the input method; entry would drop it.
         if recogniseTextAdapter.isComposing { return false }
@@ -159,7 +170,7 @@ extension CanvasWindowController {
         return AnnotateModeState.canEnter(mode: session.mode, hasImage: hasImage, status: session.imageStatus, focus: .canvas)
     }
     var canSaveAnnotatedCopyFromMenu: Bool {
-        (session.canSaveAnnotatedCopy || annotatePendingText) && window?.attachedSheet == nil && !departureAlertShown
+        (session.canSaveAnnotatedCopy || annotatePendingText) && window?.attachedSheet == nil && !annotateSheetShown
     }
 
     /// #692: text being typed that ⌘S would commit first, so the first text mark can be saved straight away.
@@ -280,12 +291,12 @@ extension CanvasWindowController {
     }
 
     /// Keys inside Annotate Mode: the tool letters V A R T H P N, ⌫/⌦, Esc, ⌘Z/⇧⌘Z, and ←/→/↑/↓ nudging the
-    /// selected mark (never changing images). While the departure alert is up it takes every key (#1065); while text is typed
+    /// selected mark (never changing images). While page 39's sheet is up it takes every key; while text is typed
     /// every plain key goes to the text and Esc only ends the typing; Esc during a drag only cancels it (#692).
     /// nil leaves the key to browsing.
     func consumeAnnotateKey(_ event: NSEvent) -> Bool? {
         guard session.isAnnotating, window?.attachedSheet == nil, !menuTracking() else { return nil }
-        if departureAlertShown { return true }
+        if consumeAnnotateSheetKey(event) { return true }
         let plain = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
         if let overlay = annotateViews.overlay, overlay.isEditingText {
             guard plain else { return nil }
@@ -353,8 +364,10 @@ extension CanvasWindowController {
     /// The menu's bare Esc reaches `route` before the window sees the key.
     func routeAnnotateEscape() -> Bool {
         guard session.isAnnotating else { return false }
-        // The departure alert answers its own Esc; nothing behind it sees one.
-        if departureAlertShown { return true }
+        if let sheet = annotateViews.sheet {
+            sheet.cancelButton.performClick(nil)
+            return true
+        }
         // #692 fix r1: a composing field keeps the Esc; it is used up here so browsing never sees it.
         if annotateViews.overlay?.isEditingText == true, annotateComposing { return true }
         // #692: Esc first ends the typing, then a drag; only then does it leave.
@@ -374,11 +387,26 @@ extension CanvasWindowController {
         return true
     }
 
+    /// ⌘Q and the Dock's Quit: asks while marks are unsaved and replies once answered (and saved).
+    func annotateShouldTerminate() -> NSApplication.TerminateReply {
+        guard session.isAnnotating else { return .terminateNow }
+        let answer = AnnotateSyncAnswer()
+        leaveAnnotateMode(.quitApp, proceed: { [weak self] in
+            if answer.waiting { answer.value = true } else { self?.annotateTerminateReply(true) }
+        }, refused: { [weak self] in
+            if answer.waiting { answer.value = false } else { self?.annotateTerminateReply(false) }
+        })
+        answer.waiting = false
+        switch answer.value {
+        case true?: return .terminateNow
+        case false?: return .terminateCancel
+        case nil: return .terminateLater
+        }
+    }
+
     /// The close button and ⌘W: asks while marks are unsaved; 存储 closes the window once the copy is written.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         session.dropAnnotateOnShow(.windowClosed)
-        // #1065: the viewer's unsaved edits (with any marks) ask through the shared departure first.
-        if let decided = editShouldClose() { return decided }
         guard session.isAnnotating else { return true }
         let answer = AnnotateSyncAnswer()
         leaveAnnotateMode(.closeWindow, proceed: { [weak self] in
@@ -388,11 +416,9 @@ extension CanvasWindowController {
         return answer.value == true
     }
 
-    /// One leave at a time: a second request while a prompt or a save is pending is refused. `intercept` sees the
-    /// answer first; true turns it into 取消 (#1065: 保存副本 cannot write marks and a rotation together).
+    /// One leave at a time: a second request while a prompt or a save is pending is refused.
     func leaveAnnotateMode(_ reason: AnnotateLeaveReason, proceed: @escaping @MainActor () -> Void,
-                           refused: @escaping @MainActor () -> Void = {},
-                           intercept: (@MainActor (AnnotateLeaveChoice) -> Bool)? = nil) {
+                           refused: @escaping @MainActor () -> Void = {}) {
         guard annotatePendingLeave == nil, session.annotateMode?.isSaving != true else { refused(); return }
         commitAnnotateText()
         defer { syncAnnotateUI() }
@@ -400,10 +426,8 @@ extension CanvasWindowController {
         case .proceed: proceed()
         case .ask:
             annotatePendingLeave = AnnotatePendingLeave(proceed: proceed, refused: refused)
-            annotateUI.askToLeave(EditDeparturePrompt(fileName: session.imageLoader.fileURL?.lastPathComponent ?? "",
-                                                      reason: reason), window: window) { [weak self] choice in
-                guard let self else { return refused() }
-                let choice = intercept?(choice) == true ? .cancel : choice
+            annotateUI.askToLeave(reason, window: window) { [weak self] choice in
+                guard let self else { return }
                 self.finishAnnotateLeave(self.session.resolveAnnotatePrompt(choice))
             }
         case .saving, .refused: refused()
@@ -489,8 +513,9 @@ extension CanvasWindowController {
     }
 
     /// The copy's name: a fresh listing of the folder (inside an Access Root) plus this window's own saves, which a
-    /// File Grant cannot list.
-    func annotatePlannedCopyName(for source: URL, services: AccessServices, root: AccessRootID?) async -> AnnotatedCopyName {
+    /// File Grant cannot list. `preferring` keeps a name shown earlier while it is still free (gpt M1, opus M2).
+    func annotatePlannedCopyName(for source: URL, services: AccessServices, root: AccessRootID?,
+                                 preferring preferred: AnnotatedCopyName? = nil) async -> AnnotatedCopyName {
         let folder = source.deletingLastPathComponent()
         var existing = annotateViews.savedNames
         if let root {
@@ -499,17 +524,20 @@ extension CanvasWindowController {
             }) ?? []
         }
         return AnnotatedCopyPlan.name(for: source.lastPathComponent, existing: existing,
-                                      writableTypes: ImageIOWritableTypes.all)
+                                      writableTypes: ImageIOWritableTypes.all, preferring: preferred)
     }
 
     private func runAnnotatedCopySave(_ request: AnnotateSaveRequest) async -> AnnotateSaveResult {
         guard let source = request.fileURL else { return .failed(.sourceMissing) }
+        // The name the unsaved-marks sheet showed, if 存储 answered it.
+        let shown = annotateViews.shownName
+        annotateViews.shownName = nil
         do throws(AnnotatedCopyError) {
             let (services, access, root) = try await annotateAccess(source)
             let flat = try await annotateFlattened(source, marks: request.marks, crop: request.crop, services: services,
                                                   access: access)
             let folder = source.deletingLastPathComponent()
-            let planned = await annotatePlannedCopyName(for: source, services: services, root: root)
+            let planned = await annotatePlannedCopyName(for: source, services: services, root: root, preferring: shown)
             let writer = AnnotatedCopyWriter(leases: services.files)
             switch request.destination(folder: folder, name: planned.name, access: root == nil ? .fileGrant : .accessRoot) {
             case .direct:
@@ -611,36 +639,35 @@ extension CanvasWindowController: AnnotateSaveHost {
 
 extension CanvasWindowController: NSMenuItemValidation {
     /// Edit › Undo/Redo/Copy reach the window controller only when no text field claims them.
-    /// The departure alert blocks them like a native sheet would (#1065). Outside Annotate Mode they step the window's undo
+    /// Page 39's sheet blocks them like a native sheet would. Outside Annotate Mode they step the window's undo
     /// manager, which holds the viewer's rotations (#1048 fix1); in Annotate Mode they step the marks.
     @objc func undo(_ sender: Any?) {
-        guard !departureAlertShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
-        // #1065 fix1: a rotation's Undo waits while its Save Copy or departure runs.
-        guard session.isAnnotating else { if !editsHeldForSave { window?.undoManager?.undo() }; return }
+        guard !annotateSheetShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
+        guard session.isAnnotating else { window?.undoManager?.undo(); return }
         session.undoAnnotation()
         syncAnnotateUI()
     }
     @objc func redo(_ sender: Any?) {
-        guard !departureAlertShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
-        guard session.isAnnotating else { if !editsHeldForSave { window?.undoManager?.redo() }; return }
+        guard !annotateSheetShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
+        guard session.isAnnotating else { window?.undoManager?.redo(); return }
         session.redoAnnotation()
         syncAnnotateUI()
     }
     @objc func copy(_ sender: Any?) {
-        guard !departureAlertShown else { return }
+        guard !annotateSheetShown else { return }
         copyAnnotatedImage()
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         // While text is typed, Undo and Redo belong to the text, never to the marks (#692); during a held move or
         // resize they are off (#692 fix r1).
-        let blocked = departureAlertShown || annotateViews.overlay?.isEditingText == true || annotateDragging
+        let blocked = annotateSheetShown || annotateViews.overlay?.isEditingText == true || annotateDragging
         let state = blocked ? nil : session.annotateMode
         if !blocked, !session.isAnnotating {
             // #1048 fix1: outside Annotate Mode, Undo/Redo follow the window's undo manager (the rotations).
             switch item.action {
-            case #selector(undo(_:)): return !editsHeldForSave && window?.undoManager?.canUndo == true
-            case #selector(redo(_:)): return !editsHeldForSave && window?.undoManager?.canRedo == true
+            case #selector(undo(_:)): return window?.undoManager?.canUndo == true
+            case #selector(redo(_:)): return window?.undoManager?.canRedo == true
             default: break
             }
         }
