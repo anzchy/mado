@@ -805,11 +805,108 @@ test('1149 WI-1 CI runs both .agents test globs serially in an ungated ubuntu jo
   for (const glob of ['.agents/skills/mado-delegator/scripts/*.test.mjs', '.agents/skills/mado-verify/tests/*.test.mjs'])
     assert.ok(run.split(/\s+/).includes(glob), glob);
   for (const step of job.split(/\n      - /).slice(1)) assert.doesNotMatch(step, /^ {8}if:/m, `no step condition: ${step.split('\n')[0]}`);
-  // #1149 fix1: the ubuntu runner sets no TMPDIR, so os.tmpdir() is /tmp, which the fixtures refuse on purpose (#941).
-  // The test step points TMPDIR at the runner's own temp directory, outside /tmp (runner is a step-level context only).
-  const testStep = job.split(/\n      - /).find(step => /node --test /.test(step)) ?? '';
-  const env = /^ {8}env:\n((?: {10}.*\n)+)/m.exec(testStep)?.[1] ?? '';
-  assert.match(env, /^ {10}TMPDIR: \$\{\{ runner\.temp \}\}$/m, 'the node --test step sets TMPDIR to runner.temp');
+  // #1149 fix1 (amended): the ubuntu runner sets no TMPDIR, so os.tmpdir() is /tmp, which the fixtures refuse on purpose
+  // (#941). A step after the zsh install and before the tests makes a TMPDIR under $RUNNER_TEMP, refuses /tmp, and
+  // exports it through $GITHUB_ENV. No step env and no ${{ in it; the test step keeps its single-line run and no env.
+  const steps = job.split(/\n      - /).slice(1);
+  const names = steps.map(step => /^name: (.*)$/m.exec(step)?.[1]);
+  const at = name => names.indexOf(name);
+  assert.ok(at(TMPDIR_STEP) > at('Install zsh for the skill scripts') && at('Install zsh for the skill scripts') >= 0, names.join(' | '));
+  assert.equal(at('Test .agents skill scripts'), at(TMPDIR_STEP) + 1, names.join(' | '));
+  const scratch = steps[at(TMPDIR_STEP)];
+  assert.doesNotMatch(scratch, /^ {8}(env|if|shell|working-directory):/m);
+  assert.ok(!scratch.includes('${{'), 'no expression in the scratch step');
+  const script = tmpdirStepScript(job);
+  assert.match(script, /mktemp -d "\$RUNNER_TEMP\//);
+  assert.match(script, /realpath /);
+  assert.match(script, /\/private\/tmp/, 'refuses the macOS spelling too');
+  assert.match(script, /^echo "TMPDIR=\$real" >> "\$GITHUB_ENV"$/m);
+  const testStep = steps[at('Test .agents skill scripts')];
+  assert.doesNotMatch(testStep, /^ {8}env:/m, 'the test step has no env');
+  assert.match(testStep, /^ {8}run: node --test /m, 'the test step keeps its single-line run');
+});
+
+const TMPDIR_STEP = 'Make a TMPDIR outside /tmp';
+function tmpdirStepScript(job) {
+  const step = job.split(/\n      - /).find(s => s.startsWith(`name: ${TMPDIR_STEP}\n`)) ?? '';
+  const block = /^ {8}run: \|\n((?: {10}.*\n?|\n)+)/m.exec(step)?.[1] ?? '';
+  return block.split('\n').map(line => line.slice(10)).join('\n');
+}
+
+// #1149 fix1 (amended): run the step's own script with bash -eo pipefail as GitHub does. Stand-in realpath/mktemp
+// let it see real paths that cannot be created here; the /tmp comparison is by path component, so /tmp-x passes.
+test('1149 WI-6 the TMPDIR step exports a writable dir under RUNNER_TEMP and refuses /tmp by path component', t => {
+  const ci = fs.readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8');
+  const job = /\n  agents-tests:\n([\s\S]*?)(?=\n  [A-Za-z0-9_-]+:\n|$)/.exec(ci)?.[1] ?? '';
+  const script = tmpdirStepScript(job);
+  assert.ok(script.trim(), `ci.yml agents-tests has a "${TMPDIR_STEP}" step with a run block`);
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1149-tmpdir-')));
+  t.after(() => { spawnSync('chmod', ['-R', 'u+w', dir]); fs.rmSync(dir, { recursive: true, force: true }); });
+  const fakes = path.join(dir, 'fakes');
+  fs.mkdirSync(fakes);
+  fs.writeFileSync(path.join(fakes, 'realpath'), '#!/bin/sh\nprintf "%s\\n" "$FAKE_REAL"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(fakes, 'mktemp'), '#!/bin/sh\nprintf "%s\\n" "$FAKE_MKTEMP"\n', { mode: 0o755 });
+  let n = 0;
+  const run = (env, { fakeReal, fakeMktemp } = {}) => {
+    const runnerTemp = path.join(dir, `rt-${++n}`);
+    fs.mkdirSync(runnerTemp);
+    const ghEnv = path.join(dir, `github-env-${n}`);
+    fs.writeFileSync(ghEnv, '');
+    const fake = fakeReal !== undefined || fakeMktemp !== undefined;
+    const r = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+      encoding: 'utf8',
+      env: { PATH: fake ? `${fakes}:${process.env.PATH}` : process.env.PATH, RUNNER_TEMP: runnerTemp, GITHUB_ENV: ghEnv,
+        FAKE_REAL: fakeReal ?? '', FAKE_MKTEMP: fakeMktemp ?? path.join(runnerTemp, 'made'), ...env },
+    });
+    if (fake && fakeMktemp === undefined) fs.mkdirSync(path.join(runnerTemp, 'made'), { recursive: true });
+    return { ...r, runnerTemp, exported: fs.readFileSync(ghEnv, 'utf8') };
+  };
+
+  // Real tools: a fresh agent-skill-tests.* directory directly under RUNNER_TEMP, exported by its real path.
+  const ok = run({});
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  const m = /^TMPDIR=(.+)\n$/.exec(ok.exported);
+  assert.ok(m, `one TMPDIR line in GITHUB_ENV: ${JSON.stringify(ok.exported)}`);
+  assert.equal(path.dirname(m[1]), fs.realpathSync(ok.runnerTemp));
+  assert.match(path.basename(m[1]), /^agent-skill-tests\./);
+  assert.ok(fs.statSync(m[1]).isDirectory());
+  assert.equal(run({}).exported === ok.exported, false, 'each run makes its own directory');
+
+  // RUNNER_TEMP unset: refused, nothing exported.
+  const unset = run({ RUNNER_TEMP: '' });
+  assert.notEqual(unset.status, 0);
+  assert.equal(unset.exported, '');
+
+  // A real path that is /tmp or /private/tmp, or inside them, is refused and nothing is exported.
+  for (const real of ['/tmp', '/tmp/', '/tmp/x', '/tmp/a/b', '/private/tmp', '/private/tmp/x']) {
+    const made = path.join(dir, `made-${++n}`);
+    fs.mkdirSync(made);
+    const r = run({}, { fakeReal: real, fakeMktemp: made });
+    assert.notEqual(r.status, 0, real);
+    assert.match(r.stdout + r.stderr, /under \/tmp/, real);
+    assert.equal(r.exported, '', real);
+  }
+  // Other names that only start like /tmp pass.
+  for (const real of ['/tmp-x/s', '/tmpx', '/private/tmpx/s', '/var/tmp/s', '/home/runner/work/_temp/agent-skill-tests.ab12']) {
+    const made = path.join(dir, `made-${++n}`);
+    fs.mkdirSync(made);
+    const r = run({}, { fakeReal: real, fakeMktemp: made });
+    assert.equal(r.status, 0, `${real}: ${r.stdout}${r.stderr}`);
+    assert.equal(r.exported, `TMPDIR=${real}\n`, real);
+  }
+  // Not a directory, or not writable: refused.
+  const file = path.join(dir, 'a-file');
+  fs.writeFileSync(file, '');
+  const notDir = run({}, { fakeReal: '/home/runner/x', fakeMktemp: file });
+  assert.notEqual(notDir.status, 0);
+  assert.equal(notDir.exported, '');
+  if (process.getuid?.() !== 0) {
+    const ro = path.join(dir, 'read-only');
+    fs.mkdirSync(ro, { mode: 0o555 });
+    const r = run({}, { fakeReal: '/home/runner/y', fakeMktemp: ro });
+    assert.notEqual(r.status, 0);
+    assert.equal(r.exported, '');
+  }
 });
 
 // #1149 WI-2 (#1148 M1): a workflow that a manual dispatch can start must run, on a dispatch, every lane file it runs on a
