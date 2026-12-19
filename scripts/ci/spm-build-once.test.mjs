@@ -308,6 +308,7 @@ test('1157 WI-2 unfiltered strictness: every single mutation refused, every perm
     ];
     for (const [xunit, named] of mutants) {
       if (xunit.length === slice.length && xunit.every((id, k) => id === perm[k])) continue;
+      if (!xunit.length) continue; // an empty run is refused as exactly "no testcases" (the refusal-row case)
       const result = checkGroup({ listIds: list, xunit: xunit.map(id => xcase(id)), group });
       assert.equal(result.ok, false, `seed ${seed} mutant naming ${named}`);
       assert.ok(result.reasons.join('\n').includes(named), `seed ${seed}: ${result.reasons} should name ${named}`);
