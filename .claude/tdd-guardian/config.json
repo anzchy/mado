@@ -778,6 +778,42 @@
       "gateOn": ["manual"],
       "coverage": "none",
       "timeoutMs": 120000
+    },
+    {
+      "name": "spm-build-once-wi1-node",
+      "description": "Manual #1157 option D WI-1 receipts: spm-build-once parseTestList and parseXunit (spm-build-once.test.mjs, tests named 1157 WI-1).",
+      "command": "node scripts/tdd/node-lane.mjs '--test-name-pattern=^1157 WI-1 ' scripts/ci/spm-build-once.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "spm-build-once-wi2-node",
+      "description": "Manual #1157 option D WI-2 receipts: spm-build-once groupSlice, checkGroup and verdict (spm-build-once.test.mjs, tests named 1157 WI-2).",
+      "command": "node scripts/tdd/node-lane.mjs '--test-name-pattern=^1157 WI-2 ' scripts/ci/spm-build-once.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "spm-build-once-wi3-node",
+      "description": "Manual #1157 option D WI-3 receipts: spm-build-once the check and verdict CLI (spm-build-once.test.mjs, tests named 1157 WI-3).",
+      "command": "node scripts/tdd/node-lane.mjs '--test-name-pattern=^1157 WI-3 ' scripts/ci/spm-build-once.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "spm-build-once-wi4-node",
+      "description": "Manual #1157 option D WI-4 receipts: spm-build-once the merged SwiftPM job shape in ci.yml (fenced until #1149 merges) (spm-build-once.test.mjs, tests named 1157 WI-4).",
+      "command": "node scripts/tdd/node-lane.mjs '--test-name-pattern=^1157 WI-4 ' scripts/ci/spm-build-once.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
     }
   ],
   "coverageThresholds": {

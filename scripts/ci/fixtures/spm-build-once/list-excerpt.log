@@ -1,0 +1,12 @@
+[0/1] Planning build
+Building for debugging...
+Build complete! (0.41s)
+
+MadoApplicationTests.FolderOpenFirstByNameTests/cancelDuringReadingRejectsLateCompletion()
+MadoCoreTests.CanvasDecodePolicyTests/zoomSequenceNeedsOnlyPreviewAndOneDetailDecode()
+MadoInfrastructureTests.InspectorTransientPinOwnershipTests/issue194Fix1AcceptedInspectorPinAcquiresThenBalances(startingHolders:)
+MadoInfrastructureTests.measureRealPhotoDecodesAndConcurrency()
+MadoInfrastructureTests.p303UnopenableIndexCannotDeliverPixels()
+MadoMacUITests.AnnotationMarkedTextEscapeTests/issue692MarkedTextEscapeDropsTheCompositionNotTheText()
+MadoMacUITests.canvasViewClipsEnlargedImageToItsFrame()
+MadoMacUITests.page22SubfolderTilesFollowPinnedCSS()

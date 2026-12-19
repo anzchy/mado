@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="TestResults" errors="0" tests="5" failures="1" skipped="1" time="13.8393965">
+    <testcase classname="MadoInfrastructureTests" name="p303UnopenableIndexCannotDeliverPixels()" time="3.999947959" />
+    <testcase classname="MadoInfrastructureTests.InspectorTransientPinOwnershipTests" name="issue194Fix1AcceptedInspectorPinAcquiresThenBalances(startingHolders:)" time="4.148712333" />
+    <testcase classname="MadoInfrastructureTests" name="measureRealPhotoDecodesAndConcurrency()" >
+      <skipped />
+    </testcase>
+    <testcase classname="MadoApplicationTests.FolderOpenFirstByNameTests" name="cancelDuringReadingRejectsLateCompletion()" time="0.5">
+      <failure message="Expectation failed: (state → .open) == .reading &lt;testcase&gt;" />
+    </testcase>
+    <testcase classname="MadoCoreTests.CanvasDecodePolicyTests" name="zoomSequenceNeedsOnlyPreviewAndOneDetailDecode()" time="0.01" />
+  </testsuite>
+</testsuites>
