@@ -82,15 +82,15 @@ test('every device test file and case is assigned to exactly one unfiltered CI l
   assert.equal(portable.split('\n')[1],
     'node --test ' + lanes.portableNode.map(name => 'scripts/device/tests/' + name).join(' '));
   assert.equal(portable.split('\n').length, 2, 'no filtered or masked collection');
-  const nativeJob = job('.github/workflows/ci.yml', 'package-tests');
-  assert.match(nativeJob, /^    name: Package tests \(non-UI\)$/m);
-  assert.match(nativeJob, /^    runs-on: macos-26$/m);
-  assert.equal(runBlock(step(nativeJob, 'Test macOS device tools')),
+  // #1148 (#1145 1a): the macOS lane is ledger-check, the ungated macOS job, so every pull request runs it; the
+  // native-only package-tests no longer carries the step.
+  const macJob = job('.github/workflows/ci.yml', 'ledger-check');
+  assert.match(macJob, /^    name: Ledger HTML check$/m);
+  assert.match(macJob, /^    runs-on: macos-26$/m);
+  assert.doesNotMatch(macJob, /^    if:/m, 'no job condition filters the macOS lane');
+  assert.equal(runBlock(step(macJob, 'Test macOS device tools')),
     'node --test scripts/device/tests/macos.test.cjs');
-  const names = [...nativeJob.matchAll(/^      - name: (.+)$/gm)].map(match => match[1]);
-  const at = names.indexOf('Watchdog script tests');
-  assert.deepEqual(names.slice(at, at + 3),
-    ['Watchdog script tests', 'Test macOS device tools', 'Set up Xcode']);
+  assert.doesNotMatch(job('.github/workflows/ci.yml', 'package-tests'), /Test macOS device tools|macos\.test\.cjs/);
   // Whole files are passed to runners without name filters: every declared case
   // inherits its file's sole lane. Preserve all 14 original Node names as well.
   const original = [...caseNames('device.test.cjs'), ...caseNames('macos.test.cjs')];
