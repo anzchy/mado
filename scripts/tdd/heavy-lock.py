@@ -70,6 +70,18 @@ def scan_output(query, timeout, service=None):
     if service is None:
         output, _ = query.communicate(timeout=timeout)
         return output
+    try:
+        return serviced_scan(query, timeout, service)
+    except BaseException:
+        # Whatever escapes (a timeout, an error while serving a request) never leaves the scan child
+        # running; the caller turns it into an unknown snapshot (#1152 review L2).
+        if query.poll() is None:
+            query.kill()
+        query.communicate()
+        raise
+
+
+def serviced_scan(query, timeout, service):
     deadline = time.monotonic() + timeout
     chunks = {query.stdout.fileno(): [], query.stderr.fileno(): []}
     pending = list(chunks)
