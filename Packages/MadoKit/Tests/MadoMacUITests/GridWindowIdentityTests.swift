@@ -68,10 +68,14 @@ import MadoApplication
         #expect(window.representedURL?.standardizedFileURL.path == actual.path, "\(kind): proxy must be the real folder")
         #expect(window.title == "link", "\(kind): title keeps the link's name")
     }
-    // Direct: the given URL itself, unchanged.
+    // Direct: the given URL itself, unchanged. i600-audfix1 L6: `actual` resolves to a URL equal to itself, so it
+    // cannot tell "keeps the given URL" from "always uses the resolved one"; `<base>/../<base name>/actual` names the
+    // same folder (same last component) in a different text, so only the given URL itself passes.
+    let direct = URL(fileURLWithPath: base.path + "/../" + base.lastPathComponent + "/actual", isDirectory: true)
+    #expect(direct.absoluteString != actual.absoluteString, "fixture: the direct input must differ in text")
     window.representedURL = nil
-    GridWindowIdentity.showFolder(actual, in: window)
-    #expect(window.representedURL == actual, "direct: proxy is the given URL")
+    GridWindowIdentity.showFolder(direct, in: window)
+    #expect(window.representedURL?.absoluteString == direct.absoluteString, "direct: proxy is the given URL")
     #expect(window.title == "actual", "direct: title")
     // A caller that already holds the canonical folder passes it; it is used as is, not resolved again.
     let held = URL(fileURLWithPath: "/held/canonical-600", isDirectory: true)
@@ -79,8 +83,8 @@ import MadoApplication
     #expect(window.representedURL == held, "symlink with realFolder: proxy is the folder the caller passed")
     #expect(window.title == "link", "symlink with realFolder: title")
     // When the held canonical folder names the same path, a direct folder still keeps its own URL.
-    GridWindowIdentity.showFolder(actual, in: window, realFolder: URL(fileURLWithPath: actual.path))
-    #expect(window.representedURL == actual, "direct with realFolder: proxy is the given URL")
+    GridWindowIdentity.showFolder(direct, in: window, realFolder: URL(fileURLWithPath: actual.path))
+    #expect(window.representedURL?.absoluteString == direct.absoluteString, "direct with realFolder: proxy is the given URL")
 }
 
 /// #600 option A through `enterFolder`: the first identity of a symlinked folder already points at the real folder.
