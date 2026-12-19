@@ -805,6 +805,11 @@ test('1149 WI-1 CI runs both .agents test globs serially in an ungated ubuntu jo
   for (const glob of ['.agents/skills/mado-delegator/scripts/*.test.mjs', '.agents/skills/mado-verify/tests/*.test.mjs'])
     assert.ok(run.split(/\s+/).includes(glob), glob);
   for (const step of job.split(/\n      - /).slice(1)) assert.doesNotMatch(step, /^ {8}if:/m, `no step condition: ${step.split('\n')[0]}`);
+  // #1149 fix1: the ubuntu runner sets no TMPDIR, so os.tmpdir() is /tmp, which the fixtures refuse on purpose (#941).
+  // The test step points TMPDIR at the runner's own temp directory, outside /tmp (runner is a step-level context only).
+  const testStep = job.split(/\n      - /).find(step => /node --test /.test(step)) ?? '';
+  const env = /^ {8}env:\n((?: {10}.*\n)+)/m.exec(testStep)?.[1] ?? '';
+  assert.match(env, /^ {10}TMPDIR: \$\{\{ runner\.temp \}\}$/m, 'the node --test step sets TMPDIR to runner.temp');
 });
 
 // #1149 WI-2 (#1148 M1): a workflow that a manual dispatch can start must run, on a dispatch, every lane file it runs on a
