@@ -45,6 +45,10 @@ Design background: [heavy-lock-contract.md](heavy-lock-contract.md).
   - With any extra argument it is **not** the diagnostic: `heavy-lock.sh status --json` queues and runs a command named `status` and fails (probed: exit 70, `No such file or directory: 'status'`). That failed run leaves its guardian `.owner` and `.log` behind; the guardian has exited, and a later `status` lists no holder. Such leftovers are reported, not deleted (see Who may unlink). Call it with that one argument only.
   - An empty `holders` list does not prove the kernel lock is free, and it is not permission to start work beside the lock.
 - **GUI status**: `gui-lock.sh status` prints `FREE`, or `HELD:` followed by the owner lines.
+- **Mado-internal registration modes (#1152 note).** `--register-host <pid>`, `--mark-host-unknown` and, since #1152, `--control-client` serve Mado's hosted App tests; RClick and mdpro need none of them.
+  - An argv of exactly `--control-client` is this mode, never a command. Without an inherited `MADO_HEAVY_CONTROL_FD` socket it exits 70 before any output and never queues for the lock.
+  - It is a persistent form of the two one-shot modes: it reads `{"id","kind":"host","pid"}` or `{"id","kind":"host-unknown"}` lines on stdin and sends each to the parent supervisor as the same control message, with the same private reply socket and 2 s wait. The wire and guardian protocols are unchanged.
+  - Supervisors now answer control requests while a process scan runs (the scan keeps its 1 s timeout), and write one stderr line `[heavy-lock] control <host|host-unknown> pid=… answer=… receivedAt=… forwardMs=… replyMs=…` per host request. Group admission (nesting) is unchanged and writes no such line.
 - **Optional diagnostics.** A consumer may ignore both:
   - The lock-age alert: `$MADO_HEAVY_ALERT_DIR/lock-alerts/<id>.json` plus `attention.log`, default directory `~/.mado/herdr/delegator`. Without `MADO_HEAVY_ALERT_DIR`, it is written only for the machine lock path.
   - The status JSON above.
