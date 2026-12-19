@@ -3,6 +3,9 @@
 /// number and a step name, never a path.
 struct FolderOpenLifecycleEvent: Equatable, Sendable, CustomStringConvertible {
     enum Kind: String, Sendable {
+        /// The scan task's first instruction, before it builds anything (i600-instr: "created but never entered"
+        /// reads apart from "entered, then slow"). Only openFolder's scan task reports it.
+        case entered
         /// The task began running on the main actor.
         case started
         /// The folder scan was handed to the scanner.

@@ -93,7 +93,7 @@ func issue600LifecycleRecordsAnOpenFromGrantToScanCompletion() async throws {
     rig.controller.openGrantedFolder(rig.folder)
     let done = try await rig.until { rig.complete && rig.events.contains("scan#2 completed") }
     #expect(done, "events: \(rig.events)")
-    #expect(rig.events == ["grant#1 started", "grant#1 completed", "scan#2 started", "scan#2 scan-began", "scan#2 completed"])
+    #expect(rig.events == ["grant#1 started", "grant#1 completed", "scan#2 entered", "scan#2 started", "scan#2 scan-began", "scan#2 completed"])
 }
 
 /// F2 task-cancelled: a second open while the first open's scan task waits for its services cancels that task.
@@ -146,6 +146,6 @@ func issue600LifecycleRefusedScanEndsWithItsRejectionOnly() async throws {
     #expect(try await rig.until { rig.events.contains("scan#2 rejected authority-rejected") }, "events: \(rig.events)")
     let end = ContinuousClock.now.advanced(by: .seconds(2))
     while ContinuousClock.now < end, !rig.events.contains("scan#2 completed") { try await Task.sleep(for: .milliseconds(10)) }
-    let terminal = rig.events.filter { $0.hasPrefix("scan#2 ") && !$0.hasSuffix(" started") && !$0.hasSuffix(" scan-began") }
+    let terminal = rig.events.filter { $0.hasPrefix("scan#2 ") && !$0.hasSuffix(" entered") && !$0.hasSuffix(" started") && !$0.hasSuffix(" scan-began") }
     #expect(terminal == ["scan#2 rejected authority-rejected"], "events: \(rig.events)")
 }
