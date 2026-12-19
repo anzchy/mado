@@ -214,3 +214,20 @@ helper.stdout.on('data',chunk=>{buffer+=chunk;let at;while((at=buffer.indexOf('\
   assert.equal(lines.length,2,err);
   assert.ok([0,70].includes(code),err);
 });
+
+// #1152 review L2: an error while serving a request during a scan never leaves the scan child running.
+test('supervisorScanStopsItsChildWhenServiceFails',async()=>{
+  const {code,value,err}=await scanCase('service-raises');
+  assert.equal(code,0,err);
+  assert.equal(value.rows,null,'a failed scan is unknown, never an empty snapshot');
+  assert.equal(value.childRunning,false,`the scan child is stopped: ${JSON.stringify(value)}`);
+  assert.equal(value.childReaped,true,'and reaped');
+});
+
+// #1152 review L1: a scan that finished is used even when serving one request ran past the 1 s deadline.
+test('supervisorScanKeepsAFinishedScanAfterASlowService',async()=>{
+  const {code,value,err}=await scanCase('slow-service-finished-scan');
+  assert.equal(code,0,err);
+  assert.ok(Array.isArray(value.rows)&&value.rows.length>0,`the finished ps output is kept: ${JSON.stringify(value)}`);
+  assert.equal(value.childRunning,false);
+});

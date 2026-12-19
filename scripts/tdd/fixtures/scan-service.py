@@ -138,6 +138,33 @@ try:
         with mock.patch.object(hl, 'ps_group_rows', alternate), mock.patch.object(hl, 'proc_group_rows', alternate):
             rows = hl.owned_state(root, groups, hosts, query=query, service=grow)
         result = {'calls': len(calls), 'rows': rows, 'hostKept': host.pid in hosts}
+    elif case in ('service-raises', 'slow-service-finished-scan'):
+        # Review L2 / L1: the scan child is never left running, and a finished scan is not discarded
+        # because serving a request took the scan past its deadline.
+        children = []
+        real = subprocess.Popen
+
+        def capture(*args, **kwargs):
+            child = real(*args, **kwargs)
+            children.append(child)
+            return child
+        calls = []
+
+        def faulty():
+            calls.append(1)
+            if case == 'service-raises':
+                raise BrokenPipeError('stderr closed')
+            if len(calls) == 1:
+                time.sleep(1.3)  # one forward that outlives the 1 s scan deadline
+        command = ['/bin/sleep', '5'] if case == 'service-raises' else None
+        with mock.patch.object(hl.subprocess, 'Popen', capture):
+            rows = hl.process_rows(command, service=faulty)
+        child = children[0] if children else None
+        result = {'rows': rows, 'childRunning': child is not None and child.poll() is None,
+                  'childReaped': child is not None and child.returncode is not None}
+        if child is not None and child.poll() is None:
+            child.kill()
+            child.wait()
     else:
         result = {'error': f'unknown case {case}'}
 finally:
