@@ -178,3 +178,39 @@ test('supervisorRequeriesWhenAHostJoinsDuringTheAlternateScan',async()=>{
   assert.equal(value.hostKept,true,'a host registered during the alternate scan is kept');
   assert.equal(value.calls,2,'the snapshot is re-taken after the membership change');
 });
+
+// WI-5: supervisors write one timing line per host registration, and none for group admissions.
+test('supervisorLogsTimingForHostRequestsOnly',async t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'hl-register-diag-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const job=path.join(dir,'job.mjs');
+  const {writeFileSync}=await import('node:fs');
+  writeFileSync(job,`import {spawn,spawnSync} from 'node:child_process';
+const control=Number(process.env.MADO_HEAVY_CONTROL_FD);
+const stdio=['pipe','pipe','inherit'];while(stdio.length<=control)stdio.push('ignore');stdio[control]=control;
+const host=spawn('/bin/sleep',['30'],{detached:true,stdio:'ignore'});host.unref();
+const nested=spawnSync(${JSON.stringify(lock)},['/usr/bin/true'],{env:process.env,stdio:stdio.map((v,i)=>i<3?'inherit':v)});
+if(nested.status!==0){process.kill(host.pid,'SIGKILL');process.exit(71);}
+const helper=spawn(${JSON.stringify(lock)},['--control-client'],{env:process.env,stdio});
+let buffer='';const lines=[];
+helper.stdout.on('data',chunk=>{buffer+=chunk;let at;while((at=buffer.indexOf('\\n'))>=0){lines.push(JSON.parse(buffer.slice(0,at)));buffer=buffer.slice(at+1);
+  if(lines.length===1)helper.stdin.write(JSON.stringify({id:1,kind:'host',pid:host.pid})+'\\n');
+  if(lines.length===2)helper.stdin.write(JSON.stringify({id:2,kind:'host-unknown'})+'\\n');
+  if(lines.length===3){helper.stdin.end();process.kill(host.pid,'SIGKILL');
+    process.stdout.write(JSON.stringify({host:host.pid,replies:lines.slice(1).map(line=>line.ok)})+'\\n');}}});
+`);
+  const env={...cleanEnv(dir),MADO_HEAVY_LOCK_HELD:'1',MADO_HEAVY_CI_TOP_LEVEL:'1',MADO_HEAVY_CI_TEST:'1',
+    MADO_HEAVY_LOCK_EXEC_SECS:'20',MADO_HEAVY_STATUS_PATH:path.join(dir,'status.json')};
+  const child=spawn(lock,[process.execPath,job],{env,stdio:['ignore','pipe','pipe']});
+  let out='',err='';child.stdout.on('data',c=>{out+=c;});child.stderr.on('data',c=>{err+=c;});
+  const code=await new Promise(resolve=>child.on('close',resolve));
+  const result=JSON.parse(out.trim().split('\n').pop()||'{}');
+  assert.deepEqual(result.replies,[true,true],out+err);
+  const lines=err.split('\n').filter(line=>line.startsWith('[heavy-lock] control '));
+  const fields='answer=OK receivedAt=\\d+(?:\\.\\d+)? forwardMs=\\d+(?:\\.\\d+)? replyMs=\\d+(?:\\.\\d+)?';
+  assert.equal(lines.filter(line=>new RegExp(`^\\[heavy-lock\\] control host pid=${result.host} ${fields}$`).test(line)).length,1,err);
+  assert.equal(lines.filter(line=>new RegExp(`^\\[heavy-lock\\] control host-unknown pid=0 ${fields}$`).test(line)).length,1,err);
+  assert.equal(lines.filter(line=>/control group/.test(line)).length,0,'group admissions stay silent (RClick and mdpro see no change)');
+  assert.equal(lines.length,2,err);
+  assert.ok([0,70].includes(code),err);
+});
