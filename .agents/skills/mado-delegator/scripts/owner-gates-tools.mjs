@@ -256,6 +256,14 @@ export function uncoveredWorkflowTests(root, texts, exceptions, selection = {age
   return [...ci.filter(file => !files.includes(file) && !excepted.includes(file)).sort(), ...problems];
 }
 
+// #1148 (#1145 1a): the reverse direction. Every local node lane file must run in CI on every PR class.
+export const PR_CLASSES = Object.freeze({'docs-only': ['docs/notes.md'], 'agents-only': ['.agents/skills/x/SKILL.md'],
+  native: ['App/MadoApp.swift']});
+export const NODE_LANE_CI_PENDING = path.join(path.dirname(fileURLToPath(import.meta.url)), 'node-lane-ci-pending-1b.json');
+// Stub-For: 1148-WI-1 (no behavior yet).
+export function readPending(_file) { return []; }
+export function prClassGaps(_root, _texts, _exceptions, _pending = []) { return []; }
+
 // #760: machine facts before any lane. A loaded machine gives "no evidence" (exit 2), never a red lane.
 // Defaults for this four-performance-core mini: load 6 is 1.5x performance cores. During Mado builds free memory
 // was 44-55%; 25% leaves margin below that observed range. VM pressure 1 is normal; 2 or higher defers evidence.
@@ -385,6 +393,13 @@ async function main() {
     if (process.env.MADO_GATES_PREFLIGHT === 'off') console.log('preflight-guard=off');
     for (const note of verdict.notes) console.log(note);
     if (verdict.refuse && process.env.MADO_GATES_PREFLIGHT !== 'off') { console.log(`refuse: ${verdict.refuse}`); process.exitCode = 2; }
-  } else { console.error('usage: owner-gates-tools.mjs select|fact|rerun-plan|preflight|node-suites|source-scans|load-preflight'); process.exitCode = 2; }
+  } else if (cmd === 'ci-gaps') {
+    const [wt] = args;
+    const dir = path.join(wt, '.github/workflows');
+    const texts = fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8'));
+    const lines = prClassGaps(wt, texts, readExceptions(NODE_LANE_EXCEPTIONS), readPending(NODE_LANE_CI_PENDING));
+    for (const line of lines) console.log(line);
+    if (lines.length) process.exitCode = 1;
+  } else { console.error('usage: owner-gates-tools.mjs select|fact|rerun-plan|preflight|node-suites|source-scans|load-preflight|ci-gaps'); process.exitCode = 2; }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
