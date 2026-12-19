@@ -203,6 +203,60 @@ def send_control(fd, message, expect_fd=False):
         return (b'', None) if expect_fd else b''
 
 
+def control_client_main(inherited_control):
+    """Persistent registration helper (#1152): one process serves every host registration.
+
+    Started once by hosted-xcode-owner.mjs before it launches xcodebuild. It prints one ready line,
+    then reads one JSON request per stdin line, {"id": n, "kind": "host", "pid": p} or
+    {"id": n, "kind": "host-unknown"}, sends exactly the message --register-host or
+    --mark-host-unknown would send through send_control (same private reply socket and 2 s
+    receive timeout), and writes one JSON reply line. It never retries and never forwards any
+    other kind. stdin EOF ends it. Times are epoch milliseconds for comparison with Node.
+    """
+    try:
+        control_fd = int(inherited_control or '')
+        if control_fd < 3 or not stat.S_ISSOCK(os.fstat(control_fd).st_mode):
+            raise ValueError('control FD is not a socket')
+    except (OSError, ValueError) as error:
+        print(f'[heavy-lock] control client refused: {error}', file=sys.stderr, flush=True)
+        return 70
+    now = lambda: time.time() * 1000
+    def write(record):
+        sys.stdout.write(json.dumps({**record, 'pid': os.getpid()}) + '\n')
+        sys.stdout.flush()
+    try:
+        write({'ready': True, 'at': now()})
+        for line in sys.stdin:
+            received_at = now()
+            request_id = None
+            try:
+                request = json.loads(line)
+                request_id = request.get('id') if isinstance(request, dict) else None
+                if not isinstance(request_id, int) or isinstance(request_id, bool):
+                    request_id = None
+                    raise ValueError('request id must be an integer')
+                kind, pid = request.get('kind'), request.get('pid')
+                if kind == 'host' and isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+                    message = {'kind': 'host', 'pid': pid}
+                elif kind == 'host-unknown':
+                    message = {'kind': 'host-unknown'}
+                else:
+                    raise ValueError('only host with a positive PID or host-unknown is accepted')
+            except (ValueError, TypeError, json.JSONDecodeError, AttributeError) as error:
+                write({'id': request_id, 'ok': False, 'reply': None, 'error': str(error),
+                       'receivedAt': received_at, 'sentAt': None, 'ackAt': None})
+                continue
+            sent_at = now()
+            reply = send_control(control_fd, message)
+            ack_at = now()
+            write({'id': request_id, 'ok': reply == b'OK', 'reply': reply.decode(errors='replace'),
+                   'error': None if reply else 'no reply from parent (closed or 2 s timeout)',
+                   'receivedAt': received_at, 'sentAt': sent_at, 'ackAt': ack_at})
+    except (BrokenPipeError, KeyboardInterrupt):
+        return 70
+    return 0
+
+
 def guardian_send(fd, kind, pid=0):
     if fd is None:
         return True
@@ -779,8 +833,7 @@ def supervised_main():
             return 70
         return 0
     if command == ['--control-client']:
-        print('[heavy-lock] control client: not implemented (#1152 stub)', file=sys.stderr, flush=True)
-        return 70
+        return control_client_main(inherited_control)
     if command == ['--mark-host-unknown']:
         if not inherited_control:
             return 70
