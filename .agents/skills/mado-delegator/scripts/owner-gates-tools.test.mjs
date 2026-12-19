@@ -6,8 +6,9 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { DIFF_NAME_ARGS, failingTestInDiff, nodeLaneRequired, NODE_LANE_PREFIXES } from '../../mado-verify/scripts/gate-policy.mjs';
-import { rerunPlan, selectSuites, failureFact, preflight, inspectLock, workflowNodeTests, expandPattern, readExceptions, nodeLaneFiles, uncoveredWorkflowTests, NODE_LANE_EXCEPTIONS, loadThresholds, parseFacts, loadVerdict, competingHeavyProcesses } from './owner-gates-tools.mjs';
+import { rerunPlan, selectSuites, failureFact, preflight, inspectLock, workflowNodeTests, expandPattern, readExceptions, nodeLaneFiles, uncoveredWorkflowTests, NODE_LANE_EXCEPTIONS, prClassGaps, readPending, NODE_LANE_CI_PENDING, loadThresholds, parseFacts, loadVerdict, competingHeavyProcesses } from './owner-gates-tools.mjs';
 import { buildPlan } from '../../../../scripts/perf/node-split.mjs';
+import { PR_CLASSES } from './owner-gates-tools.mjs';
 
 const fixture = name => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 test('WI-1 skips both optional suites only for reviewed native-only paths', () => {
@@ -475,4 +476,303 @@ test('1123 duplicate mac fields cannot hide a selector result in a saved plan', 
   assert.equal(result.stdout, '');
   assert.match(result.stderr, /duplicate.*mac/i);
   assert.equal(fs.existsSync(out), false);
+});
+
+// #1148 (#1145 1a): the reverse, condition-aware parity check. Every local node lane file runs in CI on every PR class.
+const A = 'scripts/ci/a.test.mjs';
+function gapTree(t, files = {[A]: ''}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-class-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  for (const [rel, body] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), {recursive: true}); fs.writeFileSync(path.join(dir, rel), body);
+  }
+  return dir;
+}
+const onPr = 'on:\n  pull_request:\n';
+function jobYaml(id, {needs = 'changes', iff, runsOn = 'ubuntu-latest', steps} = {}) {
+  const head = [`  ${id}:`, needs ? `    needs: ${Array.isArray(needs) ? `[${needs.join(', ')}]` : needs}` : null,
+    iff ? `    if: ${iff}` : null, `    runs-on: ${runsOn}`, '    steps:'];
+  const body = (steps ?? [{run: 'node --test scripts/ci/*.test.mjs'}]).flatMap(s =>
+    ['      - name: step', s.iff ? `        if: ${s.iff}` : null, `        run: ${s.run}`]);
+  return [...head, ...body].filter(line => line !== null).join('\n') + '\n';
+}
+const changesJob = jobYaml('changes', {needs: null, steps: [{run: 'echo classify'}]});
+const wf = (jobs, on = onPr) => `name: T\n${on}jobs:\n${changesJob}${jobs.join('')}`;
+const gate = iff => wf([jobYaml('t', {iff})]);
+const isGapLine = line => /^(docs-only|agents-only|native): /.test(line);
+const classesOf = lines => [...new Set(lines.filter(isGapLine).map(line => line.split(':')[0]))].sort();
+const problemsOf = lines => lines.filter(line => !isGapLine(line) && !line.startsWith('stale pending: '));
+const ALL = ['agents-only', 'docs-only', 'native'];
+const NOT_NATIVE = ['agents-only', 'docs-only'];
+
+test('1148 WI-1 AC-1: a test only in a native-gated job is uncovered on docs-only and agents-only PRs', t => {
+  const dir = gapTree(t);
+  assert.deepEqual(Object.keys(PR_CLASSES).sort(), ALL);
+  assert.deepEqual(prClassGaps(dir, [gate("needs.changes.outputs.native == 'true'")], [], []),
+    ['agents-only: scripts/ci/a.test.mjs', 'docs-only: scripts/ci/a.test.mjs']);
+  assert.deepEqual(prClassGaps(dir, [gate('')], [], []), []);
+  assert.deepEqual(prClassGaps(dir, [gate("${{ needs.changes.outputs.native == 'true' }}")], [], []),
+    ['agents-only: scripts/ci/a.test.mjs', 'docs-only: scripts/ci/a.test.mjs']);
+  assert.deepEqual(prClassGaps(dir, [gate('${{ always() }}')], [], []), []);
+  assert.deepEqual(prClassGaps(dir, [], [], []), ALL.map(c => `${c}: ${A}`), 'no workflow runs nothing');
+});
+
+test('1148 WI-1 trigger filters decide which PR classes run the workflow', t => {
+  const dir = gapTree(t);
+  const cases = [
+    ["on:\n  pull_request:\n    paths:\n      - 'docs/**'\n", ['agents-only', 'native']],
+    ["on:\n  pull_request:\n    paths-ignore: ['docs/**']\n", ['docs-only']],
+    ['on:\n  pull_request:\n    branches: [main]\n', []],
+    ['on:\n  pull_request:\n    types: [opened, synchronize]\n', []],
+    ['on: [pull_request, push]\n', []],
+    ['on: pull_request\n', []],
+    ['on:\n  push:\n    branches: [main]\n', ALL],
+    ['on:\n  workflow_dispatch:\n', ALL],
+  ];
+  for (const [on, expected] of cases) {
+    const lines = prClassGaps(dir, [wf([jobYaml('t', {})], on)], [], []);
+    assert.deepEqual(classesOf(lines), expected, on);
+    assert.deepEqual(problemsOf(lines), [], on);
+  }
+  const bogus = prClassGaps(dir, [wf([jobYaml('t', {})], 'on:\n  pull_request:\n    bogus: x\n')], [], []);
+  assert.deepEqual(classesOf(bogus), ALL);
+  assert.equal(problemsOf(bogus).length, 1);
+  assert.match(problemsOf(bogus)[0], /bogus/);
+});
+
+test('1148 WI-1 expression evaluator: operators, references and status functions per PR class', t => {
+  const dir = gapTree(t);
+  const rows = [
+    ["github.event_name == 'pull_request'", []],
+    ["github.event_name != 'pull_request'", ALL],
+    ["github.event_name == 'PULL_REQUEST'", []],
+    ["needs.changes.outputs.native != 'true'", ['native']],
+    ["!(needs.changes.outputs.native == 'true')", ['native']],
+    ["needs.changes.outputs.native == 'true' || github.event_name == 'pull_request'", []],
+    ["needs.changes.outputs.native == 'true' && github.event_name == 'pull_request'", NOT_NATIVE],
+    ["(needs.changes.outputs.native == 'false' || github.event_name == 'push') && always()", ['native']],
+    ["needs.changes.outputs.site == 'true'", ALL],
+    ["needs.changes.outputs.site != 'true'", []],
+    ["inputs.app_tests == ''", []],
+    ['inputs.app_tests', ALL],
+    ['!inputs.cold', []],
+    ["needs.changes.result == 'success'", []],
+    ['!cancelled()', []],
+    ['failure()', ALL],
+    ['success()', []],
+    ["github.event_name == 'pull_request' && needs.changes.outputs.site == 'true'", ALL],
+  ];
+  for (const [iff, expected] of rows) {
+    const lines = prClassGaps(dir, [gate(iff)], [], []);
+    assert.deepEqual(classesOf(lines), expected, iff);
+    assert.deepEqual(problemsOf(lines), [], iff);
+  }
+  const reuse = wf([jobYaml('tooling-decision', {needs: null, steps: [{run: 'echo decide'}]}),
+    jobYaml('t', {needs: 'tooling-decision', iff: "needs.tooling-decision.result == 'success' && needs.tooling-decision.outputs.run == 'true'"})]);
+  assert.deepEqual(prClassGaps(dir, [reuse], [], []), [], 'a reused Agent tooling run counts as a run (#1135 owns the reuse proof)');
+});
+
+test('1148 WI-1 a skipped need skips the job unless its condition has a status function', t => {
+  const dir = gapTree(t);
+  const a = jobYaml('a', {iff: "needs.changes.outputs.native == 'true'", steps: [{run: 'echo native'}]});
+  const variants = [
+    [[a, jobYaml('b', {needs: 'a'})], NOT_NATIVE],
+    [[a, jobYaml('b', {needs: 'a', iff: 'always()'})], []],
+    [[a, jobYaml('b', {needs: 'a', iff: '${{ !cancelled() }}'})], []],
+    [[a, jobYaml('b', {needs: 'a', steps: [{run: 'echo b'}]}), jobYaml('c', {needs: 'b'})], NOT_NATIVE],
+    [[a, jobYaml('b', {needs: ['a', 'changes'], iff: 'success()'})], NOT_NATIVE],
+    [[a, jobYaml('b', {needs: ['changes', 'a'], iff: "always() && needs.a.result == 'skipped'"})], ['native']],
+    [[a, jobYaml('b', {needs: 'a', iff: "github.event_name == 'pull_request'"})], NOT_NATIVE],
+  ];
+  for (const [jobs, expected] of variants) {
+    const lines = prClassGaps(dir, [wf(jobs)], [], []);
+    assert.deepEqual(classesOf(lines), expected, jobs.join(''));
+    assert.deepEqual(problemsOf(lines), [], jobs.join(''));
+  }
+});
+
+test('1148 WI-1 an unknown reference, function or a broken expression fails closed with one problem line', t => {
+  const dir = gapTree(t);
+  for (const [iff, token] of [["needs.changes.outputs.mystery == 'true'", 'mystery'], ["(needs.changes.outputs.native == 'true'", '('],
+    ["contains(github.head_ref, 'x')", 'contains'], ["github.ref == 'refs/heads/main'", 'github.ref'], ["needs.other.result == 'success'", 'needs.other']]) {
+    const lines = prClassGaps(dir, [gate(iff)], [], []);
+    assert.deepEqual(classesOf(lines), ALL, iff);
+    const problems = problemsOf(lines);
+    assert.equal(problems.length, 1, `${iff}: ${JSON.stringify(problems)}`);
+    assert.ok(problems[0].includes(token), `${iff}: ${problems[0]}`);
+  }
+  const unknownNeed = prClassGaps(dir, [wf([jobYaml('t', {needs: 'ghost'})])], [], []);
+  assert.deepEqual(classesOf(unknownNeed), ALL);
+  assert.ok(problemsOf(unknownNeed).some(p => p.includes('ghost')), JSON.stringify(unknownNeed));
+});
+
+test('1148 WI-1 conditions off the test path are not evaluated; on the path they are', t => {
+  const dir = gapTree(t);
+  const others = [jobYaml('release', {iff: "needs.changes.outputs.release_contents != 'false'", steps: [{run: 'echo r'}]}),
+    jobYaml('deploy', {iff: "github.ref == 'refs/heads/main'", steps: [{run: 'echo d'}]}),
+    jobYaml('broken', {iff: '((', steps: [{run: 'echo b'}]})];
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {}), ...others])], [], []), []);
+  const onPath = prClassGaps(dir, [wf([jobYaml('t', {needs: ['changes', 'deploy']}), ...others])], [], []);
+  assert.deepEqual(classesOf(onPath), ALL);
+  assert.equal(problemsOf(onPath).length, 1);
+  assert.match(problemsOf(onPath)[0], /github\.ref/);
+});
+
+test('1148 WI-1 a step condition gates only its own step', t => {
+  const dir = gapTree(t);
+  const run = 'node --test scripts/ci/*.test.mjs';
+  for (const [steps, expected] of [
+    [[{iff: "github.event_name == 'push'", run}], ALL],
+    [[{iff: 'always()', run}], []],
+    [[{iff: "needs.changes.outputs.native == 'true'", run}], NOT_NATIVE],
+    [[{iff: "github.ref == 'x'", run: 'echo hi'}, {run}], []],
+    [[{iff: "github.event_name == 'push'", run}, {run: 'node --test scripts/ci/a.test.mjs'}], []],
+  ]) {
+    const lines = prClassGaps(dir, [wf([jobYaml('t', {steps})])], [], []);
+    assert.deepEqual(classesOf(lines), expected, JSON.stringify(steps));
+    assert.deepEqual(problemsOf(lines), [], JSON.stringify(steps));
+  }
+});
+
+test('1148 WI-1 a test named macos or skipping off darwin must run in a macOS job', t => {
+  const dir = gapTree(t, {[A]: '', 'scripts/ci/b-macos.test.mjs': '',
+    'scripts/ci/c.test.mjs': "test('x', { skip: process.platform !== 'darwin' }, () => {});\n",
+    'scripts/ci/d.test.mjs': 'const real = process.platform!=="darwin" ? "needs macOS" : false;\n'});
+  const mac = ['scripts/ci/b-macos.test.mjs', 'scripts/ci/c.test.mjs', 'scripts/ci/d.test.mjs'];
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {})])], [], []), ALL.flatMap(c => mac.map(f => `${c}: ${f}`)).sort());
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {runsOn: 'macos-26'})])], [], []), []);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {}), jobYaml('m', {runsOn: 'macos-26', steps: [{run: `node --test ${mac.join(' ')}`}]})])], [], []), []);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {runsOn: 'macos-26', iff: "needs.changes.outputs.native == 'true'"}), jobYaml('l', {})])], [], []),
+    NOT_NATIVE.flatMap(c => mac.map(f => `${c}: ${f}`)).sort(), 'a Linux run does not cover a macOS-only file');
+});
+
+test('1148 WI-1 exceptions drop a file; pending removes its gaps and is stale once it removes none', t => {
+  const dir = gapTree(t, {[A]: '', 'scripts/ci/b.test.mjs': ''});
+  const native = gate("needs.changes.outputs.native == 'true'");
+  assert.deepEqual(prClassGaps(dir, [native], [{file: 'scripts/ci/*.test.mjs', reason: 'x'.repeat(30), ticket: '#1'}], []), []);
+  const entry = file => ({file, reason: 'x'.repeat(30), ticket: '#1149'});
+  assert.deepEqual(prClassGaps(dir, [native], [], [entry(A), entry('scripts/gone/*.test.mjs')]),
+    ['agents-only: scripts/ci/b.test.mjs', 'docs-only: scripts/ci/b.test.mjs', 'stale pending: scripts/gone/*.test.mjs']);
+  assert.deepEqual(prClassGaps(dir, [gate('')], [], [entry(A)]), [`stale pending: ${A}`], 'an existing but covered file is stale');
+});
+
+test('1148 WI-1 readPending accepts reviewed entries and rejects every malformed list', t => {
+  const dir = gapTree(t, {});
+  const write = (name, body) => { const file = path.join(dir, name); fs.writeFileSync(file, body); return file; };
+  const good = {file: '.agents/skills/mado-delegator/scripts/*.test.mjs', reason: 'no CI job runs these yet; 1b adds it', ticket: '#1149'};
+  assert.deepEqual(readPending(write('good.json', JSON.stringify({pending: [good]}))), [good]);
+  assert.deepEqual(readPending(write('empty.json', JSON.stringify({pending: []}))), []);
+  for (const [name, body] of [['object', {pending: {}}], ['missing', {}], ['noReason', {pending: [{file: 'a', ticket: '#1'}]}],
+    ['shortReason', {pending: [{file: 'a', reason: 'too short', ticket: '#1'}]}], ['badTicket', {pending: [{...good, ticket: '1149'}]}],
+    ['emptyFile', {pending: [{...good, file: ''}]}]]) {
+    assert.throws(() => readPending(write(`${name}.json`, JSON.stringify(body))), /pending/, name);
+  }
+  assert.throws(() => readPending(write('bad.json', 'not json')));
+  assert.throws(() => readPending(path.join(dir, 'missing.json')));
+});
+
+test('1148 WI-1 ci-gaps prints each gap and exits 1', t => {
+  const dir = gapTree(t);
+  fs.mkdirSync(path.join(dir, '.github/workflows'), {recursive: true});
+  fs.writeFileSync(path.join(dir, '.github/workflows/ci.yml'), gate("needs.changes.outputs.native == 'true'"));
+  const result = spawnSync(process.execPath, [new URL('./owner-gates-tools.mjs', import.meta.url).pathname, 'ci-gaps', dir], {encoding: 'utf8'});
+  assert.equal(result.status, 1, result.stderr);
+  const lines = result.stdout.trim().split('\n');
+  assert.ok(lines.includes(`docs-only: ${A}`) && lines.includes(`agents-only: ${A}`), result.stdout);
+  assert.ok(!lines.includes(`native: ${A}`), result.stdout);
+});
+
+// Seeded generator for the properties (no property library in this repo): mulberry32, fixed seeds, failures name the seed.
+function rng(seed) {
+  return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let x = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; };
+}
+const pick = (r, list) => list[Math.floor(r() * list.length)];
+const ATOMS = ["needs.changes.outputs.native == 'true'", "needs.changes.outputs.native != 'true'", "github.event_name == 'pull_request'",
+  "needs.changes.outputs.site == 'true'", "github.event_name == 'push'"];
+const STATUS = ['always()', 'success()', '!cancelled()'];
+function genWorkflow(r) {
+  const n = 1 + Math.floor(r() * 4), ids = Array.from({length: n}, (_, i) => `j${i}`), jobs = [];
+  const runs = ['node --test scripts/ci/*.test.mjs', 'node --test scripts/ci/a.test.mjs', 'node --test scripts/site/*.test.mjs', 'echo x'];
+  for (const [i, id] of ids.entries()) {
+    const needs = ['changes', ...ids.slice(0, i).filter(() => r() < 0.4)];
+    const roll = r();
+    const iff = roll < 0.25 ? '' : roll < 0.6 ? pick(r, ATOMS) : roll < 0.75 ? pick(r, STATUS)
+      : `${pick(r, ATOMS)} ${r() < 0.5 ? '&&' : '||'} ${pick(r, [...ATOMS, ...STATUS])}`;
+    jobs.push({id, needs, iff, runsOn: r() < 0.3 ? 'macos-26' : 'ubuntu-latest', steps: [{run: pick(r, runs)}, ...(r() < 0.5 ? [{run: pick(r, runs), iff: r() < 0.3 ? pick(r, ATOMS) : ''}] : [])]});
+  }
+  return jobs;
+}
+const render = jobs => wf(jobs.map(j => jobYaml(j.id, j)));
+const propTree = t => gapTree(t, {[A]: '', 'scripts/ci/b.test.mjs': '', 'scripts/ci/c-macos.test.mjs': '', 'scripts/site/s.test.mjs': ''});
+
+test('1148 WI-1 P1 monotonicity: a stricter condition never removes a gap; an ungated macOS run of everything removes all', t => {
+  const dir = propTree(t);
+  for (let seed = 1; seed <= 150; seed++) {
+    const r = rng(seed), jobs = genWorkflow(r);
+    const before = prClassGaps(dir, [render(jobs)], [], []);
+    const victim = pick(r, jobs), atom = pick(r, ATOMS);
+    const stricter = jobs.map(j => j !== victim ? j : {...j, iff: j.iff ? `(${j.iff}) && ${atom}` : atom});
+    const after = new Set(prClassGaps(dir, [render(stricter)], [], []));
+    for (const line of before.filter(isGapLine)) assert.ok(after.has(line), `seed ${seed}: ${line} vanished\n${render(stricter)}`);
+    const all = [...jobs, {id: 'all', needs: 'changes', runsOn: 'macos-26', steps: [{run: 'node --test scripts/ci/*.test.mjs scripts/site/*.test.mjs'}]}];
+    assert.deepEqual(prClassGaps(dir, [render(all)], [], []).filter(isGapLine), [], `seed ${seed}`);
+  }
+});
+
+test('1148 WI-1 P2 pending conservation: pending removes exactly the matching gaps and reports globs that remove none', t => {
+  const dir = propTree(t);
+  const globs = [A, 'scripts/ci/*.test.mjs', 'scripts/site/*.test.mjs', 'scripts/none/*.test.mjs'];
+  for (let seed = 1; seed <= 100; seed++) {
+    const r = rng(seed), text = render(genWorkflow(r));
+    const chosen = globs.filter(() => r() < 0.5);
+    const base = prClassGaps(dir, [text], [], []);
+    const files = glob => expandPattern(dir, glob);
+    const removedBy = glob => base.filter(l => isGapLine(l) && files(glob).includes(l.slice(l.indexOf(': ') + 2)));
+    const expected = [...base.filter(l => !chosen.some(g => removedBy(g).includes(l))),
+      ...chosen.filter(g => !removedBy(g).length).map(g => `stale pending: ${g}`)].sort();
+    assert.deepEqual(prClassGaps(dir, [text], [], chosen.map(file => ({file, reason: 'x'.repeat(30), ticket: '#1149'}))), expected, `seed ${seed}`);
+  }
+});
+
+test('1148 WI-1 P3 determinism: order, repetition and duplicates do not change the sorted unique result', t => {
+  const dir = propTree(t);
+  for (let seed = 1; seed <= 80; seed++) {
+    const r = rng(seed), texts = [render(genWorkflow(r)), render(genWorkflow(r)).replace('name: T', 'name: U')];
+    const once = prClassGaps(dir, texts, [], []);
+    assert.deepEqual(once, [...new Set(once)].sort(), `seed ${seed}`);
+    assert.deepEqual(prClassGaps(dir, [...texts].reverse(), [], []), once, `seed ${seed}`);
+    assert.deepEqual(prClassGaps(dir, [...texts, texts[0]], [], []), once, `seed ${seed}`);
+  }
+});
+
+// Spec adversary (2026-12-18) gaps 1-3: the macOS run must be of the same file on the same class; the real darwin markers
+// are recognised; a step condition never revives a skipped job.
+test('1148 WI-1 adversary: a macOS job covers only the macOS files it runs, on the classes it runs', t => {
+  const dir = gapTree(t, {[A]: '', 'scripts/ci/b-macos.test.mjs': '', 'scripts/ci/c.test.mjs': "test('x', { skip: process.platform !== 'darwin' }, () => {});\n"});
+  const mac = ['scripts/ci/b-macos.test.mjs', 'scripts/ci/c.test.mjs'];
+  const linux = jobYaml('t', {});
+  assert.deepEqual(prClassGaps(dir, [wf([linux, jobYaml('m', {runsOn: 'macos-26', steps: [{run: `node --test ${A}`}]})])], [], []),
+    ALL.flatMap(c => mac.map(f => `${c}: ${f}`)).sort());
+  assert.deepEqual(prClassGaps(dir, [wf([linux, jobYaml('m', {runsOn: 'macos-26', iff: "needs.changes.outputs.native == 'true'",
+    steps: [{run: `node --test ${mac.join(' ')}`}]})])], [], []), NOT_NATIVE.flatMap(c => mac.map(f => `${c}: ${f}`)).sort());
+});
+
+test('1148 WI-1 adversary: the real darwin-only files need macOS, a file without the marker does not', () => {
+  const text = wf([jobYaml('t', {steps: [{run: 'node --test scripts/ci/*.test.mjs scripts/release/*.test.mjs'}]})]);
+  const lines = prClassGaps(repo, [text], readExceptions(NODE_LANE_EXCEPTIONS), []);
+  for (const c of ALL) {
+    for (const file of ['scripts/ci/cache-key.test.mjs', 'scripts/ci/test-watchdog.test.mjs', 'scripts/release/release-build.test.mjs'])
+      assert.ok(lines.includes(`${c}: ${file}`), `${c}: ${file}`);
+    assert.ok(!lines.includes(`${c}: scripts/ci/name-checks-ci.test.mjs`), c);
+    assert.ok(!lines.includes(`${c}: scripts/ci/for-where-ban.test.mjs`), c);
+  }
+});
+
+test('1148 WI-1 adversary: a step always() inside a skipped job does not run', t => {
+  const dir = gapTree(t);
+  for (const stepIf of ['always()', '${{ !cancelled() }}']) {
+    const text = wf([jobYaml('t', {iff: "needs.changes.outputs.native == 'true'", steps: [{iff: stepIf, run: 'node --test scripts/ci/*.test.mjs'}]})]);
+    assert.deepEqual(prClassGaps(dir, [text], [], []), ['agents-only: scripts/ci/a.test.mjs', 'docs-only: scripts/ci/a.test.mjs'], stepIf);
+  }
 });
