@@ -13,6 +13,7 @@ const owner=fileURLToPath(new URL('./hosted-xcode-owner.mjs',import.meta.url));
 const parentFixture=fileURLToPath(new URL('./fixtures/control-parent.py',import.meta.url));
 const registrarURL=new URL('./hosted-registrar.mjs',import.meta.url).href;
 const ownershipURL=new URL('../ci/app-host-ownership.mjs',import.meta.url).href;
+const {queryHostProcesses}=await import(ownershipURL);
 const supported=['darwin','linux'].includes(process.platform);
 const alive=pid=>{const probe=spawnSync('/bin/ps',['-p',String(pid),'-o','stat='],{encoding:'utf8'});
   return probe.status===0&&probe.stdout.trim()!==''&&!probe.stdout.trim().startsWith('Z');};
@@ -65,6 +66,7 @@ function baseEnv(w){
 }
 /** Run the owner under a real CI top-level supervisor (or the fake control parent); onLine sees each stderr line. */
 function runOwner(w,runnerFile,{loader,parentPlan,onLine=()=>{},timeout=40000}={}){
+  loader??=loaderFile(w,{});
   const env=baseEnv(w);
   const ownerArgs=[...(loader?['--loader',loader]:[]),owner,process.execPath,runnerFile];
   let command,args;
@@ -87,11 +89,31 @@ function runOwner(w,runnerFile,{loader,parentPlan,onLine=()=>{},timeout=40000}={
 }
 const hostPids=w=>existsSync(w.pids)?readFileSync(w.pids,'utf8').split('\n').filter(Boolean).map(Number):[];
 const count=(lines,flag)=>lines.filter(line=>line.split(' ')[0]===flag).length;
+/** #1152 fix1: the test runs in a shared OS, so the real inspector can list unknown entries for processes of this
+ *  user that have nothing to do with the run (GitHub's ubuntu runner: /proc/<pid>/exe of its own agents is
+ *  unreadable). Every owner test sees snapshots through this scope: it removes only entries that were already listed,
+ *  with the same PID and reason, in a snapshot taken before the run started. An entry that appears during the run, a
+ *  known PID with a new reason and every PID-less entry still count; an incomplete snapshot is never changed. */
+function scopeToRun(baseline,snapshot){
+  if(snapshot?.complete!==true||!Array.isArray(snapshot.unknown)||baseline.length===0)return snapshot;
+  const before=new Set(baseline.map(entry=>entry.pid+'|'+entry.reason));
+  return {...snapshot,unknown:snapshot.unknown.filter(entry=>!(Number.isInteger(entry?.pid)&&before.has(entry.pid+'|'+entry.reason)))};
+}
+/** The unknown entries with a PID in a real snapshot taken now (plus the simulated foreign ones while they are on).
+ *  A baseline query that is not complete scopes nothing, so the owner sees every unknown entry. */
+function unknownBeforeTheRun(w,foreign){
+  const snapshot=queryHostProcesses({token:randomUUID(),executable:process.execPath});
+  if(snapshot.complete!==true||!Array.isArray(snapshot.unknown))return [];
+  const simulated=foreign.length&&existsSync(w.foreignFlag)?foreign:[];
+  return [...snapshot.unknown,...simulated].filter(entry=>Number.isInteger(entry?.pid));
+}
 /** Write a loader that replaces the registrar and/or the ownership query with a wrapper around the real module.
  *  `foreign` adds unknown entries to every complete snapshot while the file `w.foreignFlag` exists: what GitHub's
  *  Linux runner reports for processes of its own user whose /proc/<pid>/exe it cannot read (#1152 fix1). */
 function loaderFile(w,{registrar,query,foreign}){
   const file=path.join(w.dir,'loader.mjs');
+  foreign??=[];
+  const baseline=unknownBeforeTheRun(w,foreign);
   const wrapQuery=Boolean(query)||Boolean(foreign);
   writeFileSync(file,`export async function load(url,context,nextLoad){
   if(url===${JSON.stringify(registrarURL)}&&${JSON.stringify(Boolean(registrar))})return {format:'module',shortCircuit:true,source:
@@ -106,6 +128,7 @@ function loaderFile(w,{registrar,query,foreign}){
     'export function queryHostProcesses(options){let snapshot=real(options);'+
     ${JSON.stringify(foreign?`if(snapshot.complete&&__madoExists(${JSON.stringify(w.foreignFlag)})){`+
       `__madoAppend(${JSON.stringify(w.foreignCount)},".");snapshot={...snapshot,unknown:[...snapshot.unknown,...${JSON.stringify(foreign)}]};}`:'')}+
+    ${JSON.stringify(`snapshot=(${scopeToRun.toString()})(${JSON.stringify(baseline)},snapshot);`)}+
     ${JSON.stringify(query??'')}+'return snapshot;}'};
   return nextLoad(url,context);
 }\n`);
@@ -281,4 +304,18 @@ test('ownerRegistersHostsBesideAnUnreadableProcessThatPredatesTheRun',{skip:!sup
   assert.ok(existsSync(w.foreignCount)&&readFileSync(w.foreignCount,'utf8').length>0,'the foreign entry was injected');
   assert.equal(run.status,0,run.stderr);
   assert.equal(ownerEvents(run.stderr,'decision')[0]?.result,'complete');
+});
+
+test('ownerTestScopeHidesOnlyEntriesListedBeforeTheRun',()=>{
+  const before=[{pid:1217,reason:"[Errno 13] Permission denied: '/proc/1217/exe'"}];
+  const snapshot=unknown=>({complete:true,processes:[{pid:9}],unknown});
+  const scoped=scopeToRun(before,snapshot([...before,{pid:1217,reason:'unreadable process marker'},
+    {pid:31337,reason:"[Errno 13] Permission denied: '/proc/31337/exe'"},{reason:'OS ownership inspection failed'}]));
+  assert.deepEqual(scoped.unknown,[{pid:1217,reason:'unreadable process marker'},
+    {pid:31337,reason:"[Errno 13] Permission denied: '/proc/31337/exe'"},{reason:'OS ownership inspection failed'}]);
+  assert.deepEqual(scoped.processes,[{pid:9}]);
+  const incomplete={complete:false,processes:[],unknown:[...before]};
+  assert.equal(scopeToRun(before,incomplete),incomplete,'an incomplete snapshot is never changed');
+  const plain=snapshot([...before]);
+  assert.equal(scopeToRun([],plain),plain,'no baseline, no change');
 });
