@@ -152,9 +152,6 @@ jobs:
         run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Watchdog script tests
         run: node --test scripts/ci/*.test.mjs
-      - name: Test macOS device tools
-        timeout-minutes: 2
-        run: node --test scripts/device/tests/macos.test.cjs
       - name: Set up Xcode
         uses: ./.github/actions/xcode-setup
       - name: Verify coverage atomic instrumentation
@@ -358,6 +355,10 @@ jobs:
         run: node --test scripts/name-checks/*.test.mjs scripts/ci/name-checks-ci.test.mjs
       - name: Test release regressions
         run: node --test scripts/release/*.test.mjs
+      # #1148: macOS-only Node tests run here, the ungated macOS job, so every pull request runs them.
+      - name: Test macOS device tools
+        timeout-minutes: 2
+        run: node --test scripts/device/tests/macos.test.cjs
       - name: Check tracked code identity
         run: node scripts/name-checks/code-name.mjs
       - name: Check generated feature ledger HTML
