@@ -46,3 +46,62 @@ import MadoApplication
     #expect(!session.inspectorFocus.isVisible && session.inspectorFocus.focus == .canvas)
     #expect(window.title == "new-B" && window.representedURL == folder)
 }
+
+/// #600, owner option A (2026-12-18): a folder reached through a symlink shows its real folder as the title-bar proxy
+/// (`representedURL`) and keeps the link's name as the title; a direct folder keeps the URL it was given.
+@Test(.timeLimit(.minutes(2))) @MainActor func gridWindowIdentityProxiesSymlinkedFolderToItsRealFolder() throws {
+    _ = NSApplication.shared
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("grid-identity-600-\(UUID())")
+    defer { try? fm.removeItem(at: base) }
+    let actual = base.appendingPathComponent("actual", isDirectory: true)
+    try fm.createDirectory(at: actual, withIntermediateDirectories: true)
+    let link = base.appendingPathComponent("link")
+    try fm.createSymbolicLink(at: link, withDestinationURL: actual)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+        styleMask: [.titled], backing: .buffered, defer: false)
+    let kinds: [(String, URL)] = [("symlink", link),
+        ("symlink (directory URL)", base.appendingPathComponent("link", isDirectory: true))]
+    for (kind, input) in kinds {
+        window.representedURL = nil
+        GridWindowIdentity.showFolder(input, in: window)
+        #expect(window.representedURL?.standardizedFileURL.path == actual.path, "\(kind): proxy must be the real folder")
+        #expect(window.title == "link", "\(kind): title keeps the link's name")
+    }
+    // Direct: the given URL itself, unchanged. i600-audfix1 L6: `actual` resolves to a URL equal to itself, so it
+    // cannot tell "keeps the given URL" from "always uses the resolved one"; `<base>/../<base name>/actual` names the
+    // same folder (same last component) in a different text, so only the given URL itself passes.
+    let direct = URL(fileURLWithPath: base.path + "/../" + base.lastPathComponent + "/actual", isDirectory: true)
+    #expect(direct.absoluteString != actual.absoluteString, "fixture: the direct input must differ in text")
+    window.representedURL = nil
+    GridWindowIdentity.showFolder(direct, in: window)
+    #expect(window.representedURL?.absoluteString == direct.absoluteString, "direct: proxy is the given URL")
+    #expect(window.title == "actual", "direct: title")
+    // A caller that already holds the canonical folder passes it; it is used as is, not resolved again.
+    let held = URL(fileURLWithPath: "/held/canonical-600", isDirectory: true)
+    GridWindowIdentity.showFolder(link, in: window, realFolder: held)
+    #expect(window.representedURL == held, "symlink with realFolder: proxy is the folder the caller passed")
+    #expect(window.title == "link", "symlink with realFolder: title")
+    // When the held canonical folder names the same path, a direct folder still keeps its own URL.
+    GridWindowIdentity.showFolder(direct, in: window, realFolder: URL(fileURLWithPath: actual.path))
+    #expect(window.representedURL?.absoluteString == direct.absoluteString, "direct with realFolder: proxy is the given URL")
+}
+
+/// #600 option A through `enterFolder`: the first identity of a symlinked folder already points at the real folder.
+@Test(.timeLimit(.minutes(2))) @MainActor func gridEntryProxiesSymlinkedFolderToItsRealFolder() throws {
+    _ = NSApplication.shared
+    let fm = FileManager.default
+    let base = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("grid-entry-600-\(UUID())")
+    defer { try? fm.removeItem(at: base) }
+    let actual = base.appendingPathComponent("actual", isDirectory: true)
+    try fm.createDirectory(at: actual, withIntermediateDirectories: true)
+    let link = base.appendingPathComponent("link")
+    try fm.createSymbolicLink(at: link, withDestinationURL: actual)
+    let session = ViewerSession()
+    let canvas = CanvasView(frame: NSRect(x: 0, y: 0, width: 320, height: 240), session: session)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+        styleMask: [.titled], backing: .buffered, defer: false)
+    GridWindowIdentity.enterFolder(link, session: session, canvas: canvas, window: window)
+    #expect(window.representedURL?.standardizedFileURL.path == actual.path, "symlink: entry proxy must be the real folder")
+    #expect(window.title == "link", "symlink: entry title keeps the link's name")
+}
