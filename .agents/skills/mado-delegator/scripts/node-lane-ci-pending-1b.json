@@ -1,4 +1,15 @@
 {
   "$comment": "#1148 (#1145 1a): local node lane files that no CI job runs yet on some PR class. #1149 (1b) adds their CI job and empties this list. owner-gates-tools.test.mjs fails on an entry without reason or ticket, and on an entry that no longer has a gap.",
-  "pending": []
+  "pending": [
+    {
+      "file": ".agents/skills/mado-delegator/scripts/*.test.mjs",
+      "reason": "No CI job runs the delegator skill script tests on any pull request; 1b adds a required Linux job for them.",
+      "ticket": "#1149"
+    },
+    {
+      "file": ".agents/skills/mado-verify/tests/*.test.mjs",
+      "reason": "No CI job runs the mado-verify skill tests on any pull request; 1b adds a required Linux job for them.",
+      "ticket": "#1149"
+    }
+  ]
 }
