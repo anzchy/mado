@@ -566,6 +566,8 @@ const COVERAGE_FLAGS = `--enable-code-coverage ${coverageAtomicSwiftArgs.join(' 
 const PACKAGE = `--package-path Packages/MadoKit --scratch-path ${coverageAtomicScratchPath}`;
 const SOFT = "${{ env.COVERAGE_ENFORCE != 'true' }}";
 const AFTER_BUILD = "${{ !cancelled() && steps.build.outcome == 'success' }}";
+// Review Low-3: non-UI waits for its own profile clear, so MacUI's profiles can never merge into non-UI coverage.
+const AFTER_CLEAR = "${{ !cancelled() && steps.clear-nonui.outcome == 'success' }}";
 const STEP_ORDER = [
   'Checkout', 'Record job start', 'Set up Xcode', 'Verify coverage atomic instrumentation', 'SwiftPM cache key',
   'Restore SwiftPM build', 'Report SwiftPM cache restore', 'Build package tests', 'List package tests',
@@ -588,7 +590,7 @@ test('1157 WI-4 one job package-tests named Package tests; the MacUI job is gone
   assert.doesNotMatch(workflow, /needs\.package-macui-tests|needs: \[[^\]]*package-macui-tests/);
   assert.deepEqual(stepsOf(body).map(step => step.name), STEP_ORDER);
   assert.equal(stepsOf(body).filter(step => /^        id: /m.test(step.text)).map(step => step.text.match(/^        id: (.+)$/m)[1]).join(' '),
-    'spm-key spm-restore build list macui export-macui nonui export-nonui check-macui check-nonui');
+    'spm-key spm-restore build list macui export-macui clear-nonui nonui export-nonui check-macui check-nonui');
 });
 
 test('1157 WI-4 one cold build; both groups --skip-build with the build\'s flags; MacUI serial; today\'s selection', () => {
@@ -614,12 +616,14 @@ test('1157 WI-4 one cold build; both groups --skip-build with the build\'s flags
 test('1157 WI-4 step guards: non-UI runs after a MacUI failure; checks follow their group; results always', () => {
   const body = pkg();
   const expected = {
-    'Build package tests': undefined, 'List package tests': undefined, 'Clear stale coverage profile (MacUI)': undefined,
-    'Record MacUI coverage test start': undefined, 'Swift Testing (MacUI, serial)': undefined, 'Export MacUI Package coverage': undefined,
-    'Clear stale coverage profile (non-UI)': AFTER_BUILD, 'Record non-UI coverage test start': AFTER_BUILD,
-    'Swift Testing (Core, Application, Infrastructure)': AFTER_BUILD,
+    // Review Medium-2: MacUI needs only the build; a failed list step costs the execution checks, not the MacUI run.
+    'Build package tests': undefined, 'List package tests': undefined, 'Clear stale coverage profile (MacUI)': AFTER_BUILD,
+    'Record MacUI coverage test start': AFTER_BUILD, 'Swift Testing (MacUI, serial)': AFTER_BUILD,
+    'Export MacUI Package coverage': "${{ !cancelled() && steps.macui.outcome == 'success' }}",
+    'Clear stale coverage profile (non-UI)': AFTER_BUILD, 'Record non-UI coverage test start': AFTER_CLEAR,
+    'Swift Testing (Core, Application, Infrastructure)': AFTER_CLEAR,
     'Export non-UI Package coverage': "${{ !cancelled() && steps.nonui.outcome == 'success' }}",
-    'Check MacUI execution': "${{ !cancelled() && steps.macui.outcome == 'success' }}",
+    'Check MacUI execution': "${{ !cancelled() && steps.macui.outcome == 'success' && steps.list.outcome == 'success' }}",
     'Check non-UI execution': "${{ !cancelled() && steps.nonui.outcome == 'success' && steps.list.outcome == 'success' }}",
     'Upload MacUI Package coverage': "${{ !cancelled() && steps.export-macui.outcome == 'success' }}",
     'Upload non-UI Package coverage': "${{ !cancelled() && steps.export-nonui.outcome == 'success' }}",
