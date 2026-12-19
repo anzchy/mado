@@ -17,9 +17,10 @@ export function parseTestList(text) {
 
 const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const decode = value => value.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-z]+);/g, (whole, body) => {
-  if (body.startsWith('#x')) return String.fromCodePoint(parseInt(body.slice(2), 16));
-  if (body.startsWith('#')) return String.fromCodePoint(parseInt(body.slice(1), 10));
-  return NAMED_ENTITIES[body] ?? whole;
+  if (!body.startsWith('#')) return NAMED_ENTITIES[body] ?? whole;
+  const code = body.startsWith('#x') ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+  if (code > 0x10ffff) throw new XunitFormatError(`invalid character reference ${whole}`);
+  return String.fromCodePoint(code);
 });
 const attributes = text => Object.fromEntries([...text.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)]
   .map(m => [m[1], decode(m[2] ?? m[3])]));
@@ -32,7 +33,8 @@ export function parseXunit(xml) {
   let match;
   while ((match = testcase.exec(xml))) {
     const index = cases.length + 1;
-    const attrs = attributes(match[1]);
+    let attrs;
+    try { attrs = attributes(match[1]); } catch (error) { throw new XunitFormatError(`testcase ${index}: ${error.message}`); }
     if (!attrs.classname) throw new XunitFormatError(`testcase ${index}: missing classname`);
     if (!attrs.name) throw new XunitFormatError(`testcase ${index}: missing name`);
     let skipped = false;
@@ -140,10 +142,8 @@ function readInputs({ list, xunitDir }) {
   for (const file of files) {
     let xml;
     try { xml = readFileSync(file, 'utf8'); } catch { throw new UsageError(`cannot read ${file}`); }
-    try { xunit.push(...parseXunit(xml)); } catch (error) {
-      if (error instanceof XunitFormatError) throw new UsageError(`malformed xUnit in ${file}: ${error.message}`);
-      throw error;
-    }
+    // parseXunit throws only XunitFormatError.
+    try { xunit.push(...parseXunit(xml)); } catch (error) { throw new UsageError(`malformed xUnit in ${file}: ${error.message}`); }
   }
   return { listIds: parseTestList(listText), xunit };
 }
