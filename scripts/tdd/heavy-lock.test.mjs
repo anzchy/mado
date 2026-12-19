@@ -177,7 +177,7 @@ redTest('postLaunchSupervisorExceptionCancelsBeforeRelease', async () => {
   const env = {...environment(), MADO_HEAVY_FAULT_AFTER_LAUNCH:'1', MADO_HEAVY_LOCK_KILL_GRACE_SECS:'0.1'};
   const pidFile = path.join(env.HOME, 'pid');env.MADO_HEAVY_FAULT_READY_PATH=pidFile;
   const result = await run(['python3','-c',
-    'import os,pathlib,time,sys; pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(1)',pidFile],env);
+    'import os,pathlib,time,sys; pathlib.Path(sys.argv[1]+".tmp").write_text(str(os.getpid())); os.replace(sys.argv[1]+".tmp",sys.argv[1]); time.sleep(1)',pidFile],env);
   assert.equal(result.code, 70, result.output);
   assert.ok(existsSync(pidFile));
   assert.throws(() => process.kill(Number(readFileSync(pidFile,'utf8')),0), {code:'ESRCH'});
@@ -190,7 +190,7 @@ redTest('outerTimeoutKillsNestedTermResistantDescendants', async () => {
   const env = {...environment(), MADO_HEAVY_LOCK_EXEC_SECS:'0.4', MADO_HEAVY_LOCK_KILL_GRACE_SECS:'0.1',
     MADO_MDPRO_LOCK:'off'};
   const pidFile = path.join(env.HOME,'nested-pid');
-  const script = `MADO_HEAVY_LOCK_KILL_GRACE_SECS=5 "$1" python3 -c 'import os,pathlib,signal,time,sys; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(2)' "$2"; :`;
+  const script = `MADO_HEAVY_LOCK_KILL_GRACE_SECS=5 "$1" python3 -c 'import os,pathlib,signal,time,sys; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]+".tmp").write_text(str(os.getpid())); os.replace(sys.argv[1]+".tmp",sys.argv[1]); time.sleep(2)' "$2"; :`;
   const result = await run(['bash','-c',script,'_',lock,pidFile],env);
   assert.equal(result.code,124,result.output);
   assert.ok(existsSync(pidFile),'nested descendant launched');
@@ -254,6 +254,7 @@ redTest('outerCancelKillsNestedTermResistantDescendants', async () => {
   const script = `ps -o pgid= -p $$ > "$3"; MADO_HEAVY_LOCK_KILL_GRACE_SECS=5 "$1" python3 -c 'import os,pathlib,signal,time,sys; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text(str(os.getpid())+" "+str(os.getpgrp())); time.sleep(2)' "$2"; :`;
   const holder = start(['bash','-c',script,'_',lock,pidFile,outerGroup],env);
   await until(()=>existsSync(pidFile),'nested descendant launched');
+  await until(()=>/^[1-9]\d* [1-9]\d*$/.test(readFileSync(pidFile,'utf8')),'nested pid and group published'); // #1146
   const [nestedPid,nestedGroup]=readFileSync(pidFile,'utf8').split(' ').map(Number);
   assert.notEqual(nestedGroup,Number(readFileSync(outerGroup,'utf8').trim()),'nested work registers a separate same-session subgroup');
   const began=Date.now();holder.child.kill('SIGTERM');
@@ -274,6 +275,7 @@ redTest('outerTimeoutAfterIntermediateSupervisorDeathKillsGrandchild', async () 
   try {
     try {await until(()=>existsSync(workerPid)&&existsSync(middlePid),'grandchild launches under middle supervisor');}
     catch(error) {throw new Error(`${error.message}: ${holder.output()}`);}
+    await readPid(workerPid,'grandchild pid published');await readPid(middlePid,'middle supervisor pid published'); // #1146
     pid=Number(readFileSync(workerPid,'utf8'));
     process.kill(Number(readFileSync(middlePid,'utf8').trim()),'SIGKILL');
     const result=await holder.done;
@@ -325,6 +327,7 @@ redTest('statusReportsLiveHolderWrapperChildrenAndAgeWithoutWaiting', async () =
   const holder=start(['bash','-c','sleep 5 & echo $! > "$1"; wait','_',ready],env);
   try {
     await until(()=>existsSync(ready),'holder child started');
+    await readPid(ready,'holder child pid published'); // #1146
     const childPid=Number(readFileSync(ready,'utf8'));
     const result=spawnSync(lock,['--status'],{env,encoding:'utf8',timeout:1000});
     assert.ifError(result.error);
@@ -442,7 +445,7 @@ redTest('realRunProcessGroupNeverReportsDrainedWithSurvivors', async () => {
   const status=path.join(env.HOME,'status.json');
   env.MADO_HEAVY_STATUS_PATH=status;
   const result=await run(['bash','-c',
-    'python3 -c "import os,pathlib,signal,sys,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(2)" "$1" </dev/null >/dev/null 2>&1 & while ! test -f "$1"; do sleep 0.01; done; exit 1',
+    'python3 -c "import os,pathlib,signal,sys,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(2)" "$1" </dev/null >/dev/null 2>&1 & while ! test -s "$1"; do sleep 0.01; done; exit 1',
     '_',pidFile],env);
   assert.equal(result.code,70,result.output);
   assert.ok(existsSync(pidFile),'real descendant was launched');
@@ -460,7 +463,7 @@ redTest('nestedExecutionKeepsLockUntilLastProtectedDescendantExits', async () =>
   const script=`python3 -c 'import os,pathlib,sys,time; p=os.fork();
 if p==0:
  os.setsid(); os.closerange(3,256); pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(1); pathlib.Path(sys.argv[2]).touch(); os._exit(0)
-os.waitpid(p,0) if False else None' "$1" "$2"; while ! test -f "$1"; do sleep 0.02; done; "$3" --register-host "$(cat "$1")"; result=$?; touch "$4"; exit $result`;
+os.waitpid(p,0) if False else None' "$1" "$2"; while ! test -s "$1"; do sleep 0.02; done; "$3" --register-host "$(cat "$1")"; result=$?; touch "$4"; exit $result`;
   const holder=start(['bash','-c',script,'_',hostPid,hostDone,lock,commandDone],env);
   await until(()=>existsSync(hostPid),'out-of-group host launched');
   await until(()=>existsSync(commandDone),'worker command completed');
@@ -477,7 +480,7 @@ redTest('guardianRetainsLockAfterSupervisorDeathWithOutOfGroupHost', async () =>
   const script=`python3 -c 'import os,pathlib,sys,time; p=os.fork();
 if p==0:
  os.setsid(); null=os.open("/dev/null",os.O_RDWR); os.dup2(null,0); os.dup2(null,1); os.dup2(null,2); os.closerange(3,256); pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(2); os._exit(0)
-' "$1"; while ! test -f "$1"; do sleep 0.02; done; "$2" --register-host "$(cat "$1")"; touch "$3"`;
+' "$1"; while ! test -s "$1"; do sleep 0.02; done; "$2" --register-host "$(cat "$1")"; touch "$3"`;
   const holder=start(['bash','-c',script,'_',hostPid,lock,registered],env);
   await until(()=>existsSync(registered),'host registered before parent death');
   const pid=Number(readFileSync(hostPid,'utf8'));
@@ -488,7 +491,9 @@ if p==0:
   assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
 }, {timeout:7000});
 
-redTest('orphanedGuardianWithoutRootReleasesFlockAndLeavesDiagnostics', async () => {
+// #1146: the fixture publishes the guardian pid as write_text does (truncate, then write); publishDelay widens
+// that window so a reader that trusts the file's existence alone reads '' (pid 0) on every run.
+async function orphanedGuardianScenario({publishDelay=0}={}) {
   const env={...environment(),MADO_MDPRO_LOCK:'off'};
   const pidFile=path.join(env.HOME,'guardian-pid');
   const fixture=`import fcntl,os,pathlib,subprocess,sys,time
@@ -502,13 +507,16 @@ with open(log,'ab',buffering=0) as error:
  guardian=subprocess.Popen([sys.executable,'scripts/tdd/heavy-lock.py','--guardian',str(updates_r),str(ready_w)],env=guardian_env,pass_fds=(updates_r,ready_w,fd),start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=error)
 os.close(updates_r);os.close(ready_w)
 assert os.read(ready_r,1)==b'R'
-pathlib.Path(sys.argv[1]).write_text(str(guardian.pid))
+with open(sys.argv[1],'w') as published:
+ time.sleep(float(sys.argv[2]));published.write(str(guardian.pid))
 time.sleep(30)`;
-  const supervisor=spawn('python3',['-c',fixture,pidFile],{env,cwd:root,stdio:'ignore'});
+  const supervisor=spawn('python3',['-c',fixture,pidFile,String(publishDelay)],{env,cwd:root,stdio:'ignore'});
   let guardianPid;
   try {
     await until(()=>existsSync(pidFile),'guardian ready');
+    await readPid(pidFile,'guardian pid published'); // #1146: the file exists before its pid is written
     guardianPid=Number(readFileSync(pidFile,'utf8'));
+    assert.ok(guardianPid>0,`guardian pid read before its publication completed (read ${JSON.stringify(readFileSync(pidFile,'utf8'))} as ${guardianPid})`);
     supervisor.kill('SIGKILL');
     await new Promise(resolve=>supervisor.once('close',resolve));
     const contender=await run(['true'],{...env,MADO_HEAVY_LOCK_WAIT_SECS:'1'});
@@ -520,9 +528,13 @@ time.sleep(30)`;
     assert.match(readFileSync(path.join(env.HOME,'.mado/locks/heavy.lock.guardian-repro.log'),'utf8'),/root was never published/);
   } finally {
     supervisor.kill('SIGKILL');
-    if(guardianPid) try {process.kill(guardianPid,'SIGKILL');} catch(error) {if(error.code!=='ESRCH')throw error;}
+    if(guardianPid>0) try {process.kill(guardianPid,'SIGKILL');} catch(error) {if(error.code!=='ESRCH')throw error;}
   }
-}, {timeout:7000});
+}
+
+redTest('orphanedGuardianWithoutRootReleasesFlockAndLeavesDiagnostics', () => orphanedGuardianScenario(), {timeout:7000});
+
+redTest('orphanedGuardianPidIsReadOnlyAfterItsPublicationCompletes', () => orphanedGuardianScenario({publishDelay:0.3}), {timeout:7000});
 
 redTest('orphanedGuardianDiagnosticsNeverPersistJobArguments', async () => {
   const env=environment();
@@ -572,6 +584,7 @@ time.sleep(30)`;
   let guardianPid;
   try {
     await until(()=>existsSync(ready),'guardian ready');
+    await readPid(ready,'guardian pid published'); // #1146
     guardianPid=Number(readFileSync(ready,'utf8'));
     const log=path.join(env.HOME,'.mado/locks/heavy.lock.guardian-deadline.log');
     await until(()=>readFileSync(log,'utf8').includes('root was never published before deadline'),
@@ -676,6 +689,7 @@ for (const sig of ['SIGINT', 'SIGHUP']) {
     const done=new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',(code,signal)=>resolve({code,signal}));});
     try {
       await until(()=>existsSync(pidFile),'worker launched');
+      await readPid(pidFile,'worker pid published'); // #1146
       process.kill(-child.pid,sig);
       const result=await done;
       assert.equal(result.signal,sig,output);
@@ -697,6 +711,7 @@ redTest('guardianLossStillDrainsWorkerBeforeExit70', async () => {
     'import os,pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(3)',pidFile],env);
   try {
     await until(()=>existsSync(pidFile),'worker launched');
+    await readPid(pidFile,'worker pid published'); // #1146
     const rows=spawnSync('ps',['-axo','pid=,ppid=,command='],{encoding:'utf8'});
     assert.equal(rows.status,0,rows.stderr);
     const guardianPid=rows.stdout.split('\n').map(line=>line.trim().match(/^(\d+)\s+(\d+)\s+.*heavy-lock\.py --guardian /))
@@ -1002,6 +1017,7 @@ test('F4 drain bound stops worker before real mdpro waiter enters and preserves 
   let pid, waiter, waiterDone;
   try {
     await until(()=>existsSync(ready),'background worker started');
+    await readPid(ready,'background worker pid published'); // #1146
     pid=Number(readFileSync(ready,'utf8'));
     process.kill(pid,0);
     waiter=spawn(mdproLock,['bash','-c','if kill -0 "$1" 2>/dev/null; then echo alive; else echo gone; fi > "$2"','_',String(pid),entered],{env,cwd:root});
