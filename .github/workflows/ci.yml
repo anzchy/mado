@@ -846,9 +846,10 @@ jobs:
             echo 'walking-skeleton: PASS (strict fallback: every job, the unsigned build and the App test step succeeded)'
           fi
 
+  # #1149 (#1148 M1): no dispatch skip, so a manual dispatch runs the CI script and help-site tests below as package-tests
+  # did before #1148. The design check runs on a dispatch too; Walking skeleton does not need this job.
   design-check:
     name: Design check
-    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

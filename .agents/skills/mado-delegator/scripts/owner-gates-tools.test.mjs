@@ -806,3 +806,52 @@ test('1149 WI-1 CI runs both .agents test globs serially in an ungated ubuntu jo
     assert.ok(run.split(/\s+/).includes(glob), glob);
   for (const step of job.split(/\n      - /).slice(1)) assert.doesNotMatch(step, /^ {8}if:/m, `no step condition: ${step.split('\n')[0]}`);
 });
+
+// #1149 WI-2 (#1148 M1): a workflow that a manual dispatch can start must run, on a dispatch, every lane file it runs on a
+// native PR (native=true and site unset there, as the CI classifier and help-site step give). Gap lines: `dispatch: <file>`.
+const onPrAndDispatch = 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      x:\n        default: \'\'\n';
+const NOT_ON_DISPATCH = "github.event_name != 'workflow_dispatch'";
+test('1149 WI-2 a file run on native PRs but skipped on dispatch is a dispatch gap (job or step condition)', t => {
+  const dir = gapTree(t);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: NOT_ON_DISPATCH})], onPrAndDispatch)], [], []), [`dispatch: ${A}`]);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {steps: [{run: `node --test ${A}`, iff: NOT_ON_DISPATCH}]})], onPrAndDispatch)], [], []),
+    [`dispatch: ${A}`]);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {})], onPrAndDispatch)], [], []), [], 'an ungated job runs on dispatch');
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: "github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'"})], onPrAndDispatch)], [], []), []);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: NOT_ON_DISPATCH})])], [], []), [], 'no workflow_dispatch trigger: no dispatch requirement');
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: NOT_ON_DISPATCH})], 'on: [pull_request, workflow_dispatch]\n')], [], []), [`dispatch: ${A}`]);
+});
+
+test('1149 WI-2 dispatch sets native=true and leaves site unset; a dispatch-only job counts', t => {
+  const dir = gapTree(t);
+  const native = wf([jobYaml('t', {iff: "needs.changes.outputs.native == 'true'"})], onPrAndDispatch);
+  assert.deepEqual(prClassGaps(dir, [native], [], []), NOT_NATIVE.map(c => `${c}: ${A}`), 'a native-gated job runs on dispatch');
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: "needs.changes.outputs.site != 'true'"})], onPrAndDispatch)], [], []), []);
+  assert.deepEqual(prClassGaps(dir, [wf([jobYaml('t', {iff: "needs.changes.outputs.site == 'false'"})], onPrAndDispatch)], [], []),
+    [`dispatch: ${A}`], 'site is empty on dispatch, never false');
+  const split = wf([jobYaml('pr', {iff: NOT_ON_DISPATCH}), jobYaml('manual', {iff: "github.event_name == 'workflow_dispatch'"})], onPrAndDispatch);
+  assert.deepEqual(prClassGaps(dir, [split], [], []), []);
+});
+
+test('1149 WI-2 a macOS-only file needs a macOS job on dispatch too; only dispatchable workflows are required', t => {
+  const mac = 'scripts/ci/c-macos.test.mjs';
+  const dir = gapTree(t, {[A]: '', [mac]: ''});
+  const m = (iff, on = onPrAndDispatch) => wf([jobYaml('l', {}), jobYaml('m', {runsOn: 'macos-26', iff, steps: [{run: `node --test ${mac}`}]})], on);
+  assert.deepEqual(prClassGaps(dir, [m('')], [], []), []);
+  assert.deepEqual(prClassGaps(dir, [m(NOT_ON_DISPATCH)], [], []), [`dispatch: ${mac}`]);
+  const linuxOnDispatch = wf([jobYaml('l', {}), jobYaml('m', {runsOn: 'macos-26', iff: NOT_ON_DISPATCH, steps: [{run: `node --test ${mac}`}]}),
+    jobYaml('x', {iff: "github.event_name == 'workflow_dispatch'", steps: [{run: `node --test ${mac}`}]})], onPrAndDispatch);
+  assert.deepEqual(prClassGaps(dir, [linuxOnDispatch], [], []), [`dispatch: ${mac}`], 'a Linux run of a macOS file is no dispatch coverage');
+  const prOnly = wf([jobYaml('p', {steps: [{run: `node --test ${A}`}]})]);
+  assert.deepEqual(prClassGaps(dir, [prOnly, m(NOT_ON_DISPATCH)], [], []).filter(l => l.startsWith('dispatch: ')), [`dispatch: ${mac}`],
+    'a file only a PR-only workflow runs is not required on dispatch');
+});
+
+test('1149 WI-2 ci-gaps on this repository: CI runs on dispatch every file it runs on a native PR', () => {
+  const ci = fs.readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8');
+  assert.deepEqual(prClassGaps(repo, [ci], readExceptions(NODE_LANE_EXCEPTIONS), []).filter(l => l.startsWith('dispatch: ')), []);
+  const before = ci.replace(/(\n  design-check:\n    name: Design check\n)/, `$1    if: ${NOT_ON_DISPATCH}\n`);
+  assert.notEqual(before, ci, 'the #1148 job-level dispatch skip is gone');
+  const gaps = prClassGaps(repo, [before], readExceptions(NODE_LANE_EXCEPTIONS), []).filter(l => l.startsWith('dispatch: '));
+  assert.ok(gaps.includes('dispatch: scripts/ci/walking-skeleton.test.mjs') && gaps.includes('dispatch: scripts/site/check.test.mjs'), gaps.join('\n'));
+});
