@@ -1,0 +1,222 @@
+import AppKit
+import Testing
+import MadoCore
+import MadoApplication
+@testable import MadoMacUI
+
+/// Records the window drags, zooms and minimizes a press asks for; it never runs them.
+@MainActor private final class DragRecordingWindow: NSWindow {
+    private(set) var drags: [NSPoint] = []
+    private(set) var actions: [String] = []
+    override func performDrag(with event: NSEvent) { drags.append(event.locationInWindow) }
+    override func performZoom(_ sender: Any?) { actions.append("zoom") }
+    override func zoom(_ sender: Any?) { actions.append("zoom") }
+    override func performMiniaturize(_ sender: Any?) { actions.append("minimize") }
+    override func miniaturize(_ sender: Any?) { actions.append("minimize") }
+}
+
+/// #1168 (FOLDER-01): the album (folder grid) window keeps the viewer's 28 pt top drag strip.
+/// Builds the window the way `CanvasWindowController` does: content subviews in the App's order, then the
+/// state host, inspector and chrome raised above the grid shell, then the grid shown through the presentation.
+@MainActor private struct GridDragWindow {
+    let window: DragRecordingWindow
+    let content: ViewerDropView
+    let strip: ChromeDragStrip
+    let shell: GridShellView
+    let grid: GridBrowserView
+    let state: ViewerStateHost
+    let chrome: ViewerChromeOverlay
+    let presentation: GridViewerPresentation
+
+    init(width: CGFloat = 960, height: CGFloat = 640, items: Int = 0) {
+        _ = NSApplication.shared
+        let session = ViewerSession()
+        window = DragRecordingWindow(contentRect: NSRect(x: -20000, y: -20000, width: width, height: height),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.title = "Album"
+        content = ViewerDropView(frame: window.contentView!.bounds, acceptsDrop: { true }, onDrop: { _ in })
+        content.wantsLayer = true
+        let canvas = CanvasView(frame: content.bounds, session: session)
+        canvas.autoresizingMask = [.width, .height]
+        content.addSubview(canvas)
+        state = ViewerStateHost(frame: content.bounds, session: session)
+        state.autoresizingMask = [.width, .height]
+        content.addSubview(state)
+        strip = ChromeDragStrip(frame: NSRect(x: 0, y: content.bounds.height - 28, width: content.bounds.width, height: 28))
+        strip.autoresizingMask = [.width, .minYMargin]
+        content.addSubview(strip)
+        let inspector = NSView(frame: InspectorPanelLayout.frame(in: content.bounds, grid: false))
+        inspector.isHidden = true
+        content.addSubview(inspector)
+        chrome = ViewerChromeOverlay(frame: content.bounds, session: session, hidesOnHome: true)
+        chrome.autoresizingMask = [.width, .height]
+        content.addSubview(chrome)
+        shell = GridShellView(frame: NSRect(x: 0, y: 0, width: content.bounds.width, height: content.bounds.height - 28),
+                              preferencesStore: InMemoryDisplayPreferencesStore())
+        shell.autoresizingMask = [.width, .height]
+        shell.isHidden = true
+        shell.session = session
+        content.addSubview(shell)
+        grid = GridBrowserView(frame: NSRect(origin: .zero, size: shell.mainFrame.size))
+        grid.autoresizingMask = [.width, .height]
+        grid.isHidden = true
+        shell.mainContent.addSubview(grid)
+        content.addSubview(state, positioned: .above, relativeTo: shell)
+        content.addSubview(inspector, positioned: .above, relativeTo: state)
+        content.addSubview(chrome, positioned: .above, relativeTo: inspector)
+        presentation = GridViewerPresentation(canvas: canvas, chrome: chrome, state: state, grid: grid,
+                                              inspector: inspector, shell: shell)
+        window.contentView = content
+        presentation.showViewer()
+        presentation.showGrid(reading: false)
+        if items > 0 {
+            let folder = URL(fileURLWithPath: "/tmp/i1168-album")
+            let rootID = AccessRootID(rawValue: UUID())
+            let root = ItemIdentityRoot(id: rootID, url: folder)
+            let snapshot = FolderSnapshot(version: .init(rootID: rootID, folder: folder, generation: 1),
+                entries: (0..<items).map { FolderEntry(url: folder.appendingPathComponent("\($0).jpg"), root: root) },
+                isComplete: true)
+            presentation.showCompletedGrid(snapshot, selection: BrowserSelection(), currentItemID: nil, offset: nil)
+            GridWindowIdentity.showFolder(folder, in: window)
+        }
+        presentation.layoutInspector(visible: false)
+        window.layoutIfNeeded()
+    }
+
+    /// The view a mouse-down at `point` (window coordinates) reaches: the window's frame view hit test.
+    func hit(_ point: NSPoint) -> NSView? { content.superview?.hitTest(point) }
+    /// Presses `point` the way the window delivers it to the hit view. No event is posted: a queued event stops the
+    /// test runner's main run loop, and no view on these paths tracks the mouse after its press.
+    func press(_ point: NSPoint, clicks: Int = 1) {
+        hit(point)?.mouseDown(with: Self.down(point, window: window, clicks: clicks))
+    }
+    static func down(_ point: NSPoint, window: NSWindow, clicks: Int = 1) -> NSEvent {
+        NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
+    }
+    /// Whether a visible view under `point` (window coordinates) keeps the title band at `point` out of the window
+    /// server's drag. AppKit asks each view under the title bar for `_opaqueRectForWindowMoveWhenInTitlebar`; it has
+    /// no public form (#1168 diagnosis, 2026-12-20: the viewer's canvas answers its bounds, the grid's views zero).
+    func titleBandBlocksServerDrag(at point: NSPoint) -> Bool {
+        let selector = NSSelectorFromString("_opaqueRectForWindowMoveWhenInTitlebar")
+        typealias Rect = @convention(c) (AnyObject, Selector) -> NSRect
+        func blocks(_ view: NSView) -> Bool {
+            guard !view.isHidden, view.convert(view.bounds, to: nil).contains(point) else { return false }
+            let imp = unsafeBitCast(class_getMethodImplementation(type(of: view), selector), to: Rect.self)
+            if view.convert(imp(view, selector), to: nil).contains(point) { return true }
+            return view.subviews.contains(where: blocks)
+        }
+        return blocks(content)
+    }
+    func close() { window.close() }
+}
+
+private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
+/// Plain strip points clear of the traffic lights, the folder proxy icon and the title.
+@MainActor private func stripPoints(_ fixture: GridDragWindow) -> [NSPoint] {
+    let bounds = fixture.content.bounds
+    return [NSPoint(x: bounds.width * 0.5, y: bounds.maxY - 14), NSPoint(x: bounds.width - 40, y: bounds.maxY - 14)]
+}
+
+/// One at a time: the fixtures share the app and its key window.
+@MainActor @Suite(.serialized) struct Issue1168GridWindowDragTests {
+    /// The cause: under the title bar, the viewer's canvas keeps the strip out of the window server's drag, so AppKit
+    /// moves the window from a strip press in-app; the grid hides the canvas, the band falls to the server-side drag,
+    /// and on device that did not move the window. The strip itself keeps the band out, in the grid and the viewer.
+    @Test(.timeLimit(.minutes(2))) func issue1168GridStripStaysOutOfServerDrag() {
+        #expect(NSView.instancesRespond(to: NSSelectorFromString("_opaqueRectForWindowMoveWhenInTitlebar")))
+        for (width, height) in sizes {
+            for grid in [true, false] {
+                let fixture = GridDragWindow(width: width, height: height, items: grid ? 40 : 0)
+                defer { fixture.close() }
+                if !grid { fixture.presentation.showViewer() }
+                for lights in [true, false] {
+                    ChromeTitlebarPolicy.apply(to: fixture.window, visible: lights, fullScreen: false)
+                    for point in stripPoints(fixture) {
+                        #expect(fixture.titleBandBlocksServerDrag(at: point),
+                                "\(grid ? "grid" : "viewer") \(width)x\(height) lights=\(lights) \(point)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// A strip press starts the window drag itself, in the grid and the viewer, at every size, lights shown or hidden.
+    @Test(.timeLimit(.minutes(2))) func issue1168GridTopStripPressStartsWindowDrag() {
+        for (width, height) in sizes {
+            for lights in [true, false] {
+                for grid in [true, false] {
+                    let fixture = GridDragWindow(width: width, height: height, items: grid ? 40 : 0)
+                    defer { fixture.close() }
+                    if !grid { fixture.presentation.showViewer() }
+                    ChromeTitlebarPolicy.apply(to: fixture.window, visible: lights, fullScreen: false)
+                    #expect(fixture.grid.isHidden != grid && fixture.shell.isHidden != grid)
+                    for point in stripPoints(fixture) {
+                        let label = "\(grid ? "grid" : "viewer") \(width)x\(height) lights=\(lights) \(point)"
+                        guard let hit = fixture.hit(point) else { Issue.record("no hit \(label)"); continue }
+                        let inStrip = hit === fixture.strip || hit.isDescendant(of: fixture.strip)
+                        #expect(inStrip, "strip is hit \(label)")
+                        // An inactive window moves from its first press, as a title bar does.
+                        let firstMouse = hit.acceptsFirstMouse(for: GridDragWindow.down(point, window: fixture.window))
+                        #expect(firstMouse, "first press \(label)")
+                        let before = fixture.window.drags.count
+                        fixture.press(point)
+                        let drags = fixture.window.drags.count - before, last = fixture.window.drags.last
+                        let actions = fixture.window.actions
+                        #expect(drags == 1, "press starts one window drag \(label)")
+                        #expect(last == point, "drag starts at the press \(label)")
+                        #expect(actions.isEmpty, "a single press neither zooms nor minimizes \(label)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// A double-click on the strip does what the system's title-bar double-click setting says, as the title bar does.
+    @Test(.timeLimit(.minutes(2))) func issue1168StripDoubleClickFollowsTitlebarSetting() {
+        let fixture = GridDragWindow(items: 40)
+        defer { fixture.close() }
+        ChromeTitlebarPolicy.apply(to: fixture.window, visible: true, fullScreen: false)
+        let point = stripPoints(fixture)[0]
+        fixture.press(point, clicks: 1)
+        fixture.press(point, clicks: 2)
+        let expected: [String] = switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+        case "Minimize": ["minimize"]
+        case "None": []
+        default: ["zoom"]
+        }
+        let actions = fixture.window.actions, drags = fixture.window.drags.count
+        #expect(actions == expected)
+        #expect(drags == 1, "only the first press drags")
+    }
+
+    /// The strip's drag never reaches the grid's own controls: each receives its press, and no control moves the window.
+    @Test(.timeLimit(.minutes(2))) func issue1168GridControlsNeverMoveWindow() throws {
+        let fixture = GridDragWindow(items: 40)
+        defer { fixture.close() }
+        ChromeTitlebarPolicy.apply(to: fixture.window, visible: true, fullScreen: false)
+        fixture.content.superview?.layoutSubtreeIfNeeded()
+        let collection = fixture.grid.collectionView
+        collection.layoutSubtreeIfNeeded()
+        let item = try #require(collection.item(at: IndexPath(item: 0, section: 0)))
+        let shell = fixture.shell
+        let controls: [(String, NSView)] = [
+            ("search", shell.searchField), ("sidebar toggle", shell.toggleButton), ("sort", shell.sortButton),
+            ("info", shell.infoButton), ("display", shell.displayButton), ("favorites", shell.favoritesButton),
+            ("recents", shell.recentsButton)]
+        for (name, view) in controls where !view.isHiddenOrHasHiddenAncestor {
+            let centre = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            let hit = try #require(fixture.hit(centre), "\(name) is hit")
+            #expect(hit === view || hit.isDescendant(of: view), "\(name) receives its press, not \(type(of: hit))")
+            #expect(!hit.mouseDownCanMoveWindow, "\(name) never moves the window")
+        }
+        // A thumbnail's surface hands its press to the collection view, which selects and drags items out.
+        let thumbnail = item.view.convert(NSPoint(x: item.view.bounds.midX, y: item.view.bounds.midY), to: nil)
+        let hit = try #require(fixture.hit(thumbnail))
+        #expect(hit === collection || hit.isDescendant(of: collection), "thumbnail press stays in the grid")
+        #expect(!(hit === fixture.strip || hit.isDescendant(of: fixture.strip)))
+    }
+}
