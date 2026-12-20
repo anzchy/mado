@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test from "node:test";
+import { linkFakeScript } from "./fake-executables.helpers.mjs";
 
 // #861 fix 1: docs/release/README.md's local recipe for the PR-time Release build, run as written against fake
 // scripts. It must read the step values as data (a path with spaces survives), stop with a non-zero status at the
@@ -40,7 +41,7 @@ function runRecipe(shell, env = {}) {
   const work = join(base, "task roots", "wt");
   mkdirSync(join(work, "scripts/release"), { recursive: true });
   for (const [file, body] of [["scripts/release/release-build.sh", FAKE_STEP], ["scripts/heavy-lock.sh", FAKE_LOCK]]) {
-    writeFileSync(join(work, file), body); chmodSync(join(work, file), 0o755);
+    linkFakeScript(join(work, dirname(file)), basename(file), body);
   }
   const log = join(base, "log");
   writeFileSync(log, "");

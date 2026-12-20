@@ -195,14 +195,6 @@ test("release identity cannot be replaced with a different app's matching Sparkl
   assert.deepEqual(checkEntitlements(parsePlistXml(entitlementsXml()), { bundleId, expectedBundleId: "io.github.anzchy.mado", configuration: "release" }), []);
 });
 
-// Keep the configured release-node receipt lane tied to the workflow's actual effects.
-// A nested node --test must not inherit the parent test runner control protocol.
-test("release workflow and feed integration contracts pass", () => {
-  const run = spawnSync(process.execPath, ["--test", "--test-reporter=tap", ...["release-workflow.test.mjs", "workflow-steps.test.mjs", "appcast.test.mjs"].map(name => new URL(name, import.meta.url).pathname)], { env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "NODE_TEST_CONTEXT")), encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-  assert.ok(Number(/^# tests (\d+)$/m.exec(run.stdout)?.[1]) > 0, run.stdout + run.stderr);
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-});
-
 test("the entitlement CLI refuses an explicit bundle-ID option without its value", () => {
   const script = new URL("./check-entitlements.mjs", import.meta.url).pathname;
   for (const args of [["Mado.app", "--configuration", "release", "--expect-bundle-id"],

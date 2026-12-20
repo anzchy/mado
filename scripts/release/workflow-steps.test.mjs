@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { emptyAppcast } from "./appcast.mjs";
+import { fixtureScript, linkFakeScript } from "./fake-executables.helpers.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
 const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
@@ -30,11 +31,9 @@ export function runStep(name, { env = {}, cwd = root, fakes = {} } = {}) {
   const bin = join(dir, "bin");
   mkdirSync(bin);
   for (const [command, script] of Object.entries(fakes)) {
-    writeFileSync(join(bin, command), `#!/bin/bash\n${script}`);
-    chmodSync(join(bin, command), 0o755);
+    linkFakeScript(bin, command, `#!/bin/bash\n${script}`);
   }
-  const file = join(dir, "step.sh");
-  writeFileSync(file, stepScript(name));
+  const file = fixtureScript("step.sh", stepScript(name), { executable: false });
   const result = spawnSync("/bin/bash", ["--noprofile", "--norc", "-eo", "pipefail", file], {
     cwd, encoding: "utf8", env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: dir, RUNNER_TEMP: dir, ...env },
   });

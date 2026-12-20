@@ -13,6 +13,15 @@ const notes = readFileSync(new URL("docs/release/notes-template.md", root), "utf
 const SECRETS = ["DEVELOPER_ID_P12_BASE64", "DEVELOPER_ID_P12_PASSWORD", "KEYCHAIN_PASSWORD", "APPLE_ID",
   "APPLE_APP_SPECIFIC_PASSWORD", "SPARKLE_ED_PRIVATE_KEY"];
 
+test("release-node receipt runs entitlement, workflow, steps and appcast files directly", () => {
+  const config = JSON.parse(readFileSync(new URL("../../.claude/tdd-guardian/config.json", import.meta.url), "utf8"));
+  const lane = config.lanes.find(({ name }) => name === "release-node");
+  assert.ok(lane, "release-node receipt lane exists");
+  assert.equal(lane.command, "node scripts/tdd/node-lane.mjs " + [
+    "check-entitlements.test.mjs", "release-workflow.test.mjs", "workflow-steps.test.mjs", "appcast.test.mjs",
+  ].map((name) => `scripts/release/${name}`).join(" "));
+});
+
 /** The release job's steps as {name, text}, in order. The workflow is ours, so a line splitter is enough. */
 function steps() {
   const body = workflow.slice(workflow.indexOf("\n    steps:\n"));
