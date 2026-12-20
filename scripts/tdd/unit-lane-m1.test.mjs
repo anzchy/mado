@@ -10,7 +10,8 @@ import { root, lock, alive, delay } from './unit-lane.helpers.mjs';
 // #1172: moved unchanged from unit-lane.test.mjs (the family and its shared fixture: unit-lane.helpers.mjs).
 
 // M1 uses independent, long-lived external workloads. Its timing inputs do not
-// depend on the legacy startup/hang fixture budgets above.
+// depend on the legacy startup/hang fixture budgets in unit-lane.helpers.mjs
+// (`short`) and unit-lane.test.mjs.
 const m1Watchdog = path.join(root, 'scripts/ci/test-watchdog.mjs');
 const m1SafetyMs = 45_000;
 const m1SignalBoundMs = 8_000;

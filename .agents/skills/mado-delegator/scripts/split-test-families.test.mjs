@@ -7,7 +7,7 @@ import fs from 'node:fs';
 // sibling parts, cut along the existing case groups, with the shared fixtures in one helpers module (moved, not copied).
 // This guard keeps the shape: every part exists, the helpers module registers no test (it would run once per part), no
 // part re-declares a shared helper (a copy drifts from the original), and no part grows back past the line budget.
-// #1172 (#1145 step 2, C3): scripts/tdd/unit-lane.test.mjs (93.5 s) and scripts/tdd/app-lane.test.mjs (63.8 s) joined
+// #1172 (#1145 step 2, C3): scripts/tdd/unit-lane.test.mjs (91.9 s) and scripts/tdd/app-lane.test.mjs (55.9 s) joined
 // as two more families, in their own directory.
 const LINE_BUDGET = 700;
 const DELEGATOR = '.agents/skills/mado-delegator/scripts';
