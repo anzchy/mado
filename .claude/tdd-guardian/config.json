@@ -790,7 +790,7 @@
     },
     {
       "name": "fixture-root-users-node",
-      "description": "Manual #1159 RED receipts: the four skill-script test files that take their fixture root from fixture-root.mjs, run with TMPDIR=/tmp and RUNNER_TEMP unset.",
+      "description": "Manual #1159 lane (AC-3): the four skill-script test files that take their fixture root from fixture-root.mjs, run with TMPDIR=/tmp and RUNNER_TEMP unset.",
       "command": "env -u RUNNER_TEMP -u MADO_TEST_FIXTURE_ROOT TMPDIR=/tmp node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch.test.mjs .agents/skills/mado-delegator/scripts/agy-audit-check.test.mjs .agents/skills/mado-delegator/scripts/agy-audit-permissions.test.mjs .agents/skills/mado-delegator/scripts/fixtures/dispatch-audit/deadline-reliability.test.mjs",
       "probeCommand": "node --version",
       "gateOn": ["manual"],
