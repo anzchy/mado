@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -956,4 +957,208 @@ test('1149 WI-2 ci-gaps on this repository: CI runs on dispatch every file it ru
   assert.notEqual(before, ci, 'the #1148 job-level dispatch skip is gone');
   const gaps = prClassGaps(repo, [before], readExceptions(NODE_LANE_EXCEPTIONS), []).filter(l => l.startsWith('dispatch: '));
   assert.ok(gaps.includes('dispatch: scripts/ci/walking-skeleton.test.mjs') && gaps.includes('dispatch: scripts/site/check.test.mjs'), gaps.join('\n'));
+});
+
+// #1151 (#1145 1d): one Node version source. `.nvmrc` holds the major; every actions/setup-node step in
+// .github/workflows names that major (node-version) or reads .nvmrc itself (node-version-file: .nvmrc). Text scan, no
+// YAML parser, like runBlocks: a step is the `- ` item that holds the `uses:` line; its `with:` block is read whole.
+const SETUP_NODE = /^(\s*)(?:-\s+)?uses:\s*['"]?actions\/setup-node@/;
+const scalar = value => value.replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2');
+function setupNodeSteps(text, file) {
+  const lines = text.split('\n');
+  const steps = [];
+  lines.forEach((line, i) => {
+    if (!SETUP_NODE.test(line)) return;
+    const keyCol = line.indexOf('uses:');
+    const dashCol = keyCol - 2;
+    let start = i;
+    while (start > 0 && !(lines[start].indexOf('-') === dashCol && /^\s*-\s/.test(lines[start]))) start--;
+    let end = start + 1;
+    while (end < lines.length && (!lines[end].trim() || /^\s*#/.test(lines[end]) || lines[end].search(/\S/) > dashCol)) end++;
+    const body = lines.slice(start, end).map(l => (l.indexOf('-') === dashCol && l.slice(0, dashCol).trim() === '' && /^\s*-\s/.test(l)) ? ' '.repeat(keyCol) + l.slice(keyCol) : l);
+    const step = { file, line: i + 1, nodeVersion: undefined, nodeVersionFile: undefined };
+    const withAt = body.findIndex(l => l.search(/\S/) === keyCol && /^\s*with:\s*$/.test(l));
+    if (withAt >= 0) {
+      for (const l of body.slice(withAt + 1)) {
+        if (!l.trim() || /^\s*#/.test(l)) continue;
+        if (l.search(/\S/) <= keyCol) break;
+        const m = /^\s*(node-version|node-version-file):\s*(.*)$/.exec(l);
+        if (m) step[m[1] === 'node-version' ? 'nodeVersion' : 'nodeVersionFile'] = scalar(m[2]);
+      }
+    }
+    steps.push(step);
+  });
+  return steps;
+}
+const declaredMajor = text => /^v?(\d+)(?:\.\d+){0,2}$/.exec(String(text).trim())?.[1];
+function setupNodeProblems(steps, nvmrcText) {
+  const major = declaredMajor(nvmrcText ?? '');
+  if (major === undefined) return [`.nvmrc is missing or names no Node version: ${JSON.stringify(nvmrcText ?? null)}`];
+  if (steps.length === 0) return ['no actions/setup-node step found in .github/workflows (broken scan?)'];
+  const problems = [];
+  for (const s of steps) {
+    const at = `${s.file}:${s.line}`;
+    if (s.nodeVersionFile !== undefined) {
+      if (s.nodeVersionFile !== '.nvmrc') problems.push(`${at}: node-version-file ${s.nodeVersionFile} is not .nvmrc`);
+      if (s.nodeVersion !== undefined) problems.push(`${at}: both node-version and node-version-file`);
+    } else if (s.nodeVersion === undefined) problems.push(`${at}: neither node-version nor node-version-file: .nvmrc`);
+    else if (declaredMajor(s.nodeVersion.replace(/\.x$/, '')) !== major) problems.push(`${at}: node-version ${s.nodeVersion} is not .nvmrc major ${major}`);
+  }
+  return problems;
+}
+function checkNodeVersionSource(root) {
+  const dir = path.join(root, '.github/workflows');
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f)).sort() : [];
+  const steps = files.flatMap(f => setupNodeSteps(fs.readFileSync(path.join(dir, f), 'utf8'), `.github/workflows/${f}`));
+  const nvmrc = path.join(root, '.nvmrc');
+  const nvmrcText = fs.existsSync(nvmrc) ? fs.readFileSync(nvmrc, 'utf8') : undefined;
+  return { steps, problems: setupNodeProblems(steps, nvmrcText) };
+}
+const underTmp1151 = p => ['/tmp', '/private/tmp'].some(t => p === t || p.startsWith(t + '/'));
+function nodeSourceFixture(t, nvmrc, workflows) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1151-node-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.ok(!underTmp1151(dir), `fixture dir ${dir} is under /tmp; set TMPDIR to a directory outside /tmp`);
+  fs.mkdirSync(path.join(dir, '.github/workflows'), { recursive: true });
+  if (nvmrc !== undefined) fs.writeFileSync(path.join(dir, '.nvmrc'), nvmrc);
+  for (const [name, text] of Object.entries(workflows)) fs.writeFileSync(path.join(dir, '.github/workflows', name), text);
+  return dir;
+}
+const job1151 = withLines => `jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: Set up Node\n        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0\n${withLines}      - run: node --version\n`;
+
+describe('Node version source (#1151)', () => {
+  test('1151 WI-1 the repository: .nvmrc holds a major and every setup-node step agrees with it', t => {
+    const nvmrc = path.join(repo, '.nvmrc');
+    assert.ok(fs.existsSync(nvmrc), 'the repository has a .nvmrc (#1151: one Node version source)');
+    assert.match(fs.readFileSync(nvmrc, 'utf8'), /^\d+\n?$/, '.nvmrc holds the major only (#1151 OQ-1)');
+    const { steps, problems } = checkNodeVersionSource(repo);
+    t.diagnostic(`setup-node steps checked: ${steps.length}`);
+    for (const s of steps) t.diagnostic(`${s.file}:${s.line} ${s.nodeVersionFile !== undefined ? `node-version-file=${s.nodeVersionFile}` : `node-version=${s.nodeVersion}`}`);
+    assert.deepEqual(problems, []);
+    assert.ok(steps.length > 0);
+    // AC-2: the scan finds every non-comment workflow line that names setup-node, so a step the scanner misses fails here.
+    const named = fs.readdirSync(path.join(repo, '.github/workflows')).filter(f => /\.ya?ml$/.test(f)).sort().flatMap(f =>
+      fs.readFileSync(path.join(repo, '.github/workflows', f), 'utf8').split('\n').flatMap((l, i) => /setup-node/.test(l) && !/^\s*#/.test(l) ? [`.github/workflows/${f}:${i + 1}`] : []));
+    assert.deepEqual(steps.map(s => `${s.file}:${s.line}`), named);
+  });
+
+  test('1151 WI-1 a step whose node-version differs from .nvmrc fails, named by file and line', t => {
+    const dir = nodeSourceFixture(t, '22\n', { 'a.yml': job1151('        with:\n          node-version: 24\n'), 'b.yaml': job1151('        with:\n          node-version: 22\n') });
+    const { steps, problems } = checkNodeVersionSource(dir);
+    assert.equal(steps.length, 2);
+    assert.deepEqual(problems, ['.github/workflows/a.yml:7: node-version 24 is not .nvmrc major 22']);
+  });
+
+  test('1151 WI-1 a step with neither node-version nor node-version-file fails, with or without a with: block', t => {
+    const dir = nodeSourceFixture(t, '22\n', { 'a.yml': job1151('        with:\n          cache: npm\n'), 'b.yml': job1151('') });
+    assert.deepEqual(checkNodeVersionSource(dir).problems, [
+      '.github/workflows/a.yml:7: neither node-version nor node-version-file: .nvmrc',
+      '.github/workflows/b.yml:7: neither node-version nor node-version-file: .nvmrc']);
+  });
+
+  test('1151 WI-1 node-version-file must name .nvmrc; node-version-file: .nvmrc is accepted', t => {
+    const dir = nodeSourceFixture(t, '22\n', {
+      'a.yml': job1151('        with:\n          node-version-file: package.json\n'),
+      'b.yml': job1151("        with:\n          node-version-file: '.nvmrc'\n"),
+      'c.yml': job1151('        with:\n          node-version: "22" # pinned\n          cache: npm\n') });
+    const { steps, problems } = checkNodeVersionSource(dir);
+    assert.equal(steps.length, 3);
+    assert.deepEqual(problems, ['.github/workflows/a.yml:7: node-version-file package.json is not .nvmrc']);
+  });
+
+  test('1151 WI-1 zero setup-node steps fail: a broken scan is not a pass', t => {
+    const dir = nodeSourceFixture(t, '22\n', { 'a.yml': 'jobs:\n  a:\n    steps:\n      - run: echo uses-nothing\n' });
+    assert.deepEqual(checkNodeVersionSource(dir).problems, ['no actions/setup-node step found in .github/workflows (broken scan?)']);
+  });
+
+  test('1151 WI-1 a missing or unreadable .nvmrc fails before any step is compared', t => {
+    for (const nvmrc of [undefined, '', 'lts/*\n']) {
+      const dir = nodeSourceFixture(t, nvmrc, { 'a.yml': job1151('        with:\n          node-version: 22\n') });
+      assert.match(checkNodeVersionSource(dir).problems.join('\n'), /^\.nvmrc is missing or names no Node version/, String(nvmrc));
+    }
+  });
+
+  test('1151 WI-1 the step is found when uses: is the first key and with: comes before uses:', t => {
+    const text = 'jobs:\n  a:\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 20\n' +
+      '      - with:\n          node-version: 22\n        uses: actions/setup-node@v4\n      - run: true\n';
+    const dir = nodeSourceFixture(t, '22\n', { 'a.yml': text });
+    assert.deepEqual(checkNodeVersionSource(dir).problems, ['.github/workflows/a.yml:4: node-version 20 is not .nvmrc major 22']);
+  });
+});
+
+// #1151 WI-2: owner-gates.sh records the node on PATH and the worktree's .nvmrc major (node-version=, node-declared=)
+// and adds node-version-warning= when the majors differ, or when either is unreadable. Warn only: the function returns
+// 0 in every case, so neither the node lane's status nor any other summary line changes. The test runs the function's
+// own text from owner-gates.sh under zsh with a stub node on PATH.
+const ownerGatesText = () => fs.readFileSync(new URL('./owner-gates.sh', import.meta.url), 'utf8');
+function runNodeVersionLines(t, { version, nvmrc }) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1151-gates-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.ok(!underTmp1151(dir), `fixture dir ${dir} is under /tmp; set TMPDIR to a directory outside /tmp`);
+  const fn = /^node_version_lines\(\) \{\n[\s\S]*?^\}\n/m.exec(ownerGatesText())?.[0];
+  assert.ok(fn, 'owner-gates.sh defines node_version_lines() { … }');
+  const bin = path.join(dir, 'bin'), wt = path.join(dir, 'wt');
+  fs.mkdirSync(bin); fs.mkdirSync(wt);
+  // version null: no node on PATH at all.
+  if (version !== null) fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\n[ "$1" = --version ] && { printf '%s\\n' '${version}'; exit 0; }\nexit 99\n`, { mode: 0o755 });
+  if (nvmrc !== undefined) fs.writeFileSync(path.join(wt, '.nvmrc'), nvmrc);
+  const r = spawnSync('/bin/zsh', ['-fc', `${fn}node_version_lines "$1"\nprint -r -- "status=$?"`, 'zsh', wt],
+    { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  return r.stdout.split('\n').filter(Boolean);
+}
+
+describe('owner-gates Node version lines (#1151)', () => {
+  test('1151 WI-2 a node major that differs from .nvmrc adds a warning line; the status stays 0', t => {
+    const lines = runNodeVersionLines(t, { version: 'v24.15.0', nvmrc: '22\n' });
+    assert.deepEqual(lines.slice(0, 2), ['node-version=v24.15.0', 'node-declared=22']);
+    assert.equal(lines.length, 4, lines.join('\n'));
+    assert.match(lines[2], /^node-version-warning=\S.*$/);
+    assert.match(lines[2], /v24\.15\.0/);
+    assert.match(lines[2], /\b22\b/);
+    assert.equal(lines[3], 'status=0');
+  });
+
+  test('1151 WI-2 a node whose major matches .nvmrc adds no warning; the status stays 0', t => {
+    for (const [version, nvmrc] of [['v22.22.3', '22\n'], ['v22.0.0', 'v22.11.0\n'], ['v22.1.0', ' 22 \n']])
+      assert.deepEqual(runNodeVersionLines(t, { version, nvmrc }), [`node-version=${version}`, 'node-declared=22', 'status=0'], `${version} ${nvmrc}`);
+  });
+
+  test('1151 WI-2 a missing node or a missing or unreadable .nvmrc is recorded as missing with a warning, never a refusal', t => {
+    for (const [args, first] of [
+      [{ version: null, nvmrc: '22\n' }, ['node-version=missing', 'node-declared=22']],
+      [{ version: 'garbage', nvmrc: '22\n' }, ['node-version=missing', 'node-declared=22']],
+      [{ version: 'v24.15.0', nvmrc: undefined }, ['node-version=v24.15.0', 'node-declared=missing']],
+      [{ version: 'v24.15.0', nvmrc: 'lts/*\n' }, ['node-version=v24.15.0', 'node-declared=missing']]]) {
+      const lines = runNodeVersionLines(t, args);
+      assert.deepEqual(lines.slice(0, 2), first, JSON.stringify(args));
+      assert.match(lines[2] ?? '', /^node-version-warning=\S/, JSON.stringify(args));
+      assert.deepEqual(lines.slice(3), ['status=0'], JSON.stringify(args));
+    }
+  });
+
+  test('1151 WI-2 owner-gates appends the lines once, before the node lane, and the node lane itself is unchanged', () => {
+    const text = ownerGatesText();
+    const calls = text.split("\n").filter(l => /^\s*node_version_lines\b(?!\(\))/.test(l));
+    assert.deepEqual(calls, ['node_version_lines "$PWD" >> "$s" || summary_error']);
+    const at = text.indexOf(calls[0]);
+    assert.ok(at > text.indexOf('echo "head=$(git rev-parse HEAD)" >| $s'), 'after the summary is created');
+    assert.ok(at < text.indexOf('if [[ $role == implementer ]] && (( ! node_selected )); then'), 'before the node lane');
+    assert.match(text, /^  node_code=\$\?\n  lane_result node \$node_code$/m);
+  });
+
+  test('1151 WI-2 gates-rows.mjs still reads a summary that carries the version lines and the warning', t => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1151-rows-')));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const summary = path.join(dir, 'summary.txt');
+    const head = 'a'.repeat(40);
+    fs.writeFileSync(summary, [`head=${head}`, 'role=implementer', 'swift=0', 'lcov=0', 'xcodebuild=0',
+      'node-version=v24.15.0', 'node-declared=22', 'node-version-warning=node v24.15.0 is major 24; .nvmrc declares 22',
+      'node-tooling=1 files', 'node=0', 'ledger=0', 'diffcheck=0', 'design=0', 'DONE', ''].join('\n'));
+    const r = spawnSync(process.execPath, [path.join(repo, 'scripts/agents/gates-rows.mjs'), summary], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^\\| node-tooling \\| PASS \\| ${head} \\| owner-gates node=0 \\|$`, 'm'));
+    assert.doesNotMatch(r.stdout, /NOT VERIFIED|malformed|ambiguous/);
+  });
 });
