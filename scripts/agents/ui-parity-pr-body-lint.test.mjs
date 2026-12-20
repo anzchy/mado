@@ -1,11 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, unlinkSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, unlinkSync, symlinkSync, lstatSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkGates, checkUIParity, checkMadoVerifyEvidence, checkSmokeInputs, checkJourneySync } from './ui-parity-pr-body-lint.mjs';
+
+function assertLinkedGh(bin, fixture) {
+  if (process.env.MADO_PARITY_FRESH_GH === '1') return;
+  const executable = join(bin, 'gh');
+  assert.equal(lstatSync(executable).isSymbolicLink(), true, `${fixture}: fake gh must be linked`);
+  assert.equal(realpathSync(executable), fileURLToPath(new URL(`./fixtures/${fixture}`, import.meta.url)));
+  assert.match(execFileSync('git', ['ls-files', '-s', '--', `scripts/agents/fixtures/${fixture}`],
+    { cwd: fileURLToPath(new URL('../../', import.meta.url)), encoding: 'utf8' }), /^100755 /);
+}
 
 test('i1038 fix1 trusted CLI enforces shipped provenance and code commit trailers', t => {
   const repo=mkdtempSync(join(tmpdir(),'pr-kind-cli-'));
@@ -221,7 +230,12 @@ function journeyCliFixture(t) {
   git('commit', '-qm', 'base');
   git('branch', 'base');
   const bin = join(repo, 'bin'); mkdirSync(bin);
+  if (process.env.MADO_PARITY_FRESH_GH === '1') {
   writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nconsole.log(JSON.stringify({body:process.env.GH_BODY}));\n`, {mode:0o755});
+  } else {
+    symlinkSync(fileURLToPath(new URL('./fixtures/fake-gh-body.cjs', import.meta.url)), join(bin, 'gh'));
+  }
+  assertLinkedGh(bin, 'fake-gh-body.cjs');
   const body = join(repo, 'body.md');
   const run = (declaration, cwd = repo) => {
     const sha = git('rev-parse', 'HEAD');
@@ -397,7 +411,12 @@ test('PR body CI shell validates latest identity and resolves the exact target S
   const trusted=join(root,'trusted','scripts','agents');mkdirSync(trusted,{recursive:true});
   writeFileSync(join(trusted,'ui-parity-pr-body-lint.mjs'),
     "export function checkGates() {}\nimport {readFileSync,writeFileSync} from 'node:fs';\nimport {execFileSync} from 'node:child_process';\nconst a=process.argv;execFileSync('git',['cat-file','-e',a[a.indexOf('--base')+1]+'^{commit}']);writeFileSync(process.env.LINT_CALLED,readFileSync(a[a.indexOf('--body-file')+1],'utf8'));\n");
+  if (process.env.MADO_PARITY_FRESH_GH === '1') {
   writeFileSync(join(bin,'gh'),'#!/bin/sh\nprintf "%s" "$MOCK_PR"\n',{mode:0o755});
+  } else {
+    symlinkSync(fileURLToPath(new URL('./fixtures/fake-gh-shell.sh', import.meta.url)), join(bin, 'gh'));
+  }
+  assertLinkedGh(bin, 'fake-gh-shell.sh');
   const workflow=readFileSync(new URL('../../.github/workflows/pr-body-gates.yml',import.meta.url),'utf8');
   const step=workflow.split('      - name: Check PR body gates\n')[1];
   const shell=step.match(/        run: \|\n((?:          .*\n)+)/)?.[1]
@@ -441,7 +460,12 @@ test('i766h2 CLI fetches the comment for --expect and fails closed on lookup err
   const currentHead=git('rev-parse', 'HEAD');
   const bin=join(repo,'bin');
   mkdirSync(bin);
+  if (process.env.MADO_PARITY_FRESH_GH === '1') {
   writeFileSync(join(bin,'gh'), `#!${process.execPath}\nrequire('node:fs').writeFileSync(process.env.GH_CALLED,'yes');if(process.env.GH_FAIL==='1')process.exit(1);console.log(JSON.stringify({body:process.env.GH_BODY}));\n`, {mode:0o755});
+  } else {
+    symlinkSync(fileURLToPath(new URL('./fixtures/fake-gh-tracked.cjs', import.meta.url)), join(bin, 'gh'));
+  }
+  assertLinkedGh(bin, 'fake-gh-tracked.cjs');
   const link=evidenceLink(321);
   const body=join(repo,'body.md');
   writeFileSync(body, `${table}\nDevice-Smoke: n/a — test fixture\n${completeGates(currentHead)}\n${link}\n`);
@@ -766,7 +790,12 @@ test('deletion-only UI diff requires a table through the CLI', t => {
   const currentGates = () => completeGates(git('rev-parse', 'HEAD').trim());
   const bin=join(repo,'bin');
   mkdirSync(bin);
+  if (process.env.MADO_PARITY_FRESH_GH === '1') {
   writeFileSync(join(bin,'gh'), `#!${process.execPath}\nconsole.log(JSON.stringify({body:process.env.GH_BODY}));\n`,{mode:0o755});
+  } else {
+    symlinkSync(fileURLToPath(new URL('./fixtures/fake-gh-body.cjs', import.meta.url)), join(bin, 'gh'));
+  }
+  assertLinkedGh(bin, 'fake-gh-body.cjs');
   const runLint=(base='base')=>{
     const withJourney = join(repo, 'body-journey.md');
     writeFileSync(withJourney, readFileSync(body, 'utf8') + '\n' + na + '\n');
@@ -1392,7 +1421,12 @@ test('issue 734 CLI compares inputs= with the real App-inputs hash of the PR hea
   git('commit', '-qam', 'docs only');
   const bin = join(repo, 'bin');
   mkdirSync(bin);
+  if (process.env.MADO_PARITY_FRESH_GH === '1') {
   writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nconsole.log(JSON.stringify({body:process.env.GH_BODY}));\n`, { mode: 0o755 });
+  } else {
+    symlinkSync(fileURLToPath(new URL('./fixtures/fake-gh-body.cjs', import.meta.url)), join(bin, 'gh'));
+  }
+  assertLinkedGh(bin, 'fake-gh-body.cjs');
   const body = join(repo, 'body.md');
   const script = fileURLToPath(new URL('./ui-parity-pr-body-lint.mjs', import.meta.url));
   const lint = smoke => {
@@ -1494,7 +1528,12 @@ test('issue 734 fix1 CLI refuses the forged body and a bogus smoke SHA against r
   const headHash = execFileSync(process.execPath, [hashScript, '--rev', current], { cwd: repo, encoding: 'utf8' }).trim();
   const bin = join(repo, 'bin');
   mkdirSync(bin);
+  if (process.env.MADO_PARITY_FRESH_GH === '1') {
   writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nconsole.log(JSON.stringify({body:process.env.GH_BODY}));\n`, { mode: 0o755 });
+  } else {
+    symlinkSync(fileURLToPath(new URL('./fixtures/fake-gh-body.cjs', import.meta.url)), join(bin, 'gh'));
+  }
+  assertLinkedGh(bin, 'fake-gh-body.cjs');
   const body = join(repo, 'body.md');
   const script = fileURLToPath(new URL('./ui-parity-pr-body-lint.mjs', import.meta.url));
   const lint = sha => {
