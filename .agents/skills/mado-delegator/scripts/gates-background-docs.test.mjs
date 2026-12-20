@@ -62,7 +62,9 @@ const changed930 = [
     'new-task-worktree.sh', 'new-task-worktree.test.mjs', 'overlap-check.py', 'owner-gates.sh', 'owner-gates.test.mjs',
     'start-fresh-codex.sh', 'worktree-preconditions.sh', 'worktree-preconditions.test.mjs',
     'fresh-codex-task-worktree.test.mjs',
-    // #1170: owner-gates.test.mjs was split; its fixture and cases now live in these files.
+    // #1170: owner-gates.test.mjs and dispatch-audit.test.mjs were split; their fixtures and cases now live in these files.
+    'dispatch-audit.helpers.mjs', 'dispatch-audit-freshness.test.mjs', 'dispatch-audit-adopt.test.mjs',
+    'dispatch-audit-fallback.test.mjs',
     'owner-gates.helpers.mjs', 'owner-gates-preflight.test.mjs', 'owner-gates-rerun.test.mjs',
     'owner-gates-role.test.mjs', 'owner-gates-separation.test.mjs', 'owner-gates-scans.test.mjs'].map(f => `.agents/skills/mado-delegator/scripts/${f}`),
 ];
