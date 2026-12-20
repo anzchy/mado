@@ -194,7 +194,7 @@
     {
       "name": "unit-watchdog-node",
       "description": "Manual Node process/owner contract receipts for bounded local Swift runs (#632).",
-      "command": "node scripts/tdd/node-lane.mjs scripts/tdd/unit-lane.test.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs scripts/tdd/unit-startup.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs scripts/tdd/unit-lane.test.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-preflight.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-rerun.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-role.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-separation.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-scans.test.mjs scripts/tdd/unit-startup.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
         "manual"
@@ -326,7 +326,7 @@
     {
       "name": "gates-alignment-node",
       "description": "Manual Node receipts for the owner-gates/mado-verify alignment (#758 lane list and xcodegen lock, #750 node lane parity with the workflows, #760 load and memory preflight).",
-      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-tools.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-skill.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-preflight.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-rerun.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-role.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-separation.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-scans.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-tools.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-skill.test.mjs",
       "probeCommand": "node --version",
       "gateOn": ["manual"],
       "coverage": "none",
@@ -452,7 +452,7 @@
     {
       "name": "smoke-inputs-node",
       "description": "Manual Node receipts for #734: one hash over the App build inputs (scripts/ci/app-inputs-hash.mjs) and the PR-body lint's Device-Smoke inputs=<hash> rule.",
-      "command": "node scripts/tdd/node-lane.mjs scripts/ci/app-inputs-hash.test.mjs scripts/agents/ui-parity-pr-body-lint.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs scripts/ci/app-inputs-hash.test.mjs scripts/agents/ui-parity-pr-body-lint.test.mjs scripts/agents/ui-parity-pr-body-lint-inputs.test.mjs",
       "probeCommand": "node --version",
       "gateOn": ["manual"],
       "coverage": "none",
@@ -601,8 +601,8 @@
     },
     {
       "name": "dispatch-preconditions-gates-node",
-      "description": "Manual #930 WI-1 fix RED receipts: owner-gates.sh's own fixture with the preconditions checker beside it (owner-gates.test.mjs).",
-      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs",
+      "description": "Manual #930 WI-1 fix RED receipts: owner-gates.sh's own fixture with the preconditions checker beside it (owner-gates.helpers.mjs, run by the owner-gates test family since #1170).",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-preflight.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-rerun.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-role.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-separation.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-scans.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
         "manual"
@@ -613,7 +613,7 @@
     {
       "name": "audit-dispatch-node",
       "description": "Manual #930 items 3 and 4 (from #941) RED receipts: dispatch-audit.sh sends a round to both auditors, records each acknowledgment bound to the head, reports done only when both acknowledged, and refuses a report path outside the Codex writable roots.",
-      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/dispatch-audit.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/dispatch-audit.test.mjs .agents/skills/mado-delegator/scripts/dispatch-audit-freshness.test.mjs .agents/skills/mado-delegator/scripts/dispatch-audit-adopt.test.mjs .agents/skills/mado-delegator/scripts/dispatch-audit-fallback.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
         "manual"
@@ -657,7 +657,7 @@
     {
       "name": "agy-dispatch-node",
       "description": "Manual #1005 WI-3 RED receipts: dispatch-agy-audit.sh refuses until both stage-1 reports are valid for the round and head, copies the round inputs, clears the persistent agy-auditor pane and sends the prompt (fix1).",
-      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch.test.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch-attempts.test.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch-wrap.test.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch-glyphs.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
         "manual"
@@ -783,6 +783,15 @@
       "name": "fixture-root-node",
       "description": "Manual #1159 RED receipts: the shared fixture-root helper's own tests, run with TMPDIR=/tmp and RUNNER_TEMP unset.",
       "command": "env -u RUNNER_TEMP -u MADO_TEST_FIXTURE_ROOT TMPDIR=/tmp node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/fixture-root.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "split-test-families-node",
+      "description": "Manual #1170 RED receipts: the three split Node test families keep their parts, one shared helpers module each and the line budget (split-test-families.test.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/split-test-families.test.mjs",
       "probeCommand": "node --version",
       "gateOn": ["manual"],
       "coverage": "none",

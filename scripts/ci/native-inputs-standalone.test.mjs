@@ -1,4 +1,4 @@
-// #861 WI-4: owner-gates-tools.mjs imports skippable from native-inputs.mjs, and owner-gates.test.mjs copies that file
+// #861 WI-4: owner-gates-tools.mjs imports skippable from native-inputs.mjs, and owner-gates.helpers.mjs copies that file
 // alone into a scratch tree. It must load there; only main() may reach the release-contents filter, and a missing
 // filter must not change the native decision.
 import assert from 'node:assert/strict';

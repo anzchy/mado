@@ -1,5 +1,5 @@
 // #1119 D / #944: owner-gates.sh takes a bare prefix and never overwrites an earlier run's evidence.
-// These cases stop before the worktree is read, so they need no gated fixture (owner-gates.test.mjs has that).
+// These cases stop before the worktree is read, so they need no gated fixture (owner-gates.helpers.mjs has that).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
