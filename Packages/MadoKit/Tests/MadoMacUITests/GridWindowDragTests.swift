@@ -237,4 +237,22 @@ private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
             }
         }
     }
+
+    /// The title-band blocker is invisible to the user: it takes no focus, no Tab stop and no VoiceOver stop, and a
+    /// press that reaches it anyway still drags the window through the strip. The strip is code-built only.
+    @Test(.timeLimit(.minutes(2))) func issue1168BlockerNeverTakesFocusAndForwardsPresses() throws {
+        let fixture = GridDragWindow(items: 40)
+        defer { fixture.close() }
+        let blocker = try #require(fixture.strip.subviews.first, "the strip carries its title-band blocker")
+        let takesFocus = blocker.becomeFirstResponder(), keyView = blocker.canBecomeKeyView
+        let element = blocker.isAccessibilityElement(), moves = blocker.mouseDownCanMoveWindow
+        #expect(!takesFocus && !keyView && !element && !moves)
+        let point = stripPoints(fixture)[0]
+        blocker.mouseDown(with: GridDragWindow.down(point, window: fixture.window))
+        let drags = fixture.window.drags
+        #expect(drags == [point], "a forwarded press drags the window once")
+        let archive = NSKeyedArchiver(requiringSecureCoding: false)
+        let decoded = ChromeDragStrip(coder: archive)
+        #expect(decoded == nil)
+    }
 }
