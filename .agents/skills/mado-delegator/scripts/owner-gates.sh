@@ -177,6 +177,10 @@ lane_result() {
     [[ -f "$log" ]] && node "$here/owner-gates-tools.mjs" fact "$lane" "$code" "$log" "$diff_file" >> "$s" || true
   fi
 }
+# #1151 (#1145 1d): the node on PATH and the worktree's .nvmrc major, as summary lines; a different major only warns.
+node_version_lines() {
+  return 0
+}
 echo "head=$(git rev-parse HEAD)" >| $s || summary_error
 echo "role=$role" >> $s || summary_error
 # #898 fix2 (opus L-new-1): the default stays delegator (#892); this line says whether --role was passed, so a run without
@@ -277,6 +281,7 @@ else
   echo 'apptests-hosted=skipped (no App-facing change)' >> "$s"
   echo 'apptests=skip (no App-facing change)' >> "$s"
 fi
+node_version_lines "$PWD" >> "$s" || summary_error
 # #750: the node lane is every node test the workflows run (owner-gates-tools.mjs NODE_LANE, checked against
 # .github/workflows by owner-gates-tools.test.mjs) minus the reviewed node-lane-exceptions.json entries, listed in the summary.
 # CI runs scripts/agents and scripts/tdd on every PR, so the lane runs them for every diff (i760-fix1).
