@@ -1,12 +1,18 @@
 #!/usr/bin/env node
-// Trusted-base, read-only decision for the Agent tooling PR check. Every unknown input runs the tests.
+// Trusted-base, read-only decision for Agent tooling. Every unknown input runs the tests.
 import { appendFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const WORKFLOW = '.github/workflows/pr-body.yml';
-const TEST_STEPS = ['Checkout PR head', 'Set up Node', 'Install portable device test tools',
-  'Test portable device tools', 'Test agent tooling'];
+// Keep this inventory in sync with every job and explicit step in pr-body.yml.
+// agent-tooling-reuse.test.mjs checks the workflow against it, so new work cannot silently reuse an older run.
+export const EXPECTED_JOBS = {
+  'Agent tooling decision': ['Checkout trusted base', 'Set up Node', 'Check prior tooling evidence'],
+  'Agent tooling tests': ['Checkout PR head', 'Set up Node', 'Install portable device test tools',
+    'Test portable device tools', 'Test agent tooling'],
+  'Agent tooling': ['Report Agent tooling outcome'],
+};
 const sha = value => typeof value === 'string' && /^[0-9a-f]{40}$/i.test(value);
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const full = reason => ({ run: true, reason });
@@ -67,24 +73,23 @@ export function selectPrior({ event, current, workflow, runs, runId, runNumber, 
 }
 
 export function verifyJobs(candidate, jobs) {
-  if (!candidate || !Number.isSafeInteger(jobs?.total_count) || jobs.total_count !== 3 ||
-      !Array.isArray(jobs.jobs) || jobs.jobs.length !== 3) return full('job list incomplete');
+  const names = Object.keys(EXPECTED_JOBS);
+  if (!candidate || !Number.isSafeInteger(jobs?.total_count) || jobs.total_count !== names.length ||
+      !Array.isArray(jobs.jobs) || jobs.jobs.length !== names.length) return full('job list incomplete');
   const byName = new Map(jobs.jobs.map(job => [job.name, job]));
-  if (byName.size !== 3 || !['Agent tooling decision', 'Agent tooling tests', 'Agent tooling']
-    .every(name => byName.has(name))) return full('prior job identities changed');
+  if (byName.size !== names.length || !names.every(name => byName.has(name)))
+    return full('prior job identities changed');
   if (!jobs.jobs.every(job => job.run_id === candidate.id && job.run_attempt === 1 &&
       job.status === 'completed' && job.conclusion === 'success'))
     return full('prior jobs did not complete normally');
-  const tests = byName.get('Agent tooling tests');
-  const summary = byName.get('Agent tooling');
-  if (!Array.isArray(tests.steps) || !Array.isArray(summary.steps) ||
-      tests.steps.length < TEST_STEPS.length + 2) return full('prior step list incomplete');
-  const names = tests.steps.map(step => step.name);
-  if (new Set(names).size !== names.length || !TEST_STEPS.every(name => names.includes(name)) ||
-      !tests.steps.every(step => step.status === 'completed' && step.conclusion === 'success') ||
-      !summary.steps.some(step => step.name === 'Report Agent tooling outcome' &&
-        step.status === 'completed' && step.conclusion === 'success'))
-    return full('prior test steps were missing, skipped or failed');
+  for (const [name, expected] of Object.entries(EXPECTED_JOBS)) {
+    const steps = byName.get(name).steps;
+    if (!Array.isArray(steps)) return full('prior step list incomplete');
+    const actual = steps.map(step => step.name);
+    if (new Set(actual).size !== actual.length || !expected.every(step => actual.includes(step)) ||
+        !steps.every(step => step.status === 'completed' && step.conclusion === 'success'))
+      return full('prior steps were missing, skipped or failed');
+  }
   return { run: false, proof: true, reason: `reused actual test steps from run ${candidate.id}` };
 }
 
@@ -97,6 +102,7 @@ async function getJSON(url, token, fetchImpl) {
 
 export async function decide(env = process.env, { fetchImpl = fetch, readFile = readFileSync } = {}) {
   try {
+    if (env.GITHUB_EVENT_NAME === 'push') return full('push always runs all tests');
     const event = JSON.parse(readFile(env.GITHUB_EVENT_PATH, 'utf8'));
     if (event.action !== 'edited' || Object.keys(event.changes ?? {}).length !== 1 ||
         typeof event.changes?.body?.from !== 'string') return full('not a body-only edit');

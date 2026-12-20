@@ -5,7 +5,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decide, runTitle, selectPrior, verifyJobs } from './agent-tooling-reuse.mjs';
+import { parseWorkflow } from '../../.agents/skills/ci-linux-preflight/scripts/workflow.mjs';
+import * as reuse from './agent-tooling-reuse.mjs';
+const { decide, runTitle, selectPrior, verifyJobs, EXPECTED_JOBS } = reuse;
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'anzchy/mado';
 const pr = { number: 7, state: 'open', head: { sha: head, ref: 'feature/nested', repo: { full_name: repo } },
@@ -22,6 +24,12 @@ const event = { action: 'edited', changes: { body: { from: 'previous body' } }, 
 const inputs = { event, current: pr, workflow, runs: { total_count: 780, workflow_runs: [current, prior, ...other] },
   runId: 100, runNumber: 800, repo };
 const expectFull = (change, reason) => assert.match(selectPrior({ ...inputs, ...change }).reason, reason);
+// A runner's event belongs to the suite, not to the synthetic event exercised by a child CLI.
+const cliEnv = overrides => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GITHUB_'))),
+  GH_TOKEN: '',
+  ...overrides,
+});
 
 test('a complete latest page containing current and a matching normal prior accepts global total_count > 100', () => {
   assert.equal(selectPrior(inputs).candidate?.id, 99);
@@ -62,8 +70,9 @@ const steps = ['Set up job', 'Checkout PR head', 'Set up Node', 'Install portabl
   .map(name => ({ name, status: 'completed', conclusion: 'success' }));
 const job = { run_id: 99, run_attempt: 1, name: 'Agent tooling tests', status: 'completed', conclusion: 'success', steps };
 const successJob = name => ({ run_id: 99, run_attempt: 1, name, status: 'completed', conclusion: 'success',
-  steps: [{ name: name === 'Agent tooling' ? 'Report Agent tooling outcome' : 'Check prior tooling evidence',
-    status: 'completed', conclusion: 'success' }] });
+  steps: (name === 'Agent tooling' ? ['Report Agent tooling outcome'] :
+    ['Checkout trusted base', 'Set up Node', 'Check prior tooling evidence'])
+    .map(step => ({ name: step, status: 'completed', conclusion: 'success' })) });
 const jobs = { total_count: 3, jobs: [successJob('Agent tooling decision'), job, successJob('Agent tooling')] };
 
 test('only an actually completed full test job is reusable', () => {
@@ -75,6 +84,64 @@ test('only an actually completed full test job is reusable', () => {
   assert.equal(verifyJobs(prior, { ...jobs, jobs: [jobs.jobs[0], { ...job, steps: steps.filter(step => step.name !== 'Test agent tooling') }, jobs.jobs[2]] }).run, true);
   assert.equal(verifyJobs(prior, { ...jobs, jobs: [jobs.jobs[0], { ...job, conclusion: 'failure' }, jobs.jobs[2]] }).run, true);
   assert.equal(verifyJobs(prior, { total_count: 2, jobs: [job, job] }).run, true);
+});
+
+test('reuse requires every job and every declared step', () => {
+  const missingJob = { total_count: 2, jobs: [jobs.jobs[1], jobs.jobs[2]] };
+  assert.equal(verifyJobs(prior, missingJob).run, true);
+  assert.equal(verifyJobs(prior, { ...jobs, total_count: 4 }).run, true);
+  const missingDecisionStep = { ...jobs.jobs[0], steps: [] };
+  assert.equal(verifyJobs(prior, { ...jobs, jobs: [missingDecisionStep, job, jobs.jobs[2]] }).run, true);
+  const missingTestStep = { ...job, steps: steps.filter(step => step.name !== 'Install portable device test tools') };
+  assert.equal(verifyJobs(prior, { ...jobs, jobs: [jobs.jobs[0], missingTestStep, jobs.jobs[2]] }).run, true);
+  assert.equal(verifyJobs(prior, jobs).run, false);
+});
+
+test('pinned reuse inventory matches every workflow job and explicit step', () => {
+  const source = readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url), 'utf8');
+  const inventory = text => {
+    const result = {};
+    let jobId, name, jobCount = 0, inJobs = false;
+    for (const line of text.split('\n')) {
+      if (line === 'jobs:') { inJobs = true; continue; }
+      if (!inJobs) continue;
+      const id = /^  ([\w-]+):$/.exec(line);
+      if (id) { jobId = id[1]; name = undefined; jobCount++; continue; }
+      if (!jobId) continue;
+      const jobName = /^    name: (.+)$/.exec(line);
+      if (jobName) { name = jobName[1]; result[name] = []; continue; }
+      const stepName = /^      - name: (.+)$/.exec(line);
+      if (stepName && name) result[name].push(stepName[1]);
+    }
+    return { jobCount, jobs: result };
+  };
+  const expected = { jobCount: Object.keys(EXPECTED_JOBS).length, jobs: EXPECTED_JOBS };
+  assert.deepEqual(inventory(source), expected);
+  assert.notDeepEqual(inventory(source + '\n  new-job:\n    name: New task\n    steps:\n      - name: Run new test\n'), expected);
+  assert.notDeepEqual(inventory(source + '\n  unnamed-job:\n    steps:\n      - name: Run new test\n'), expected);
+});
+
+test('push event always chooses full without API access', async () => {
+  const result = await decide({ GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: '/push' }, {
+    readFile: () => JSON.stringify({ ref: 'refs/heads/main' }),
+    fetchImpl: () => { throw new Error('push must not query prior runs'); },
+  });
+  assert.equal(result.run, true);
+  assert.equal(result.proof, undefined);
+  assert.match(result.reason, /push/);
+});
+
+test('workflow push runs the main SHA with a separate concurrency group', () => {
+  const source = readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url), 'utf8');
+  assert.match(source, /^  push:\n    branches: \[main\]$/m);
+  assert.match(source, /run-name: tooling:\$\{\{ github\.event_name == 'push' && format\('push:\{0\}', github\.sha\)/);
+  assert.match(source, /group: agent-tooling-\$\{\{ github\.event\.pull_request\.number \}\}-\$\{\{ github\.run_id \}\}/);
+  assert.match(source, /cancel-in-progress: false/);
+  assert.equal((source.match(/ref: \$\{\{ github\.event_name == 'push' && github\.sha \|\| github\.event\.pull_request\.base\.sha \}\}/g) ?? []).length, 1);
+  assert.match(source, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/);
+  assert.equal(parseWorkflow(source).steps.length, 5);
+  assert.match(source, /if \[ "\$GITHUB_EVENT_NAME" = push \]; then\n            echo 'agent-tooling-reuse: push runs all tests'/);
+  assert.match(source, /Agent tooling is supplemental and does not count toward #1142 required checks/);
 });
 
 test('API errors never authorize reuse', async () => {
@@ -117,10 +184,26 @@ test('CLI emits a full-run decision without a token for new PRs', t => {
   const eventPath=join(dir,'event.json'), output=join(dir,'output');
   writeFileSync(eventPath,JSON.stringify({...event,action:'opened',changes:{}}));
   const result=spawnSync(process.execPath,[fileURLToPath(new URL('./agent-tooling-reuse.mjs',import.meta.url))],
-    {encoding:'utf8',env:{...process.env,GITHUB_EVENT_PATH:eventPath,GITHUB_OUTPUT:output,GH_TOKEN:''}});
+    {encoding:'utf8',env:cliEnv({GITHUB_EVENT_NAME:'pull_request',GITHUB_EVENT_PATH:eventPath,GITHUB_OUTPUT:output})});
   assert.equal(result.status,0,result.stdout+result.stderr);
   assert.match(result.stdout,/run=true \(not a body-only edit\)/);
   assert.equal(readFileSync(output,'utf8'),'run=true\nproof=false\n');
+});
+
+test('CLI emits a full-run decision without proof for a main push', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-tooling-reuse-push-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const eventPath = join(dir, 'event.json'), output = join(dir, 'output');
+  writeFileSync(eventPath, JSON.stringify({ ref: 'refs/heads/main', after: head }));
+  const result = spawnSync(process.execPath,
+    [fileURLToPath(new URL('./agent-tooling-reuse.mjs', import.meta.url))], {
+      encoding: 'utf8',
+      env: cliEnv({ GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REF: 'refs/heads/main', GITHUB_SHA: head, GITHUB_OUTPUT: output }),
+    });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /run=true \(push always runs all tests\)/);
+  assert.equal(readFileSync(output, 'utf8'), 'run=true\nproof=false\n');
 });
 
 test('required Agent tooling summary rejects failed or skipped tests without verified reuse', () => {

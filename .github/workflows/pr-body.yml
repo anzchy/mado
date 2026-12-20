@@ -1,12 +1,19 @@
 name: Agent tooling
-run-name: tooling:${{ github.event.pull_request.number }}:${{ github.event.pull_request.head.sha }}:${{ github.event.pull_request.base.sha }}:${{ github.event.pull_request.head.ref }}:${{ github.event.pull_request.base.ref }}
+run-name: tooling:${{ github.event_name == 'push' && format('push:{0}', github.sha) || format('{0}:{1}:{2}:{3}:{4}', github.event.pull_request.number, github.event.pull_request.head.sha, github.event.pull_request.base.sha, github.event.pull_request.head.ref, github.event.pull_request.base.ref) }}
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+# Agent tooling is supplemental and does not count toward #1142 required checks.
+# Those checks are Walking skeleton, App tests, and Design check from ci.yml.
 
 permissions:
   contents: read
 
+# On push, the PR number is empty: agent-tooling--<run_id>. Every run_id is unique,
+# so push and PR runs cannot collide; neither cancels another run.
 concurrency:
   group: agent-tooling-${{ github.event.pull_request.number }}-${{ github.run_id }}
   cancel-in-progress: false
@@ -27,7 +34,7 @@ jobs:
       - name: Checkout trusted base
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.base.sha }}
           path: trusted
           fetch-depth: 0
       - name: Set up Node
@@ -39,6 +46,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            echo 'agent-tooling-reuse: push runs all tests'
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            echo 'proof=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -f trusted/scripts/agents/agent-tooling-reuse.mjs ]; then
             node trusted/scripts/agents/agent-tooling-reuse.mjs
           else
