@@ -2,6 +2,8 @@ import AppKit
 
 public final class ChromeDragStrip: NSView {
     let blocker = ChromeTitleBandBlocker()
+    /// Reads a global default; tests inject the title-bar double-click setting through it.
+    var titlebarDefault: (String) -> Any? = { UserDefaults.standard.object(forKey: $0) }
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         blocker.frame = bounds
