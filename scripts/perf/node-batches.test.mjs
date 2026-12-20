@@ -235,6 +235,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = process.cwd();
 const mode = process.env.FAKE_BATCH_MODE || 'ok';
+if (mode === 'hang') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 const files = process.argv.slice(2).filter(arg => arg.endsWith('.test.mjs'));
 fs.appendFileSync(path.join(root, '.build', 'invocations.jsonl'), JSON.stringify({ mode, files, args: process.argv.slice(2) }) + '\n');
 const index = fs.readFileSync(path.join(root, '.build', 'invocations.jsonl'), 'utf8').trim().split('\n').length;
@@ -411,6 +412,13 @@ test('issue 845 CLI spawn timeout reports case and elapsed time before behavior 
     const timeout = Object.assign(new Error('spawn ETIMEDOUT'), { code: 'ETIMEDOUT' });
     assert.throws(() => cliAttempt(f, { mode: 'timeout-case', spawn: () => ({ error: timeout }), now: () => ticks.shift() }),
       error => /timeout-case/.test(error.message) && /ETIMEDOUT/.test(error.message) && /12ms/.test(error.message));
+  } finally { f.dispose(); }
+});
+test('issue 845 a genuinely hung supervisor still fails at the existing CLI deadline', () => {
+  const f = gitFixture();
+  try {
+    assert.throws(() => cliAttempt(f, { mode: 'hang' }),
+      error => /CLI fixture hang: spawn error ETIMEDOUT after \d+ms/.test(error.message));
   } finally { f.dispose(); }
 });
 test('CLI fixture: official selector executes both files in separate fake-supervisor batches', () => {

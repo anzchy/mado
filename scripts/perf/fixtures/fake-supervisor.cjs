@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = process.cwd();
 const mode = process.env.FAKE_BATCH_MODE || 'ok';
+if (mode === 'hang') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 const files = process.argv.slice(2).filter(arg => arg.endsWith('.test.mjs'));
 fs.appendFileSync(path.join(root, '.build', 'invocations.jsonl'), JSON.stringify({ mode, files, args: process.argv.slice(2) }) + '\n');
 const index = fs.readFileSync(path.join(root, '.build', 'invocations.jsonl'), 'utf8').trim().split('\n').length;
