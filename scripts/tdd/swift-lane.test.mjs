@@ -304,7 +304,7 @@ test('all discovery probes share the heavy lock and issue-specific integration s
   assert.equal(appcast.probeCommand, 'node --version');
   const release=config.lanes.find(l=>l.name==='release-node');
   assert.deepEqual(release.gateOn, ['manual']);
-  assert.equal(release.command, 'node scripts/tdd/node-lane.mjs scripts/release/check-entitlements.test.mjs');
+  assert.equal(release.command, 'node scripts/tdd/node-lane.mjs scripts/release/check-entitlements.test.mjs scripts/release/release-workflow.test.mjs scripts/release/workflow-steps.test.mjs scripts/release/appcast.test.mjs');
   assert.equal(release.probeCommand, 'node --version');
   const names=config.lanes.find(l=>l.name==='name-check-node');
   assert.deepEqual(names.gateOn, ['manual']);
