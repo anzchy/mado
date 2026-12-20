@@ -27,6 +27,7 @@ import MadoApplication
 @MainActor private struct GridDragWindow {
     let window: DragRecordingWindow
     let content: ViewerDropView
+    let canvas: CanvasView
     let strip: ChromeDragStrip
     let shell: GridShellView
     let grid: GridBrowserView
@@ -45,7 +46,7 @@ import MadoApplication
         window.title = "Album"
         content = ViewerDropView(frame: window.contentView!.bounds, acceptsDrop: { true }, onDrop: { _ in })
         content.wantsLayer = true
-        let canvas = CanvasView(frame: content.bounds, session: session)
+        canvas = CanvasView(frame: content.bounds, session: session)
         canvas.autoresizingMask = [.width, .height]
         content.addSubview(canvas)
         state = ViewerStateHost(frame: content.bounds, session: session)
@@ -106,8 +107,8 @@ import MadoApplication
     /// Whether a visible view under `point` (window coordinates) keeps the title band at `point` out of the window
     /// server's drag. AppKit asks each view under the title bar for `_opaqueRectForWindowMoveWhenInTitlebar`; it has
     /// no public form (#1168 diagnosis, 2026-12-20: the viewer's canvas answers its bounds, the grid's views zero).
-    func titleBandBlocksServerDrag(at point: NSPoint) -> Bool {
-        let selector = NSSelectorFromString("_opaqueRectForWindowMoveWhenInTitlebar")
+    /// The caller resolves `selector` with `#require`, so an AppKit without it fails one test instead of crashing.
+    func titleBandBlocksServerDrag(at point: NSPoint, selector: Selector) -> Bool {
         typealias Rect = @convention(c) (AnyObject, Selector) -> NSRect
         func blocks(_ view: NSView) -> Bool {
             guard !view.isHidden, view.convert(view.bounds, to: nil).contains(point) else { return false }
@@ -132,19 +133,20 @@ private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
     /// The cause: under the title bar, the viewer's canvas keeps the strip out of the window server's drag, so AppKit
     /// moves the window from a strip press in-app; the grid hides the canvas, the band falls to the server-side drag,
     /// and on device that did not move the window. The strip itself keeps the band out, in the grid and the viewer.
-    @Test(.timeLimit(.minutes(2))) func issue1168GridStripStaysOutOfServerDrag() {
-        #expect(NSView.instancesRespond(to: NSSelectorFromString("_opaqueRectForWindowMoveWhenInTitlebar")))
-        for (width, height) in sizes {
-            for grid in [true, false] {
-                let fixture = GridDragWindow(width: width, height: height, items: grid ? 40 : 0)
-                defer { fixture.close() }
-                if !grid { fixture.presentation.showViewer() }
-                for lights in [true, false] {
-                    ChromeTitlebarPolicy.apply(to: fixture.window, visible: lights, fullScreen: false)
-                    for point in stripPoints(fixture) {
-                        #expect(fixture.titleBandBlocksServerDrag(at: point),
-                                "\(grid ? "grid" : "viewer") \(width)x\(height) lights=\(lights) \(point)")
-                    }
+    @Test(.timeLimit(.minutes(2))) func issue1168GridStripStaysOutOfServerDrag() throws {
+        let name = "_opaqueRectForWindowMoveWhenInTitlebar"
+        let selector = try #require(NSView.instancesRespond(to: NSSelectorFromString(name)) ? NSSelectorFromString(name)
+                                                                                         : nil, "AppKit answers \(name)")
+        // One size per mode: the band's rule does not depend on the window size (the press test covers sizes).
+        for grid in [true, false] {
+            let fixture = GridDragWindow(items: grid ? 40 : 0)
+            defer { fixture.close() }
+            if !grid { fixture.presentation.showViewer() }
+            for lights in [true, false] {
+                ChromeTitlebarPolicy.apply(to: fixture.window, visible: lights, fullScreen: false)
+                for point in stripPoints(fixture) {
+                    #expect(fixture.titleBandBlocksServerDrag(at: point, selector: selector),
+                            "\(grid ? "grid" : "viewer") lights=\(lights) \(point)")
                 }
             }
         }
@@ -279,19 +281,28 @@ private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
         #expect(!(hit === fixture.strip || hit.isDescendant(of: fixture.strip)))
     }
 
-    /// A strip press keeps the canvas's or the search field's focus: the view it reaches never accepts first
-    /// responder, so the window does not move focus to it (a view that accepts and then refuses leaves the window
-    /// itself focused).
-    @Test(.timeLimit(.minutes(2))) func issue1168StripPressKeepsFocus() {
+    /// A strip press keeps the search field's focus in the grid and the canvas's in the viewer. The press goes through
+    /// `NSWindow.sendEvent`, which moves focus to the view a press reaches when that view accepts first responder; a
+    /// view that accepts and then refuses leaves the window itself focused. The window is ordered in, still off every
+    /// screen: a window that was never ordered in drops mouse-downs in `sendEvent`.
+    @Test(.timeLimit(.minutes(2))) func issue1168StripPressKeepsFocus() throws {
         for grid in [true, false] {
             let fixture = GridDragWindow(items: grid ? 40 : 0)
             defer { fixture.close() }
             if !grid { fixture.presentation.showViewer() }
+            fixture.window.orderFrontRegardless()
+            let focus: NSView = grid ? fixture.shell.searchField : fixture.canvas
             for lights in [true, false] {
                 ChromeTitlebarPolicy.apply(to: fixture.window, visible: lights, fullScreen: false)
+                let label = "\(grid ? "grid search field" : "viewer canvas") lights=\(lights)"
+                try #require(fixture.window.makeFirstResponder(focus), "\(label) takes focus")
+                let before = try #require(fixture.window.firstResponder)
+                #expect(before !== fixture.window, "\(label) is focused, not the window")
                 for point in stripPoints(fixture) {
-                    let accepts = fixture.hit(point)?.acceptsFirstResponder
-                    #expect(accepts == false, "\(grid ? "grid" : "viewer") lights=\(lights) \(point)")
+                    let drags = fixture.window.drags.count
+                    fixture.window.sendEvent(GridDragWindow.down(point, window: fixture.window))
+                    #expect(fixture.window.drags.count == drags + 1, "\(label) \(point): the press reached the strip")
+                    #expect(fixture.window.firstResponder === before, "\(label) \(point): focus kept")
                 }
             }
         }
