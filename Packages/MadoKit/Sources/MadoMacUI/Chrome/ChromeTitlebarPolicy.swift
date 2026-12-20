@@ -38,10 +38,12 @@ public final class ChromeDragStrip: NSView {
     }
 }
 
-/// #1168: under the title bar AppKit leaves a band to the window server's drag unless a view there handles mouse-downs,
-/// accepts first responder and cannot move the window. The viewer's canvas is such a view, so the viewer's strip drags
-/// in-app; the grid hides the canvas, and its server-side title drag did not move the window. This view keeps the band
-/// in-app in every mode. Presses pass through it to the strip (`hitTest` is nil), so it never takes focus or a Tab stop.
+/// #1168: off-screen tests show that, under the title bar, AppKit leaves a band to the window server's drag unless a
+/// view there handles mouse-downs, accepts first responder and cannot move the window. The viewer's canvas is such a
+/// view and keeps the band in-app; the grid hides the canvas, so the band falls to the server's drag, and on device the
+/// grid's strip did not move the window. That the server drag is the device cause is not yet shown on device. This view
+/// keeps the band in-app in every mode. Presses pass through it to the strip (`hitTest` is nil), so it never takes
+/// focus or a Tab stop.
 final class ChromeTitleBandBlocker: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override var acceptsFirstResponder: Bool { true }
