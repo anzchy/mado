@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync, chmodSync, realpathSync, symlinkSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync, chmodSync, realpathSync, symlinkSync, existsSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -235,6 +235,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = process.cwd();
 const mode = process.env.FAKE_BATCH_MODE || 'ok';
+if (mode === 'hang') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 const files = process.argv.slice(2).filter(arg => arg.endsWith('.test.mjs'));
 fs.appendFileSync(path.join(root, '.build', 'invocations.jsonl'), JSON.stringify({ mode, files, args: process.argv.slice(2) }) + '\n');
 const index = fs.readFileSync(path.join(root, '.build', 'invocations.jsonl'), 'utf8').trim().split('\n').length;
@@ -328,8 +329,12 @@ function gitFixture() {
   if (process.env.MADO_BATCHES_MUTANT_SOURCE)
     cpSync(process.env.MADO_BATCHES_MUTANT_SOURCE, path.join(dir, 'scripts/perf/node-batches.mjs'));
   const supervisor = path.join(dir, 'scripts/heavy-lock.sh');
+  if (process.env.MADO_BATCHES_FRESH_FAKE === '1') {
   writeFileSync(supervisor, fakeSupervisor);
   chmodSync(supervisor, 0o755);
+  } else {
+    symlinkSync(path.join(sourceRoot, 'scripts/perf/fixtures/fake-supervisor.cjs'), supervisor);
+  }
   for (const name of ['one', 'two']) writeFileSync(path.join(dir, `scripts/perf/${name}.test.mjs`),
     `import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('${name}', () => assert.equal(1, 1));\n`);
   writeFileSync(path.join(dir, '.gitignore'), '.build/\n');
@@ -368,6 +373,63 @@ function cliAttempt(f, { mode = 'ok', batchSize = 1, head = f.head, base = f.hea
     ? readFileSync(invocations, 'utf8').trim().split('\n').map(JSON.parse) : [];
   return { run, result, calls };
 }
+const uncheckedCliAttempt = cliAttempt;
+cliAttempt = function checkedCliAttempt(f, options = {}) {
+  const now = options.now ?? (() => performance.now());
+  const started = now();
+  try {
+    // An injected result keeps the timeout report deterministic in the focused test.
+    if (options.spawn) {
+      const injected = options.spawn();
+      if (injected.error) throw injected.error;
+    }
+    return uncheckedCliAttempt(f, options);
+  } catch (error) {
+    if (error.code === 'ETIMEDOUT' || /ETIMEDOUT/.test(error.message)) {
+      const elapsed = Math.round(now() - started);
+      assert.fail(`CLI fixture ${options.mode ?? 'ok'}: spawn error ETIMEDOUT after ${elapsed}ms: ${error.message}`);
+    }
+    throw error;
+  }
+};
+function assertNoSpawnError(run, caseName, elapsedMs) {
+  if (run.error) assert.fail(`${caseName}: spawn error ${run.error.code ?? 'unknown'} after ${elapsedMs}ms: ${run.error.message}`);
+  assert.equal(run.error, undefined, run.error?.message);
+}
+test('issue 845 direct CLI spawn errors name the case and elapsed time', () => {
+  const error = Object.assign(new Error('spawn ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  assert.throws(() => assertNoSpawnError({ error }, 'relative evidence root', 37),
+    failure => /relative evidence root/.test(failure.message) && /ETIMEDOUT/.test(failure.message) && /37ms/.test(failure.message));
+});
+test('issue 845 CLI supervisor links one checked-in executable across fixture modes', () => {
+  for (const mode of ['ok', 'exit75']) {
+    const f = gitFixture();
+    try {
+      const supervisor = path.join(f.dir, 'scripts/heavy-lock.sh');
+      assert.equal(lstatSync(supervisor).isSymbolicLink(), true, `${mode}: fake supervisor must be linked`);
+      const checkedIn = path.join(sourceRoot, 'scripts/perf/fixtures/fake-supervisor.cjs');
+      assert.equal(realpathSync(supervisor), checkedIn);
+      assert.match(spawnSync('git', ['ls-files', '-s', '--', checkedIn], { cwd: sourceRoot, encoding: 'utf8' }).stdout, /^100755 /);
+      assert.equal(cliAttempt(f, { mode }).run.status, mode === 'ok' ? 0 : 1);
+    } finally { f.dispose(); }
+  }
+});
+test('issue 845 CLI spawn timeout reports case and elapsed time before behavior assertions', () => {
+  const f = gitFixture();
+  try {
+    const ticks = [100, 112];
+    const timeout = Object.assign(new Error('spawn ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    assert.throws(() => cliAttempt(f, { mode: 'timeout-case', spawn: () => ({ error: timeout }), now: () => ticks.shift() }),
+      error => /timeout-case/.test(error.message) && /ETIMEDOUT/.test(error.message) && /12ms/.test(error.message));
+  } finally { f.dispose(); }
+});
+test('issue 845 a genuinely hung supervisor still fails at the existing CLI deadline', () => {
+  const f = gitFixture();
+  try {
+    assert.throws(() => cliAttempt(f, { mode: 'hang' }),
+      error => /CLI fixture hang: spawn error ETIMEDOUT after \d+ms/.test(error.message));
+  } finally { f.dispose(); }
+});
 test('CLI fixture: official selector executes both files in separate fake-supervisor batches', () => {
   const f = gitFixture();
   try {
@@ -456,10 +518,12 @@ test('WI-1 Node reporter emits one file summary per input and one cumulative sum
     const destination = path.join(dir, 'summaries.jsonl');
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
+    const started = performance.now();
     const output = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
       `--test-reporter=${path.join(sourceRoot, 'scripts/perf/node-batches.mjs')}`,
       '--test-reporter-destination=stdout', `--test-reporter-destination=${destination}`, ...files],
     { cwd: dir, env, encoding: 'utf8', timeout: 5000 });
+    assertNoSpawnError(output, 'WI-2 real Node reporter summaries', Math.round(performance.now() - started));
     assert.equal(output.status, 0, output.stderr);
     assert.match(output.stdout, /ℹ tests 2/);
     const summaries = readFileSync(destination, 'utf8').trimEnd().split('\n').map(JSON.parse);
@@ -536,9 +600,11 @@ test('WI-3 tiny real supervisor uses a private test lock and emits bound begin/e
     delete env.NODE_TEST_CONTEXT;
     for (const name of ['MADO_HEAVY_LOCK_HELD', 'MADO_HEAVY_CONTROL_FD', 'MADO_HEAVY_FLOCK_EXPECTED', 'MDPRO_HEAVY_LOCK_HELD']) delete env[name];
     const evidenceRoot = path.join(f.dir, '.build', 'evidence');
+    const started = performance.now();
     const run = spawnSync(process.execPath, [path.join(f.dir, 'scripts/perf/node-batches.mjs'),
       '--worktree', f.dir, '--head', head, '--base', head, '--evidence-root', evidenceRoot,
       '--batch-size', '1', '--budget-ms', '10000'], { cwd:f.dir, env, encoding:'utf8', timeout:5000 });
+    assertNoSpawnError(run, 'WI-3 tiny real supervisor', Math.round(performance.now() - started));
     assert.equal(run.status, 0, run.stdout + run.stderr);
     const attempts = readdirSync(evidenceRoot);
     assert.equal(attempts.length, 1);
@@ -580,9 +646,11 @@ test('WI-4 relative evidence root resolves from invoker cwd, not child worktree'
     const env = { ...process.env, FAKE_BATCH_MODE:'ok' };
     delete env.NODE_TEST_CONTEXT;
     for (const name of ['MADO_HEAVY_LOCK_HELD', 'MADO_HEAVY_CONTROL_FD', 'MADO_HEAVY_FLOCK_EXPECTED', 'MDPRO_HEAVY_LOCK_HELD']) delete env[name];
+    const started = performance.now();
     const run = spawnSync(process.execPath, [path.join(f.dir, 'scripts/perf/node-batches.mjs'),
       '--worktree', f.dir, '--head', f.head, '--base', f.head, '--evidence-root', 'evidence',
       '--batch-size', '1', '--budget-ms', '5000'], { cwd:outside, env, encoding:'utf8', timeout:3000 });
+    assertNoSpawnError(run, 'WI-4 relative evidence root', Math.round(performance.now() - started));
     assert.equal(run.status, 0, run.stdout + run.stderr);
     const attempts = readdirSync(path.join(outside, 'evidence'));
     assert.equal(attempts.length, 1);
@@ -599,10 +667,12 @@ test('WI-2 real Node reporter keeps per-file suite and topLevel counts distinct'
     const outputFile = path.join(dir, 'summary.jsonl');
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
+    const started = performance.now();
     const run = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
       `--test-reporter=${path.join(sourceRoot, 'scripts/perf/node-batches.mjs')}`,
       '--test-reporter-destination=stdout', `--test-reporter-destination=${outputFile}`, first, second],
     { cwd:dir, env, encoding:'utf8', timeout:5000 });
+    assertNoSpawnError(run, 'WI-2 real Node reporter suite counts', Math.round(performance.now() - started));
     assert.equal(run.status, 0, run.stdout + run.stderr);
     const records = readFileSync(outputFile, 'utf8').trimEnd().split('\n').map(JSON.parse);
     const fileSummaries = records.filter(item => item.data.file !== null);
@@ -622,10 +692,12 @@ test('WI-2 real Node reporter writes independent timing events without changing 
     const env = { ...process.env, MADO_NODE_TIMING_PATH: timing };
     delete env.NODE_TEST_CONTEXT;
     writeFileSync(file, "import test from 'node:test'; test('one', () => {});\n");
+    const started = performance.now();
     const run = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
       `--test-reporter=${path.join(sourceRoot, 'scripts/perf/node-batches.mjs')}`,
       '--test-reporter-destination=stdout', `--test-reporter-destination=${summary}`, file],
     { cwd: dir, env, encoding: 'utf8', timeout: 5000 });
+    assertNoSpawnError(run, 'WI-2 real Node reporter timing', Math.round(performance.now() - started));
     assert.equal(run.status, 0, run.stderr);
     assert.equal(readFileSync(summary, 'utf8').trimEnd().split('\n').length, 2);
     assert.ok(existsSync(timing), 'timing artifact must exist');
