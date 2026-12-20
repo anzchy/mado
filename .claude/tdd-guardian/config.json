@@ -162,7 +162,7 @@
     {
       "name": "ci-flaky-node",
       "description": "Manual Node-only receipts for App quarantine validation and exact CI flake classification (#587). Does not launch App tests.",
-      "command": "node scripts/tdd/node-lane.mjs scripts/ci/flaky-gate.test.mjs scripts/tdd/app-lane.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs scripts/ci/flaky-gate.test.mjs scripts/tdd/app-lane.test.mjs scripts/tdd/app-lane-discovery.test.mjs scripts/tdd/app-lane-filter.test.mjs scripts/tdd/app-lane-hosted.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
         "manual"

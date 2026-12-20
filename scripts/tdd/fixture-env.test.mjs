@@ -76,7 +76,8 @@ test('fixtureEnv law over seeded random environments', () => {
 
 // Every process.env copy at test level must go through fixtureEnv. Generated
 // child sources run inside an already sanitized fixture and carry the marker.
-const scanned = ['app-lane.test.mjs', 'unit-lane.test.mjs', 'unit-lane-queue.test.mjs', 'unit-lane-m1.test.mjs', 'unit-lane.helpers.mjs',
+const scanned = ['app-lane.test.mjs', 'app-lane-discovery.test.mjs', 'app-lane-filter.test.mjs', 'app-lane-hosted.test.mjs',
+  'app-lane.helpers.mjs', 'unit-lane.test.mjs', 'unit-lane-queue.test.mjs', 'unit-lane-m1.test.mjs', 'unit-lane.helpers.mjs',
   'swift-lane.test.mjs', 'trash-lane.test.mjs',
   'host-unknown-fix1.test.mjs', 'heavy-lock.test.mjs', 'unit-startup.test.mjs'];
 test('no in-scope fixture copies process.env without fixtureEnv', () => {

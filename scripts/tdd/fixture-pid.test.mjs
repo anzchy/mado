@@ -109,10 +109,15 @@ for (const [label, source, read, valid] of [
 });
 
 // The app-lane fixtures read PIDs only through these helpers.
+// #1172: the app-lane family is four parts and one shared helpers module; every one is scanned.
 test('app-lane fixtures read and signal PIDs only through fixture-pid', () => {
-  const source = readFileSync(fileURLToPath(new URL('./app-lane.test.mjs', import.meta.url)), 'utf8');
-  const offenders = source.split('\n').map((line, i) => [line, i + 1])
-    .filter(([line]) => /Number\(readFileSync|\.map\(Number\)|JSON\.parse\(readFileSync\(marker|try\s*\{\s*process\.kill\(/.test(line))
-    .map(([, n]) => n);
+  const offenders = [];
+  for (const file of ['app-lane.test.mjs', 'app-lane-discovery.test.mjs', 'app-lane-filter.test.mjs', 'app-lane-hosted.test.mjs',
+    'app-lane.helpers.mjs']) {
+    const source = readFileSync(fileURLToPath(new URL(`./${file}`, import.meta.url)), 'utf8');
+    offenders.push(...source.split('\n').map((line, i) => [line, i + 1])
+      .filter(([line]) => /Number\(readFileSync|\.map\(Number\)|JSON\.parse\(readFileSync\(marker|try\s*\{\s*process\.kill\(/.test(line))
+      .map(([, n]) => `${file}:${n}`));
+  }
   assert.deepEqual(offenders, []);
 });
