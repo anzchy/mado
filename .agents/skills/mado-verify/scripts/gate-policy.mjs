@@ -100,7 +100,7 @@ export function listDiffPaths(cwd, base, head) {
 
 // #892: is a failing node test "in the diff"? Its file is in the diff, the diff touches its directory (the source it
 // tests usually sits beside it), or its name contains the base name of a test file in the diff (the failureFact rule).
-// #892 fix1 (gpt F2 / opus M2): fail closed. A node test's inputs outside its directory are not proven (owner-gates.test.mjs
+// #892 fix1 (gpt F2 / opus M2): fail closed. A node test's inputs outside its directory are not proven (owner-gates.helpers.mjs
 // copies and runs scripts/heavy-lock.sh, scripts/tdd/heavy-lock.py, scripts/ci/native-inputs.mjs and gate-policy.mjs;
 // owner-gates-tools.test.mjs imports gate-policy.mjs), so any changed path under a NODE_LANE_PREFIXES directory puts every
 // failing node test in the diff: no rerun, no disposition. Product files the tests read are the reviewer's check (SKILL.md).

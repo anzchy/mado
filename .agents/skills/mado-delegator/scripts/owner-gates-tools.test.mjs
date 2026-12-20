@@ -383,7 +383,7 @@ test('892 fix1 WI-2 a changed tooling file anywhere makes every node failure in-
   for (const [file, changed] of [
     // owner-gates-tools.test.mjs imports mado-verify's gate-policy.mjs.
     ['.agents/skills/mado-delegator/scripts/owner-gates-tools.test.mjs', '.agents/skills/mado-verify/scripts/gate-policy.mjs'],
-    // owner-gates.test.mjs copies and runs these into its fixture.
+    // The owner-gates test family copies and runs these into its fixture (owner-gates.helpers.mjs).
     ['.agents/skills/mado-delegator/scripts/owner-gates.test.mjs', 'scripts/heavy-lock.sh'],
     ['.agents/skills/mado-delegator/scripts/owner-gates.test.mjs', 'scripts/tdd/heavy-lock.py'],
     ['.agents/skills/mado-delegator/scripts/owner-gates.test.mjs', 'scripts/ci/native-inputs.mjs'],

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 const LINE_BUDGET = 700;
 const FAMILIES = {
   'owner-gates.helpers.mjs': ['owner-gates.test.mjs', 'owner-gates-preflight.test.mjs', 'owner-gates-rerun.test.mjs',
+    'owner-gates-role.test.mjs',
     'owner-gates-separation.test.mjs', 'owner-gates-scans.test.mjs'],
   'agy-audit-dispatch.helpers.mjs': ['agy-audit-dispatch.test.mjs', 'agy-audit-dispatch-attempts.test.mjs',
     'agy-audit-dispatch-wrap.test.mjs', 'agy-audit-dispatch-glyphs.test.mjs'],

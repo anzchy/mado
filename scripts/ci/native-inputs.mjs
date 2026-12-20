@@ -21,7 +21,7 @@ export const SKIP_FILES = ['AGENTS.md', 'CLAUDE.md', 'README.md', 'CHANGELOG.md'
   '.github/workflows/pr-body.yml', '.github/workflows/release.yml'];
 export const PER_PAGE = 100;
 export const MAX_FILES = 3000;
-// Other tools import this file on its own (owner-gates-tools.mjs imports skippable; owner-gates.test.mjs copies it
+// Other tools import this file on its own (owner-gates-tools.mjs imports skippable; owner-gates.helpers.mjs copies it
 // alone), so it has no static import of a repository module: the release-contents filter (#861) loads in main().
 const STATUSES = new Set(['added', 'removed', 'modified', 'renamed', 'copied', 'changed', 'unchanged']);
 
