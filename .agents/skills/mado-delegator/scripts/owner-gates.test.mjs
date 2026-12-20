@@ -148,7 +148,9 @@ source "$OWNER" \${=OWNER_ARGS} "$FIXTURE_DIR" fixture-sha run fixture-base
     MADO_HEAVY_LOCK: path.join(dir, 'heavy.lock'), MADO_MDPRO_LOCK: path.join(dir, 'shared.lock'),
     OWNER_GATES_MAX_LOAD: '', OWNER_GATES_MIN_MEM_FREE: '', OWNER_GATES_MAX_PRESSURE: '', MADO_GATES_PREFLIGHT: '',
     INJECT_AT: options.injectAt ?? '', INJECT_PATH: path.join(out, `run-${options.injectArtifact ?? 'xcodegen.log'}`),
-    OWNER_GATES_ACCEPT_REPLAYS: undefined, OWNER_GATES_ACCEPT_WAIVERS: undefined });
+    OWNER_GATES_ACCEPT_REPLAYS: undefined, OWNER_GATES_ACCEPT_WAIVERS: undefined,
+    // #1164: the caller's Node-lane concurrency (an implementer's own owner-gates run) never reaches the fixture.
+    OWNER_GATES_NODE_CONCURRENCY: undefined });
   // The fake tools must win over the real xcodegen/Homebrew directories owner-gates.sh puts in front of PATH.
   env.OWNER_GATES_TOOL_PATH = bin;
   env.OWNER_GATES_SYSCTL = path.join(bin, 'sysctl');
@@ -433,7 +435,7 @@ test('891 fixture also drops the private status channel and wait override of its
   assert.match(f.summary, /^DONE$/m);
 });
 
-test('891 node lane holds the shared heavy lock once, one file at a time, without the lock handoff', t => {
+test('891 node lane holds the shared heavy lock once, at the default concurrency (#1164), without the lock handoff', t => {
   const f = fixture(t, 'pass', 2, true, {env: {PROBE_COMPETITOR: '1'}});
   assert.equal(f.result.status, 0, f.result.stderr + f.summary);
   assert.match(f.summary, /^node=0$/m);
@@ -447,7 +449,8 @@ test('891 node lane holds the shared heavy lock once, one file at a time, withou
   assert.match(record.competitor.stderr, /lock wait timed out/);
   assert.equal(fs.existsSync(f.competitorMarker), false, 'the competitor lane must not run while the node lane holds the lock');
   const files = record.argv.filter(arg => !arg.startsWith('--'));
-  assert.deepEqual(record.argv.slice(0, record.argv.length - files.length).sort(), ['--test', '--test-concurrency=1', '--test-reporter=spec']);
+  // #1164 (#1145 step 2): the lane runs four files at a time by default.
+  assert.deepEqual(record.argv.slice(0, record.argv.length - files.length).sort(), ['--test', '--test-concurrency=4', '--test-reporter=spec']);
   assert.ok(files.includes('scripts/tdd/fixture.test.mjs') && files.includes('.agents/skills/mado-verify/tests/fixture.test.mjs'), files.join(' '));
   assert.deepEqual(record.env, {MADO_HEAVY_LOCK_HELD: '', MADO_HEAVY_CONTROL_FD: '', MADO_HEAVY_FLOCK_EXPECTED: '', MDPRO_HEAVY_LOCK_HELD: ''});
   // Negative control: once the lane has released the lock, the same competitor command runs.
@@ -544,7 +547,7 @@ test('892 WI-2 an out-of-diff failure reruns only its file once, serially, and a
   assert.equal(f.result.status, 1, 'never silently green: ' + f.result.stderr + f.summary);
   const runs = records(f);
   assert.equal(runs.length, 2, 'attempt 1 and exactly one rerun');
-  assert.deepEqual(runs[1].argv, ['--test', '--test-concurrency=1', '--test-reporter=spec', tddFile]);
+  assert.deepEqual(runs[1].argv, ['--test', '--test-concurrency=4', '--test-reporter=spec', tddFile]);
   assert.deepEqual(runs[1].env, {MADO_HEAVY_LOCK_HELD: '', MADO_HEAVY_CONTROL_FD: '', MADO_HEAVY_FLOCK_EXPECTED: '', MDPRO_HEAVY_LOCK_HELD: ''});
   assert.match(f.summary, /^node=1$/m);
   assert.match(f.summary, /^node-attempt1=1 log=run-node\.log files=scripts\/tdd\/fixture\.test\.mjs$/m);
@@ -837,4 +840,61 @@ test('916 WI-4 a missing source-scan file fails closed instead of passing', t =>
   const log = path.join(f.out, 'run-source-scans.log');
   assert.ok(fs.existsSync(log), 'source-scan log written');
   assert.match(fs.readFileSync(log, 'utf8'), /missing source scan: scripts\/name-checks\/module-name\.test\.mjs/);
+});
+
+// #1164 (#1145 step 2 Phase B): every Node-lane `node --test` (the node lane, its rerun and the implementer's source scans)
+// runs at one concurrency: default 4, OWNER_GATES_NODE_CONCURRENCY=1..8 overrides it, anything else is refused before any
+// lane; the summary records node-concurrency=<n>.
+const concurrencyOf = record => record.argv.filter(arg => arg.startsWith('--test-concurrency'));
+test('1164 the node lane and its rerun default to --test-concurrency=4 and the summary records it', t => {
+  const f = fixture(t, 'pass', 2, true, {env: script([[1, block([[tddFile, 'first exec, slow']])], [0, passed(1)]])});
+  assert.equal(f.result.status, 1, f.result.stderr + f.summary);
+  const runs = records(f);
+  assert.equal(runs.length, 2, 'attempt 1 and its rerun');
+  for (const run of runs) assert.deepEqual(concurrencyOf(run), ['--test-concurrency=4'], run.argv.join(' '));
+  assert.match(f.summary, /^node-concurrency=4$/m);
+  assert.equal(f.summary.match(/^node-concurrency=/gm).length, 1, 'one node-concurrency line');
+  assert.match(f.summary, /^DONE$/m);
+});
+
+test('1164 OWNER_GATES_NODE_CONCURRENCY overrides the node lane and its rerun with the same value', t => {
+  for (const value of ['1', '2', '8']) {
+    const f = fixture(t, 'pass', 2, true, {env: {OWNER_GATES_NODE_CONCURRENCY: value, ...script([[1, block([[tddFile, 'first exec, slow']])], [0, passed(1)]])}});
+    assert.equal(f.result.status, 1, `${value}: ${f.result.stderr}${f.summary}`);
+    const runs = records(f);
+    assert.equal(runs.length, 2, `${value}: attempt 1 and its rerun`);
+    for (const run of runs) assert.deepEqual(concurrencyOf(run), [`--test-concurrency=${value}`], `${value}: ${run.argv.join(' ')}`);
+    assert.deepEqual(runs[1].argv, ['--test', `--test-concurrency=${value}`, '--test-reporter=spec', tddFile]);
+    assert.match(f.summary, new RegExp(`^node-concurrency=${value}$`, 'm'));
+    assert.match(f.summary, /^DONE$/m);
+  }
+});
+
+test('1164 an empty OWNER_GATES_NODE_CONCURRENCY means the default 4', t => {
+  const f = fixture(t, 'pass', 2, true, {env: {OWNER_GATES_NODE_CONCURRENCY: ''}});
+  assert.equal(f.result.status, 0, f.result.stderr + f.summary);
+  const runs = records(f);
+  assert.equal(runs.length, 1);
+  assert.deepEqual(concurrencyOf(runs[0]), ['--test-concurrency=4']);
+  assert.match(f.summary, /^node-concurrency=4$/m);
+});
+
+test('1164 an implementer run\'s source scans use the same concurrency', t => {
+  const f = fixture(t, 'pass', 2, true, {diff: 'App/MadoApp.swift', args: ['--role', 'implementer'], env: {OWNER_GATES_NODE_CONCURRENCY: '3'}});
+  assert.equal(f.result.status, 0, f.result.stderr + f.summary);
+  const runs = records(f);
+  assert.equal(runs.length, 1, 'only the source scans');
+  assert.deepEqual(concurrencyOf(runs[0]), ['--test-concurrency=3']);
+  assert.match(f.summary, /^node-concurrency=3$/m);
+});
+
+test('1164 an invalid OWNER_GATES_NODE_CONCURRENCY is refused before any lane, never clamped', t => {
+  for (const value of ['0', '9', '10', '-1', '1.5', '04', ' 4', '4 ', 'abc', 'four', '4x']) {
+    const f = fixture(t, 'pass', 2, true, {env: {OWNER_GATES_NODE_CONCURRENCY: value}});
+    assert.equal(f.result.status, 2, `${JSON.stringify(value)}: ${f.result.stderr}${f.summary}`);
+    assert.ok(f.result.stderr.includes(`owner-gates: OWNER_GATES_NODE_CONCURRENCY must be an integer from 1 to 8 (got '${value}')`), `${JSON.stringify(value)}: ${f.result.stderr}`);
+    assert.equal(f.summary, '', `${JSON.stringify(value)}: no summary is written`);
+    assert.equal(records(f).length, 0, `${JSON.stringify(value)}: no node --test ran`);
+    assert.equal(fs.existsSync(f.xcodegenMarker), false, `${JSON.stringify(value)}: no lane ran`);
+  }
 });

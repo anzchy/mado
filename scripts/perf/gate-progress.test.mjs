@@ -269,3 +269,20 @@ test('#1124 one watch revokes prior passes on rewrite and reports a later failur
   assert.deepEqual(await closed, [0, null]);
   assert.equal(readFileSync(file, 'utf8'), early + 'node=1\nDONE\n');
 });
+
+// #1164, #1151 audit M1 (#1145): owner-gates writes the Node version facts (#1151) and the Node-lane concurrency (#1164)
+// as key=value lines; they are writer context, never lane results, so a green run reports no failure.
+test('#1164 node-version, node-declared, node-version-warning and node-concurrency are context, not lanes', () => {
+  const lanes = 'swift=0\nlcov=0\nxcodegen=0\nxcodebuild=0\napptests-retained=0 2/0\napptests-hosted=0\napptests=0\n';
+  const tail = 'node=0\ntdd-separation=pass mode=report-only\nledger=0\ndiffcheck=0\ndesign=0\nDONE\n';
+  for (const facts of [
+    'node-version=v24.15.0\nnode-declared=22\nnode-version-warning=node v24.15.0 is major 24 but .nvmrc declares 22 (CI uses .nvmrc\'s major); warning only (#1151)\nnode-concurrency=4\n',
+    'node-version=missing\nnode-declared=22\nnode-version-warning=no readable node --version on PATH; .nvmrc declares 22; warning only (#1151)\nnode-concurrency=8\n',
+    'node-version=v22.11.0\nnode-declared=22\nnode-concurrency=1\n',
+  ]) {
+    const view = snapshot(header + lanes + facts + tail, head);
+    assert.equal(view.state, 'done', facts);
+    assert.deepEqual(view.failures, {}, facts);
+    assert.deepEqual(view.pending, [], facts);
+  }
+});
