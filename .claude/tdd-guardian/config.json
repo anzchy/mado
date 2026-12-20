@@ -790,7 +790,7 @@
     },
     {
       "name": "split-test-families-node",
-      "description": "Manual #1170 RED receipts: the three split Node test families keep their parts, one shared helpers module each and the line budget (split-test-families.test.mjs).",
+      "description": "Manual #1170 and #1172 RED receipts: the split Node test families (three in mado-delegator, unit-lane and app-lane in scripts/tdd) keep their parts, one shared helpers module each and the line budget (split-test-families.test.mjs).",
       "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/split-test-families.test.mjs",
       "probeCommand": "node --version",
       "gateOn": ["manual"],
