@@ -545,7 +545,7 @@ test('CI design-check job uses pinned actions and runs the design gate', async (
   const job = workflow.match(/^  design-check:\n([\s\S]*?)(?=^  [a-z][a-z-]*:\n|$(?![\s\S]))/m)?.[1];
   assert.ok(job, 'missing design-check job');
   assert.match(job, /name: Design check/);
-  assert.match(job, /if: github\.event_name != 'workflow_dispatch'/);
+  assert.doesNotMatch(job, /^    if:/m, '#1149 (#1148 M1): no job condition; a dispatch runs the CI script tests');
   assert.match(job, /runs-on: ubuntu-latest/);
   assert.match(job, /timeout-minutes: 10/);
   assert.match(job, /actions\/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\.4\.0/);

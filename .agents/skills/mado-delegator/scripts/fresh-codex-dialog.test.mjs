@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fresh, oneLine } from './fixtures/fresh-codex/harness.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 // #1031 item 1: the Codex /new "Where should the new conversation run?" dialog is answered with option 1 and the
 // helper confirms it closed to an empty fresh prompt; a dropped Enter is retried (Enter only, bounded), and every
@@ -273,4 +276,40 @@ test('#1046 fix1 (L3) a deadline that passes before the first poll refuses with 
   assert.match(r.stderr, /^FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared \(.+\); check w1:p5 by hand, then rerun prompt-and-confirm/);
   assert.doesNotMatch(r.stderr, /Traceback|NameError|None/);
   assert.equal(f.state().prompts, 0);
+});
+
+// #1149 fix2 (hosted run 50500952207 attempt 2: `Unexpected end of JSON input` in the test above). After the signal
+// kill the fake outlives the helper the test waits on. It must not write the state again: a second save, which
+// truncates and then writes, let state() read an empty file, and a write during cleanup fails it with ENOTEMPTY.
+// The hold hook parks any save after the kill between its two steps, so the test reads at the worst moment every time.
+const settle = (done, what) => {
+  const until = Date.now() + 10000;
+  while (!done()) {
+    if (Date.now() > until) assert.fail(`${what} did not happen within 10 s`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+};
+
+test('#1149 fix2 the fake that outlives the killed helper leaves the state readable and writes nothing more', t => {
+  const hold = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1149-hold-'));
+  t.after(() => fs.rmSync(hold, { recursive: true, force: true }));
+  const at = name => path.join(hold, name);
+  const f = fresh(t, { emptyPane: 'real-wrapped-idle', abortAfterPrompt: 'signal' }, {},
+    { ...marker, MADO_FIXTURE_HOLD_DIR: hold, MADO_FIXTURE_HOLD_AT: 'orphan-save' });
+  try {
+    const r = f.start();
+    assert.notEqual(r.status, 0);
+    // The fake is still alive: parked inside a save after the kill, or already gone without one.
+    settle(() => fs.existsSync(at('held')) || fs.existsSync(at('orphan-exited')), 'the outliving fake reaching a save or its exit');
+    const bytes = fs.readFileSync(f.stateFile, 'utf8');
+    const files = fs.readdirSync(f.dir).sort();
+    assert.equal(JSON.parse(bytes).prompts, 1);
+    fs.writeFileSync(at('release'), '');
+    settle(() => fs.existsSync(at('orphan-exited')), 'the outliving fake exiting');
+    assert.equal(fs.readFileSync(f.stateFile, 'utf8'), bytes, 'the fake wrote the state after the helper had returned');
+    assert.deepEqual(fs.readdirSync(f.dir).sort(), files, 'the fake wrote into the fixture directory after the helper had returned');
+  } finally {
+    fs.writeFileSync(at('release'), '');
+    settle(() => fs.existsSync(at('orphan-exited')), 'the outliving fake exiting (cleanup)');
+  }
 });

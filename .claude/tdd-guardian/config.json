@@ -333,6 +333,24 @@
       "timeoutMs": 900000
     },
     {
+      "name": "agents-ci-gaps-node",
+      "description": "Manual Node receipts for #1149 (#1145 1b): the .agents tests run in an ungated CI job, the 1b pending list is empty, and ci-gaps covers CI dispatch runs.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates-tools.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 300000
+    },
+    {
+      "name": "walking-skeleton-node",
+      "description": "Manual Node receipts for #1149: Walking skeleton requires the Agent skill tests job on every event (verdict, strict fallback, head-workflow minimum).",
+      "command": "node scripts/tdd/node-lane.mjs scripts/ci/walking-skeleton.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
       "name": "ci-apt-retry-node",
       "description": "Manual Node receipts for #788 item 3: bounded install retries (scripts/ci/retry.sh) in the Agent tooling and Design check install steps, never around a test step.",
       "command": "node scripts/tdd/node-lane.mjs scripts/ci/retry.test.mjs",

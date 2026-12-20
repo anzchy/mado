@@ -364,6 +364,47 @@ jobs:
       - name: Check generated feature ledger HTML
         run: node scripts/ledger/build.mjs --check
 
+  # #1149 (#1145 1b): the .agents skill tests (mado-delegator scripts, mado-verify tests) run on every event, on Linux,
+  # one file at a time as in the local node lane. No job or step condition: Walking skeleton requires this job.
+  agents-tests:
+    name: Agent skill tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      # The runner has no zsh; owner-gates.sh and rebase-verify.sh need it. Same bounded install as Agent tooling (#788).
+      - name: Install zsh for the skill scripts
+        run: |
+          if command -v zsh >/dev/null; then echo 'install: zsh already present'; exit 0; fi
+          scripts/ci/retry.sh 3 15 sudo apt-get -o Acquire::Retries=3 update
+          scripts/ci/retry.sh 3 15 sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y zsh
+      # The runner sets no TMPDIR, so os.tmpdir() would be /tmp, which the fixtures refuse on purpose (#941, no /tmp
+      # fallback). Make a fresh directory under $RUNNER_TEMP, refuse it if its real path is /tmp or /private/tmp or
+      # inside them (by path component, so /tmp-x passes), and export it to the later steps (#1149 fix1).
+      - name: Make a TMPDIR outside /tmp
+        run: |
+          : "${RUNNER_TEMP:?RUNNER_TEMP is not set}"
+          scratch=$(mktemp -d "$RUNNER_TEMP/agent-skill-tests.XXXXXX")
+          real=$(realpath "$scratch")
+          case "$real/" in
+            /tmp/*|/private/tmp/*) echo "::error::scratch directory $real is under /tmp; the skill tests refuse /tmp (#941)"; exit 1 ;;
+          esac
+          if [ ! -d "$scratch" ] || [ ! -w "$scratch" ]; then echo "::error::scratch directory $real is not a writable directory"; exit 1; fi
+          echo "TMPDIR=$real" >> "$GITHUB_ENV"
+          echo "TMPDIR=$real"
+      - name: Test .agents skill scripts
+        run: node --test --test-concurrency=1 .agents/skills/mado-delegator/scripts/*.test.mjs .agents/skills/mado-verify/tests/*.test.mjs
+
   # #1140: the App tests run as one build and two test groups. App build runs the one unsigned build-for-testing (with
   # incremental hashing and the product identity check), plans the groups from the built bundle's own enumerated test IDs
   # and the checked-in whole-file rule (scripts/ci/app-groups.json), and seals Build/Products, including the .xctestrun,
@@ -748,7 +789,7 @@ jobs:
   walking-skeleton:
     name: Walking skeleton
     if: always()
-    needs: [changes, ledger-check, package-tests, package-macui-tests, package-coverage, app-tests]
+    needs: [changes, ledger-check, agents-tests, package-tests, package-macui-tests, package-coverage, app-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -765,6 +806,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
           LEDGER: ${{ needs.ledger-check.result }}
+          AGENTS: ${{ needs.agents-tests.result }}
           PACKAGE: ${{ needs.package-tests.result }}
           MACUI: ${{ needs.package-macui-tests.result }}
           COVERAGE: ${{ needs.package-coverage.result }}
@@ -802,15 +844,20 @@ jobs:
               exit 1
             fi
           fi
+          # #1149: enforce Agent skill tests on every event even while the trusted base verdict predates the job.
+          if [ "$AGENTS" != success ]; then
+            echo "walking-skeleton: FAIL (Agent skill tests: job=${AGENTS:-(none)}; success required)"
+            exit 1
+          fi
           if [ -f trusted/scripts/ci/walking-skeleton.mjs ]; then
             node trusted/scripts/ci/walking-skeleton.mjs
           else
-            echo "changes=$CHANGES native=$NATIVE ledger=$LEDGER package-tests=$PACKAGE package-macui-tests=$MACUI app-tests=$APP_JOB unsigned-build-step=${UNSIGNED_BUILD:-(none)} app-test-step=${APP_TEST_STEP:-(none)}"
+            echo "changes=$CHANGES native=$NATIVE ledger=$LEDGER agents=$AGENTS package-tests=$PACKAGE package-macui-tests=$MACUI app-tests=$APP_JOB unsigned-build-step=${UNSIGNED_BUILD:-(none)} app-test-step=${APP_TEST_STEP:-(none)}"
             if [ "$NATIVE" != true ]; then
               echo 'walking-skeleton: FAIL (strict fallback: base has no verdict script and native was not true)'
               exit 1
             fi
-            for result in "$CHANGES" "$LEDGER" "$PACKAGE" "$MACUI" "$APP_JOB" "$UNSIGNED_BUILD" "$APP_TEST_STEP"; do
+            for result in "$CHANGES" "$LEDGER" "$AGENTS" "$PACKAGE" "$MACUI" "$APP_JOB" "$UNSIGNED_BUILD" "$APP_TEST_STEP"; do
               if [ "$result" != success ]; then
                 echo 'walking-skeleton: FAIL (strict fallback: base has no verdict script and a job, the unsigned build or the App test step did not succeed)'
                 exit 1
@@ -819,9 +866,10 @@ jobs:
             echo 'walking-skeleton: PASS (strict fallback: every job, the unsigned build and the App test step succeeded)'
           fi
 
+  # #1149 (#1148 M1): no dispatch skip, so a manual dispatch runs the CI script and help-site tests below as package-tests
+  # did before #1148. The design check runs on a dispatch too; Walking skeleton does not need this job.
   design-check:
     name: Design check
-    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -14,7 +14,30 @@ const invalid = () => { process.stderr.write(`herdr: invalid option-like positio
 const positional = (count, options = false) => {
   if (args.length !== count || args.slice(2).some(a => a === '--' || (a.startsWith('-') && !options))) invalid();
 };
-const save = () => fs.writeFileSync(statePath, JSON.stringify(state));
+// i1149-fix2 test hook: with MADO_FIXTURE_HOLD_DIR set and MADO_FIXTURE_HOLD_AT naming a point, this fake parks there:
+// it writes `held` (its pid) into the hold directory, then waits up to 10 s for a `release` file. A test uses it to act
+// while a writer sits at that point. Points: 'orphan-save' (inside a state save after the signal kill below) and
+// 'agent-list' (an agent list call, before its state save).
+const holdDir = process.env.MADO_FIXTURE_HOLD_DIR;
+const hold = point => {
+  if (!holdDir || process.env.MADO_FIXTURE_HOLD_AT !== point) return;
+  const tmp = path.join(holdDir, `held.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, String(process.pid));
+  fs.renameSync(tmp, path.join(holdDir, 'held'));
+  const until = Date.now() + 10000;
+  while (!fs.existsSync(path.join(holdDir, 'release')) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+};
+// orphan: this fake has killed the helper (abortAfterPrompt 'signal'), so it outlives the process the test waits on.
+let orphan = false;
+// i1149-fix2: a state save writes a temporary file beside the state, then renames it over the state, so a reader (the
+// test's state(), another fake call) sees the old or the new state, never a truncated file. The dispatch-audit fake
+// does the same (#1019 fix1).
+const save = () => {
+  const tmp = `${statePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state));
+  if (orphan) hold('orphan-save');
+  fs.renameSync(tmp, statePath);
+};
 const event = value => state.events.push(value);
 const shownCwd = () => (scenario.screenCwd ?? state.cwd).replace(os.homedir(), '~');
 // #1046: a narrow pane wraps the footer path over wrapRows rows (default 2), breaking after a '-' or '/' as Codex did
@@ -139,6 +162,7 @@ switch (action) {
       { agent: scenario.nonCodex ? 'claude' : 'codex', name: state.name, pane_id: 'w1:p5', agent_status: state.status, cwd: state.cwd },
       ...(scenario.duplicateName && state.name === 'gpt-auditor' ? [{ agent: 'codex', name: 'gpt-auditor', pane_id: 'w1:p6', agent_status: 'idle', cwd: state.cwd }] : [])
     ] } }) + '\n');
+    hold('agent-list');
     break;
   case 'pane process-info':
     if (args.length !== 4 || args[2] !== '--pane' || args[3] !== 'w1:p5') invalid();
@@ -170,7 +194,14 @@ switch (action) {
       let pid = process.ppid;
       for (let i = 0; i < 4 && pid > 1; i++) {
         const [ppid, ...command] = execFileSync('ps', ['-o', 'ppid=', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).trim().split(/\s+/);
-        if (/python/.test(command.join(' '))) { process.kill(pid, 'SIGTERM'); break; }
+        if (/python/.test(command.join(' '))) {
+          process.kill(pid, 'SIGTERM');
+          orphan = true;
+          if (holdDir) process.on('exit', () => fs.writeFileSync(path.join(holdDir, 'orphan-exited'), String(process.pid)));
+          // i1149-fix2: the state was saved above, before the kill. Nobody reads this call's output any more, and the
+          // test may already be reading or removing the fixture directory: exit now, with no further write.
+          process.exit(0);
+        }
         pid = Number(ppid);
       }
     }

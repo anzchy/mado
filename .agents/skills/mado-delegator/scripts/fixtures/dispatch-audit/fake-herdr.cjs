@@ -3,7 +3,6 @@
 // (the Codex gpt-auditor pane w1:p5) goes to the #804 fake in ../fresh-codex. `agent list` joins both panes.
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const codexFake = path.join(__dirname, '../fresh-codex/fake-herdr.cjs');
 const scenario = JSON.parse(process.env.MADO_FIXTURE_OPUS || '{}');
 const statePath = process.env.MADO_FIXTURE_OPUS_STATE;
@@ -20,9 +19,34 @@ fs.writeFileSync = (file, data, ...rest) => {
 const args = process.argv.slice(2);
 const action = args.slice(0, 2).join(' ');
 const save = () => fs.writeFileSync(statePath, JSON.stringify(state));
-const codex = () => {
-  const r = spawnSync(process.execPath, [codexFake, ...args], { encoding: 'utf8', env: process.env });
-  return r;
+// i1149-fix2: the Codex fake runs inside this process, not as a child. dispatch-audit.sh kills this process at a deadline
+// (subprocess timeout, SIGKILL to this pid only); a child would outlive the kill and write gpt-state.json while the
+// test reads it or removes the fixture directory. In this process the kill stops both fakes at once. The Codex fake
+// sees the same argv and env; its output and its exit status are captured and returned as spawnSync would.
+const codex = (extraEnv = {}) => {
+  const out = [];
+  const err = [];
+  const chunk = data => (Buffer.isBuffer(data) ? data : Buffer.from(String(data)));
+  const saved = { argv: process.argv, exit: process.exit, out: process.stdout.write, err: process.stderr.write };
+  const exited = { code: null };
+  Object.assign(process.env, extraEnv);
+  process.argv = [process.execPath, codexFake, ...args];
+  process.exit = code => { exited.code = code ?? 0; throw exited; };
+  process.stdout.write = data => { out.push(chunk(data)); return true; };
+  process.stderr.write = data => { err.push(chunk(data)); return true; };
+  let status = 0;
+  try {
+    require(codexFake);
+  } catch (error) {
+    if (error === exited) status = exited.code;
+    else { err.push(chunk(`${error?.stack ?? error}\n`)); status = 1; }
+  } finally {
+    process.argv = saved.argv;
+    process.exit = saved.exit;
+    process.stdout.write = saved.out;
+    process.stderr.write = saved.err;
+  }
+  return { status, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') };
 };
 const opusPane = args[2] === 'w1:p6' || (action === 'agent prompt' && args[2] === state.name && state.name !== process.env.MADO_FIXTURE_CODEX_NAME);
 // #1019: a Claude Code screen the listen-notify.py classifier reads: the input box between two rules of 20+ `─` at
@@ -111,7 +135,9 @@ if (action === 'agent list' && state.phase !== 'old' && state.phase !== 'clearin
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, scenario.slowRead * 1000);
 }
 if (action === 'agent list') {
-  const r = codex();
+  // i1149-fix2 test hook: holdListAfterClear parks the Codex fake inside every agent list call once /clear was taken
+  // (MADO_FIXTURE_HOLD_DIR names the hold directory; see ../fresh-codex/fake-herdr.cjs).
+  const r = codex(isAfter() && scenario.holdListAfterClear ? { MADO_FIXTURE_HOLD_AT: 'agent-list' } : {});
   if (r.status !== 0) { process.stderr.write(r.stderr); process.exit(r.status); }
   const envelope = JSON.parse(r.stdout);
   // #1020: the opus state may set `agent` (default claude) to put another agent kind on w1:p6.
