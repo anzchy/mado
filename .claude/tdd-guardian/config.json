@@ -787,6 +787,15 @@
       "gateOn": ["manual"],
       "coverage": "none",
       "timeoutMs": 120000
+    },
+    {
+      "name": "split-test-families-node",
+      "description": "Manual #1170 RED receipts: the three split Node test families keep their parts, one shared helpers module each and the line budget (split-test-families.test.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/split-test-families.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
     }
   ],
   "coverageThresholds": {
