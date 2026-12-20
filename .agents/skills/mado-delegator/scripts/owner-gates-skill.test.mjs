@@ -353,7 +353,9 @@ test('892 WI-4 SKILL.md states the one bounded exception: advisory only through 
   has(step1, /one bounded exception/i, 'SKILL.md step 1');
   has(step1, /advisory only through a reviewed disposition/i, 'SKILL.md step 1');
   has(step1, /never silently green/i, 'SKILL.md step 1');
-  has(step1, /--test-concurrency=1/, 'SKILL.md step 1');
+  // #1164: the rerun uses the lane's concurrency (OWNER_GATES_NODE_CONCURRENCY, default 4), not a fixed 1.
+  has(step1, /--test-concurrency=<n>/, 'SKILL.md step 1');
+  has(step1, /OWNER_GATES_NODE_CONCURRENCY/, 'SKILL.md step 1');
   has(step1, /in-diff=yes[^.]*never/i, 'SKILL.md step 1: in-diff failures never rerun');
   for (const field of ['issue', 'owner', 'expires', 'reviewedBy', 'failedAttempt']) has(step1, new RegExp(`\\b${field}\\b`), `SKILL.md step 1 names ${field}`);
 });
