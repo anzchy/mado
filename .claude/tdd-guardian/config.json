@@ -796,6 +796,15 @@
       "gateOn": ["manual"],
       "coverage": "none",
       "timeoutMs": 120000
+    },
+    {
+      "name": "node-lane-order-node",
+      "description": "Manual #1172 RED receipts: owner-gates lists the node lane's known long files first, longest first, from the reviewed NODE_LANE_LONG_FILES table (owner-gates-tools.test.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates-tools.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 300000
     }
   ],
   "coverageThresholds": {
