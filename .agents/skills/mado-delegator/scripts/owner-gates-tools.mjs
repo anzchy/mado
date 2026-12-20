@@ -130,6 +130,40 @@ export const NODE_LANE = Object.freeze({
 // for … where ban and the code-identity scan. The delegator's full node lane runs them too.
 export const SOURCE_SCANS = Object.freeze(['scripts/ci/for-where-ban.test.mjs', 'scripts/name-checks/module-name.test.mjs']);
 export const NODE_LANE_EXCEPTIONS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'node-lane-exceptions.json');
+// #1172 (#1145 step 2, C3): node --test starts the lane's files in list order (at --test-concurrency=4, four at a time), and
+// the expanded list is alphabetical, so a long file could start last and set the lane's tail. The node-suites list starts
+// with the known long files, longest first. Seconds are each file's own duration alone (--test-concurrency=1), measured in
+// #1170 and #1172; files of 25 s or more. A reviewed table kept by hand, no runtime timing: update it when a split or a new
+// long file changes the top of the list. owner-gates-tools.test.mjs fails on an entry that is not a node-lane file.
+export const NODE_LANE_LONG_FILES = Object.freeze({
+  'scripts/release/workflow-steps.test.mjs': 53.0,
+  'scripts/tdd/hosted-registrar.test.mjs': 49.2,
+  'scripts/tdd/heavy-lock.test.mjs': 48.8,
+  'scripts/release/check-entitlements.test.mjs': 45.0,
+  '.agents/skills/mado-delegator/scripts/owner-gates.test.mjs': 41.9,
+  '.agents/skills/mado-delegator/scripts/owner-gates-rerun.test.mjs': 41.5,
+  'scripts/tdd/unit-lane-m1.test.mjs': 41.0,
+  '.agents/skills/mado-delegator/scripts/owner-gates-separation.test.mjs': 39.7,
+  'scripts/agents/ui-parity-pr-body-lint-inputs.test.mjs': 37.7,
+  '.agents/skills/mado-delegator/scripts/agy-audit-dispatch-attempts.test.mjs': 36.4,
+  'scripts/tdd/unit-lane-queue.test.mjs': 35.4,
+  '.agents/skills/mado-delegator/scripts/agy-audit-dispatch-glyphs.test.mjs': 34.2,
+  '.agents/skills/mado-delegator/scripts/dispatch-audit-freshness.test.mjs': 32.9,
+  '.agents/skills/mado-delegator/scripts/agy-audit-dispatch-wrap.test.mjs': 32.4,
+  '.agents/skills/mado-delegator/scripts/dispatch-audit.test.mjs': 32.2,
+  '.agents/skills/mado-delegator/scripts/owner-gates-preflight.test.mjs': 31.3,
+  '.agents/skills/mado-delegator/scripts/agy-audit-dispatch.test.mjs': 30.7,
+  'scripts/agents/ui-parity-pr-body-lint.test.mjs': 29.7,
+  'scripts/tdd/app-lane-hosted.test.mjs': 28.7,
+  '.agents/skills/mado-delegator/scripts/owner-gates-scans.test.mjs': 27.8,
+});
+// The files of the table first, by seconds (longest first, ties by path), then every other file in its given order. A table
+// entry with no file in the list is skipped. Returns a new list.
+export function longestFirst(files, table = NODE_LANE_LONG_FILES) {
+  const listed = file => Object.hasOwn(table, file);
+  const head = files.filter(listed).sort((a, b) => table[b] - table[a] || (a < b ? -1 : a > b ? 1 : 0));
+  return [...head, ...files.filter(file => !listed(file))];
+}
 
 // Text match, no YAML parser. Each step's `run:` value is read whole (plain, quoted, `|` literal, `>` folded), shell `\`
 // continuations are joined, and every `node [flags] --test …` or `node scripts/tdd/node-lane.mjs …` command gives its
@@ -566,7 +600,7 @@ async function main() {
     const {files, excepted} = nodeLaneFiles(wt, null, readExceptions(NODE_LANE_EXCEPTIONS));
     if (!files.length) throw new Error('node lane matched no test files');
     console.log(`excepted=${excepted.length} (${excepted.join(', ') || 'none'})`);
-    for (const file of files) console.log(file);
+    for (const file of longestFirst(files)) console.log(file);
   } else if (cmd === 'source-scans') {
     const [wt] = args;
     const missing = SOURCE_SCANS.filter(file => !fs.existsSync(path.join(wt, file)));
