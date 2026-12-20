@@ -2,8 +2,6 @@ import AppKit
 
 public final class ChromeDragStrip: NSView {
     let blocker = ChromeTitleBandBlocker()
-    /// Reads a global default; tests inject the title-bar double-click setting through it.
-    var titlebarDefault: (String) -> Any? = { UserDefaults.standard.object(forKey: $0) }
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         blocker.frame = bounds
@@ -25,7 +23,7 @@ public final class ChromeDragStrip: NSView {
         // A title bar's double-click follows the system setting (Desktop & Dock › Double-click a window's title bar).
         // AppKit registers "Maximize" when the key is missing and ignores the legacy AppleMiniaturizeOnDoubleClick
         // (macOS 26.4); an unknown value zooms too, the long-standing default.
-        switch titlebarDefault("AppleActionOnDoubleClick") as? String {
+        switch UserDefaults.standard.object(forKey: "AppleActionOnDoubleClick") as? String {
         case "Minimize": window.performMiniaturize(nil)
         case "None": break
         case "Fill":
