@@ -194,7 +194,7 @@
     {
       "name": "unit-watchdog-node",
       "description": "Manual Node process/owner contract receipts for bounded local Swift runs (#632).",
-      "command": "node scripts/tdd/node-lane.mjs scripts/tdd/unit-lane.test.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-preflight.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-rerun.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-role.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-separation.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-scans.test.mjs scripts/tdd/unit-startup.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs scripts/tdd/unit-lane.test.mjs scripts/tdd/unit-lane-queue.test.mjs scripts/tdd/unit-lane-m1.test.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-preflight.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-rerun.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-role.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-separation.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-scans.test.mjs scripts/tdd/unit-startup.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
         "manual"

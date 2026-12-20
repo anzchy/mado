@@ -16,7 +16,7 @@ import { knownFlakeProblems } from '../scripts/known-flakes.mjs';
 // this test, so it fails the node lane. Nothing retries a failure because of the list, and evidence.mjs never reads it.
 const today = '2026-11-20';
 const valid = () => ({
-  file: 'scripts/tdd/unit-lane.test.mjs',
+  file: 'scripts/tdd/unit-lane-m1.test.mjs',
   name: 'i632M1 fallback validates a known orphan when the full interrupt process query fails',
   pattern: '^i632M1 fallback validates a known orphan when the full interrupt process query fails$',
   why: 'process-query timing on a loaded machine (fixture entry)',
