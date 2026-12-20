@@ -657,7 +657,7 @@
     {
       "name": "agy-dispatch-node",
       "description": "Manual #1005 WI-3 RED receipts: dispatch-agy-audit.sh refuses until both stage-1 reports are valid for the round and head, copies the round inputs, clears the persistent agy-auditor pane and sends the prompt (fix1).",
-      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch.test.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch-attempts.test.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch-wrap.test.mjs .agents/skills/mado-delegator/scripts/agy-audit-dispatch-glyphs.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
         "manual"
