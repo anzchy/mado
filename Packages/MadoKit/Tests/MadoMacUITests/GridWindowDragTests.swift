@@ -181,22 +181,56 @@ private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
         }
     }
 
-    /// A double-click on the strip does what the system's title-bar double-click setting says, as the title bar does.
+    /// A double-click on the strip does what the system's title-bar double-click setting says, as the title bar does
+    /// (Desktop & Dock › Double-click a window's title bar to). Every value is injected, so the host's own setting never
+    /// decides the expectation. On macOS 26.4 AppKit registers `Maximize` when the key is missing and ignores the legacy
+    /// `AppleMiniaturizeOnDoubleClick` (#1168 fix round 1 probe of `+[NSWindow _shouldZoomOnDoubleClick]`).
     @Test(.timeLimit(.minutes(2))) func issue1168StripDoubleClickFollowsTitlebarSetting() {
+        let key = "AppleActionOnDoubleClick"
+        let cases: [(String, [String: Any], [String])] = [
+            ("Maximize", [key: "Maximize"], ["zoom"]),
+            ("Minimize", [key: "Minimize"], ["minimize"]),
+            ("None", [key: "None"], []),
+            ("missing key", [:], ["zoom"]),
+            ("unknown value", [key: "Tile"], ["zoom"]),
+            ("legacy minimize only", ["AppleMiniaturizeOnDoubleClick": true], ["zoom"]),
+        ]
+        for (name, settings, expected) in cases {
+            let fixture = GridDragWindow(items: 40)
+            defer { fixture.close() }
+            ChromeTitlebarPolicy.apply(to: fixture.window, visible: true, fullScreen: false)
+            fixture.strip.titlebarDefault = { settings[$0] }
+            let point = stripPoints(fixture)[0], frame = fixture.window.frame
+            fixture.press(point, clicks: 1)
+            fixture.press(point, clicks: 2)
+            let actions = fixture.window.actions, drags = fixture.window.drags.count
+            #expect(actions == expected, "\(name)")
+            #expect(drags == 1, "\(name): only the first press drags")
+            #expect(fixture.window.frame == frame, "\(name): the window is not filled")
+        }
+        // Without injection the strip reads the user's global defaults.
+        let strip = ChromeDragStrip(frame: .zero)
+        #expect(strip.titlebarDefault(key) as? String == UserDefaults.standard.string(forKey: key))
+    }
+
+    /// `Fill` fills the screen's visible frame, not zoom's standard frame. On a window that already fills it, a
+    /// double-click leaves it filled, as AppKit's own title-bar fill does (#1168 fix round 1 probe, macOS 26.4).
+    @Test(.timeLimit(.minutes(2))) func issue1168StripDoubleClickFillsVisibleFrame() throws {
         let fixture = GridDragWindow(items: 40)
         defer { fixture.close() }
+        let main = try #require(NSScreen.main, "a screen to fill")
+        let start = NSRect(x: main.visibleFrame.minX + 40, y: main.visibleFrame.minY + 40, width: 700, height: 500)
+        fixture.window.setFrame(start, display: false)
+        let screen = try #require(fixture.window.screen)
         ChromeTitlebarPolicy.apply(to: fixture.window, visible: true, fullScreen: false)
-        let point = stripPoints(fixture)[0]
-        fixture.press(point, clicks: 1)
-        fixture.press(point, clicks: 2)
-        let expected: [String] = switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-        case "Minimize": ["minimize"]
-        case "None": []
-        default: ["zoom"]
-        }
-        let actions = fixture.window.actions, drags = fixture.window.drags.count
-        #expect(actions == expected)
-        #expect(drags == 1, "only the first press drags")
+        fixture.strip.titlebarDefault = { $0 == "AppleActionOnDoubleClick" ? "Fill" : nil }
+        fixture.press(stripPoints(fixture)[0], clicks: 2)
+        #expect(fixture.window.frame == screen.visibleFrame, "Fill fills the visible frame")
+        #expect(fixture.window.actions.isEmpty, "Fill is not zoom")
+        fixture.press(stripPoints(fixture)[0], clicks: 2)
+        #expect(fixture.window.frame == screen.visibleFrame, "a filled window stays filled")
+        #expect(fixture.window.actions.isEmpty)
+        #expect(fixture.window.drags.isEmpty)
     }
 
     /// In full screen the strip is image area, not a title bar: a press or a double-click there does nothing
