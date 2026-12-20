@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { copyFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { linkFakeScript } from "./fake-executables.helpers.mjs";
 
 // #861: the shared Release build. release.yml (Developer ID) and CI's PR-time Release build (ad-hoc) both run it.
 const root = new URL("../../", import.meta.url).pathname;
@@ -15,8 +16,7 @@ function run(args, { env = {}, fakes = {}, cwd } = {}) {
   const bin = join(dir, "bin");
   mkdirSync(bin);
   for (const [command, body] of Object.entries(fakes)) {
-    writeFileSync(join(bin, command), `#!/bin/bash\n${body}`);
-    chmodSync(join(bin, command), 0o755);
+    linkFakeScript(bin, command, `#!/bin/bash\n${body}`);
   }
   const work = cwd ?? join(dir, "work");
   mkdirSync(work, { recursive: true });
