@@ -392,6 +392,15 @@ cliAttempt = function checkedCliAttempt(f, options = {}) {
     throw error;
   }
 };
+function assertNoSpawnError(run, caseName, elapsedMs) {
+  if (run.error) assert.fail(`${caseName}: spawn error ${run.error.code ?? 'unknown'} after ${elapsedMs}ms: ${run.error.message}`);
+  assert.equal(run.error, undefined, run.error?.message);
+}
+test('issue 845 direct CLI spawn errors name the case and elapsed time', () => {
+  const error = Object.assign(new Error('spawn ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  assert.throws(() => assertNoSpawnError({ error }, 'relative evidence root', 37),
+    failure => /relative evidence root/.test(failure.message) && /ETIMEDOUT/.test(failure.message) && /37ms/.test(failure.message));
+});
 test('issue 845 CLI supervisor links one checked-in executable across fixture modes', () => {
   for (const mode of ['ok', 'exit75']) {
     const f = gitFixture();
@@ -509,10 +518,12 @@ test('WI-1 Node reporter emits one file summary per input and one cumulative sum
     const destination = path.join(dir, 'summaries.jsonl');
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
+    const started = performance.now();
     const output = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
       `--test-reporter=${path.join(sourceRoot, 'scripts/perf/node-batches.mjs')}`,
       '--test-reporter-destination=stdout', `--test-reporter-destination=${destination}`, ...files],
     { cwd: dir, env, encoding: 'utf8', timeout: 5000 });
+    assertNoSpawnError(output, 'WI-2 real Node reporter summaries', Math.round(performance.now() - started));
     assert.equal(output.status, 0, output.stderr);
     assert.match(output.stdout, /ℹ tests 2/);
     const summaries = readFileSync(destination, 'utf8').trimEnd().split('\n').map(JSON.parse);
@@ -589,9 +600,11 @@ test('WI-3 tiny real supervisor uses a private test lock and emits bound begin/e
     delete env.NODE_TEST_CONTEXT;
     for (const name of ['MADO_HEAVY_LOCK_HELD', 'MADO_HEAVY_CONTROL_FD', 'MADO_HEAVY_FLOCK_EXPECTED', 'MDPRO_HEAVY_LOCK_HELD']) delete env[name];
     const evidenceRoot = path.join(f.dir, '.build', 'evidence');
+    const started = performance.now();
     const run = spawnSync(process.execPath, [path.join(f.dir, 'scripts/perf/node-batches.mjs'),
       '--worktree', f.dir, '--head', head, '--base', head, '--evidence-root', evidenceRoot,
       '--batch-size', '1', '--budget-ms', '10000'], { cwd:f.dir, env, encoding:'utf8', timeout:5000 });
+    assertNoSpawnError(run, 'WI-3 tiny real supervisor', Math.round(performance.now() - started));
     assert.equal(run.status, 0, run.stdout + run.stderr);
     const attempts = readdirSync(evidenceRoot);
     assert.equal(attempts.length, 1);
@@ -633,9 +646,11 @@ test('WI-4 relative evidence root resolves from invoker cwd, not child worktree'
     const env = { ...process.env, FAKE_BATCH_MODE:'ok' };
     delete env.NODE_TEST_CONTEXT;
     for (const name of ['MADO_HEAVY_LOCK_HELD', 'MADO_HEAVY_CONTROL_FD', 'MADO_HEAVY_FLOCK_EXPECTED', 'MDPRO_HEAVY_LOCK_HELD']) delete env[name];
+    const started = performance.now();
     const run = spawnSync(process.execPath, [path.join(f.dir, 'scripts/perf/node-batches.mjs'),
       '--worktree', f.dir, '--head', f.head, '--base', f.head, '--evidence-root', 'evidence',
       '--batch-size', '1', '--budget-ms', '5000'], { cwd:outside, env, encoding:'utf8', timeout:3000 });
+    assertNoSpawnError(run, 'WI-4 relative evidence root', Math.round(performance.now() - started));
     assert.equal(run.status, 0, run.stdout + run.stderr);
     const attempts = readdirSync(path.join(outside, 'evidence'));
     assert.equal(attempts.length, 1);
@@ -652,10 +667,12 @@ test('WI-2 real Node reporter keeps per-file suite and topLevel counts distinct'
     const outputFile = path.join(dir, 'summary.jsonl');
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
+    const started = performance.now();
     const run = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
       `--test-reporter=${path.join(sourceRoot, 'scripts/perf/node-batches.mjs')}`,
       '--test-reporter-destination=stdout', `--test-reporter-destination=${outputFile}`, first, second],
     { cwd:dir, env, encoding:'utf8', timeout:5000 });
+    assertNoSpawnError(run, 'WI-2 real Node reporter suite counts', Math.round(performance.now() - started));
     assert.equal(run.status, 0, run.stdout + run.stderr);
     const records = readFileSync(outputFile, 'utf8').trimEnd().split('\n').map(JSON.parse);
     const fileSummaries = records.filter(item => item.data.file !== null);
@@ -675,10 +692,12 @@ test('WI-2 real Node reporter writes independent timing events without changing 
     const env = { ...process.env, MADO_NODE_TIMING_PATH: timing };
     delete env.NODE_TEST_CONTEXT;
     writeFileSync(file, "import test from 'node:test'; test('one', () => {});\n");
+    const started = performance.now();
     const run = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec',
       `--test-reporter=${path.join(sourceRoot, 'scripts/perf/node-batches.mjs')}`,
       '--test-reporter-destination=stdout', `--test-reporter-destination=${summary}`, file],
     { cwd: dir, env, encoding: 'utf8', timeout: 5000 });
+    assertNoSpawnError(run, 'WI-2 real Node reporter timing', Math.round(performance.now() - started));
     assert.equal(run.status, 0, run.stderr);
     assert.equal(readFileSync(summary, 'utf8').trimEnd().split('\n').length, 2);
     assert.ok(existsSync(timing), 'timing artifact must exist');
