@@ -143,7 +143,7 @@ test('#1159 a /tmp-x sibling is accepted and a child of the tmp root is refused 
 test('#1159 a root inside the checkout is refused by default and the next candidate wins', t => {
   const s = scratch(t);
   const runner = mkdir(s, 'runner');
-  const r = resolveFixtureRoot({ env: { RUNNER_TEMP: runner }, tmpdir: path.join(checkout, '.build'), home: mkdir(s, 'home') });
+  const r = resolveFixtureRoot({ env: { RUNNER_TEMP: runner }, tmpdir: here, home: mkdir(s, 'home') });
   assert.deepEqual([r.root, r.source], [runner, 'RUNNER_TEMP']);
   assert.match(r.checked.find(c => c.source === 'os.tmpdir()').reason, /inside the checkout/);
 });
@@ -167,4 +167,17 @@ test('#1159 RUNNER_TEMP unset and a missing home are named in the loud error', (
   assert.throws(() => resolveFixtureRoot({ env: {}, tmpdir: '/tmp', home: '' }), err => { message = err.message; return true; });
   assert.match(message, /RUNNER_TEMP: unset/);
   assert.match(message, /cache: [^\n]*no home directory/);
+});
+
+// Found on the Linux host (no /private/tmp there): a path under a tmp root is refused as under /tmp before any
+// existence check, so a missing /tmp path names the real reason.
+test('#1159 a missing path under /tmp or /private/tmp is refused as under /tmp, not as missing', t => {
+  const s = scratch(t);
+  const tag = `${process.pid}-${Date.now()}`;
+  for (const missing of [`/tmp/mado-i1159-missing-${tag}`, `/private/tmp/mado-i1159-missing-${tag}`, '/private/tmp']) {
+    refused(() => resolveFixtureRoot({ env: { [FIXTURE_ROOT_ENV]: missing }, tmpdir: mkdir(s, 'tmpdir'), home: mkdir(s, 'home') }),
+      new RegExp(`${FIXTURE_ROOT_ENV}=${missing.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^\\n]*under \\/(private\\/)?tmp`));
+    const r = resolveFixtureRoot({ env: { RUNNER_TEMP: missing }, tmpdir: '/tmp', home: mkdir(s, 'home') });
+    assert.match(r.checked.find(c => c.source === 'RUNNER_TEMP').reason, /under \/(private\/)?tmp/);
+  }
 });

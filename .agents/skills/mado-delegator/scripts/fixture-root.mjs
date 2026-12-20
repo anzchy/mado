@@ -59,6 +59,9 @@ function placement(p, real, { tmpRoots, checkout }) {
 // Returns { real } or { reason }.
 function qualify(p, ctx) {
   if (!path.isAbsolute(p)) return { reason: 'not an absolute path' };
+  // The literal path first: a missing /tmp path is refused as under /tmp (Linux has no /private/tmp at all).
+  const literal = placement(p, p, ctx);
+  if (literal) return { reason: literal.replace(/^real path/, 'path') };
   let st;
   try { st = fs.statSync(p); } catch { return { reason: 'does not exist' }; }
   if (!st.isDirectory()) return { reason: 'not a directory' };
