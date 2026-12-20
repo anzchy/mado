@@ -12,7 +12,7 @@ const stages = ['swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests-retained',
 // These writer fields can begin with a number or repeat. A new node-* lane is still a primary result.
 const context = new Set(['role', 'role-source', 'role-env-ignored', 'load', 'mem_free', 'pressure',
   'limits', 'competing-heavy', 'preflight-guard', 'node-excepted', 'node-attempt1', 'node-failed-test',
-  'node-rerun', 'node-verdict']);
+  'node-rerun', 'node-verdict', 'node-version', 'node-declared', 'node-version-warning', 'node-concurrency']);
 
 function separationCode(value) {
   // owner-gates writes the process exit itself when no report line was produced.
