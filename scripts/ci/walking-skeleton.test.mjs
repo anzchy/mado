@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { verdict } from './walking-skeleton.mjs';
 
-const nativeRun = { CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'success', MACUI: 'success',
+const nativeRun = { CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'success',
   APP_JOB: 'success', UNSIGNED_BUILD: 'success', APP_TEST_STEP: 'success', APP_RETRIED: 'false', APP_FORMAL: 'true', APP_DIAGNOSTIC: 'false', EVENT_NAME: 'push' };
-const skippedRun = { CHANGES: 'success', NATIVE: 'false', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'skipped', MACUI: 'skipped',
+const skippedRun = { CHANGES: 'success', NATIVE: 'false', LEDGER: 'success', AGENTS: 'success', PACKAGE: 'skipped',
   APP_JOB: 'skipped', UNSIGNED_BUILD: '', APP_TEST_STEP: '' };
 const ok = env => verdict(env).ok;
 const unsuccessful = ['failure', 'cancelled', 'skipped', '', undefined, 'neutral'];
@@ -35,7 +35,7 @@ test('App assertion failure after a successful unsigned build fails the required
 
 test('every required native result must succeed on PR and main, including App job and run step', () => {
   for (const event of ['pull_request', 'push']) {
-    for (const key of ['CHANGES', 'LEDGER', 'PACKAGE', 'MACUI', 'APP_JOB', 'UNSIGNED_BUILD', 'APP_TEST_STEP']) {
+    for (const key of ['CHANGES', 'LEDGER', 'PACKAGE', 'APP_JOB', 'UNSIGNED_BUILD', 'APP_TEST_STEP']) {
       for (const value of unsuccessful) {
         const result = verdict({ ...nativeRun, EVENT_NAME: event, [key]: value });
         assert.equal(result.ok, false, `${event}: ${key}=${value}`);
@@ -65,7 +65,7 @@ test('app_tests=false manual dispatch is explicitly diagnostic with tests not ru
   for (const input of ['true', '', undefined]) {
     assert.equal(ok({ ...diagnostic, APP_TESTS: input }), false, String(input));
   }
-  for (const key of ['APP_JOB', 'UNSIGNED_BUILD', 'PACKAGE', 'MACUI', 'CHANGES', 'LEDGER']) {
+  for (const key of ['APP_JOB', 'UNSIGNED_BUILD', 'PACKAGE', 'CHANGES', 'LEDGER']) {
     for (const value of unsuccessful) assert.equal(ok({ ...diagnostic, [key]: value }), false, `${key}=${value}`);
   }
   for (const value of ['success', 'failure', 'cancelled', '', undefined]) {
@@ -88,7 +88,7 @@ test('docs-only run passes only when every native job and App execution skipped'
   assert.equal(result.ok, true);
   assert.equal(result.formalAppEvidence, false);
   assert.equal(ok({ ...skippedRun, APP_TEST_STEP: 'skipped' }), true);
-  for (const key of ['PACKAGE', 'MACUI', 'APP_JOB']) {
+  for (const key of ['PACKAGE', 'APP_JOB']) {
     for (const value of ['success', 'failure', 'cancelled', '', undefined]) {
       assert.equal(ok({ ...skippedRun, [key]: value }), false, `${key}=${value}`);
     }
@@ -165,4 +165,10 @@ test('1149 WI-3 ci.yml wires Agent skill tests into Walking skeleton: needs, env
   assert.match(script.slice(minimum, trusted), /exit 1/);
   const loop = /for result in ([^;]*); do/.exec(script.slice(trusted))?.[1] ?? '';
   assert.ok(loop.split(/\s+/).includes('"$AGENTS"'), `strict fallback loop: ${loop}`);
+});
+
+test('#1157: MacUI runs inside package-tests, so PACKAGE alone gates and MACUI is not read', () => {
+  assert.equal(verdict({ ...nativeRun, MACUI: 'failure' }).ok, true);
+  assert.equal(verdict({ ...nativeRun, PACKAGE: 'failure', MACUI: 'success' }).reason, 'package tests did not succeed');
+  assert.doesNotMatch(verdict(nativeRun).facts, /macui/i);
 });

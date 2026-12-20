@@ -190,7 +190,8 @@ function functionExceptions(root, sources, toolchain) {
 // run, toolchain, instrumentation and source checks stay as they are, so both shards are still one commit's inputs.
 // The records carry the run's head_sha: on pull_request that is the PR head, while --sha (github.sha, kept by every
 // re-run of the run) is the refs/pull/N/merge commit the artifacts record, so the head is passed as --head-sha (i788a-fix1).
-export const SHARD_JOBS = Object.freeze({ 'non-ui': 'Package tests (non-UI)', macui: 'Package tests (MacUI)' });
+// Both shards come from the one Package tests job (#1157 option D).
+export const SHARD_JOBS = Object.freeze({ 'non-ui': 'Package tests', macui: 'Package tests' });
 const RERUN_ALL = 'rerun all jobs of this run';
 function attemptProvenance(shard, produced, expected) {
   if (!Number.isInteger(produced) || produced < 1) fatal(`${shard} attempt provenance mismatch: artifact attempt ${JSON.stringify(produced)} is not a positive integer`);

@@ -131,14 +131,20 @@ jobs:
       - name: Check help-site content
         run: node scripts/site/check.mjs
 
-  # The package suite runs as two processes (#391): the non-UI targets, and MadoMacUITests one test at a time,
-  # because its window tests saturate the runner's main actor when Swift Testing runs them in parallel. Each run is
-  # wrapped in scripts/ci/test-watchdog.mjs and the logs, xunit results and stacks are uploaded even when the job fails.
-  # Watchdog margin, against timeout-minutes: 30 (1800 s): the deadline is JOB_STARTED + 1560 s (or 1500 s after the
-  # step starts, if earlier), leaving 240 s: at most 90 s of capture (--capture-seconds default: ps, then `sample`, then
-  # `spindump`, each call cut off at what is left), 15 s TERM grace, KILL, and about 130 s for the upload.
+  # The package suite is one job (#1157 option D, #1141): one cold `swift build --build-tests` with the atomic coverage
+  # flags, then two `swift test --skip-build` runs of that binary: the non-UI targets first, then MadoMacUITests one
+  # test at a time (#391: its window tests saturate the runner's main actor in parallel). MacUI still runs after a
+  # non-UI failure; "Package test results" then fails the job and names both. Each group's xUnit testcase IDs must equal
+  # its slice of `swift test list` (scripts/ci/spm-build-once.mjs). The groups share one scratch, so the profiles are
+  # cleared after the non-UI export and before MacUI. Every run is wrapped in scripts/ci/test-watchdog.mjs; logs, xunit
+  # results and stacks are uploaded even when the job fails.
+  # Watchdog margin, against timeout-minutes: 30 (1800 s): every watchdog shares the deadline JOB_STARTED + 1560 s (or
+  # 1500 s after its step starts, if earlier), leaving 240 s: at most 90 s of capture (--capture-seconds default: ps,
+  # then `sample`, then `spindump`, each call cut off at what is left), 15 s TERM grace, KILL, and about 130 s for the
+  # uploads. That margin covers one watchdog firing. Non-UI runs first (#1157, owner 2026-12-19): if MacUI hangs into
+  # the deadline, non-UI's result is already in and stays honest; only MacUI's capture and the uploads share the margin.
   package-tests:
-    name: Package tests (non-UI)
+    name: Package tests
     needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: macos-26
@@ -168,97 +174,87 @@ jobs:
           restore-keys: ${{ steps.spm-key.outputs.prefix }}
       - name: Report SwiftPM cache restore
         run: echo "SwiftPM coverage cache hit=${{ steps.spm-restore.outputs.cache-hit || 'none' }}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Clear stale coverage profile
+      - name: Build package tests
+        id: build
+        run: >-
+          node scripts/ci/test-watchdog.mjs
+          --out ci-logs/package-build/build --timeout-seconds 1500 --deadline-epoch $((JOB_STARTED + 1560)) --
+          swift build --build-tests --package-path Packages/MadoKit --scratch-path Packages/MadoKit/.build-coverage-atomic --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all -Xswiftc -enable-incremental-file-hashing
+      # stdout alone goes to tests.txt, so stderr progress lines cannot split an ID line.
+      - name: List package tests
+        id: list
+        run: >-
+          node scripts/ci/test-watchdog.mjs
+          --out ci-logs/package-build/list --timeout-seconds 1500 --deadline-epoch $((JOB_STARTED + 1560)) --
+          sh -c 'swift test list --skip-build --package-path Packages/MadoKit --scratch-path Packages/MadoKit/.build-coverage-atomic > ci-logs/package-build/tests.txt'
+      # Non-UI needs only the build; a failed list step costs the execution checks, not the non-UI run.
+      - name: Clear stale coverage profile (non-UI)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node scripts/ci/package-coverage-clear.mjs
-      - name: Record coverage test start
-        run: echo "COVERAGE_TEST_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Record non-UI coverage test start
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: echo "NONUI_COVERAGE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Swift Testing (Core, Application, Infrastructure)
+        id: nonui
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           SWIFT_FILTER: ${{ inputs.swift_filter }}
         run: >-
-          node scripts/ci/test-watchdog.mjs --out ci-logs/package-tests --timeout-seconds 1500
-          --deadline-epoch $((JOB_STARTED + 1560)) --
-          swift test --package-path Packages/MadoKit --scratch-path Packages/MadoKit/.build-coverage-atomic --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all --skip 'MadoMacUITests\.' -Xswiftc -enable-incremental-file-hashing
-          --xunit-output ci-logs/package-tests/xunit.xml ${SWIFT_FILTER:+--filter "$SWIFT_FILTER"}
-      - name: Export Package coverage
+          node scripts/ci/test-watchdog.mjs
+          --out ci-logs/package-tests --timeout-seconds 1500 --deadline-epoch $((JOB_STARTED + 1560)) --
+          swift test --skip-build --package-path Packages/MadoKit --scratch-path Packages/MadoKit/.build-coverage-atomic --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all -Xswiftc -enable-incremental-file-hashing
+          --skip 'MadoMacUITests\.' --xunit-output ci-logs/package-tests/xunit.xml ${SWIFT_FILTER:+--filter "$SWIFT_FILTER"}
+      - name: Export non-UI Package coverage
+        id: export-nonui
+        if: ${{ !cancelled() && steps.nonui.outcome == 'success' }}
         run: >-
           node scripts/ci/package-coverage-export.mjs --shard non-ui --out ci-coverage/non-ui
           --commit "${{ github.sha }}" --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}"
-          --not-before "$COVERAGE_TEST_STARTED"
-      - name: Upload Package coverage
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        continue-on-error: ${{ env.COVERAGE_ENFORCE != 'true' }}
-        with:
-          name: package-coverage-non-ui
-          path: |
-            ci-coverage/non-ui/coverage.lcov
-            ci-coverage/non-ui/metadata.json
-          if-no-files-found: error
-      - name: Upload test logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: package-tests-logs
-          path: ci-logs/package-tests
-          if-no-files-found: warn
-      # A cold full-package dispatch may seed one branch-scoped cache for same-SHA restored validation.
-      - name: Save SwiftPM build
-        if: success() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.cold && inputs.coverage_cache_seed && inputs.swift_filter == ''))
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: Packages/MadoKit/.build-coverage-atomic
-          key: ${{ steps.spm-key.outputs.key }}
-
-  package-macui-tests:
-    name: Package tests (MacUI)
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Record job start
-        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
-      - name: Set up Xcode
-        uses: ./.github/actions/xcode-setup
-      - name: Verify coverage atomic instrumentation
-        run: node scripts/ci/coverage-atomic-verify.mjs
-      - name: SwiftPM cache key
-        id: spm-key
-        env:
-          MANIFEST: ${{ hashFiles('Packages/MadoKit/Package.swift', 'Packages/MadoKit/Package.resolved') }}
-          INPUTS: ${{ hashFiles('Packages/MadoKit/Package.swift', 'Packages/MadoKit/Package.resolved', 'Packages/MadoKit/Sources/**', 'Packages/MadoKit/Tests/**') }}
-        run: node scripts/ci/cache-key.mjs spm-coverage "$MANIFEST" "$INPUTS"
-      - name: Restore SwiftPM build
-        id: spm-restore
-        if: github.event_name != 'push' && !inputs.cold
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: Packages/MadoKit/.build-coverage-atomic
-          key: ${{ steps.spm-key.outputs.key }}
-          restore-keys: ${{ steps.spm-key.outputs.prefix }}
-      - name: Report SwiftPM cache restore
-        run: echo "SwiftPM coverage cache hit=${{ steps.spm-restore.outputs.cache-hit || 'none' }}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Clear stale coverage profile
+          --not-before "$NONUI_COVERAGE_STARTED"
+      # MacUI runs whatever non-UI did, as long as the build succeeded, non-UI's profiles were cleared and the run was not
+      # cancelled.
+      - name: Clear stale coverage profile (MacUI)
+        id: clear-macui
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node scripts/ci/package-coverage-clear.mjs
-      - name: Record coverage test start
-        run: echo "COVERAGE_TEST_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Record MacUI coverage test start
+        if: ${{ !cancelled() && steps.clear-macui.outcome == 'success' }}
+        run: echo "MACUI_COVERAGE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Swift Testing (MacUI, serial)
+        id: macui
+        if: ${{ !cancelled() && steps.clear-macui.outcome == 'success' }}
         env:
           SWIFT_FILTER: ${{ inputs.swift_filter }}
         run: >-
-          node scripts/ci/test-watchdog.mjs --out ci-logs/package-macui-tests --timeout-seconds 1500
-          --deadline-epoch $((JOB_STARTED + 1560)) --
-          swift test --package-path Packages/MadoKit --scratch-path Packages/MadoKit/.build-coverage-atomic --no-parallel --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all -Xswiftc -enable-incremental-file-hashing
-          --skip '(MadoCoreTests|MadoApplicationTests|MadoInfrastructureTests)\.'
-          --xunit-output ci-logs/package-macui-tests/xunit.xml ${SWIFT_FILTER:+--filter "$SWIFT_FILTER"}
-      - name: Export Package coverage
+          node scripts/ci/test-watchdog.mjs
+          --out ci-logs/package-macui-tests --timeout-seconds 1500 --deadline-epoch $((JOB_STARTED + 1560)) --
+          swift test --skip-build --package-path Packages/MadoKit --scratch-path Packages/MadoKit/.build-coverage-atomic --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all -Xswiftc -enable-incremental-file-hashing --no-parallel
+          --skip '(MadoCoreTests|MadoApplicationTests|MadoInfrastructureTests)\.' --xunit-output ci-logs/package-macui-tests/xunit.xml ${SWIFT_FILTER:+--filter "$SWIFT_FILTER"}
+      - name: Export MacUI Package coverage
+        id: export-macui
+        if: ${{ !cancelled() && steps.macui.outcome == 'success' }}
         run: >-
           node scripts/ci/package-coverage-export.mjs --shard macui --out ci-coverage/macui
           --commit "${{ github.sha }}" --run-id "${{ github.run_id }}" --attempt "${{ github.run_attempt }}"
-          --not-before "$COVERAGE_TEST_STARTED"
-      - name: Upload Package coverage
+          --not-before "$MACUI_COVERAGE_STARTED"
+      - name: Check MacUI execution
+        id: check-macui
+        if: ${{ !cancelled() && steps.macui.outcome == 'success' && steps.list.outcome == 'success' }}
+        env:
+          SWIFT_FILTER: ${{ inputs.swift_filter }}
+        run: >-
+          node scripts/ci/spm-build-once.mjs check --group macui --list ci-logs/package-build/tests.txt --xunit-dir ci-logs/package-macui-tests
+          ${SWIFT_FILTER:+--filter "$SWIFT_FILTER"}
+      - name: Check non-UI execution
+        id: check-nonui
+        if: ${{ !cancelled() && steps.nonui.outcome == 'success' && steps.list.outcome == 'success' }}
+        env:
+          SWIFT_FILTER: ${{ inputs.swift_filter }}
+        run: >-
+          node scripts/ci/spm-build-once.mjs check --group non-ui --list ci-logs/package-build/tests.txt --xunit-dir ci-logs/package-tests
+          ${SWIFT_FILTER:+--filter "$SWIFT_FILTER"}
+      - name: Upload MacUI Package coverage
+        if: ${{ !cancelled() && steps.export-macui.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         continue-on-error: ${{ env.COVERAGE_ENFORCE != 'true' }}
         with:
@@ -267,17 +263,57 @@ jobs:
             ci-coverage/macui/coverage.lcov
             ci-coverage/macui/metadata.json
           if-no-files-found: error
-      - name: Upload test logs
+      - name: Upload non-UI Package coverage
+        if: ${{ !cancelled() && steps.export-nonui.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: ${{ env.COVERAGE_ENFORCE != 'true' }}
+        with:
+          name: package-coverage-non-ui
+          path: |
+            ci-coverage/non-ui/coverage.lcov
+            ci-coverage/non-ui/metadata.json
+          if-no-files-found: error
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-build-logs
+          path: ci-logs/package-build
+          if-no-files-found: warn
+      - name: Upload MacUI test logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: package-macui-tests-logs
           path: ci-logs/package-macui-tests
           if-no-files-found: warn
+      - name: Upload non-UI test logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-tests-logs
+          path: ci-logs/package-tests
+          if-no-files-found: warn
+      - name: Package test results
+        if: always()
+        env:
+          MACUI_TEST: ${{ steps.macui.outcome }}
+          MACUI_CHECK: ${{ steps.check-macui.outcome }}
+          NONUI_TEST: ${{ steps.nonui.outcome }}
+          NONUI_CHECK: ${{ steps.check-nonui.outcome }}
+        run: node scripts/ci/spm-build-once.mjs verdict
+      # A cold full-package dispatch may seed one branch-scoped cache for same-SHA restored validation.
+      - name: Save SwiftPM build
+        if: success() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.cold && inputs.coverage_cache_seed && inputs.swift_filter == ''))
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: Packages/MadoKit/.build-coverage-atomic
+          key: ${{ steps.spm-key.outputs.key }}
+
 
   package-coverage:
     name: Package coverage
-    needs: [changes, package-tests, package-macui-tests]
+    needs: [changes, package-tests]
     if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -789,7 +825,7 @@ jobs:
   walking-skeleton:
     name: Walking skeleton
     if: always()
-    needs: [changes, ledger-check, agents-tests, package-tests, package-macui-tests, package-coverage, app-tests]
+    needs: [changes, ledger-check, agents-tests, package-tests, package-coverage, app-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -808,7 +844,8 @@ jobs:
           LEDGER: ${{ needs.ledger-check.result }}
           AGENTS: ${{ needs.agents-tests.result }}
           PACKAGE: ${{ needs.package-tests.result }}
-          MACUI: ${{ needs.package-macui-tests.result }}
+          # An old trusted base still reads MACUI; both groups now run in package-tests (#1157).
+          MACUI: ${{ needs.package-tests.result }}
           COVERAGE: ${{ needs.package-coverage.result }}
           SWIFT_FILTER: ${{ inputs.swift_filter }}
           APP_JOB: ${{ needs.app-tests.result }}
@@ -852,12 +889,12 @@ jobs:
           if [ -f trusted/scripts/ci/walking-skeleton.mjs ]; then
             node trusted/scripts/ci/walking-skeleton.mjs
           else
-            echo "changes=$CHANGES native=$NATIVE ledger=$LEDGER agents=$AGENTS package-tests=$PACKAGE package-macui-tests=$MACUI app-tests=$APP_JOB unsigned-build-step=${UNSIGNED_BUILD:-(none)} app-test-step=${APP_TEST_STEP:-(none)}"
+            echo "changes=$CHANGES native=$NATIVE ledger=$LEDGER agents=$AGENTS package-tests=$PACKAGE app-tests=$APP_JOB unsigned-build-step=${UNSIGNED_BUILD:-(none)} app-test-step=${APP_TEST_STEP:-(none)}"
             if [ "$NATIVE" != true ]; then
               echo 'walking-skeleton: FAIL (strict fallback: base has no verdict script and native was not true)'
               exit 1
             fi
-            for result in "$CHANGES" "$LEDGER" "$AGENTS" "$PACKAGE" "$MACUI" "$APP_JOB" "$UNSIGNED_BUILD" "$APP_TEST_STEP"; do
+            for result in "$CHANGES" "$LEDGER" "$AGENTS" "$PACKAGE" "$APP_JOB" "$UNSIGNED_BUILD" "$APP_TEST_STEP"; do
               if [ "$result" != success ]; then
                 echo 'walking-skeleton: FAIL (strict fallback: base has no verdict script and a job, the unsigned build or the App test step did not succeed)'
                 exit 1
@@ -911,6 +948,7 @@ jobs:
           scripts/ci/package-coverage-clear.test.mjs
           scripts/ci/package-coverage-export.test.mjs
           scripts/ci/package-coverage-workflow.test.mjs
+          scripts/ci/spm-build-once.test.mjs
           scripts/ci/package-coverage.test.mjs
           scripts/ci/remove-393.test.mjs
           scripts/ci/retry.test.mjs

@@ -11,37 +11,49 @@ const job = id => workflow.match(new RegExp(String.raw`^  ${id}:\n([\s\S]*?)(?=^
 const step = (body, name) => body.split(/^      - name: /m).find(part => part.startsWith(`${name}\n`)) ?? '';
 const script = body => body.match(/^        run: \|\n((?:^          .*\n|^\n)+)/m)?.[1]?.replace(/^ {10}/gm, '') ?? '';
 
-test('both existing Package shards produce fresh instrumented evidence with their original test selection', () => {
-  for (const [id, shard, log] of [['package-tests', 'non-ui', 'package-tests'], ['package-macui-tests', 'macui', 'package-macui-tests']]) {
-    const body = job(id);
-    assert.ok(body, id);
-    assert.match(body, /--enable-code-coverage/);
-    assert.match(body, /--timeout-seconds 1500/);
-    assert.match(body, new RegExp(`--out ci-logs/${log}`));
-    assert.match(body, /cache-key\.mjs spm-coverage/);
+// #1157 option D: both shards are groups of the one package-tests job, sharing one build (--skip-build).
+const GROUPS = [
+  { shard: 'non-ui', log: 'package-tests', label: 'non-UI', run: 'Swift Testing (Core, Application, Infrastructure)' },
+  { shard: 'macui', log: 'package-macui-tests', label: 'MacUI', run: 'Swift Testing (MacUI, serial)' },
+];
+
+test('both Package shards produce fresh instrumented evidence with their original test selection', () => {
+  const body = job('package-tests');
+  assert.ok(body);
+  assert.doesNotMatch(workflow, /^  package-macui-tests:$/m);
+  assert.match(body, /cache-key\.mjs spm-coverage/);
+  for (const { shard, log, label, run: runName } of GROUPS) {
+    const run = step(body, runName);
+    assert.match(run, /--enable-code-coverage/, label);
+    assert.match(run, /--timeout-seconds 1500/, label);
+    assert.match(run, new RegExp(`--out ci-logs/${log} `), label);
     const restore = body.indexOf('Restore SwiftPM build');
-    const clear = body.indexOf('Clear stale coverage profile');
-    const run = body.indexOf('Swift Testing (');
-    const exportAt = body.indexOf('Export Package coverage');
-    const upload = body.indexOf('Upload Package coverage');
-    assert.ok(restore < clear && clear < run && run < exportAt && exportAt < upload, `${id} order`);
-    assert.match(step(body, 'Clear stale coverage profile'), /node scripts\/ci\/package-coverage-clear\.mjs/);
-    const exporter = step(body, 'Export Package coverage');
-    assert.match(exporter, new RegExp(`--shard ${shard}`));
+    const clear = body.indexOf(`Clear stale coverage profile (${label})`);
+    const runAt = body.indexOf(runName);
+    const exportAt = body.indexOf(`Export ${label} Package coverage`);
+    const upload = body.indexOf(`Upload ${label} Package coverage`);
+    assert.ok(restore < clear && clear < runAt && runAt < exportAt && exportAt < upload, `${label} order`);
+    assert.match(step(body, `Clear stale coverage profile (${label})`), /node scripts\/ci\/package-coverage-clear\.mjs/);
+    const exporter = step(body, `Export ${label} Package coverage`);
+    assert.match(exporter, new RegExp(`--shard ${shard} `));
     assert.match(exporter, /--not-before/);
-    assert.match(step(body, 'Upload Package coverage'), /if-no-files-found: error/);
-    assert.match(step(body, 'Upload Package coverage'), /coverage\.lcov/);
-    assert.match(step(body, 'Upload Package coverage'), /metadata\.json/);
+    const uploader = step(body, `Upload ${label} Package coverage`);
+    assert.match(uploader, /if-no-files-found: error/);
+    assert.match(uploader, new RegExp(`ci-coverage/${shard}/coverage\\.lcov`));
+    assert.match(uploader, new RegExp(`ci-coverage/${shard}/metadata\\.json`));
   }
-  assert.match(job('package-tests'), /--skip 'MadoMacUITests\\\.'/);
-  assert.match(job('package-macui-tests'), /--no-parallel/);
-  assert.match(job('package-macui-tests'), /--skip '\(MadoCoreTests\|MadoApplicationTests\|MadoInfrastructureTests\)\\\.'/);
+  // The shared scratch: non-UI runs first (#1157, owner 2026-12-19); its profiles are exported, then cleared, before MacUI runs.
+  assert.ok(body.indexOf('Export non-UI Package coverage') < body.indexOf('Clear stale coverage profile (MacUI)'));
+  assert.match(step(body, GROUPS[0].run), /--skip 'MadoMacUITests\\\.'/);
+  assert.doesNotMatch(step(body, GROUPS[0].run), /--no-parallel/);
+  assert.match(step(body, GROUPS[1].run), /--no-parallel/);
+  assert.match(step(body, GROUPS[1].run), /--skip '\(MadoCoreTests\|MadoApplicationTests\|MadoInfrastructureTests\)\\\.'/);
 });
 
 test('Linux aggregation downloads both shards and reports their exact gate', () => {
   const body = job('package-coverage');
   assert.match(body, /runs-on: ubuntu-latest/);
-  assert.match(body, /needs: \[changes, package-tests, package-macui-tests\]/);
+  assert.match(body, /needs: \[changes, package-tests\]$/m);
   assert.match(body, /if: needs\.changes\.outputs\.native == 'true'/);
   assert.match(body, /actions\/download-artifact@/);
   assert.match(body, /name: package-coverage-non-ui/);
@@ -53,7 +65,7 @@ test('Linux aggregation downloads both shards and reports their exact gate', () 
 
 test('Walking skeleton has one disabled rollout switch and enforces coverage before an old trusted verdict when enabled', t => {
   const body = job('walking-skeleton');
-  assert.match(body, /needs: \[changes, ledger-check, agents-tests, package-tests, package-macui-tests, package-coverage, app-tests\]/);
+  assert.match(body, /needs: \[changes, ledger-check, agents-tests, package-tests, package-coverage, app-tests\]/);
   assert.match(body, /^          COVERAGE: \$\{\{ needs\.package-coverage\.result \}\}$/m);
   // #788 item 2 moved the one switch to the workflow env so the shard jobs read it too; the verdict inherits it.
   assert.match(workflow, /^  COVERAGE_ENFORCE: 'false' # #631: switch to true only after ten accepted cold runs$/m);
@@ -85,17 +97,16 @@ test('a predeclared cold dispatch can seed a same-branch coverage cache for one 
   const save = step(nonUI, 'Save SwiftPM build');
   assert.match(save, /github\.event_name == 'workflow_dispatch' && inputs\.cold && inputs\.coverage_cache_seed && inputs\.swift_filter == ''/);
   assert.match(step(nonUI, 'Restore SwiftPM build'), /!inputs\.cold/);
-  assert.match(step(job('package-macui-tests'), 'Restore SwiftPM build'), /!inputs\.cold/);
+  assert.equal(workflow.split('- name: Restore SwiftPM build\n').length - 1, 1, 'one job restores the shared build (#1157)');
 });
 
-test('each shard records whether the restored validation actually hit a cache', () => {
-  for (const id of ['package-tests', 'package-macui-tests']) {
-    const body = job(id);
-    assert.match(step(body, 'Restore SwiftPM build'), /id: spm-restore/);
-    assert.match(step(body, 'Report SwiftPM cache restore'), /steps\.spm-restore\.outputs\.cache-hit/);
-    assert.ok(body.indexOf('Restore SwiftPM build') < body.indexOf('Report SwiftPM cache restore'));
-    assert.ok(body.indexOf('Report SwiftPM cache restore') < body.indexOf('Clear stale coverage profile'));
-  }
+test('the package job records whether the restored validation actually hit a cache', () => {
+  const body = job('package-tests');
+  assert.match(step(body, 'Restore SwiftPM build'), /id: spm-restore/);
+  assert.match(step(body, 'Report SwiftPM cache restore'), /steps\.spm-restore\.outputs\.cache-hit/);
+  assert.ok(body.indexOf('Restore SwiftPM build') < body.indexOf('Report SwiftPM cache restore'));
+  assert.ok(body.indexOf('Report SwiftPM cache restore') < body.indexOf('Build package tests'));
+  assert.ok(body.indexOf('Build package tests') < body.indexOf('Clear stale coverage profile (non-UI)'));
 });
 
 test('788 the aggregation reads earlier attempts\' job records on a rerun and gives them to the gate', () => {
@@ -117,8 +128,8 @@ test('788 the aggregation reads earlier attempts\' job records on a rerun and gi
 test('788 fix1 the gate compares the job records with the PR head and the artifacts with github.sha', () => {
   const gate = step(job('package-coverage'), 'Merge and gate Package coverage');
   assert.match(gate, /--sha "\$\{\{ github\.sha \}\}" --head-sha "\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}"/);
-  for (const shard of ['package-tests', 'package-macui-tests'])
-    assert.match(job(shard), /--commit "\$\{\{ github\.sha \}\}" --run-id "\$\{\{ github\.run_id \}\}" --attempt "\$\{\{ github\.run_attempt \}\}"/, shard);
+  for (const { label } of GROUPS)
+    assert.match(step(job('package-tests'), `Export ${label} Package coverage`), /--commit "\$\{\{ github\.sha \}\}" --run-id "\$\{\{ github\.run_id \}\}" --attempt "\$\{\{ github\.run_attempt \}\}"/, label);
 });
 
 // #788 item 2: an artifact upload blip must not fail a required shard job while coverage enforcement is off.
@@ -132,17 +143,18 @@ test('788 item 2 one workflow-level COVERAGE_ENFORCE switch, still off', () => {
   assert.match(script(step(job('walking-skeleton'), 'Require the ledger check, package tests and App tests')), /"\$COVERAGE_ENFORCE" = true/);
 });
 
-test('788 item 2 only the coverage uploads of the two shard jobs are soft while enforcement is off', () => {
-  for (const id of ['package-tests', 'package-macui-tests']) {
-    const body = job(id);
-    const upload = step(body, 'Upload Package coverage');
-    assert.ok(upload, id);
-    assert.ok(upload.includes(`\n        ${SOFT}\n`), `${id} upload soft: ${upload}`);
+test('788 item 2 only the two shard coverage uploads of the package job are soft while enforcement is off', () => {
+  const body = job('package-tests');
+  const uploads = GROUPS.map(({ label }) => `Upload ${label} Package coverage`);
+  for (const name of uploads) {
+    const upload = step(body, name);
+    assert.ok(upload, name);
+    assert.ok(upload.includes(`\n        ${SOFT}\n`), `${name} soft: ${upload}`);
     assert.match(upload, /if-no-files-found: error/);
     assert.doesNotMatch(upload, /retry/i);
-    for (const name of stepNames(body).filter(name => name !== 'Upload Package coverage'))
-      assert.doesNotMatch(step(body, name), /continue-on-error/, `${id} / ${name} keeps its behaviour`);
   }
+  for (const name of stepNames(body).filter(name => !uploads.includes(name)))
+    assert.doesNotMatch(step(body, name), /continue-on-error/, `${name} keeps its behaviour`);
 });
 
 test('788 item 2 the aggregator downloads softly and the gate decides with the switch', () => {

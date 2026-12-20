@@ -78,9 +78,10 @@ test('App build keeps the exact unsigned build as its own step, and Walking skel
   assert.match(jobBlock('app-tests'), /^      unsigned_build: \$\{\{ needs\.app-build\.outputs\.unsigned_build \}\}$/m);
   const skeleton = jobBlock('walking-skeleton');
   assert.match(skeleton, /^    if: always\(\)$/m);
-  for (const need of ['ledger-check', 'package-tests', 'package-macui-tests', 'app-tests']) {
+  for (const need of ['ledger-check', 'package-tests', 'app-tests']) {
     assert.match(skeleton, new RegExp(`^    needs: \\[.*\\b${need}\\b.*\\]$`, 'm'), need);
   }
+  assert.doesNotMatch(skeleton, /package-macui-tests/, '#1157: MacUI runs inside package-tests');
   assert.match(skeleton, /^          UNSIGNED_BUILD: \$\{\{ needs\.app-tests\.outputs\.unsigned_build \}\}$/m);
 });
 
@@ -137,7 +138,7 @@ test('a base without the script falls back to requiring every job and the build 
   const pass = runVerdict(t, allSucceeded);
   assert.equal(pass.status, 0, pass.stdout + pass.stderr);
   assert.match(pass.stdout, /walking-skeleton: PASS \(strict fallback/);
-  for (const key of ['CHANGES', 'LEDGER', 'PACKAGE', 'MACUI', 'APP_JOB', 'UNSIGNED_BUILD', 'APP_TEST_STEP']) {
+  for (const key of ['CHANGES', 'LEDGER', 'PACKAGE', 'APP_JOB', 'UNSIGNED_BUILD', 'APP_TEST_STEP']) {
     for (const value of ['failure', 'cancelled', 'skipped', '']) {
       const result = runVerdict(t, { ...allSucceeded, [key]: value });
       assert.equal(result.status, 1, `${key}=${value}`);
@@ -170,7 +171,7 @@ test('native jobs run only on the classifier saying so; Walking skeleton always 
   assert.match(changes, /^            node trusted\/scripts\/ci\/native-inputs\.mjs$/m);
   assert.match(changes, /^            echo 'native=true' >> "\$GITHUB_OUTPUT"$/m, 'a base without the classifier runs native jobs');
   assert.match(changes, /^      pull-requests: read$/m);
-  for (const id of ['package-tests', 'package-macui-tests', 'app-build']) {
+  for (const id of ['package-tests', 'app-build']) {
     const job = jobBlock(id);
     assert.match(job, /^    needs: changes$/m, id);
     assert.match(job, /^    if: needs\.changes\.outputs\.native == 'true'$/m, id);
@@ -189,7 +190,7 @@ test('build caches: restored except on cold runs; saved by main push or explicit
   const restores = [...workflow.matchAll(/^      - name: (Restore [^\n]+)\n([\s\S]*?)(?=^      - name: |^  [a-z]|(?![\s\S]))/gm)];
   const saves = [...workflow.matchAll(/^      - name: (Save [^\n]+)\n([\s\S]*?)(?=^      - name: |^  [a-z]|(?![\s\S]))/gm)];
   assert.deepEqual(restores.map(match => match[1]),
-    ['Restore SwiftPM build', 'Restore SwiftPM build', 'Restore DerivedData', 'Restore Playwright browsers']);
+    ['Restore SwiftPM build', 'Restore DerivedData', 'Restore Playwright browsers']);
   assert.deepEqual(saves.map(match => match[1]), ['Save SwiftPM build', 'Save DerivedData', 'Save Playwright browsers']);
   for (const [, name, body] of restores) {
     const condition = name === 'Restore Playwright browsers' ? "github.event_name != 'push'" : "github.event_name != 'push' && !inputs.cold";
@@ -207,16 +208,20 @@ test('build caches: restored except on cold runs; saved by main push or explicit
     assert.match(body, /^        if: success\(\) && (?:\(\(github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'\) \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.cold && inputs\.coverage_cache_seed && inputs\.swift_filter == ''\)\)|github\.event_name == 'push' && github\.ref == 'refs\/heads\/main')$/m);
     assert.match(body, /uses: actions\/cache\/save@[0-9a-f]{40} # v/);
   }
-  assert.ok(jobBlock('package-tests').includes('Save SwiftPM build'), 'only the non-UI job saves the shared .build');
-  assert.ok(!jobBlock('package-macui-tests').includes('Save SwiftPM build'));
-  assert.equal([...workflow.matchAll(/run: node scripts\/ci\/cache-key\.mjs (spm-coverage|dd) "\$MANIFEST" "\$INPUTS"$/gm)].length, 3);
+  assert.ok(jobBlock('package-tests').includes('Save SwiftPM build'), 'the one Package tests job saves the shared .build (#1157)');
+  assert.doesNotMatch(workflow, /^  package-macui-tests:$/m);
+  assert.equal([...workflow.matchAll(/run: node scripts\/ci\/cache-key\.mjs (spm-coverage|dd) "\$MANIFEST" "\$INPUTS"$/gm)].length, 2);
   assert.doesNotMatch(workflow, /actions\/cache@/, 'no combined restore-and-save cache action in ci.yml');
 });
 
-test('every cached build uses incremental file hashing, with identical flags in both package jobs', () => {
-  const swift = [...workflow.matchAll(/^ {10}swift test --package-path Packages\/MadoKit .*$/gm)].map(match => match[0]);
-  assert.equal(swift.length, 2);
-  for (const line of swift) assert.match(line, / -Xswiftc -enable-incremental-file-hashing$/);
+test('every cached build uses incremental file hashing, with identical flags in the build and both --skip-build groups', () => {
+  // #1157: one `swift build --build-tests`, then two `swift test --skip-build`; identical flags, so nothing recompiles.
+  const swift = [...workflow.matchAll(/^ {10}swift (?:build|test) .*$/gm)].map(match => match[0]);
+  assert.equal(swift.length, 3);
+  assert.deepEqual(swift.map(line => line.trim().split(' ').slice(0, 3).join(' ')),
+    ['swift build --build-tests', 'swift test --skip-build', 'swift test --skip-build']);
+  const flags = ' --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all -Xswiftc -enable-incremental-file-hashing';
+  for (const line of swift) assert.ok(line.includes(flags), line);
   const xcode = [...workflow.matchAll(/(?:run: |^ {10})xcodebuild .*$/gm)].map(match => 'run: ' + match[0].trim().replace(/^run: /, ''));
   assert.deepEqual(xcode, [`run: ${BASELINE_BUILD} ${HASHING_SETTING}`]);
   assert.equal(jobBlock('app-build').match(/\bxcodebuild\b/g)?.length, 1);

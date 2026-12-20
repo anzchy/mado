@@ -463,16 +463,18 @@ test('missing or changed coverage instrumentation provenance fails before aggreg
 // carried forward unchanged; anything else refuses and says to rerun all jobs. Job names come from ci.yml.
 const ciWorkflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
 const jobName = id => ciWorkflow.match(new RegExp(`^  ${id}:\\n    name: (.+)$`, 'm'))?.[1];
-const shardJob = { 'non-ui': jobName('package-tests'), macui: jobName('package-macui-tests') };
+// #1157 option D: both shards come from the one Package tests job.
+const shardJob = { 'non-ui': jobName('package-tests'), macui: jobName('package-tests') };
 function jobRecord(name, attempt, overrides = {}) {
   return { name, conclusion: 'success', runAttempt: attempt, headSha: 'a'.repeat(40), startedAt: '2026-11-19T02:48:04Z',
     completedAt: '2026-11-19T02:52:44Z', runnerName: 'GitHub Actions 1000009885', ...overrides };
 }
-// Attempt 1: non-UI passed, MacUI failed. Attempt 2 re-ran MacUI only; non-UI is listed again with the same times and runner.
+// Attempt 1: Package tests passed, App tests failed. Attempt 2 re-ran App tests only; Package tests is listed again with the
+// same times and runner, so both shards are carried forward from attempt 1.
 function rerunProof(mutate = proof => proof) {
   const proof = { version: 1, runId: '1234', attempt: 2, attempts: {
-    1: { headSha: 'a'.repeat(40), jobs: [jobRecord(shardJob['non-ui'], 1), jobRecord(shardJob.macui, 1, { conclusion: 'failure', startedAt: '2026-11-19T02:51:09Z' })] },
-    2: { headSha: 'a'.repeat(40), jobs: [jobRecord(shardJob['non-ui'], 2), jobRecord(shardJob.macui, 2, { startedAt: '2026-11-19T04:05:11Z', completedAt: '2026-11-19T04:11:48Z', runnerName: 'GitHub Actions 1000009890' })] },
+    1: { headSha: 'a'.repeat(40), jobs: [jobRecord(shardJob['non-ui'], 1), jobRecord('App tests', 1, { conclusion: 'failure', startedAt: '2026-11-19T02:51:09Z' })] },
+    2: { headSha: 'a'.repeat(40), jobs: [jobRecord(shardJob['non-ui'], 2), jobRecord('App tests', 2, { startedAt: '2026-11-19T04:05:11Z', completedAt: '2026-11-19T04:11:48Z', runnerName: 'GitHub Actions 1000009890' })] },
   } };
   return mutate(proof);
 }
@@ -485,15 +487,13 @@ function rerunRun(f, { proof = rerunProof(), attempt = '2' } = {}) {
   }
   return spawnSync(process.execPath, args, { encoding: 'utf8' });
 }
-const rerunFixture = t => {
-  const f = fixture(t);
-  f.edit('macui', ({ metadata }) => ({ metadata: { ...metadata, runAttempt: 2 } }));
-  return f;
-};
+// Both shard artifacts come from attempt 1; this is attempt 2.
+const rerunFixture = t => fixture(t);
 
 test('788 job names for the shards are the ci.yml job names', () => {
-  assert.equal(shardJob['non-ui'], 'Package tests (non-UI)');
-  assert.equal(shardJob.macui, 'Package tests (MacUI)');
+  assert.equal(shardJob['non-ui'], 'Package tests');
+  assert.equal(shardJob.macui, 'Package tests');
+  assert.doesNotMatch(ciWorkflow, /^  package-macui-tests:$/m);
 });
 
 test('788 a shard carried forward from a successful earlier attempt of the same run and head is accepted and named', t => {
@@ -501,8 +501,8 @@ test('788 a shard carried forward from a successful earlier attempt of the same 
   const run = rerunRun(f);
   assert.equal(run.status, 0, run.stderr + run.stdout);
   const report = readFileSync(f.out, 'utf8');
-  assert.match(report, /^non-ui shard from attempt 1 of run 1234 \(job Package tests \(non-UI\) succeeded there and was not re-run; checked against the run's job records\)$/m);
-  assert.doesNotMatch(report, /^macui shard from attempt/m);
+  assert.match(report, /^non-ui shard from attempt 1 of run 1234 \(job Package tests succeeded there and was not re-run; checked against the run's job records\)$/m);
+  assert.match(report, /^macui shard from attempt 1 of run 1234 \(job Package tests succeeded there and was not re-run; checked against the run's job records\)$/m);
   assert.match(report, /Package.*lines 5\/5.*functions 4\/4/);
 });
 
@@ -514,8 +514,8 @@ test('788 an earlier-attempt shard is refused, with a rerun-all instruction, unl
     ['other runner later', rerunProof(p => { p.attempts[2].jobs[0].runnerName = 'GitHub Actions 2'; return p; }), /ran again in attempt 2/],
     ['attempt head differs', rerunProof(p => { p.attempts[1].headSha = 'b'.repeat(40); return p; }), /head SHA/],
     ['job head differs', rerunProof(p => { p.attempts[1].jobs[0].headSha = 'b'.repeat(40); return p; }), /head SHA/],
-    ['job missing', rerunProof(p => { p.attempts[1].jobs = p.attempts[1].jobs.slice(1); return p; }), /no job Package tests \(non-UI\) in attempt 1/],
-    ['job listed twice', rerunProof(p => { p.attempts[1].jobs.push(jobRecord(shardJob['non-ui'], 1)); return p; }), /2 jobs Package tests \(non-UI\) in attempt 1/],
+    ['job missing', rerunProof(p => { p.attempts[1].jobs = p.attempts[1].jobs.slice(1); return p; }), /no job Package tests in attempt 1/],
+    ['job listed twice', rerunProof(p => { p.attempts[1].jobs.push(jobRecord(shardJob['non-ui'], 1)); return p; }), /2 jobs Package tests in attempt 1/],
     ['attempt missing', rerunProof(p => { delete p.attempts[2]; return p; }), /no job records for attempt 2/],
     ['records of another run', rerunProof(p => { p.runId = '999'; return p; }), /job records are for run 999/],
     ['records of another attempt', rerunProof(p => { p.attempt = 3; return p; }), /job records are for attempt 3/],
@@ -593,7 +593,7 @@ test('788 fetch mode writes the job records of every attempt of this run', async
     const m = /^\/repos\/owner\/repo\/actions\/runs\/1234\/attempts\/([12])(\/jobs\?per_page=100&page=1)?$/.exec(url);
     if (!m) return undefined;
     const n = Number(m[1]);
-    return m[2] ? { total_count: 1, jobs: [apiJob('Package tests (non-UI)', n)] } : { head_sha: 'a'.repeat(40), run_attempt: n };
+    return m[2] ? { total_count: 1, jobs: [apiJob('Package tests', n)] } : { head_sha: 'a'.repeat(40), run_attempt: n };
   });
   const dir = mkdtempSync(join(tmpdir(), 'attempt-jobs-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const out = join(dir, 'attempt-jobs.json');
@@ -601,8 +601,8 @@ test('788 fetch mode writes the job records of every attempt of this run', async
   assert.equal(result.status, 0, result.stderr);
   const proof = JSON.parse(readFileSync(out, 'utf8'));
   assert.deepEqual(proof, { version: 1, runId: '1234', attempt: 2, attempts: {
-    1: { headSha: 'a'.repeat(40), jobs: [jobRecord('Package tests (non-UI)', 1)] },
-    2: { headSha: 'a'.repeat(40), jobs: [jobRecord('Package tests (non-UI)', 2)] } } });
+    1: { headSha: 'a'.repeat(40), jobs: [jobRecord('Package tests', 1)] },
+    2: { headSha: 'a'.repeat(40), jobs: [jobRecord('Package tests', 2)] } } });
   assert.ok(api.seen.every(call => call.auth === 'Bearer token-for-test'), 'token sent');
 });
 
@@ -634,7 +634,7 @@ test('788 skipped jobs without runner or times in the records do not matter; the
   assert.equal(accepted.status, 0, accepted.stderr);
   const bare = rerunFixture(t);
   const refused = rerunRun(bare, { proof: rerunProof(p => { for (const n of [1, 2]) p.attempts[n].jobs[0].runnerName = null; return p; }) });
-  assert.match(refused.stderr, /job Package tests \(non-UI\) in attempt 1 has no start, end or runner to compare.*rerun all jobs of this run/);
+  assert.match(refused.stderr, /job Package tests in attempt 1 has no start, end or runner to compare.*rerun all jobs of this run/);
 });
 
 // i788a-fix1 (audit F1): on a pull_request run github.sha is the refs/pull/N/merge commit (the artifacts' commit), while
@@ -660,7 +660,7 @@ test('788 fix1 a PR rerun: records at the PR head, artifacts at the merge commit
   assert.equal(run.status, 0, run.stderr + run.stdout);
   const report = readFileSync(f.out, 'utf8');
   assert.match(report, /^Commit a{40}; run 1234; attempt 2; formal full-package evidence$/m);
-  assert.match(report, /^non-ui shard from attempt 1 of run 1234 \(job Package tests \(non-UI\) succeeded there and was not re-run; checked against the run's job records\)$/m);
+  assert.match(report, /^non-ui shard from attempt 1 of run 1234 \(job Package tests succeeded there and was not re-run; checked against the run's job records\)$/m);
 });
 
 test('788 fix1 a push rerun: head and merge SHA are one commit, with or without --head-sha', t => {
@@ -678,7 +678,7 @@ test('788 fix1 the PR head is still checked: a wrong or missing head refuses, an
       for (const record of Object.values(p.attempts)) record.headSha = prHead;
       p.attempts[2].jobs[0].headSha = prHead;
       return p;
-    }) }, /job Package tests \(non-UI\) head SHA a{40} in attempt 1 is not c{40}/],
+    }) }, /job Package tests head SHA a{40} in attempt 1 is not c{40}/],
   ];
   for (const [label, options, reason] of cases) {
     const f = rerunFixture(t);
@@ -713,7 +713,7 @@ test('788 fix1 the invalid-counter report also names a carried shard (opus L1)',
   assert.equal(run.status, 1, run.stderr);
   const report = readFileSync(f.out, 'utf8');
   assert.match(report, /Invalid coverage evidence/);
-  assert.match(report, /^non-ui shard from attempt 1 of run 1234 \(job Package tests \(non-UI\) succeeded there and was not re-run; checked against the run's job records\)$/m);
+  assert.match(report, /^non-ui shard from attempt 1 of run 1234 \(job Package tests succeeded there and was not re-run; checked against the run's job records\)$/m);
 });
 
 // #788 item 2: while COVERAGE_ENFORCE is off, the shard upload may fail without failing its job, so the gate can find a

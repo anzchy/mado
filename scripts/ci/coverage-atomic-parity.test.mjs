@@ -10,8 +10,8 @@ const cache = read('scripts/ci/cache-key.mjs');
 const flags = '-Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all';
 
 test('CI shards, owner gate, and local unit lane share atomic coverage instrumentation', () => {
-  assert.equal((workflow.match(new RegExp(flags, 'g')) ?? []).length, 2, 'both CI coverage shards');
-  assert.equal((workflow.match(/node scripts\/ci\/coverage-atomic-verify\.mjs/g) ?? []).length, 2, 'both CI compiler probes');
+  assert.equal((workflow.match(new RegExp(flags, 'g')) ?? []).length, 3, 'the one build and both --skip-build group runs (#1157)');
+  assert.equal((workflow.match(/node scripts\/ci\/coverage-atomic-verify\.mjs/g) ?? []).length, 1, 'one Package tests job, one compiler probe (#1157)');
   assert.match(locked, /coverageAtomicSwiftArgs/);
   assert.match(locked, /atomicVerify/);
   assert.match(locked, /--scratch-path.*coverageAtomicScratchPath/);
