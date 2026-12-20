@@ -1085,3 +1085,80 @@ describe('Node version source (#1151)', () => {
     assert.deepEqual(checkNodeVersionSource(dir).problems, ['.github/workflows/a.yml:4: node-version 20 is not .nvmrc major 22']);
   });
 });
+
+// #1151 WI-2: owner-gates.sh records the node on PATH and the worktree's .nvmrc major (node-version=, node-declared=)
+// and adds node-version-warning= when the majors differ, or when either is unreadable. Warn only: the function returns
+// 0 in every case, so neither the node lane's status nor any other summary line changes. The test runs the function's
+// own text from owner-gates.sh under zsh with a stub node on PATH.
+const ownerGatesText = () => fs.readFileSync(new URL('./owner-gates.sh', import.meta.url), 'utf8');
+function runNodeVersionLines(t, { version, nvmrc }) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1151-gates-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.ok(!underTmp1151(dir), `fixture dir ${dir} is under /tmp; set TMPDIR to a directory outside /tmp`);
+  const fn = /^node_version_lines\(\) \{\n[\s\S]*?^\}\n/m.exec(ownerGatesText())?.[0];
+  assert.ok(fn, 'owner-gates.sh defines node_version_lines() { … }');
+  const bin = path.join(dir, 'bin'), wt = path.join(dir, 'wt');
+  fs.mkdirSync(bin); fs.mkdirSync(wt);
+  // version null: no node on PATH at all.
+  if (version !== null) fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\n[ "$1" = --version ] && { printf '%s\\n' '${version}'; exit 0; }\nexit 99\n`, { mode: 0o755 });
+  if (nvmrc !== undefined) fs.writeFileSync(path.join(wt, '.nvmrc'), nvmrc);
+  const r = spawnSync('/bin/zsh', ['-fc', `${fn}node_version_lines "$1"\nprint -r -- "status=$?"`, 'zsh', wt],
+    { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: dir }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  return r.stdout.split('\n').filter(Boolean);
+}
+
+describe('owner-gates Node version lines (#1151)', () => {
+  test('1151 WI-2 a node major that differs from .nvmrc adds a warning line; the status stays 0', t => {
+    const lines = runNodeVersionLines(t, { version: 'v24.15.0', nvmrc: '22\n' });
+    assert.deepEqual(lines.slice(0, 2), ['node-version=v24.15.0', 'node-declared=22']);
+    assert.equal(lines.length, 4, lines.join('\n'));
+    assert.match(lines[2], /^node-version-warning=\S.*$/);
+    assert.match(lines[2], /v24\.15\.0/);
+    assert.match(lines[2], /\b22\b/);
+    assert.equal(lines[3], 'status=0');
+  });
+
+  test('1151 WI-2 a node whose major matches .nvmrc adds no warning; the status stays 0', t => {
+    for (const [version, nvmrc] of [['v22.22.3', '22\n'], ['v22.0.0', 'v22.11.0\n'], ['v22.1.0', ' 22 \n']])
+      assert.deepEqual(runNodeVersionLines(t, { version, nvmrc }), [`node-version=${version}`, 'node-declared=22', 'status=0'], `${version} ${nvmrc}`);
+  });
+
+  test('1151 WI-2 a missing node or a missing or unreadable .nvmrc is recorded as missing with a warning, never a refusal', t => {
+    for (const [args, first] of [
+      [{ version: null, nvmrc: '22\n' }, ['node-version=missing', 'node-declared=22']],
+      [{ version: 'garbage', nvmrc: '22\n' }, ['node-version=missing', 'node-declared=22']],
+      [{ version: 'v24.15.0', nvmrc: undefined }, ['node-version=v24.15.0', 'node-declared=missing']],
+      [{ version: 'v24.15.0', nvmrc: 'lts/*\n' }, ['node-version=v24.15.0', 'node-declared=missing']]]) {
+      const lines = runNodeVersionLines(t, args);
+      assert.deepEqual(lines.slice(0, 2), first, JSON.stringify(args));
+      assert.match(lines[2] ?? '', /^node-version-warning=\S/, JSON.stringify(args));
+      assert.deepEqual(lines.slice(3), ['status=0'], JSON.stringify(args));
+    }
+  });
+
+  test('1151 WI-2 owner-gates appends the lines once, before the node lane, and the node lane itself is unchanged', () => {
+    const text = ownerGatesText();
+    const calls = text.split("\n").filter(l => /^\s*node_version_lines\b(?!\(\))/.test(l));
+    assert.deepEqual(calls, ['node_version_lines "$PWD" >> "$s" || summary_error']);
+    const at = text.indexOf(calls[0]);
+    assert.ok(at > text.indexOf('echo "head=$(git rev-parse HEAD)" >| $s'), 'after the summary is created');
+    assert.ok(at < text.indexOf('if [[ $role == implementer ]] && (( ! node_selected )); then'), 'before the node lane');
+    assert.match(text, /^  node_code=\$\?\n  lane_result node \$node_code$/m);
+  });
+
+  test('1151 WI-2 gates-rows.mjs still reads a summary that carries the version lines and the warning', t => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1151-rows-')));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const summary = path.join(dir, 'summary.txt');
+    const head = 'a'.repeat(40);
+    fs.writeFileSync(summary, [`head=${head}`, 'role=implementer', 'swift=0', 'lcov=0', 'xcodebuild=0',
+      'node-version=v24.15.0', 'node-declared=22', 'node-version-warning=node v24.15.0 is major 24; .nvmrc declares 22',
+      'node-tooling=1 files', 'node=0', 'ledger=0', 'diffcheck=0', 'design=0', 'DONE', ''].join('\n'));
+    const r = spawnSync(process.execPath, [path.join(repo, 'scripts/agents/gates-rows.mjs'), summary], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^\\| node-tooling \\| PASS \\| ${head} \\| owner-gates node=0 \\|$`, 'm'));
+    assert.doesNotMatch(r.stdout, /NOT VERIFIED|malformed|ambiguous/);
+  });
+});
