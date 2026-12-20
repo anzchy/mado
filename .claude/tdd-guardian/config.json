@@ -162,7 +162,7 @@
     {
       "name": "ci-flaky-node",
       "description": "Manual Node-only receipts for App quarantine validation and exact CI flake classification (#587). Does not launch App tests.",
-      "command": "node scripts/tdd/node-lane.mjs scripts/ci/flaky-gate.test.mjs scripts/tdd/app-lane.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs scripts/ci/flaky-gate.test.mjs scripts/tdd/app-lane.test.mjs scripts/tdd/app-lane-discovery.test.mjs scripts/tdd/app-lane-filter.test.mjs scripts/tdd/app-lane-hosted.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
         "manual"
@@ -194,7 +194,7 @@
     {
       "name": "unit-watchdog-node",
       "description": "Manual Node process/owner contract receipts for bounded local Swift runs (#632).",
-      "command": "node scripts/tdd/node-lane.mjs scripts/tdd/unit-lane.test.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-preflight.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-rerun.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-role.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-separation.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-scans.test.mjs scripts/tdd/unit-startup.test.mjs",
+      "command": "node scripts/tdd/node-lane.mjs scripts/tdd/unit-lane.test.mjs scripts/tdd/unit-lane-queue.test.mjs scripts/tdd/unit-lane-m1.test.mjs .agents/skills/mado-delegator/scripts/owner-gates.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-preflight.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-rerun.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-role.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-separation.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-scans.test.mjs scripts/tdd/unit-startup.test.mjs",
       "probeCommand": "node --version",
       "gateOn": [
         "manual"
@@ -790,7 +790,7 @@
     },
     {
       "name": "split-test-families-node",
-      "description": "Manual #1170 RED receipts: the three split Node test families keep their parts, one shared helpers module each and the line budget (split-test-families.test.mjs).",
+      "description": "Manual #1170 and #1172 RED receipts: the split Node test families (three in mado-delegator, unit-lane and app-lane in scripts/tdd) keep their parts, one shared helpers module each and the line budget (split-test-families.test.mjs).",
       "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/split-test-families.test.mjs",
       "probeCommand": "node --version",
       "gateOn": ["manual"],
