@@ -12,10 +12,9 @@ import { FIXTURE_ROOT_ENV, cacheFixtureDir, isUnder, resolveFixtureRoot } from '
 const here = path.dirname(fileURLToPath(import.meta.url));
 const helperURL = pathToFileURL(path.join(here, 'fixture-root.mjs')).href;
 const checkout = fs.realpathSync(spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: here, encoding: 'utf8' }).stdout.trim());
-// The tests' own scratch lives where the cache fallback lives, computed here without the helper, so the RED runs.
-const cacheBase = process.platform === 'darwin'
-  ? path.join(os.homedir(), 'Library', 'Caches', 'mado-test-fixtures')
-  : path.join(os.homedir(), '.cache', 'mado-test-fixtures');
+// The tests' own scratch lives where the cache fallback lives (both mappings are pinned in a test below). No platform
+// branch on darwin here: ci-gaps would treat the file as macOS-only, and CI runs it on Ubuntu.
+const cacheBase = cacheFixtureDir(os.homedir(), process.platform);
 const literalTmp = p => ['/tmp', '/private/tmp'].some(t => p === t || p.startsWith(`${t}/`));
 let scratchBase;
 before(() => {
