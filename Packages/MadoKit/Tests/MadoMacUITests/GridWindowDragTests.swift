@@ -121,6 +121,17 @@ import MadoApplication
     func close() { window.close() }
 }
 
+/// Runs `body` with title-bar defaults set in the process's argument domain, which `UserDefaults` reads before the
+/// user's global domain, so the host's own setting never decides the expectation. The strip reads the setting as a
+/// string, so a non-string value reads exactly as a missing key does.
+@MainActor private func withTitlebarDefaults(_ settings: [String: Any], _ body: () throws -> Void) rethrows {
+    let defaults = UserDefaults.standard, domain = UserDefaults.argumentDomain
+    let saved = defaults.volatileDomain(forName: domain)
+    defaults.setVolatileDomain(saved.merging(settings) { $1 }, forName: domain)
+    defer { defaults.setVolatileDomain(saved, forName: domain) }
+    try body()
+}
+
 private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
 /// Plain strip points clear of the traffic lights, the folder proxy icon and the title.
 @MainActor private func stripPoints(_ fixture: GridDragWindow) -> [NSPoint] {
@@ -184,8 +195,8 @@ private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
     }
 
     /// A double-click on the strip does what the system's title-bar double-click setting says, as the title bar does
-    /// (Desktop & Dock › Double-click a window's title bar to). Every value is injected, so the host's own setting never
-    /// decides the expectation. On macOS 26.4 AppKit registers `Maximize` when the key is missing and ignores the legacy
+    /// (Desktop & Dock › Double-click a window's title bar to). Every value is set in the argument domain, so the host's
+    /// own setting never decides the expectation. On macOS 26.4 AppKit registers `Maximize` when the key is missing and ignores the legacy
     /// `AppleMiniaturizeOnDoubleClick` (#1168 fix round 1 probe of `+[NSWindow _shouldZoomOnDoubleClick]`).
     @Test(.timeLimit(.minutes(2))) func issue1168StripDoubleClickFollowsTitlebarSetting() {
         let key = "AppleActionOnDoubleClick"
@@ -193,26 +204,24 @@ private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
             ("Maximize", [key: "Maximize"], ["zoom"]),
             ("Minimize", [key: "Minimize"], ["minimize"]),
             ("None", [key: "None"], []),
-            ("missing key", [:], ["zoom"]),
+            ("missing key (no string value)", [key: 0], ["zoom"]),
             ("unknown value", [key: "Tile"], ["zoom"]),
-            ("legacy minimize only", ["AppleMiniaturizeOnDoubleClick": true], ["zoom"]),
+            ("legacy minimize only", [key: 0, "AppleMiniaturizeOnDoubleClick": true], ["zoom"]),
         ]
         for (name, settings, expected) in cases {
             let fixture = GridDragWindow(items: 40)
             defer { fixture.close() }
             ChromeTitlebarPolicy.apply(to: fixture.window, visible: true, fullScreen: false)
-            fixture.strip.titlebarDefault = { settings[$0] }
             let point = stripPoints(fixture)[0], frame = fixture.window.frame
-            fixture.press(point, clicks: 1)
-            fixture.press(point, clicks: 2)
+            withTitlebarDefaults(settings) {
+                fixture.press(point, clicks: 1)
+                fixture.press(point, clicks: 2)
+            }
             let actions = fixture.window.actions, drags = fixture.window.drags.count
             #expect(actions == expected, "\(name)")
             #expect(drags == 1, "\(name): only the first press drags")
             #expect(fixture.window.frame == frame, "\(name): the window is not filled")
         }
-        // Without injection the strip reads the user's global defaults.
-        let strip = ChromeDragStrip(frame: .zero)
-        #expect(strip.titlebarDefault(key) as? String == UserDefaults.standard.string(forKey: key))
     }
 
     /// `Fill` fills the screen's visible frame, not zoom's standard frame. On a window that already fills it, a
@@ -225,11 +234,10 @@ private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
         fixture.window.setFrame(start, display: false)
         let screen = try #require(fixture.window.screen)
         ChromeTitlebarPolicy.apply(to: fixture.window, visible: true, fullScreen: false)
-        fixture.strip.titlebarDefault = { $0 == "AppleActionOnDoubleClick" ? "Fill" : nil }
-        fixture.press(stripPoints(fixture)[0], clicks: 2)
+        withTitlebarDefaults(["AppleActionOnDoubleClick": "Fill"]) { fixture.press(stripPoints(fixture)[0], clicks: 2) }
         #expect(fixture.window.frame == screen.visibleFrame, "Fill fills the visible frame")
         #expect(fixture.window.actions.isEmpty, "Fill is not zoom")
-        fixture.press(stripPoints(fixture)[0], clicks: 2)
+        withTitlebarDefaults(["AppleActionOnDoubleClick": "Fill"]) { fixture.press(stripPoints(fixture)[0], clicks: 2) }
         #expect(fixture.window.frame == screen.visibleFrame, "a filled window stays filled")
         #expect(fixture.window.actions.isEmpty)
         #expect(fixture.window.drags.isEmpty)
