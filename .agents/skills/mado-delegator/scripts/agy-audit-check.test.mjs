@@ -1,11 +1,15 @@
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { resolveFixtureRoot } from './fixture-root.mjs';
+
+// #1159: one fixture root per file, outside /tmp and the checkout, checked once here; fixtures go under it.
+let fixtureRoot;
+before(() => { fixtureRoot = resolveFixtureRoot().root; });
 
 // Issue 1005 WI-4: stage 3 of the audit pipeline. `dispatch-agy-audit.sh <round> --check --head <sha>` reads only the
 // final dispatch record's latest attempt for that head and its report (never a stage-1 record or report), and prints
@@ -39,7 +43,6 @@ const git = (cwd, ...args) => {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
-const underTmp = p => ['/tmp', '/private/tmp'].some(t => p === t || p.startsWith(t + '/'));
 const out = r => `exit ${r.status}${r.signal ? ` signal ${r.signal}` : ''}\n--- stdout\n${r.stdout}--- stderr\n${r.stderr}`;
 const isoSecs = secs => new Date(secs * 1000).toISOString().replace('.000Z', 'Z');
 function mulberry32(seed) {
@@ -66,11 +69,7 @@ function listing(root) {
   walk('');
   return entries;
 }
-const realTmpDir = prefix => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-  assert.ok(!underTmp(dir), `fixture dir ${dir} is under /tmp; set TMPDIR to a directory outside /tmp`);
-  return dir;
-};
+const realTmpDir = prefix => fs.realpathSync(fs.mkdtempSync(path.join(fixtureRoot, prefix)));
 const finalLines = (head, count = COUNT1, verdict = `VERDICT APPROVE-WITH-FIXES @ ${head.slice(0, 7)}`) =>
   `final ${ROUND} @ ${head.slice(0, 7)}: ${count}\nverdict: ${verdict}\n`;
 const NOT_DONE = tail => new RegExp(`^NOT DONE ${ROUND}: agy-auditor report .+${tail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm');

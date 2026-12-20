@@ -1,13 +1,22 @@
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createAgy1005RepoFixture } from './fixtures/dispatch-repo.mjs';
+import { resolveFixtureRoot } from './fixture-root.mjs';
+
+// #1159: one fixture root per file, outside /tmp and the checkout, checked once here; fixtures go under it.
+let fixtureRoot;
+before(() => {
+  fixtureRoot = resolveFixtureRoot().root;
+  // The private herdr fixture's runNodeDiagnostic puts its hook dir under this process's os.tmpdir() (#1132); with
+  // TMPDIR=/tmp that parent is a symlink on macOS and the hook refuses it. Point os.tmpdir() at the checked root.
+  process.env.TMPDIR = fixtureRoot;
+});
 
 // Issue 1005 fix1: stage 2 of the audit pipeline on the persistent agy-auditor pane (owner, 2026-12-03).
 // dispatch-agy-audit.sh sends the live agy-auditor agent both stage-1 reports of a round only when both are valid for
@@ -76,7 +85,6 @@ const repoFixture = createAgy1005RepoFixture(git);
 test.after(() => repoFixture.cleanup());
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const squash = s => s.replace(/\s+/g, '');
-const underTmp = p => ['/tmp', '/private/tmp'].some(t => p === t || p.startsWith(t + '/'));
 const out = r => `exit ${r.status}${r.signal ? ` signal ${r.signal}` : ''}\n--- stdout\n${r.stdout}--- stderr\n${r.stderr}`;
 const isoSecs = secs => new Date(secs * 1000).toISOString().replace('.000Z', 'Z');
 function readText(file, what) {
@@ -117,11 +125,7 @@ const noLeak = (r, label = '') => {
   const leaked = `${r.stdout}\n${r.stderr}`.split('\n').filter(line => /C9 H8|STAGE1TOKEN/.test(line));
   assert.deepEqual(leaked, [], `${label} a stage-1 verdict or COUNT leaked into the dispatch output`);
 };
-const realTmpDir = prefix => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-  assert.ok(!underTmp(dir), `fixture dir ${dir} is under /tmp; set TMPDIR to a directory outside /tmp (the agy dir may not be under /tmp)`);
-  return dir;
-};
+const realTmpDir = prefix => fs.realpathSync(fs.mkdtempSync(path.join(fixtureRoot, prefix)));
 
 // The shared scenario: a task worktree at base -> c1 (`add b`) -> head (`fix a`), a done stage-1 record with both
 // reports (same basename, the real layout), an agy-auditor folder and pane w1:pF started by start-agy-auditor.sh on

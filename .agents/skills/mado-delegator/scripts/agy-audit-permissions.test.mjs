@@ -1,10 +1,14 @@
-import test from 'node:test';
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { resolveFixtureRoot } from './fixture-root.mjs';
+
+// #1159: one fixture root per file, outside /tmp and the checkout, checked once here; fixtures go under it.
+let fixtureRoot;
+before(() => { fixtureRoot = resolveFixtureRoot().root; });
 
 // #1005 WI-1, fix round 1: agy-auditor is a persistent interactive pane (owner, 2026-12-03), started once with a
 // session `--settings` file filled from this template by start-agy-auditor.sh. A persistent session cannot carry per-round
@@ -178,7 +182,7 @@ test('#1005 WI-1 the skip-permissions flag appears in no file #1005 owns and on 
 });
 
 test('#1005 WI-1 the flag scanner finds an injected flag in an owned file and on an agy line', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1005-flag-'));
+  const dir = fs.mkdtempSync(path.join(fixtureRoot, 'mado-i1005-flag-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const copy = path.join(dir, 'agy-audit-run.sh');
   fs.writeFileSync(copy, `#!/bin/bash\nagy -p x ${SKIP_FLAG}\n`);
@@ -192,11 +196,9 @@ const starter = path.join(here, 'start-agy-auditor.sh');
 const fakeHerdr = path.join(here, 'fixtures', 'dispatch-agy-audit', 'fake-herdr-pane.cjs');
 const START_PANE = 'w1:pF';
 const env0 = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('MADO_')));
-const underTmp = p => ['/tmp', '/private/tmp'].some(t => p === t || p.startsWith(t + '/'));
 
 function startScenario(t, { agent = null, scenario = {}, linkMado = false } = {}) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1005-start-')));
-  assert.ok(!underTmp(dir), `fixture dir ${dir} is under /tmp; set TMPDIR outside /tmp`);
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(fixtureRoot, 'mado-i1005-start-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
