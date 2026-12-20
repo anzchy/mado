@@ -5,7 +5,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decide, runTitle, selectPrior, verifyJobs } from './agent-tooling-reuse.mjs';
+import * as reuse from './agent-tooling-reuse.mjs';
+const { decide, runTitle, selectPrior, verifyJobs, EXPECTED_JOBS } = reuse;
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40), repo = 'anzchy/mado';
 const pr = { number: 7, state: 'open', head: { sha: head, ref: 'feature/nested', repo: { full_name: repo } },
@@ -62,8 +63,9 @@ const steps = ['Set up job', 'Checkout PR head', 'Set up Node', 'Install portabl
   .map(name => ({ name, status: 'completed', conclusion: 'success' }));
 const job = { run_id: 99, run_attempt: 1, name: 'Agent tooling tests', status: 'completed', conclusion: 'success', steps };
 const successJob = name => ({ run_id: 99, run_attempt: 1, name, status: 'completed', conclusion: 'success',
-  steps: [{ name: name === 'Agent tooling' ? 'Report Agent tooling outcome' : 'Check prior tooling evidence',
-    status: 'completed', conclusion: 'success' }] });
+  steps: (name === 'Agent tooling' ? ['Report Agent tooling outcome'] :
+    ['Checkout trusted base', 'Set up Node', 'Check prior tooling evidence'])
+    .map(step => ({ name: step, status: 'completed', conclusion: 'success' })) });
 const jobs = { total_count: 3, jobs: [successJob('Agent tooling decision'), job, successJob('Agent tooling')] };
 
 test('only an actually completed full test job is reusable', () => {
@@ -75,6 +77,58 @@ test('only an actually completed full test job is reusable', () => {
   assert.equal(verifyJobs(prior, { ...jobs, jobs: [jobs.jobs[0], { ...job, steps: steps.filter(step => step.name !== 'Test agent tooling') }, jobs.jobs[2]] }).run, true);
   assert.equal(verifyJobs(prior, { ...jobs, jobs: [jobs.jobs[0], { ...job, conclusion: 'failure' }, jobs.jobs[2]] }).run, true);
   assert.equal(verifyJobs(prior, { total_count: 2, jobs: [job, job] }).run, true);
+});
+
+test('reuse requires every job and every declared step', () => {
+  const missingJob = { total_count: 2, jobs: [jobs.jobs[1], jobs.jobs[2]] };
+  assert.equal(verifyJobs(prior, missingJob).run, true);
+  assert.equal(verifyJobs(prior, { ...jobs, total_count: 4 }).run, true);
+  const missingDecisionStep = { ...jobs.jobs[0], steps: [] };
+  assert.equal(verifyJobs(prior, { ...jobs, jobs: [missingDecisionStep, job, jobs.jobs[2]] }).run, true);
+  const missingTestStep = { ...job, steps: steps.filter(step => step.name !== 'Install portable device test tools') };
+  assert.equal(verifyJobs(prior, { ...jobs, jobs: [jobs.jobs[0], missingTestStep, jobs.jobs[2]] }).run, true);
+  assert.equal(verifyJobs(prior, jobs).run, false);
+});
+
+test('pinned reuse inventory matches every workflow job and explicit step', () => {
+  const source = readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url), 'utf8');
+  const inventory = text => {
+    const result = {};
+    let jobId, name;
+    for (const line of text.split('\n')) {
+      const id = /^  ([\w-]+):$/.exec(line);
+      if (id) { jobId = id[1]; name = undefined; continue; }
+      if (!jobId) continue;
+      const jobName = /^    name: (.+)$/.exec(line);
+      if (jobName) { name = jobName[1]; result[name] = []; continue; }
+      const stepName = /^      - name: (.+)$/.exec(line);
+      if (stepName && name) result[name].push(stepName[1]);
+    }
+    return result;
+  };
+  assert.deepEqual(inventory(source), EXPECTED_JOBS);
+  assert.notDeepEqual(inventory(source + '\n  new-job:\n    name: New task\n    steps:\n      - name: Run new test\n'), EXPECTED_JOBS);
+});
+
+test('push event always chooses full without API access', async () => {
+  const result = await decide({ GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: '/push' }, {
+    readFile: () => JSON.stringify({ ref: 'refs/heads/main' }),
+    fetchImpl: () => { throw new Error('push must not query prior runs'); },
+  });
+  assert.equal(result.run, true);
+  assert.equal(result.proof, undefined);
+  assert.match(result.reason, /push/);
+});
+
+test('workflow push runs the main SHA with a separate concurrency group', () => {
+  const source = readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url), 'utf8');
+  assert.match(source, /^  push:\n    branches: \[main\]$/m);
+  assert.match(source, /run-name: tooling:\$\{\{ github\.event_name == 'push' && format\('push:\{0\}', github\.sha\)/);
+  assert.match(source, /group: agent-tooling-\$\{\{ github\.event_name == 'push' && format\('push-\{0\}', github\.sha\) \|\| format\('pr-\{0\}-\{1\}'/);
+  assert.match(source, /cancel-in-progress: false/);
+  assert.equal((source.match(/ref: \$\{\{ github\.event_name == 'push' && github\.sha \|\| github\.event\.pull_request\.(?:base|head)\.sha \}\}/g) ?? []).length, 2);
+  assert.match(source, /if \[ "\$GITHUB_EVENT_NAME" = push \]; then\n            echo 'agent-tooling-reuse: push runs all tests'/);
+  assert.match(source, /Agent tooling is supplemental and does not count toward #1142 required checks/);
 });
 
 test('API errors never authorize reuse', async () => {
