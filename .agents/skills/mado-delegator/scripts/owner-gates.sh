@@ -178,7 +178,28 @@ lane_result() {
   fi
 }
 # #1151 (#1145 1d): the node on PATH and the worktree's .nvmrc major, as summary lines; a different major only warns.
+# CI's setup-node steps are pinned to .nvmrc by owner-gates-tools.test.mjs; this run's node may differ (Homebrew's comes
+# first on PATH). An unreadable version or .nvmrc is recorded as `missing` with a warning. Always returns 0.
 node_version_lines() {
+  local actual declared amajor
+  actual=$(node --version 2>/dev/null) || actual=''
+  actual=${actual%%$'\n'*}
+  [[ $actual =~ '^v[0-9]+(\.[0-9]+)*$' ]] || actual=missing
+  declared=''
+  [[ -r $1/.nvmrc ]] && declared=$(head -n 1 -- "$1/.nvmrc" 2>/dev/null)
+  declared=${${declared//[[:space:]]/}#v}
+  declared=${declared%%.*}
+  [[ $declared == <-> ]] || declared=missing
+  amajor=${${actual#v}%%.*}
+  print -r -- "node-version=$actual"
+  print -r -- "node-declared=$declared"
+  if [[ $actual == missing ]]; then
+    print -r -- "node-version-warning=no readable node --version on PATH; .nvmrc declares $declared; warning only (#1151)"
+  elif [[ $declared == missing ]]; then
+    print -r -- "node-version-warning=no readable Node major in $1/.nvmrc; node is $actual; warning only (#1151)"
+  elif [[ $amajor != $declared ]]; then
+    print -r -- "node-version-warning=node $actual is major $amajor but .nvmrc declares $declared (CI uses .nvmrc's major); warning only (#1151)"
+  fi
   return 0
 }
 echo "head=$(git rev-parse HEAD)" >| $s || summary_error
