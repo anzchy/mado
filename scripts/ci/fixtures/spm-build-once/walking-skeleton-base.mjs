@@ -1,22 +1,23 @@
 #!/usr/bin/env node
-// Old trusted base (origin/main 375524ea scripts/ci/walking-skeleton.mjs, #1157 fixture): still requires MACUI.
 // The required Walking skeleton check trusts the native-inputs classifier and
 // requires every native job, the unsigned build, and the App run step to succeed.
 // Only an explicit build-only manual dispatch may pass without App evidence;
+// the Agent skill tests job (#1149) must succeed on every event;
 // a trusted docs-only classification must skip every native job.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export function verdict(env) {
-  const { CHANGES, NATIVE, LEDGER, PACKAGE, MACUI, APP_JOB, UNSIGNED_BUILD,
+  const { CHANGES, NATIVE, LEDGER, AGENTS, PACKAGE, MACUI, APP_JOB, UNSIGNED_BUILD,
     APP_TEST_STEP, APP_RETRIED, EVENT_NAME, APP_TESTS, APP_FORMAL, APP_DIAGNOSTIC, APP_FILTER, APP_REPEAT } = env;
-  const facts = `changes=${CHANGES} native=${NATIVE} ledger=${LEDGER} package-tests=${PACKAGE} ` +
+  const facts = `changes=${CHANGES} native=${NATIVE} ledger=${LEDGER} agents=${AGENTS} package-tests=${PACKAGE} ` +
     `package-macui-tests=${MACUI} app-tests=${APP_JOB} unsigned-build-step=${UNSIGNED_BUILD || '(none)'} ` +
     `app-test-step=${APP_TEST_STEP || '(none)'} app-retried=${APP_RETRIED || '(none)'}`;
   const result = (ok, reason, formalAppEvidence = false) => ({ ok, facts, reason, formalAppEvidence });
   const fail = reason => result(false, reason);
   if (CHANGES !== 'success') return fail('native-inputs classifier did not succeed');
   if (LEDGER !== 'success') return fail('ledger HTML check did not succeed');
+  if (AGENTS !== 'success') return fail('Agent skill tests did not succeed');
   if (NATIVE === 'true') {
     if (PACKAGE !== 'success') return fail('package tests (non-UI) did not succeed');
     if (MACUI !== 'success') return fail('package tests (MacUI) did not succeed');

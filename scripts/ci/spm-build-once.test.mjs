@@ -747,7 +747,8 @@ test('1157 WI-4 dependants: coverage and Walking skeleton need the merged job; M
   const workflow = readWorkflow();
   assert.match(jobOf(workflow, 'package-coverage'), /^    needs: \[changes, package-tests\]$/m);
   const skeleton = jobOf(workflow, 'walking-skeleton');
-  assert.match(skeleton, /^    needs: \[changes, ledger-check, package-tests, package-coverage, app-tests\]$/m);
+  // #1149 (merged as fbb2ed9) added the required Agent skill tests job to these needs; it stays.
+  assert.match(skeleton, /^    needs: \[changes, ledger-check, agents-tests, package-tests, package-coverage, app-tests\]$/m);
   const env = envOf(stepNamed(skeleton, 'Require the ledger check, package tests and App tests'));
   assert.equal(env.PACKAGE, '${{ needs.package-tests.result }}');
   assert.equal(env.MACUI, '${{ needs.package-tests.result }}', 'an old trusted base still reads MACUI');
@@ -767,7 +768,8 @@ test('1157 WI-4 the Walking skeleton step passes with an old trusted base when t
   const work = tmp(t, 'spm-skeleton-');
   mkdirSync(join(work, 'trusted/scripts/ci'), { recursive: true });
   writeFileSync(join(work, 'trusted/scripts/ci/walking-skeleton.mjs'), readFileSync(fixture('walking-skeleton-base.mjs')));
-  const base = { CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', APP_JOB: 'success', UNSIGNED_BUILD: 'success',
+  // The fixture is the trusted base this PR merges onto (main fbb2ed9, after #1149): it still reads MACUI and AGENTS.
+  const base = { CHANGES: 'success', NATIVE: 'true', LEDGER: 'success', AGENTS: 'success', APP_JOB: 'success', UNSIGNED_BUILD: 'success',
     APP_TEST_STEP: 'success', APP_RETRIED: 'false', APP_FORMAL: 'true', APP_DIAGNOSTIC: 'false', EVENT_NAME: 'pull_request',
     COVERAGE: 'success', COVERAGE_ENFORCE: 'false' };
   for (const [result, status] of [['success', 0], ['failure', 1]]) {
