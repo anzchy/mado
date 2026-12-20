@@ -9,7 +9,9 @@
 # A summary without DONE means the run died; treat it as no evidence. Exit 2: bad worktree, head mismatch, tracked
 # changes, a rebase/merge/cherry-pick/revert in progress, or (with --branch) another branch (summary says "refused: …" and has no DONE).
 # The Swift, xcodegen, Xcode build, App test, node test and browser design jobs go through the worktree's
-# scripts/heavy-lock.sh; the node lane runs one file at a time (--test-concurrency=1).
+# scripts/heavy-lock.sh. #1164: every Node-lane node --test (the lane, its rerun, the implementer's source scans) runs
+# --test-concurrency=<n>: default 4, OWNER_GATES_NODE_CONCURRENCY=1..8 overrides it (1 is the old serial lane), any other
+# value exits 2 before anything is written; the summary records node-concurrency=<n>.
 # Preflight checks npm and Playwright prerequisites, then load, memory and competing heavy process names/PIDs
 # before any lane. On this four-performance-core mini defaults are load>6, free memory<25%, or VM pressure>1;
 # OWNER_GATES_MAX_LOAD, OWNER_GATES_MIN_MEM_FREE, OWNER_GATES_MAX_PRESSURE tune them. MADO_GATES_PREFLIGHT=off
@@ -18,7 +20,7 @@
 # .agents/, .github/ or .claude/; the default role, delegator, always runs it. #916: a skipping implementer run still runs the
 # Swift-source scans (source-scans=<exit> files=…). #892 fix1: the environment never picks the
 # role; an OWNER_GATES_ROLE left in a shell is ignored with a warning, so the delegator's run cannot inherit a skip.
-# A node failure outside the diff gets one serial rerun of only the failed files under the
+# A node failure outside the diff gets one rerun of only the failed files (same concurrency) under the
 # heavy lock; both attempts go to the summary, and the run stays exit 1 whatever the rerun says.
 # #898: a tdd-separation= line (report-only today) and <prefix>-tdd-separation.json follow the node lane.
 # #944 / #1119 D: <prefix> is a bare name (a '/' exits 2 before anything is written; the directory is MADO_GATES_OUT). One
@@ -43,6 +45,13 @@ while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from || $
 done
 (( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
+# #1164 (#1145 step 2): one Node-lane concurrency for every node --test below. Unset or empty means 4 (measured on the
+# 130-file lane: 1461 s serial, 396-566 s at 4, no failures); anything but 1..8 is refused, never clamped.
+node_concurrency=${OWNER_GATES_NODE_CONCURRENCY:-4}
+if [[ $node_concurrency != [1-8] ]]; then
+  print -r -- "owner-gates: OWNER_GATES_NODE_CONCURRENCY must be an integer from 1 to 8 (got '$node_concurrency'); unset it for the default 4" >&2
+  exit 2
+fi
 if (( seen_experiment )); then
   (( $# <= 4 )) || { echo 'owner-gates: unexpected experiment arguments' >&2; exit 2; }
   [[ $node_experiment == serial || $node_experiment == batches ]] || { echo 'owner-gates: --node-experiment requires serial or batches' >&2; exit 2; }
@@ -303,6 +312,7 @@ else
   echo 'apptests=skip (no App-facing change)' >> "$s"
 fi
 node_version_lines "$PWD" >> "$s" || summary_error
+echo "node-concurrency=$node_concurrency" >> "$s" || summary_error
 # #750: the node lane is every node test the workflows run (owner-gates-tools.mjs NODE_LANE, checked against
 # .github/workflows by owner-gates-tools.test.mjs) minus the reviewed node-lane-exceptions.json entries, listed in the summary.
 # CI runs scripts/agents and scripts/tdd on every PR, so the lane runs them for every diff (i760-fix1).
@@ -318,7 +328,7 @@ if [[ $role == implementer ]] && (( ! node_selected )); then
   if scan_list=$(node "$here/owner-gates-tools.mjs" source-scans "$wt" 2>| "$scan_setup"); then
     rm -f "$scan_setup"
     scan_files=("${(@f)scan_list}")
-    node --test --test-concurrency=1 --test-reporter=spec "${scan_files[@]}" > "$o/$p-source-scans.log" 2>&1
+    node --test --test-concurrency=$node_concurrency --test-reporter=spec "${scan_files[@]}" > "$o/$p-source-scans.log" 2>&1
     lane_result source-scans $? "files=${(j:,:)scan_files}"
   else
     ln "$scan_setup" "$o/$p-source-scans.log" 2>/dev/null || true
@@ -333,18 +343,18 @@ else
     rm -f "$node_setup"
   node_suites=("${(@f)node_list}")
   echo "node-${node_suites[1]}" >> "$s" || summary_error
-  # #891: one node lane at a time on the shared heavy lock, one test file at a time. Fresh executables written
+  # #891: one node lane at a time on the shared heavy lock (#1164: <n> test files at a time, OWNER_GATES_NODE_CONCURRENCY). Fresh executables written
   # by these tests wait for macOS assessment, so overlapping lanes turned short test deadlines into failures.
   # The lane's tests start their own top-level supervisors, so the four handoff variables are removed at this
   # boundary (CI's scripts/tdd/node-lane.mjs strips its own set for the same reason); without them the inherited
   # control socket is unused, and the tests see the same environment as an unlocked run. A test that used the
   # default lock would wait behind this lane until the lock's 1800 s budget ends the lane (none does today).
   $hl env -u MADO_HEAVY_LOCK_HELD -u MADO_HEAVY_CONTROL_FD -u MADO_HEAVY_FLOCK_EXPECTED -u MDPRO_HEAVY_LOCK_HELD \
-    node --test --test-concurrency=1 --test-reporter=spec "${(@)node_suites[2,-1]}" > "$o/$p-node.log" 2>&1
+    node --test --test-concurrency=$node_concurrency --test-reporter=spec "${(@)node_suites[2,-1]}" > "$o/$p-node.log" 2>&1
   node_code=$?
   lane_result node $node_code
   if (( node_code != 0 )); then
-    # #892: one serial rerun of only the failed files, for failures outside the diff (owner-gates-tools.mjs rerun-plan).
+    # #892: one rerun of only the failed files (#1164: same concurrency), for failures outside the diff (owner-gates-tools.mjs rerun-plan).
     # A pass is a flake candidate, never green: the lane stays failed until a reviewed disposition is recorded.
     plan=$(node "$here/owner-gates-tools.mjs" rerun-plan "$o/$p-node.log" "$diff_file" "$PWD") || plan='skip rerun plan failed'
     plan_lines=("${(@f)plan}") rerun_files=() failed_tests=()
@@ -358,7 +368,7 @@ else
       print -r -- "node-attempt1=$node_code log=$p-node.log files=${(j:,:)rerun_files}" >> "$s" || summary_error
       for name in "${failed_tests[@]}"; do print -r -- "node-failed-test=$name" >> "$s" || summary_error; done
       $hl env -u MADO_HEAVY_LOCK_HELD -u MADO_HEAVY_CONTROL_FD -u MADO_HEAVY_FLOCK_EXPECTED -u MDPRO_HEAVY_LOCK_HELD \
-        node --test --test-concurrency=1 --test-reporter=spec "${rerun_files[@]}" > "$o/$p-node-rerun.log" 2>&1
+        node --test --test-concurrency=$node_concurrency --test-reporter=spec "${rerun_files[@]}" > "$o/$p-node-rerun.log" 2>&1
       rerun_code=$?
       if (( rerun_code == 0 )) && ! { grep -Eq '^ℹ pass [1-9]' "$o/$p-node-rerun.log" && grep -Eq '^ℹ fail 0$' "$o/$p-node-rerun.log"; }; then
         echo 'node-rerun: exit 0 without a passing test; counted as a failure' >> "$o/$p-node-rerun.log"
