@@ -23,9 +23,16 @@ public final class ChromeDragStrip: NSView {
             return
         }
         // A title bar's double-click follows the system setting (Desktop & Dock › Double-click a window's title bar).
-        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+        // AppKit registers "Maximize" when the key is missing and ignores the legacy AppleMiniaturizeOnDoubleClick
+        // (macOS 26.4); an unknown value zooms too, the long-standing default.
+        switch titlebarDefault("AppleActionOnDoubleClick") as? String {
         case "Minimize": window.performMiniaturize(nil)
         case "None": break
+        case "Fill":
+            // The screen's visible frame, not zoom's standard frame. A filled window stays filled, as AppKit's own
+            // title-bar fill leaves it (macOS 26.4).
+            guard let screen = window.screen else { return }
+            window.setFrame(screen.visibleFrame, display: true, animate: window.isVisible)
         default: window.performZoom(nil)
         }
     }
