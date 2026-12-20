@@ -12,8 +12,10 @@ on:
 permissions:
   contents: read
 
+# On push, the PR number is empty: agent-tooling--<run_id>. Every run_id is unique,
+# so push and PR runs cannot collide; neither cancels another run.
 concurrency:
-  group: agent-tooling-${{ github.event_name == 'push' && format('push-{0}', github.sha) || format('pr-{0}-{1}', github.event.pull_request.number, github.run_id) }}
+  group: agent-tooling-${{ github.event.pull_request.number }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -70,7 +72,7 @@ jobs:
       - name: Checkout PR head
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha }}
           path: pr-head
           fetch-depth: 0
       - name: Set up Node

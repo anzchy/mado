@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseWorkflow } from '../../.agents/skills/ci-linux-preflight/scripts/workflow.mjs';
 import * as reuse from './agent-tooling-reuse.mjs';
 const { decide, runTitle, selectPrior, verifyJobs, EXPECTED_JOBS } = reuse;
 
@@ -94,20 +95,24 @@ test('pinned reuse inventory matches every workflow job and explicit step', () =
   const source = readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url), 'utf8');
   const inventory = text => {
     const result = {};
-    let jobId, name;
+    let jobId, name, jobCount = 0, inJobs = false;
     for (const line of text.split('\n')) {
+      if (line === 'jobs:') { inJobs = true; continue; }
+      if (!inJobs) continue;
       const id = /^  ([\w-]+):$/.exec(line);
-      if (id) { jobId = id[1]; name = undefined; continue; }
+      if (id) { jobId = id[1]; name = undefined; jobCount++; continue; }
       if (!jobId) continue;
       const jobName = /^    name: (.+)$/.exec(line);
       if (jobName) { name = jobName[1]; result[name] = []; continue; }
       const stepName = /^      - name: (.+)$/.exec(line);
       if (stepName && name) result[name].push(stepName[1]);
     }
-    return result;
+    return { jobCount, jobs: result };
   };
-  assert.deepEqual(inventory(source), EXPECTED_JOBS);
-  assert.notDeepEqual(inventory(source + '\n  new-job:\n    name: New task\n    steps:\n      - name: Run new test\n'), EXPECTED_JOBS);
+  const expected = { jobCount: Object.keys(EXPECTED_JOBS).length, jobs: EXPECTED_JOBS };
+  assert.deepEqual(inventory(source), expected);
+  assert.notDeepEqual(inventory(source + '\n  new-job:\n    name: New task\n    steps:\n      - name: Run new test\n'), expected);
+  assert.notDeepEqual(inventory(source + '\n  unnamed-job:\n    steps:\n      - name: Run new test\n'), expected);
 });
 
 test('push event always chooses full without API access', async () => {
@@ -124,9 +129,11 @@ test('workflow push runs the main SHA with a separate concurrency group', () => 
   const source = readFileSync(new URL('../../.github/workflows/pr-body.yml', import.meta.url), 'utf8');
   assert.match(source, /^  push:\n    branches: \[main\]$/m);
   assert.match(source, /run-name: tooling:\$\{\{ github\.event_name == 'push' && format\('push:\{0\}', github\.sha\)/);
-  assert.match(source, /group: agent-tooling-\$\{\{ github\.event_name == 'push' && format\('push-\{0\}', github\.sha\) \|\| format\('pr-\{0\}-\{1\}'/);
+  assert.match(source, /group: agent-tooling-\$\{\{ github\.event\.pull_request\.number \}\}-\$\{\{ github\.run_id \}\}/);
   assert.match(source, /cancel-in-progress: false/);
-  assert.equal((source.match(/ref: \$\{\{ github\.event_name == 'push' && github\.sha \|\| github\.event\.pull_request\.(?:base|head)\.sha \}\}/g) ?? []).length, 2);
+  assert.equal((source.match(/ref: \$\{\{ github\.event_name == 'push' && github\.sha \|\| github\.event\.pull_request\.base\.sha \}\}/g) ?? []).length, 1);
+  assert.match(source, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/);
+  assert.equal(parseWorkflow(source).steps.length, 5);
   assert.match(source, /if \[ "\$GITHUB_EVENT_NAME" = push \]; then\n            echo 'agent-tooling-reuse: push runs all tests'/);
   assert.match(source, /Agent tooling is supplemental and does not count toward #1142 required checks/);
 });
