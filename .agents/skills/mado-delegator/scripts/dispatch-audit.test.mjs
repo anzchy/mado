@@ -40,6 +40,18 @@ const assertObjectAbsent = (cwd, oid) => {
 };
 const repoFixture = createDispatch930RepoFixture(git);
 test.after(() => repoFixture.cleanup());
+// #1133: one read-only herdr fake for the tests that replace `herdr agent list` (R8, R12). A script written per test pays
+// the macOS first-exec assessment (0.5 to 1 s each, #891) on its first run; this one pays it once per file. Each test
+// links it from its own bin directory and keeps its own input file (MADO_FIXTURE_AGENT_LIST_FILE). The script and its
+// directory are read-only, so a test that writes through its link or beside it fails instead of changing what the next
+// test runs.
+const listFakeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i930-list-fake-'));
+const listFake = path.join(listFakeDir, 'herdr');
+fs.writeFileSync(listFake, '#!/bin/bash\ncat "$MADO_FIXTURE_AGENT_LIST_FILE"\n', { mode: 0o555 });
+fs.chmodSync(listFakeDir, 0o555);
+// Registered before the removal below: node:test runs file-level after hooks in registration order.
+test.after(() => fs.chmodSync(listFakeDir, 0o700));
+test.after(() => fs.rmSync(listFakeDir, { recursive: true, force: true }));
 
 function specialParentScenario(t, parent) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i930-special-')));
@@ -167,6 +179,27 @@ test('dispatch fixture copies preserve detached base, linked head and isolation 
   assert.equal(git(b.wt, 'rev-parse', 'HEAD'), a.head);
   assert.ok(fs.readFileSync(path.join(a.wt, '.git'), 'utf8').includes(a.home));
   assert.ok(fs.readFileSync(path.join(b.wt, '.git'), 'utf8').includes(b.home));
+});
+
+// #1133 AC-3 counter-example: the shared fake must not carry one test's change into another. A test that writes a new
+// script over its bin/herdr link, adds a file beside the fake or removes it is refused, and the fake stays as it was.
+test('dispatch fixture: the shared read-only herdr fake cannot be changed through a test link or beside it', t => {
+  const bytes = fs.readFileSync(listFake);
+  const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1133-link-')));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  const link = path.join(bin, 'herdr');
+  fs.symlinkSync(listFake, link);
+  assert.throws(() => fs.writeFileSync(link, '#!/bin/bash\necho changed\n'), { code: 'EACCES' });
+  assert.throws(() => fs.writeFileSync(path.join(listFakeDir, 'agents.json'), '{}'), { code: 'EACCES' });
+  assert.throws(() => fs.unlinkSync(listFake), { code: 'EACCES' });
+  assert.throws(() => fs.renameSync(listFake, path.join(listFakeDir, 'moved')), { code: 'EACCES' });
+  assert.deepEqual(fs.readdirSync(listFakeDir), ['herdr']);
+  assert.deepEqual(fs.readFileSync(listFake), bytes);
+  const input = path.join(bin, 'agents.json');
+  fs.writeFileSync(input, '{"result":{"agents":[]}}\n');
+  const r = spawnSync(link, ['agent', 'list'], { env: { ...env0, MADO_FIXTURE_AGENT_LIST_FILE: input }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '{"result":{"agents":[]}}\n');
 });
 
 test('#930 one auditor that never starts: NOT DONE names it, the other is still dispatched, the record keeps both states', t => {
@@ -1283,11 +1316,15 @@ test('i1020 R8 (coverage) a malformed agent list refuses; a corrupt record is re
   for (const [label, body] of [['agents not a list', '{"result":{"agents":{}}}'], ['not JSON', 'agent list'], ['no result', '{"id":1}']]) {
     const bin = path.join(s.dir, `bin-${label.replace(/\W+/g, '-')}`);
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, 'herdr'), `#!/bin/bash\nprintf '%s\\n' '${body}'\n`, { mode: 0o755 });
+    const input = path.join(bin, 'agents.txt');
+    fs.writeFileSync(input, `${body}\n`);
+    fs.symlinkSync(listFake, path.join(bin, 'herdr'));
     s.env.PATH = `${bin}:${path0}`;
+    s.env.MADO_FIXTURE_AGENT_LIST_FILE = input;
     assertAdoptRefused(s, () => adopt(s), [/herdr agent list did not return an agent list/], { label });
   }
   s.env.PATH = path0;
+  delete s.env.MADO_FIXTURE_AGENT_LIST_FILE;
   fs.mkdirSync(s.records, { recursive: true });
   fs.writeFileSync(recordPath(s), '{ "task": "i930-r1", "auditors": {"gpt-auditor": {"acked": true');
   const r = adopt(s, { only: 'gpt' });
@@ -1402,9 +1439,11 @@ test('i1020 fix1 R12 an entry found by name without a valid pane_id refuses, not
       const agents = [gpt, { agent: 'claude', name: 'opus-auditor', pane_id: 'w1:p6', agent_status: 'working' }];
       const bin = path.join(s.dir, 'bin-list');
       fs.mkdirSync(bin);
-      fs.writeFileSync(path.join(bin, 'agents.json'), JSON.stringify({ result: { agents } }));
-      fs.writeFileSync(path.join(bin, 'herdr'), `#!/bin/bash\ncat '${path.join(bin, 'agents.json')}'\n`, { mode: 0o755 });
+      const input = path.join(bin, 'agents.json');
+      fs.writeFileSync(input, JSON.stringify({ result: { agents } }));
+      fs.symlinkSync(listFake, path.join(bin, 'herdr'));
       s.env.PATH = `${bin}:${s.env.PATH}`;
+      s.env.MADO_FIXTURE_AGENT_LIST_FILE = input;
       const r = assertAdoptRefused(s, () => adopt(s, both ? {} : { only: 'gpt' }), [/gpt-auditor/, /pane id/i],
         { label: `${label}${both ? ' (both)' : ''}` });
       assert.doesNotMatch(r.stderr, /^report: /m, label);
@@ -1416,9 +1455,12 @@ test('i1020 fix1 R12 an entry found by name without a valid pane_id refuses, not
   const s = scenario(t);
   const bin = path.join(s.dir, 'bin-ok');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'herdr'), `#!/bin/bash\nprintf '%s\\n' '${JSON.stringify({ result: { agents: [
-    { agent: 'codex', name: 'gpt-auditor', pane_id: 'w1:p5', agent_status: 'working' }] } })}'\n`, { mode: 0o755 });
+  const input = path.join(bin, 'agents.json');
+  fs.writeFileSync(input, `${JSON.stringify({ result: { agents: [
+    { agent: 'codex', name: 'gpt-auditor', pane_id: 'w1:p5', agent_status: 'working' }] } })}\n`);
+  fs.symlinkSync(listFake, path.join(bin, 'herdr'));
   s.env.PATH = `${bin}:${s.env.PATH}`;
+  s.env.MADO_FIXTURE_AGENT_LIST_FILE = input;
   const ok = adopt(s, { only: 'gpt' });
   assert.equal(ok.status, 1, ok.stderr + ok.stdout);
   assert.equal(s.record().auditors['gpt-auditor'].pane, 'w1:p5');
