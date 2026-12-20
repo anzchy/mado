@@ -8,6 +8,12 @@ import MadoApplication
 @MainActor private final class DragRecordingWindow: NSWindow {
     private(set) var drags: [NSPoint] = []
     private(set) var actions: [String] = []
+    /// Reports `.fullScreen` in the style mask without entering full screen (an off-screen window cannot).
+    var reportsFullScreen = false
+    override var styleMask: NSWindow.StyleMask {
+        get { reportsFullScreen ? super.styleMask.union(.fullScreen) : super.styleMask }
+        set { super.styleMask = newValue }
+    }
     override func performDrag(with event: NSEvent) { drags.append(event.locationInWindow) }
     override func performZoom(_ sender: Any?) { actions.append("zoom") }
     override func zoom(_ sender: Any?) { actions.append("zoom") }
@@ -191,6 +197,25 @@ private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
         let actions = fixture.window.actions, drags = fixture.window.drags.count
         #expect(actions == expected)
         #expect(drags == 1, "only the first press drags")
+    }
+
+    /// In full screen the strip is image area, not a title bar: a press or a double-click there does nothing
+    /// window-level, in the grid and the viewer.
+    @Test(.timeLimit(.minutes(2))) func issue1168StripIgnoresPressesInFullScreen() {
+        for grid in [true, false] {
+            let fixture = GridDragWindow(items: grid ? 40 : 0)
+            defer { fixture.close() }
+            if !grid { fixture.presentation.showViewer() }
+            ChromeTitlebarPolicy.apply(to: fixture.window, visible: true, fullScreen: true)
+            fixture.window.reportsFullScreen = true
+            let point = stripPoints(fixture)[0], frame = fixture.window.frame
+            fixture.press(point, clicks: 1)
+            fixture.press(point, clicks: 2)
+            let drags = fixture.window.drags, actions = fixture.window.actions
+            #expect(drags.isEmpty, "\(grid ? "grid" : "viewer"): no window drag in full screen")
+            #expect(actions.isEmpty, "\(grid ? "grid" : "viewer"): no zoom or minimize in full screen")
+            #expect(fixture.window.frame == frame)
+        }
     }
 
     /// The strip's drag never reaches the grid's own controls: each receives its press, and no control moves the window.
