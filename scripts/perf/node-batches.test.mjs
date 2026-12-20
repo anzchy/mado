@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync, chmodSync, realpathSync, symlinkSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, cpSync, chmodSync, realpathSync, symlinkSync, existsSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -328,8 +328,12 @@ function gitFixture() {
   if (process.env.MADO_BATCHES_MUTANT_SOURCE)
     cpSync(process.env.MADO_BATCHES_MUTANT_SOURCE, path.join(dir, 'scripts/perf/node-batches.mjs'));
   const supervisor = path.join(dir, 'scripts/heavy-lock.sh');
+  if (process.env.MADO_BATCHES_FRESH_FAKE === '1') {
   writeFileSync(supervisor, fakeSupervisor);
   chmodSync(supervisor, 0o755);
+  } else {
+    symlinkSync(path.join(sourceRoot, 'scripts/perf/fixtures/fake-supervisor.cjs'), supervisor);
+  }
   for (const name of ['one', 'two']) writeFileSync(path.join(dir, `scripts/perf/${name}.test.mjs`),
     `import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('${name}', () => assert.equal(1, 1));\n`);
   writeFileSync(path.join(dir, '.gitignore'), '.build/\n');
@@ -368,6 +372,47 @@ function cliAttempt(f, { mode = 'ok', batchSize = 1, head = f.head, base = f.hea
     ? readFileSync(invocations, 'utf8').trim().split('\n').map(JSON.parse) : [];
   return { run, result, calls };
 }
+const uncheckedCliAttempt = cliAttempt;
+cliAttempt = function checkedCliAttempt(f, options = {}) {
+  const now = options.now ?? (() => performance.now());
+  const started = now();
+  try {
+    // An injected result keeps the timeout report deterministic in the focused test.
+    if (options.spawn) {
+      const injected = options.spawn();
+      if (injected.error) throw injected.error;
+    }
+    return uncheckedCliAttempt(f, options);
+  } catch (error) {
+    if (error.code === 'ETIMEDOUT' || /ETIMEDOUT/.test(error.message)) {
+      const elapsed = Math.round(now() - started);
+      assert.fail(`CLI fixture ${options.mode ?? 'ok'}: spawn error ETIMEDOUT after ${elapsed}ms: ${error.message}`);
+    }
+    throw error;
+  }
+};
+test('issue 845 CLI supervisor links one checked-in executable across fixture modes', () => {
+  for (const mode of ['ok', 'exit75']) {
+    const f = gitFixture();
+    try {
+      const supervisor = path.join(f.dir, 'scripts/heavy-lock.sh');
+      assert.equal(lstatSync(supervisor).isSymbolicLink(), true, `${mode}: fake supervisor must be linked`);
+      const checkedIn = path.join(sourceRoot, 'scripts/perf/fixtures/fake-supervisor.cjs');
+      assert.equal(realpathSync(supervisor), checkedIn);
+      assert.match(spawnSync('git', ['ls-files', '-s', '--', checkedIn], { cwd: sourceRoot, encoding: 'utf8' }).stdout, /^100755 /);
+      assert.equal(cliAttempt(f, { mode }).run.status, mode === 'ok' ? 0 : 1);
+    } finally { f.dispose(); }
+  }
+});
+test('issue 845 CLI spawn timeout reports case and elapsed time before behavior assertions', () => {
+  const f = gitFixture();
+  try {
+    const ticks = [100, 112];
+    const timeout = Object.assign(new Error('spawn ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    assert.throws(() => cliAttempt(f, { mode: 'timeout-case', spawn: () => ({ error: timeout }), now: () => ticks.shift() }),
+      error => /timeout-case/.test(error.message) && /ETIMEDOUT/.test(error.message) && /12ms/.test(error.message));
+  } finally { f.dispose(); }
+});
 test('CLI fixture: official selector executes both files in separate fake-supervisor batches', () => {
   const f = gitFixture();
   try {
