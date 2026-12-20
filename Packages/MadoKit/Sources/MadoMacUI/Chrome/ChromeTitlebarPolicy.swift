@@ -13,9 +13,9 @@ public final class ChromeDragStrip: NSView {
     /// An inactive window moves from its first press, as a title bar does.
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// #1168: the strip moves the window itself, in every mode. It never accepts first responder, so a press keeps the
-    /// canvas's or the search field's focus.
+    /// canvas's or the search field's focus. In full screen its area is image, not a title bar: nothing window-level.
     public override func mouseDown(with event: NSEvent) {
-        guard let window else { return }
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
         guard event.clickCount == 2 else {
             if event.clickCount == 1 { window.performDrag(with: event) }
             return
