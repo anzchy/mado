@@ -40,9 +40,17 @@ const assertObjectAbsent = (cwd, oid) => {
 };
 const repoFixture = createDispatch930RepoFixture(git);
 test.after(() => repoFixture.cleanup());
+// #1133: one read-only herdr fake for the tests that replace `herdr agent list` (R8, R12). A script written per test pays
+// the macOS first-exec assessment (0.5 to 1 s each, #891) on its first run; this one pays it once per file. Each test
+// links it from its own bin directory and keeps its own input file (MADO_FIXTURE_AGENT_LIST_FILE). The script and its
+// directory are read-only, so a test that writes through its link or beside it fails instead of changing what the next
+// test runs.
 const listFakeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i930-list-fake-'));
 const listFake = path.join(listFakeDir, 'herdr');
 fs.writeFileSync(listFake, '#!/bin/bash\ncat "$MADO_FIXTURE_AGENT_LIST_FILE"\n', { mode: 0o555 });
+fs.chmodSync(listFakeDir, 0o555);
+// Registered before the removal below: node:test runs file-level after hooks in registration order.
+test.after(() => fs.chmodSync(listFakeDir, 0o700));
 test.after(() => fs.rmSync(listFakeDir, { recursive: true, force: true }));
 
 function specialParentScenario(t, parent) {
@@ -171,6 +179,27 @@ test('dispatch fixture copies preserve detached base, linked head and isolation 
   assert.equal(git(b.wt, 'rev-parse', 'HEAD'), a.head);
   assert.ok(fs.readFileSync(path.join(a.wt, '.git'), 'utf8').includes(a.home));
   assert.ok(fs.readFileSync(path.join(b.wt, '.git'), 'utf8').includes(b.home));
+});
+
+// #1133 AC-3 counter-example: the shared fake must not carry one test's change into another. A test that writes a new
+// script over its bin/herdr link, adds a file beside the fake or removes it is refused, and the fake stays as it was.
+test('dispatch fixture: the shared read-only herdr fake cannot be changed through a test link or beside it', t => {
+  const bytes = fs.readFileSync(listFake);
+  const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1133-link-')));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  const link = path.join(bin, 'herdr');
+  fs.symlinkSync(listFake, link);
+  assert.throws(() => fs.writeFileSync(link, '#!/bin/bash\necho changed\n'), { code: 'EACCES' });
+  assert.throws(() => fs.writeFileSync(path.join(listFakeDir, 'agents.json'), '{}'), { code: 'EACCES' });
+  assert.throws(() => fs.unlinkSync(listFake), { code: 'EACCES' });
+  assert.throws(() => fs.renameSync(listFake, path.join(listFakeDir, 'moved')), { code: 'EACCES' });
+  assert.deepEqual(fs.readdirSync(listFakeDir), ['herdr']);
+  assert.deepEqual(fs.readFileSync(listFake), bytes);
+  const input = path.join(bin, 'agents.json');
+  fs.writeFileSync(input, '{"result":{"agents":[]}}\n');
+  const r = spawnSync(link, ['agent', 'list'], { env: { ...env0, MADO_FIXTURE_AGENT_LIST_FILE: input }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '{"result":{"agents":[]}}\n');
 });
 
 test('#930 one auditor that never starts: NOT DONE names it, the other is still dispatched, the record keeps both states', t => {
