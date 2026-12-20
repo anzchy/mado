@@ -24,6 +24,12 @@ const event = { action: 'edited', changes: { body: { from: 'previous body' } }, 
 const inputs = { event, current: pr, workflow, runs: { total_count: 780, workflow_runs: [current, prior, ...other] },
   runId: 100, runNumber: 800, repo };
 const expectFull = (change, reason) => assert.match(selectPrior({ ...inputs, ...change }).reason, reason);
+// A runner's event belongs to the suite, not to the synthetic event exercised by a child CLI.
+const cliEnv = overrides => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GITHUB_'))),
+  GH_TOKEN: '',
+  ...overrides,
+});
 
 test('a complete latest page containing current and a matching normal prior accepts global total_count > 100', () => {
   assert.equal(selectPrior(inputs).candidate?.id, 99);
@@ -178,10 +184,26 @@ test('CLI emits a full-run decision without a token for new PRs', t => {
   const eventPath=join(dir,'event.json'), output=join(dir,'output');
   writeFileSync(eventPath,JSON.stringify({...event,action:'opened',changes:{}}));
   const result=spawnSync(process.execPath,[fileURLToPath(new URL('./agent-tooling-reuse.mjs',import.meta.url))],
-    {encoding:'utf8',env:{...process.env,GITHUB_EVENT_PATH:eventPath,GITHUB_OUTPUT:output,GH_TOKEN:''}});
+    {encoding:'utf8',env:cliEnv({GITHUB_EVENT_NAME:'pull_request',GITHUB_EVENT_PATH:eventPath,GITHUB_OUTPUT:output})});
   assert.equal(result.status,0,result.stdout+result.stderr);
   assert.match(result.stdout,/run=true \(not a body-only edit\)/);
   assert.equal(readFileSync(output,'utf8'),'run=true\nproof=false\n');
+});
+
+test('CLI emits a full-run decision without proof for a main push', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-tooling-reuse-push-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const eventPath = join(dir, 'event.json'), output = join(dir, 'output');
+  writeFileSync(eventPath, JSON.stringify({ ref: 'refs/heads/main', after: head }));
+  const result = spawnSync(process.execPath,
+    [fileURLToPath(new URL('./agent-tooling-reuse.mjs', import.meta.url))], {
+      encoding: 'utf8',
+      env: cliEnv({ GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REF: 'refs/heads/main', GITHUB_SHA: head, GITHUB_OUTPUT: output }),
+    });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /run=true \(push always runs all tests\)/);
+  assert.equal(readFileSync(output, 'utf8'), 'run=true\nproof=false\n');
 });
 
 test('required Agent tooling summary rejects failed or skipped tests without verified reuse', () => {
