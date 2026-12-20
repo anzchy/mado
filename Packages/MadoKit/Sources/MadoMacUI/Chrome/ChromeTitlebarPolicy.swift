@@ -1,7 +1,46 @@
 import AppKit
 
 public final class ChromeDragStrip: NSView {
+    let blocker = ChromeTitleBandBlocker()
+    public override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        blocker.frame = bounds
+        blocker.autoresizingMask = [.width, .height]
+        addSubview(blocker)
+    }
+    required init?(coder: NSCoder) { nil }
     public override var mouseDownCanMoveWindow: Bool { true }
+    /// An inactive window moves from its first press, as a title bar does.
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// #1168: the strip moves the window itself, in every mode. It never accepts first responder, so a press keeps the
+    /// canvas's or the search field's focus.
+    public override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        guard event.clickCount == 2 else {
+            if event.clickCount == 1 { window.performDrag(with: event) }
+            return
+        }
+        // A title bar's double-click follows the system setting (Desktop & Dock › Double-click a window's title bar).
+        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+        case "Minimize": window.performMiniaturize(nil)
+        case "None": break
+        default: window.performZoom(nil)
+        }
+    }
+}
+
+/// #1168: under the title bar AppKit leaves a band to the window server's drag unless a view there handles mouse-downs,
+/// accepts first responder and cannot move the window. The viewer's canvas is such a view, so the viewer's strip drags
+/// in-app; the grid hides the canvas, and its server-side title drag did not move the window. This view keeps the band
+/// in-app in every mode. Presses pass through it to the strip (`hitTest` is nil), so it never takes focus or a Tab stop.
+final class ChromeTitleBandBlocker: NSView {
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var acceptsFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool { false }
+    override var canBecomeKeyView: Bool { false }
+    override func isAccessibilityElement() -> Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func mouseDown(with event: NSEvent) { superview?.mouseDown(with: event) }
 }
 
 public enum ChromeTitlebarPolicy {

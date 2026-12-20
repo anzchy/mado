@@ -219,4 +219,22 @@ private let sizes: [(CGFloat, CGFloat)] = [(960, 640), (480, 360), (1440, 900)]
         #expect(hit === collection || hit.isDescendant(of: collection), "thumbnail press stays in the grid")
         #expect(!(hit === fixture.strip || hit.isDescendant(of: fixture.strip)))
     }
+
+    /// A strip press keeps the canvas's or the search field's focus: the view it reaches never accepts first
+    /// responder, so the window does not move focus to it (a view that accepts and then refuses leaves the window
+    /// itself focused).
+    @Test(.timeLimit(.minutes(2))) func issue1168StripPressKeepsFocus() {
+        for grid in [true, false] {
+            let fixture = GridDragWindow(items: grid ? 40 : 0)
+            defer { fixture.close() }
+            if !grid { fixture.presentation.showViewer() }
+            for lights in [true, false] {
+                ChromeTitlebarPolicy.apply(to: fixture.window, visible: lights, fullScreen: false)
+                for point in stripPoints(fixture) {
+                    let accepts = fixture.hit(point)?.acceptsFirstResponder
+                    #expect(accepts == false, "\(grid ? "grid" : "viewer") lights=\(lights) \(point)")
+                }
+            }
+        }
+    }
 }
