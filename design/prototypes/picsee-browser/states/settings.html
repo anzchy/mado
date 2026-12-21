@@ -232,7 +232,7 @@
   </div>
 </div>
 <script>
-// Static state page. ?section= selects a sidebar section, ?bar=off and ?scroll=ocr apply to 截图, ?theme=dark switches tokens. Buttons do nothing.
+// Static state page. ?section= selects a sidebar section, ?bar=off applies to 截图 (?scroll= is applied by the last script), ?theme=dark switches tokens. Buttons do nothing.
 (() => {
   const q = new URLSearchParams(location.search);
   if (q.get('theme') === 'dark') document.documentElement.className = 'theme-dark';
@@ -252,7 +252,6 @@
       for (const c of e.querySelectorAll('button, input')) { c.disabled = true; c.tabIndex = -1; }
     }
   }
-  if (id === 'capture' && (q.get('scroll') === 'ocr' || q.get('scroll') === 'cloud')) pane.scrollTop = document.getElementById('capture-' + q.get('scroll')).offsetTop - pane.offsetTop;
 })();
 </script>
 <script>
@@ -325,9 +324,9 @@ function ocrTestForm(c, lang) {
   }
   document.getElementById('tbl-form').innerHTML = h;
   const pane = document.querySelector('.settings-pane[data-section="capture"]');
-  if (q.get('section') === 'capture' && q.get('scroll') === 'table') pane.scrollTop = document.getElementById('capture-table').offsetTop - pane.offsetTop - 8;
-  // 文字识别 is drawn by script too, so scroll=ocr is applied again once both groups have their height.
-  if (q.get('section') === 'capture' && q.get('scroll') === 'ocr') pane.scrollTop = document.getElementById('capture-ocr').offsetTop - pane.offsetTop;
+  // Every ?scroll= target is applied here, once, after 文字识别 and 表格识别 (both drawn by script) have their height (#1184).
+  const pad = { cloud: 0, ocr: 0, table: 8 }, to = q.get('scroll');
+  if (q.get('section') === 'capture' && Object.hasOwn(pad, to)) pane.scrollTop = document.getElementById('capture-' + to).offsetTop - pane.offsetTop - pad[to];
 })();
 </script>
 </body></html>
