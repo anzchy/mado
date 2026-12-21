@@ -328,6 +328,36 @@ module.exports=async(page,{design,states,screenshot})=>{
   if(bad.length)windowFailures.push(url+': '+bad.join(', '));
  }
  if(windowFailures.length)throw Error('settings/shortcuts: '+windowFailures.join(' | '));
+ // #1184 (spec #1183): 35 截图 · 文字识别 draws the Baidu OCR Test states. ?case= goes to 文字识别 only under scroll=ocr (表格识别
+ // then shows its default) and to 表格识别 otherwise; every scroll= target is applied after both script-drawn groups exist.
+ const ocrCases=[
+  ['settings.html?section=capture&scroll=ocr',{target:'capture-ocr',hint:'填写并保存 API Key 和 Secret Key 后可测试。',test:'测试',testDisabled:true,tbl:'default'}],
+  ['settings.html?section=capture&scroll=ocr&case=ok',{target:'capture-ocr',result:'✓ 测试成功，百度已返回文字识别结果。',test:'测试',tbl:'default'}],
+  ['settings.html?section=capture&scroll=ocr&case=testing&lang=en',{target:'capture-ocr',result:'Testing…',test:'Cancel',spinner:true,tbl:'default'}],
+  ['settings.html?section=capture&scroll=cloud',{target:'capture-cloud',test:'测试',testDisabled:true,tbl:'default'}],
+  ['settings.html?section=capture&scroll=table&case=ok',{target:'capture-table',pad:8,test:'测试',testDisabled:true,tbl:'ok'}],
+ ];
+ const ocrFailures=[];
+ for(const [url,want] of ocrCases){
+  await page.setViewportSize({width:1280,height:800});await page.goto(base+url);
+  const got=await page.evaluate(({target,pad})=>{const pane=document.querySelector('.settings-pane[data-section="capture"]');const ocr=document.getElementById('ocr-form');const tbl=document.getElementById('tbl-form');
+   const text=e=>e?e.textContent.replace(/\s+/g,' ').trim():null;const result=ocr.querySelector('[data-ocr-result]');const hint=[...ocr.querySelectorAll('.hint')].map(text);
+   const buttons=[...ocr.querySelectorAll('button')].map(b=>[b.textContent.trim(),b.disabled]);const remove=buttons.findIndex(b=>b[0]==='移除访问密钥');
+   const want=Math.min(document.getElementById(target).offsetTop-pane.offsetTop-(pad||0),pane.scrollHeight-pane.clientHeight);
+   const tblStatus=tbl.querySelector('.tbl-status.ok,.tbl-status.bad');
+   return{scrollTop:pane.scrollTop,want,result:text(result),spinner:!!(result&&result.querySelector('.spin')),hint,buttons,remove,
+    tbl:tblStatus?(tblStatus.classList.contains('ok')?'ok':'bad'):tbl.querySelector('input[aria-label="访问密钥"]')&&!tbl.querySelector('.spin')?'default':'other'}},{target:want.target,pad:want.pad});
+  const bad=[];
+  if(Math.abs(got.scrollTop-got.want)>1)bad.push('scrollTop '+got.scrollTop+', want '+got.want+' ('+want.target+')');
+  if((want.result||null)!==got.result)bad.push('result line '+JSON.stringify(got.result)+', want '+JSON.stringify(want.result||null));
+  if(!!want.spinner!==got.spinner)bad.push('spinner '+got.spinner);
+  if(want.hint&&!got.hint.includes(want.hint))bad.push('missing hint '+want.hint);
+  const t=got.buttons.find(b=>b[0]===want.test);if(!t)bad.push('no '+want.test+' button: '+JSON.stringify(got.buttons));else if(!!want.testDisabled!==t[1])bad.push(want.test+' disabled='+t[1]);
+  if(got.remove>=0&&got.buttons.findIndex(b=>b[0]===want.test)>got.remove)bad.push(want.test+' not left of 移除访问密钥');
+  if(got.tbl!==want.tbl)bad.push('表格识别 shows '+got.tbl+', want '+want.tbl);
+  if(bad.length)ocrFailures.push(url+': '+bad.join(', '));
+ }
+ if(ocrFailures.length)throw Error('35 文字识别 Test states (#1184): '+ocrFailures.join(' | '));
  // journeys.html: linked from the index, success-path playback, branches return, no hand-typed status, no prototype files.
  await page.setViewportSize({width:1440,height:900});await page.goto(base+'index.html');await page.getByRole('navigation',{name:'设计页面'}).waitFor();
  if(!await page.locator('a[href="journeys.html"]').count())throw Error('index.html does not link journeys.html');
@@ -441,7 +471,7 @@ module.exports=async(page,{design,states,screenshot})=>{
  await page.getByRole('button',{name:'33 胶片条展开 · C',exact:true}).click();await page.frameLocator('iframe').locator('.c-filmstrip').waitFor();
  if(screenshot)await page.screenshot({path:screenshot});
  await page.goto(design+'/prototypes/picsee-browser/viewer-v2.html');await page.getByTestId('large-viewer').waitFor();await page.keyboard.press('Escape');if(await page.locator('.photo-cell').count()!==12)throw Error('Interactive prototype regression');
- if(errors.length||failures.length)throw Error(JSON.stringify({errors,failures}));return{passed:true,stateCount:results.length,hashesPinned:catalog.states.length,viewerToolVariants,thumbnailSizeVariants,contrastTable,geometryTable,subcases:subcases.length+windowCases.length,journeys:journeyIds,branchPlays,canonicalPreview:true,legacy4313Preview:true,interactivePrototype:true,results,errors,failures};
+ if(errors.length||failures.length)throw Error(JSON.stringify({errors,failures}));return{passed:true,stateCount:results.length,hashesPinned:catalog.states.length,viewerToolVariants,thumbnailSizeVariants,contrastTable,geometryTable,subcases:subcases.length+windowCases.length+ocrCases.length,journeys:journeyIds,branchPlays,canonicalPreview:true,legacy4313Preview:true,interactivePrototype:true,results,errors,failures};
 };
 
 // Direct invocation runs the same real browser verification as the supported npm runner.
