@@ -132,6 +132,19 @@ func issue1185TestReportsTheRunnersResultForTheSavedKeys() async throws {
 }
 
 @Test(.timeLimit(.minutes(2)))
+func issue1185TestWithoutARunnerIsNotPassed() async throws {
+    // A model built without a runner (the Settings preview) has no way to reach Baidu: 「测试未通过」, never ✓.
+    let preferences = MemoryCloudRecognitionPreferences()
+    let model = CloudRecognitionSettingsModel(preferences: preferences,
+                                              keys: BaiduCloudCredentialStore(secrets: FakeSecretStore()),
+                                              now: { consentDay })
+    try await model.saveKeys(apiKey: "AK1234567890", secretKey: "SK-secret")
+    #expect(await model.answerConsent(granted: true) == .enabled)
+    #expect(await model.test() == .undetermined)
+    #expect(await model.state().test == .undetermined)
+}
+
+@Test(.timeLimit(.minutes(2)))
 func issue1185TestingStatusWhileRunning() async throws {
     let f = try await ready([.passed], hold: true)
     let running = Task { await f.model.test() }
