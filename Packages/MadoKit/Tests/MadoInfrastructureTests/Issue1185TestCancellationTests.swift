@@ -138,14 +138,14 @@ func issue1185FailedTestLogLineSaysTest() async throws {
     let http = GatedHTTP([token, reply(#"{"error_code":110,"error_msg":"SK-1185-cancel"}"#),
                           token, reply(#"{"error_code":110,"error_msg":"SK-1185-cancel"}"#)], holdFirst: false)
     let provider = BaiduTextRecognitionProvider(transport: http, onFailure: { log.append($0) })
-    #expect(await provider.runTest(credentials: keys) == .other)
+    #expect(await provider.runTest(credentials: keys) == .authenticationFailed)
     let image = BaiduTextRecognitionSample.png
     await #expect(throws: TextRecognitionError.self) { try await provider.recognise(image, credentials: keys) }
     let details = log.details
     try #require(details.count == 2)
     #expect(details[0] == CloudFailureDetail(stage: .recognition, httpStatus: 200, errorCode: 110, reason: .auth,
-                                             purpose: .test))
-    #expect(details[0].logMessage == "baidu purpose=test stage=recognition http=200 error_code=110 reason=auth")
+                                             purpose: .test, testClass: "authentication_failed"))
+    #expect(details[0].logMessage == "baidu purpose=test class=authentication_failed stage=recognition http=200 error_code=110 reason=auth")
     #expect(details[1] == CloudFailureDetail(stage: .recognition, httpStatus: 200, errorCode: 110, reason: .auth))
     #expect(details[1].logMessage == "baidu stage=recognition http=200 error_code=110 reason=auth")
     for line in details.map(\.logMessage) {

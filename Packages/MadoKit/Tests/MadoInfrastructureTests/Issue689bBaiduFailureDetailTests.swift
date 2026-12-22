@@ -225,7 +225,8 @@ func issue689bD2ReasonIdsAreTheClosedAllowlist() throws {
 func issue689bD2DetailHasOnlyBoundedProperties() {
     let detail = CloudFailureDetail(stage: .token, httpStatus: 1, errorCode: 2, reason: .other, transportError: "x")
     #expect(Mirror(reflecting: detail).children.map(\.label) == ["stage", "httpStatus", "errorCode", "reason", "transportError",
-                                                                "purpose"])
+                                                                "purpose", "testClass"])
+    #expect(detail.testClass == nil)
 }
 
 // MARK: - dev2: the provider's reason table

@@ -7,7 +7,7 @@ import MadoMacUI
 // #1185 (spec #1183, state 35 `scroll=ocr` cases saved, testing, ok, unknown, cloudoff and the no-keys default):
 // the Baidu Test on the 文字识别 group. D1–D6 are the brief's design-derived assertions.
 
-private actor Secrets1185: CloudSecretStorePort {
+actor Secrets1185: CloudSecretStorePort {
     var items: [String: String] = [:]
     func secret(service: String, account: String) async throws(CloudSecretStoreError) -> String? { items[account] }
     func setSecret(_ value: String, service: String, account: String) async throws(CloudSecretStoreError) {
@@ -16,7 +16,7 @@ private actor Secrets1185: CloudSecretStorePort {
     func removeSecret(service: String, account: String) async throws(CloudSecretStoreError) { items[account] = nil }
 }
 
-private actor Preferences1185: CloudRecognitionPreferencePort {
+actor Preferences1185: CloudRecognitionPreferencePort {
     var enabled = false
     var record: CloudRecognitionConsentRecord?
     /// With `holdReads`, each switch read waits for `releaseReads()`: the view's state read after a Test ends.
@@ -35,7 +35,7 @@ private actor Preferences1185: CloudRecognitionPreferencePort {
 }
 
 /// Stands in for Baidu: records each call; with `hold`, a call waits for `release()`.
-private actor Runner1185: BaiduRecognitionTestRunning {
+actor Runner1185: BaiduRecognitionTestRunning {
     private(set) var calls = 0
     /// Runs that were cancelled when they would have asked Baidu.
     private(set) var cancelled = 0
@@ -59,13 +59,13 @@ private actor Runner1185: BaiduRecognitionTestRunning {
     func release() { waiting.forEach { $0.resume() }; waiting = [] }
 }
 
-private actor BarOff1185: CaptureBarPreferencePort {
+actor BarOff1185: CaptureBarPreferencePort {
     func isCaptureBarEnabled() -> Bool { false }
     func setCaptureBarEnabled(_ enabled: Bool) {}
     func capturePermissionState() -> CapturePermissionState? { .granted }
 }
 
-@MainActor private struct Fixture1185 {
+@MainActor struct Fixture1185 {
     let panel: SettingsPanelWindow
     let model: CloudRecognitionSettingsModel
     let runner: Runner1185
@@ -96,7 +96,7 @@ private actor BarOff1185: CaptureBarPreferencePort {
 
 /// `keys`: saved before the window opens; `on`: consent given and the switch on.
 /// `consent`: the consent alert's answer (nil: the alert is never answered).
-@MainActor private func fixture1185(_ locale: String, keys: Bool = true, on: Bool = true,
+@MainActor func fixture1185(_ locale: String, keys: Bool = true, on: Bool = true,
                                     consent: Bool? = nil) async throws -> Fixture1185 {
     let catalog = locale == "en" ? [:] : try captureCatalog(locale)
     let preferences = Preferences1185()
@@ -133,7 +133,7 @@ private actor BarOff1185: CaptureBarPreferencePort {
     #expect(measure.fits, "\(locale) \(button.title): \(measure)")
 }
 
-@MainActor private func expectLabelFits(_ label: NSTextField, _ test: String, _ locale: String, maxLines: CGFloat = 2) {
+@MainActor func expectLabelFits(_ label: NSTextField, _ test: String, _ locale: String, maxLines: CGFloat = 2) {
     let font = label.font ?? DesignMetrics.font("uiSmall")
     let measure = layoutLabelMeasure(label.stringValue, font: font, frame: label.frame.size)
     if !measure.fits { recordLayoutFailure(test: test, view: label, shown: label.stringValue, locale: locale, measure: measure) }
@@ -144,7 +144,7 @@ private actor BarOff1185: CaptureBarPreferencePort {
     #expect(label.frame.height <= maxLines * lineHeight + 1, "\(locale) \(label.stringValue): \(label.frame.height) pt")
 }
 
-@MainActor private func expectInsideGroup(_ views: [NSView], _ group: NSView) {
+@MainActor func expectInsideGroup(_ views: [NSView], _ group: NSView) {
     for view in views where !view.isHidden {
         #expect(view.frame.minX >= 0 && view.frame.maxX <= group.frame.width + 0.5, "\(view.accessibilityIdentifier()) \(view.frame)")
         #expect(view.frame.minY >= 0 && view.frame.maxY <= group.frame.height + 0.5, "\(view.accessibilityIdentifier()) \(view.frame)")

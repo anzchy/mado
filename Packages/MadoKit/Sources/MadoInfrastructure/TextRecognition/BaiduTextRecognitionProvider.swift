@@ -72,8 +72,9 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
             return .passed
         } catch {
             if error.error == .cancelled { return .cancelled }
-            if let detail = error.detail { onFailure?(detail.forTest) }
-            return .other
+            let result = Self.testResult(for: error)
+            if let detail = error.detail { onFailure?(detail.forTest(result)) }
+            return result
         }
     }
 
@@ -81,7 +82,14 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
     struct Failure: Error {
         let error: TextRecognitionError
         let detail: CloudFailureDetail?
-        init(_ error: TextRecognitionError, _ detail: CloudFailureDetail? = nil) { self.error = error; self.detail = detail }
+        let testResult: BaiduRecognitionTestResult?
+        /// A decoded, non-empty OAuth error name. Presence alone is not enough: null, numbers, objects and "" are malformed.
+        let hasOAuthError: Bool
+        init(_ error: TextRecognitionError, _ detail: CloudFailureDetail? = nil,
+             testResult: BaiduRecognitionTestResult? = nil, hasOAuthError: Bool = false) {
+            self.error = error; self.detail = detail; self.testResult = testResult
+            self.hasOAuthError = hasOAuthError
+        }
     }
 
     private func recognise(upload: Data, credentials: CloudCredentials) async throws(Failure) -> String {
@@ -163,8 +171,9 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
             // Baidu's OAuth answer is {error, error_description}; its API errors are {error_code, error_msg}. Only
             // the numeric code or an RFC 6749 error name is kept; the server's text is dropped.
             let code = payload["error_code"] as? Int
+            let hasOAuthError = (payload["error"] as? String).map { !$0.isEmpty } ?? false
             throw Failure(.cloudAuth, CloudFailureDetail(stage: .token, httpStatus: response.statusCode, errorCode: code,
-                reason: code.map(reason) ?? oauthReason(payload["error"])))
+                reason: code.map(reason) ?? oauthReason(payload["error"])), hasOAuthError: hasOAuthError)
         }
         guard response.statusCode == 200, let value = payload["access_token"] as? String,
               !value.isEmpty, let lifetime = payload["expires_in"] as? Double, lifetime > 0 else {
@@ -206,8 +215,14 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
         if Task.isCancelled || error is CancellationError { return Failure(.cancelled) }
         if let failure = error as? Failure { return failure }
         if let urlError = error as? URLError {
-            return urlError.code == .cancelled ? Failure(.cancelled)
-                : Failure(.cloudOffline, CloudFailureDetail(stage: stage, transportError: "URLError \(urlError.code.rawValue)"))
+            if urlError.code == .cancelled { return Failure(.cancelled) }
+            let testResult: BaiduRecognitionTestResult? = switch urlError.code {
+            case .notConnectedToInternet: .offline
+            case .cannotConnectToHost, .cannotFindHost, .timedOut, .dnsLookupFailed: .baiduUnreachable
+            default: nil
+            }
+            return Failure(.cloudOffline, CloudFailureDetail(stage: stage,
+                transportError: "URLError \(urlError.code.rawValue)"), testResult: testResult)
         }
         if let refusal = error as? URLSessionHTTPTransport.Refusal {
             return Failure(.cloudFailure, CloudFailureDetail(stage: stage, transportError: "refused \(refusal)"))
@@ -229,6 +244,25 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
         case 17, 18, 19: .cloudQuota
         default: .cloudFailure
         }
+    }
+
+    /// Settings Test classification is separate from real recognition's fallback buckets.
+    private static func testResult(for failure: Failure) -> BaiduRecognitionTestResult {
+        if let testResult = failure.testResult { return testResult }
+        guard let detail = failure.detail else { return .other }
+        if let code = detail.errorCode {
+            switch code {
+            case 100, 110, 111: return .authenticationFailed
+            case 6: return .noPermission
+            case 17, 19: return .quotaLimitReached
+            case 18: return .tooManyRequests
+            default: return .other
+            }
+        }
+        if detail.stage == .token, [400, 401].contains(detail.httpStatus ?? 0), failure.hasOAuthError {
+            return .authenticationFailed
+        }
+        return .other
     }
 
     /// The log's reason for a Baidu error_code (#689b dev2): 6 no permission, 17/18/19 quota, 100/110/111 token.

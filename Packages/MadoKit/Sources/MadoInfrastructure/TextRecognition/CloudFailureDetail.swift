@@ -1,4 +1,5 @@
 import Foundation
+import MadoApplication
 
 /// Why one Baidu attempt failed (#689b dev1, dev2): the stage, the HTTP status, Baidu's numeric error_code, a fixed
 /// reason from `Reason`, or the transport error's code. It holds only these bounded facts: no text from the server
@@ -23,17 +24,28 @@ public struct CloudFailureDetail: Sendable, Equatable {
     public let reason: Reason?
     public let transportError: String?
     public let purpose: Purpose
+    /// Bounded result class for Settings Test diagnostics; absent for real recognition.
+    public let testClass: String?
 
     public init(stage: Stage, httpStatus: Int? = nil, errorCode: Int? = nil, reason: Reason? = nil,
-                transportError: String? = nil, purpose: Purpose = .recognition) {
+                transportError: String? = nil, purpose: Purpose = .recognition, testClass: String? = nil) {
         self.stage = stage; self.httpStatus = httpStatus; self.errorCode = errorCode; self.reason = reason
-        self.transportError = transportError; self.purpose = purpose
+        self.transportError = transportError; self.purpose = purpose; self.testClass = testClass
     }
 
     /// The same facts, marked as the Settings Test's (fix r1 oL2), so its log line is told apart from recognition's.
-    var forTest: CloudFailureDetail {
-        CloudFailureDetail(stage: stage, httpStatus: httpStatus, errorCode: errorCode, reason: reason,
-                           transportError: transportError, purpose: .test)
+    func forTest(_ result: BaiduRecognitionTestResult) -> CloudFailureDetail {
+        let name: String = switch result {
+        case .authenticationFailed: "authentication_failed"
+        case .noPermission: "no_permission"
+        case .quotaLimitReached: "quota_limit_reached"
+        case .tooManyRequests: "too_many_requests"
+        case .baiduUnreachable: "baidu_unreachable"
+        case .offline: "offline"
+        default: "other"
+        }
+        return CloudFailureDetail(stage: stage, httpStatus: httpStatus, errorCode: errorCode, reason: reason,
+                           transportError: transportError, purpose: .test, testClass: name)
     }
 
     /// One public log line: `baidu stage=… http=… error_code=… reason=…` or `baidu stage=… transport=…`; a Test's
@@ -41,6 +53,7 @@ public struct CloudFailureDetail: Sendable, Equatable {
     public var logMessage: String {
         var parts = ["baidu"]
         if purpose == .test { parts.append("purpose=test") }
+        if let testClass { parts.append("class=\(testClass)") }
         parts.append("stage=\(stage.rawValue)")
         if let httpStatus { parts.append("http=\(httpStatus)") }
         if let errorCode { parts.append("error_code=\(errorCode)") }
