@@ -86,3 +86,12 @@ func issue1186UnrecognisedOAuthErrorValueAt401IsAuthenticationFailed() async {
     let http = HTTP1186([answer1186(#"{"error":"future_client_error"}"#, status: 401)])
     #expect(await BaiduTextRecognitionProvider(transport: http).runTest(credentials: keys1186) == .authenticationFailed)
 }
+
+@Test(.timeLimit(.minutes(2)), arguments: [
+    #"{"error":null}"#, #"{"error":42}"#, #"{"error":{}}"#, #"{"error":""}"#,
+    #"{"error_code":"100"}"#, #"{"error_code":null}"#,
+])
+func issue1186MalformedTokenErrorValuesStayOther(_ body: String) async {
+    let http = HTTP1186([answer1186(body, status: 401)])
+    #expect(await BaiduTextRecognitionProvider(transport: http).runTest(credentials: keys1186) == .other)
+}

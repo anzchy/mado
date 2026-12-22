@@ -83,9 +83,12 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
         let error: TextRecognitionError
         let detail: CloudFailureDetail?
         let testResult: BaiduRecognitionTestResult?
+        /// A decoded, non-empty OAuth error name. Presence alone is not enough: null, numbers, objects and "" are malformed.
+        let hasOAuthError: Bool
         init(_ error: TextRecognitionError, _ detail: CloudFailureDetail? = nil,
-             testResult: BaiduRecognitionTestResult? = nil) {
+             testResult: BaiduRecognitionTestResult? = nil, hasOAuthError: Bool = false) {
             self.error = error; self.detail = detail; self.testResult = testResult
+            self.hasOAuthError = hasOAuthError
         }
     }
 
@@ -168,8 +171,9 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
             // Baidu's OAuth answer is {error, error_description}; its API errors are {error_code, error_msg}. Only
             // the numeric code or an RFC 6749 error name is kept; the server's text is dropped.
             let code = payload["error_code"] as? Int
+            let hasOAuthError = (payload["error"] as? String).map { !$0.isEmpty } ?? false
             throw Failure(.cloudAuth, CloudFailureDetail(stage: .token, httpStatus: response.statusCode, errorCode: code,
-                reason: code.map(reason) ?? oauthReason(payload["error"])))
+                reason: code.map(reason) ?? oauthReason(payload["error"])), hasOAuthError: hasOAuthError)
         }
         guard response.statusCode == 200, let value = payload["access_token"] as? String,
               !value.isEmpty, let lifetime = payload["expires_in"] as? Double, lifetime > 0 else {
@@ -255,8 +259,7 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
             default: return .other
             }
         }
-        if detail.stage == .token, [400, 401].contains(detail.httpStatus ?? 0),
-           let reason = detail.reason, reason != .unreadableResponse, reason != .noAccessToken {
+        if detail.stage == .token, [400, 401].contains(detail.httpStatus ?? 0), failure.hasOAuthError {
             return .authenticationFailed
         }
         return .other
