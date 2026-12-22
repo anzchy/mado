@@ -96,9 +96,25 @@ struct CloudRecognitionSettingsEnvironment {
     private var keysHint: NSTextField!
     private var keysLearn: NSButton!
     private var fallback: NSTextField!
-    /// The 访问密钥 row's geometry, for `layoutKeyRows()`.
+    /// Test (#1185, state 35 `scroll=ocr`): left of 移除访问密钥 on the saved-keys row, disabled beside 保存到钥匙串 without
+    /// keys; the result line (or the no-keys hint) goes under the keychain note.
+    private var testButton: NSButton!
+    private let testSpinner = NSProgressIndicator()
+    private let testStatus: NSTextField
+    private let testHint: NSTextField
+    /// The running Test (nil when none), and a counter that every stop moves on, so a stopped Test's end changes
+    /// nothing.
+    private var testTask: Task<Void, Never>?
+    private var testID = 0
+    /// The model's cancel after 取消 or closing Settings; a Test started later waits for it, so that cancel cannot
+    /// clear the newer Test (fix r1 gM2).
+    private var pendingCancel: Task<Void, Never>?
+    private var state: CloudRecognitionSettingsState?
+    /// Read only on the main actor and in `deinit`, after every other reference is gone.
+    nonisolated(unsafe) private var closeObserver: NSObjectProtocol?
+    /// The 访问密钥 row's geometry, for `layoutKeyRows()`. `testEntry` is Test's place without keys.
     private var keysRow = (top: CGFloat(0), valueX: CGFloat(0), valueWidth: CGFloat(0), width: CGFloat(0),
-                           entryBottom: CGFloat(0))
+                           entryBottom: CGFloat(0), testEntry: NSPoint.zero)
     private var refreshID = 0
     private var busy = false
 
@@ -111,6 +127,8 @@ struct CloudRecognitionSettingsEnvironment {
         pill = Self.text("", muted: true)
         savedKeys = Self.text("")
         message = Self.text("")
+        testStatus = Self.text("")
+        testHint = Self.text("", muted: true)
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 0))
         setAccessibilityIdentifier("settings.capture.ocr")
         build(width: width, labelWidth: labelWidth, valueX: valueX)
@@ -121,7 +139,40 @@ struct CloudRecognitionSettingsEnvironment {
 
     override var isFlipped: Bool { true }
 
-    func connectCloudSwitchToService() { cloudSwitch.nextKeyView = serviceControl }
+    deinit {
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+    }
+
+    /// The panel calls this after it recalculates the window's key view loop. The keys row runs fields (or nothing,
+    /// when saved) → 保存 → Test → 移除访问密钥, then on to whatever the window put after the row (D6).
+    func connectCloudSwitchToService() {
+        cloudSwitch.nextKeyView = serviceControl
+        guard let testButton else { return }
+        let row: [NSView] = [apiKey, secretKey, save, testButton, remove]
+        var after = serviceControl.nextKeyView
+        for _ in 0..<16 {
+            guard let view = after, row.contains(where: { $0 === view }) else { break }
+            after = view.nextKeyView
+        }
+        serviceControl.nextKeyView = apiKey
+        apiKey.nextKeyView = secretKey
+        secretKey.nextKeyView = save
+        save.nextKeyView = testButton
+        testButton.nextKeyView = remove
+        remove.nextKeyView = after === serviceControl ? nil : after
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = nil
+        guard let window else { return }
+        // Closing Settings cancels a running Test and drops the result (spec #1183); the window is kept and reopened.
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
+                                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settingsClosed() }
+        }
+    }
 
     private static func text(_ value: String, muted: Bool = false) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: value)
@@ -264,13 +315,27 @@ struct CloudRecognitionSettingsEnvironment {
         save.frame = NSRect(x: saveInline ? secretKey.frame.maxX + 8 : valueX, y: saveInline ? top : top + 30,
                             width: saveWidth, height: 24)
         addSubview(save)
+        // 测试 / 取消: as wide as the longer title in this language, measured.
+        testButton = NSButton(title: localize("Test"), target: self, action: #selector(test(_:)))
+        testButton.font = DesignMetrics.font("uiSmall")
+        testButton.setAccessibilityIdentifier("settings.capture.ocr-test")
+        let testWidth = [localize("Test"), localize("Cancel")].map { title -> CGFloat in
+            testButton.title = title
+            return testButton.intrinsicContentSize.width.rounded(.up) + 12
+        }.max()!
+        testButton.title = localize("Test")
+        // Without keys it follows 保存到钥匙串 (移除 is hidden then), or goes under it when the row is full.
+        let testBeside = save.frame.maxX + 8 + testWidth <= width
+        testButton.frame = NSRect(x: testBeside ? save.frame.maxX + 8 : valueX,
+                                  y: testBeside ? save.frame.minY : save.frame.maxY + 6, width: testWidth, height: 24)
+        addSubview(testButton)
         remove.frame = NSRect(x: width - removeWidth, y: top, width: removeWidth, height: 24)
         addSubview(remove)
         savedKeys.maximumNumberOfLines = 1
         savedKeys.lineBreakMode = .byTruncatingMiddle
         savedKeys.setAccessibilityIdentifier("settings.capture.ocr-saved-keys")
         addSubview(savedKeys)
-        keysRow = (top, valueX, valueWidth, width, save.frame.maxY)
+        keysRow = (top, valueX, valueWidth, width, max(save.frame.maxY, testButton.frame.maxY), testButton.frame.origin)
         let keysHint = Self.text(localize("Keys are kept in the macOS Keychain."), muted: true)
         keysHint.setAccessibilityIdentifier("settings.capture.ocr-keys-hint")
         let keysLink = TermsLinkButton(title: localize("Learn More ↗"), open: { [weak self] in
@@ -283,6 +348,21 @@ struct CloudRecognitionSettingsEnvironment {
         addSubview(keysLink)
         self.keysHint = keysHint
         keysLearn = keysLink
+        testSpinner.style = .spinning
+        testSpinner.controlSize = .small
+        testSpinner.isDisplayedWhenStopped = false
+        testSpinner.isHidden = true
+        testSpinner.frame.size = NSSize(width: 14, height: 14)
+        testSpinner.setAccessibilityIdentifier("settings.capture.ocr-test-spinner")
+        testSpinner.setAccessibilityLabel(localize("Testing…"))
+        addSubview(testSpinner)
+        testStatus.maximumNumberOfLines = 2
+        testStatus.setAccessibilityIdentifier("settings.capture.ocr-test-status")
+        addSubview(testStatus)
+        testHint.maximumNumberOfLines = 2
+        testHint.stringValue = localize("Save the API Key and Secret Key to test.")
+        testHint.setAccessibilityIdentifier("settings.capture.ocr-test-hint")
+        addSubview(testHint)
         message.textColor = DesignColor.errorText.nsColor
         message.maximumNumberOfLines = 2
         message.setAccessibilityIdentifier("settings.capture.ocr-message")
@@ -294,8 +374,13 @@ struct CloudRecognitionSettingsEnvironment {
         self.fallback = fallback
         // The group keeps the height of its tallest arrangement (移除密钥 under the key line, a two-line message);
         // the rows themselves move up when those are not shown, so any spare room is below the last note.
-        let tallestKeys = max(save.frame.maxY, top + 26 + remove.frame.height) + 6
-        frame.size.height = tallestKeys + max(keysHint.frame.height, 18) + 4 + 32 + 8 + fallback.frame.height + 16
+        let tallestKeys = max(keysRow.entryBottom, top + 26 + remove.frame.height) + 6
+        // The tallest of the no-keys hint and every result line, at most two lines each.
+        let resultSlot = ([testHint.stringValue] + Self.testStatuses.map(statusLine)).map {
+            resultHeight($0, width: valueWidth - Self.spinnerRoom)
+        }.max()!
+        frame.size.height = tallestKeys + max(keysHint.frame.height, 18) + 4 + resultSlot + 4 + 32 + 8
+            + fallback.frame.height + 16
         show(CloudRecognitionSettingsState(isOn: false, hasKeys: false, consent: .notAsked, maskedAPIKey: nil))
     }
 
@@ -304,22 +389,42 @@ struct CloudRecognitionSettingsEnvironment {
     private func layoutKeyRows() {
         let row = keysRow
         var top = row.entryBottom + 6
+        testButton.frame.origin = row.testEntry
         if !savedKeys.isHidden {
+            // Saved: the masked keys, then 测试 and 移除访问密钥 at the row's end; both buttons move under the keys
+            // line together when it does not fit beside them.
             let needed = savedKeys.attributedStringValue.size().width.rounded(.up) + 4
-            let besideRemove = row.width - remove.frame.width - 8 - row.valueX
-            if needed <= besideRemove {
-                savedKeys.frame = NSRect(x: row.valueX, y: row.top + 4, width: besideRemove, height: 18)
+            let buttons = testButton.frame.width + 8 + remove.frame.width
+            let besideButtons = row.width - buttons - 8 - row.valueX
+            if needed <= besideButtons {
+                savedKeys.frame = NSRect(x: row.valueX, y: row.top + 4, width: besideButtons, height: 18)
                 remove.frame.origin = NSPoint(x: row.width - remove.frame.width, y: row.top)
                 top = max(row.entryBottom, row.top + remove.frame.height) + 6
             } else {
                 savedKeys.frame = NSRect(x: row.valueX, y: row.top + 4, width: row.valueWidth, height: 18)
-                remove.frame.origin = NSPoint(x: row.valueX, y: row.top + 26)
+                remove.frame.origin = NSPoint(x: row.valueX + testButton.frame.width + 8, y: row.top + 26)
                 top = remove.frame.maxY + 6
             }
+            testButton.frame.origin = NSPoint(x: remove.frame.minX - 8 - testButton.frame.width, y: remove.frame.minY)
         }
         keysHint.frame.origin.y = top
         keysLearn.frame.origin.y = top
         top = max(keysHint.frame.maxY, keysLearn.frame.maxY) + 4
+        // The no-keys hint, or the result line (with the spinner while testing), under the keychain note.
+        if !testHint.isHidden {
+            testHint.frame = NSRect(x: row.valueX, y: top, width: row.valueWidth,
+                                    height: resultHeight(testHint.stringValue, width: row.valueWidth))
+            top = testHint.frame.maxY + 4
+        }
+        testStatus.isHidden = testStatus.stringValue.isEmpty
+        if !testStatus.isHidden {
+            let inset = testSpinner.isHidden ? 0 : Self.spinnerRoom
+            testSpinner.frame.origin = NSPoint(x: row.valueX, y: top + 2)
+            let width = row.valueWidth - inset
+            testStatus.frame = NSRect(x: row.valueX + inset, y: top, width: width,
+                                      height: resultHeight(testStatus.stringValue, width: width))
+            top = testStatus.frame.maxY + 4
+        }
         message.isHidden = message.stringValue.isEmpty
         if !message.isHidden {
             let height = message.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: row.valueWidth,
@@ -354,7 +459,114 @@ struct CloudRecognitionSettingsEnvironment {
         savedKeys.stringValue = state.maskedAPIKey.map {
             String(format: localize("API Key %1$@ · Secret Key %2$@"), $0, CloudKeyMask.hidden)
         } ?? ""
+        self.state = state
+        showTest()
+    }
+
+    /// The Test button, spinner, result line and hint for the last state read and the running Test.
+    private func showTest() {
+        let hasKeys = state?.hasKeys ?? false
+        let testing = testTask != nil
+        testButton.title = localize(testing ? "Cancel" : "Test")
+        testButton.setAccessibilityLabel(testButton.title)
+        testButton.isEnabled = testing || (state?.canTest ?? false)
+        testHint.isHidden = hasKeys
+        testSpinner.isHidden = !testing
+        if testing { testSpinner.startAnimation(nil) } else { testSpinner.stopAnimation(nil) }
+        let status: CloudRecognitionTestStatus? = testing ? .testing : hasKeys ? state?.test : nil
+        let line = status.map(statusLine) ?? ""
+        testStatus.stringValue = line
+        testStatus.setAccessibilityLabel(line.isEmpty ? nil : line)
+        testStatus.textColor = switch status {
+        case .passed?: NSColor.systemGreen
+        case .testing?, nil: DesignColor.textSecondary.nsColor
+        default: DesignColor.errorText.nsColor
+        }
         layoutKeyRows()
+    }
+
+    /// Room the spinner takes before the 正在测试… line.
+    private static let spinnerRoom: CGFloat = 20
+    private static let testStatuses: [CloudRecognitionTestStatus] = [.testing, .passed, .cloudOff, .undetermined]
+
+    /// The plain words for each Test result (spec #1183 copy table); ✓ and ⚠ are added by `statusLine`.
+    static func message(_ status: CloudRecognitionTestStatus) -> String {
+        switch status {
+        case .testing: "Testing…"
+        case .passed: "Test passed: Baidu returned a text recognition result."
+        case .cloudOff: "Cloud Recognition is off. Nothing was sent."
+        case .undetermined: "Test failed."
+        }
+    }
+
+    /// A Test result as the line shows it: ✓ for a pass, ⚠ for a failure, the words alone while testing.
+    private func statusLine(_ status: CloudRecognitionTestStatus) -> String {
+        let message = localize(Self.message(status))
+        switch status {
+        case .passed: return "✓ " + message
+        case .testing: return message
+        case .cloudOff, .undetermined: return "⚠ " + message
+        }
+    }
+
+    /// How tall a result line or hint is at `width`, as its cell draws it: at most two lines.
+    private func resultHeight(_ text: String, width: CGFloat) -> CGFloat {
+        let cell = testStatus.cell!
+        let line = SettingsHintFit.height(cell, text: "X", width: .greatestFiniteMagnitude)
+        return min(2 * line, SettingsHintFit.height(cell, text: text, width: width))
+    }
+
+    /// The last state read, with `test` as this view now knows it.
+    private func keep(test: CloudRecognitionTestStatus?) {
+        guard let state else { return }
+        self.state = CloudRecognitionSettingsState(isOn: state.isOn, hasKeys: state.hasKeys, consent: state.consent,
+                                                   maskedAPIKey: state.maskedAPIKey, test: test)
+    }
+
+    /// Ends a running Test in this view; the model drops its result itself when a setting changes. The view forgets
+    /// the last result at once, and drops any state read started before now, so an earlier ✓ never comes back
+    /// (fix r1 oM1).
+    private func stopTest() {
+        testID += 1
+        testTask?.cancel()
+        testTask = nil
+        refreshID += 1
+        keep(test: nil)
+    }
+
+    private func settingsClosed() {
+        stopTest()
+        showTest()
+        let model = environment.model
+        let earlier = pendingCancel
+        pendingCancel = Task { [weak self] in
+            await earlier?.value
+            await model.cancelTest()
+            self?.refresh()
+        }
+    }
+
+    @objc private func test(_ sender: NSButton) {
+        if testTask != nil {
+            // 取消: no result line; a late answer is dropped by the model.
+            settingsClosed()
+            return
+        }
+        testID += 1
+        let id = testID
+        let model = environment.model
+        let cancel = pendingCancel
+        testTask = Task { [weak self] in
+            await cancel?.value
+            let status = await model.test()
+            guard let self, id == self.testID else { return }
+            // The button, spinner and result change together the moment the Test ends (fix r1 oL4).
+            self.testTask = nil
+            self.keep(test: status)
+            self.showTest()
+            self.refresh()
+        }
+        showTest()
     }
 
     /// One change at a time: each finishes by reading the model back, so the switch never shows a state the
@@ -373,6 +585,7 @@ struct CloudRecognitionSettingsEnvironment {
     @objc private func changeSwitch(_ sender: NSSwitch) {
         let wantsOn = sender.state == .on
         sender.state = .off
+        stopTest()
         setMessage("")
         perform { [self] in
             guard wantsOn else { await environment.model.disable(); return }
@@ -394,6 +607,7 @@ struct CloudRecognitionSettingsEnvironment {
     @objc private func saveKeys(_ sender: NSButton) {
         let api = apiKey.stringValue
         let secret = secretKey.stringValue
+        stopTest()
         setMessage("")
         perform { [self] in
             do throws(CloudKeyError) {
@@ -409,6 +623,7 @@ struct CloudRecognitionSettingsEnvironment {
     }
 
     @objc private func removeKeys(_ sender: NSButton) {
+        stopTest()
         setMessage("")
         perform { [self] in
             do throws(CloudKeyError) { try await environment.model.removeKeys() }

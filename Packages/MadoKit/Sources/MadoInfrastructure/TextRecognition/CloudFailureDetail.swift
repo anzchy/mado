@@ -5,6 +5,8 @@ import Foundation
 /// (Baidu's error_msg, the OAuth error_description), no keys, no access token, no image and no request URL.
 public struct CloudFailureDetail: Sendable, Equatable {
     public enum Stage: String, Sendable { case token, recognition }
+    /// What the attempt was for: recognising the user's image, or the Settings Test (#1185).
+    public enum Purpose: String, Sendable { case recognition, test }
     /// The closed allowlist of reasons: Baidu's error_code bucket, an RFC 6749 token error name, or a local shape
     /// failure. Anything else Baidu sends becomes `other`.
     public enum Reason: String, Sendable, CaseIterable {
@@ -20,16 +22,26 @@ public struct CloudFailureDetail: Sendable, Equatable {
     public let errorCode: Int?
     public let reason: Reason?
     public let transportError: String?
+    public let purpose: Purpose
 
     public init(stage: Stage, httpStatus: Int? = nil, errorCode: Int? = nil, reason: Reason? = nil,
-                transportError: String? = nil) {
+                transportError: String? = nil, purpose: Purpose = .recognition) {
         self.stage = stage; self.httpStatus = httpStatus; self.errorCode = errorCode; self.reason = reason
-        self.transportError = transportError
+        self.transportError = transportError; self.purpose = purpose
     }
 
-    /// One public log line: `baidu stage=… http=… error_code=… reason=…` or `baidu stage=… transport=…`.
+    /// The same facts, marked as the Settings Test's (fix r1 oL2), so its log line is told apart from recognition's.
+    var forTest: CloudFailureDetail {
+        CloudFailureDetail(stage: stage, httpStatus: httpStatus, errorCode: errorCode, reason: reason,
+                           transportError: transportError, purpose: .test)
+    }
+
+    /// One public log line: `baidu stage=… http=… error_code=… reason=…` or `baidu stage=… transport=…`; a Test's
+    /// line starts `baidu purpose=test`.
     public var logMessage: String {
-        var parts = ["baidu", "stage=\(stage.rawValue)"]
+        var parts = ["baidu"]
+        if purpose == .test { parts.append("purpose=test") }
+        parts.append("stage=\(stage.rawValue)")
         if let httpStatus { parts.append("http=\(httpStatus)") }
         if let errorCode { parts.append("error_code=\(errorCode)") }
         if let reason { parts.append("reason=\(reason.rawValue)") }
