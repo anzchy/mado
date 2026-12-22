@@ -25,7 +25,7 @@
 #   these counts.
 # Every keystroke (typing /clear, its Enter, typing the prompt, its Enter) is guarded (#1005 fix2): right before it,
 # `herdr agent get` must show idle or done and then the visible screen (read last) must show no permission card and
-# the input box holding exactly the expected text with only the footer under it (for the /clear Enter, the slash
+# the input box holding exactly the expected text with no line or only the footer under it (for the /clear Enter, the slash
 # menu with /clear highlighted). A card's default answer is Yes, so an Enter or a typed 1/2 on it approves it, and
 # herdr shows file cards as done, not blocked. A card or a non-idle agy stops the dispatch with nothing more sent:
 # NOT DONE, not counted when it shows at the /clear step, attempt n when it shows later. herdr has no conditional
@@ -315,7 +315,7 @@ def herdr_json(args, error=Refused, timeout=20):
 
 
 class Screen:
-    """The visible agy screen: conversation lines above the input box, the input box text, the footer line."""
+    """The visible agy screen: conversation lines above the input box, the input box text, and an optional footer."""
 
     def __init__(self, text):
         lines = [line.rstrip() for line in ANSI.sub("", text).splitlines()]
@@ -373,11 +373,16 @@ class Screen:
         return any(CARD.search(line) for line in self.lines)
 
     def ready(self, want):
-        """The input box holds exactly `want` (whitespace and verified framing aside, box_text(): agy wraps, #1019) and nothing is under it but the footer (blank
+        """The input box holds exactly `want` (whitespace and verified framing aside, box_text(): agy wraps, #1019) and nothing is under it or only the footer (blank
         lines aside), or, for a typed slash command, agy's slash menu: that command highlighted first, then only other
         command rows and blank lines, then the menu's navigation line. A card replaces the box, so any other
         line under the box means it is not safe to press a key."""
-        if not self.has_box or not self.below or not self.readable or squash(self.input) != squash(want):
+        if not self.has_box or not self.readable or squash(self.input) != squash(want) or self.card():
+            return False
+        # agy 1.5.30+ hides the footer while the box holds text. Keep /clear's menu check below.
+        if not self.below:
+            return not want.startswith("/")
+        if not self.below[-1].lstrip().startswith(("? for shortcuts", "esc to cancel")):
             return False
         # agy's live slash menu (#1007): the highlighted row, other command rows, a blank line, the navigation line.
         rows = [line for line in self.below[:-1] if line.strip()]
@@ -495,8 +500,8 @@ def wait(pane, deadline, done):
 
 def guarded(pane, keys, want, timeout, what):
     """Send one herdr keystroke call (`pane send-text`/`send-keys`) only when reads made right before it show agy idle
-    or done (`agent get`) and then, read last, the visible screen with the input box holding exactly `want` and nothing
-    under it but the footer (or the slash menu with `want` highlighted). A permission card or a non-idle agy stops it:
+    or done (`agent get`) and then, read last, the visible screen with the input box holding exactly `want` and no line
+    or only the footer under it (or the slash menu with `want` highlighted). A permission card or a non-idle agy stops it:
     Stopped, nothing more is sent. herdr has no conditional send, so a window remains between the screen read and the
     keystroke: at least one herdr call plus agy's render lag, unbounded under load (#1005 fix2/fix3)."""
     deadline = time.monotonic() + timeout

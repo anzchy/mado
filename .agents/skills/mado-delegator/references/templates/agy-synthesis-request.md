@@ -30,4 +30,4 @@ Report shape (one line each, at the start of a line, exactly once):
 - `Report-Task: {{REPORT_TASK}}`
 - `STAGE1 gpt=<basename of the gpt-auditor report> opus=<basename of the opus-auditor report>`
 - a finding table: `| # | Source (gpt / opus / both / agy) | Severity | Status (CONFIRMED / REFUTED / UNVERIFIABLE / NEW) | Evidence |`
-- `COUNT C<n> H<n> M<n> L<n> BLOCKING C<n> H<n>` counting the CONFIRMED and NEW findings only
+- exactly one `COUNT     C<n> H<n> M<n> L<n>   BLOCKING C<n> H<n>` line (spaces may be collapsed), counting the CONFIRMED and NEW findings only; write nothing after it

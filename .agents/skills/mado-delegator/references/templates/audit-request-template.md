@@ -48,3 +48,5 @@ Beyond the dimensions, judge these specifically:
   tests discriminate, RED genuine, size rule>
 
 gpt-auditor and opus-auditor each get this request blind and at the same time (stage 1 of three, at most 2 rounds; afterwards agy-auditor, sent by `dispatch-agy-audit.sh`, checks every finding of both reports and writes the one final report the delegator applies). Do not launch the app or run device scripts. Do not run Swift tests in the auditor pane; judge code, original evidence and supplied gate outputs, and identify where a signed device run is still needed. Write ~/.mado/herdr/opus-auditor/opus-<item>-audit-r1.md (gpt-auditor: ~/.mado/herdr/gpt-auditor/gpt-<item>-audit-r1.md) (exactly one `Report-Task:` line) with the report shape's VERDICT / COVERAGE / COUNT block. The delegator reruns owner gates; poll completion is not audit acceptance.
+
+Write exactly one COUNT line in the format `COUNT     C<n> H<n> M<n> L<n>   BLOCKING C<n> H<n>` (spaces may be collapsed); write nothing after that line.
