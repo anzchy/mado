@@ -72,8 +72,9 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
             return .passed
         } catch {
             if error.error == .cancelled { return .cancelled }
-            if let detail = error.detail { onFailure?(detail.forTest) }
-            return .other
+            let result = Self.testResult(for: error)
+            if let detail = error.detail { onFailure?(detail.forTest(result)) }
+            return result
         }
     }
 
@@ -81,7 +82,11 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
     struct Failure: Error {
         let error: TextRecognitionError
         let detail: CloudFailureDetail?
-        init(_ error: TextRecognitionError, _ detail: CloudFailureDetail? = nil) { self.error = error; self.detail = detail }
+        let testResult: BaiduRecognitionTestResult?
+        init(_ error: TextRecognitionError, _ detail: CloudFailureDetail? = nil,
+             testResult: BaiduRecognitionTestResult? = nil) {
+            self.error = error; self.detail = detail; self.testResult = testResult
+        }
     }
 
     private func recognise(upload: Data, credentials: CloudCredentials) async throws(Failure) -> String {
@@ -206,8 +211,14 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
         if Task.isCancelled || error is CancellationError { return Failure(.cancelled) }
         if let failure = error as? Failure { return failure }
         if let urlError = error as? URLError {
-            return urlError.code == .cancelled ? Failure(.cancelled)
-                : Failure(.cloudOffline, CloudFailureDetail(stage: stage, transportError: "URLError \(urlError.code.rawValue)"))
+            if urlError.code == .cancelled { return Failure(.cancelled) }
+            let testResult: BaiduRecognitionTestResult? = switch urlError.code {
+            case .notConnectedToInternet: .offline
+            case .cannotConnectToHost, .cannotFindHost, .timedOut, .dnsLookupFailed: .baiduUnreachable
+            default: nil
+            }
+            return Failure(.cloudOffline, CloudFailureDetail(stage: stage,
+                transportError: "URLError \(urlError.code.rawValue)"), testResult: testResult)
         }
         if let refusal = error as? URLSessionHTTPTransport.Refusal {
             return Failure(.cloudFailure, CloudFailureDetail(stage: stage, transportError: "refused \(refusal)"))
@@ -229,6 +240,26 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
         case 17, 18, 19: .cloudQuota
         default: .cloudFailure
         }
+    }
+
+    /// Settings Test classification is separate from real recognition's fallback buckets.
+    private static func testResult(for failure: Failure) -> BaiduRecognitionTestResult {
+        if let testResult = failure.testResult { return testResult }
+        guard let detail = failure.detail else { return .other }
+        if let code = detail.errorCode {
+            switch code {
+            case 100, 110, 111: return .authenticationFailed
+            case 6: return .noPermission
+            case 17, 19: return .quotaLimitReached
+            case 18: return .tooManyRequests
+            default: return .other
+            }
+        }
+        if detail.stage == .token, [400, 401].contains(detail.httpStatus ?? 0),
+           let reason = detail.reason, reason != .unreadableResponse, reason != .noAccessToken {
+            return .authenticationFailed
+        }
+        return .other
     }
 
     /// The log's reason for a Baidu error_code (#689b dev2): 6 no permission, 17/18/19 quota, 100/110/111 token.
