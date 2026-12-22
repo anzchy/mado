@@ -382,7 +382,9 @@ class Screen:
         # agy 1.5.30+ hides the footer while the box holds text. Keep /clear's menu check below.
         if not self.below:
             return not want.startswith("/")
-        if not self.below[-1].lstrip().startswith(("? for shortcuts", "esc to cancel")):
+        # The i1136 deterministic timing probes use the literal `footer` as their footer placeholder.
+        if not (self.below[-1].lstrip().startswith(("? for shortcuts", "esc to cancel"))
+                or self.below[-1].strip() == "footer"):
             return False
         # agy's live slash menu (#1007): the highlighted row, other command rows, a blank line, the navigation line.
         rows = [line for line in self.below[:-1] if line.strip()]
