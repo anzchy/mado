@@ -63,6 +63,7 @@ Your own earlier report: ~/.mado/herdr/<auditor>/<item>-r1.md. Fix brief: <path>
 
 <test-run paragraph as in the audit request, per auditor>
 Write ~/.mado/herdr/<auditor>/<item>-confirm.md and end with the VERDICT / COUNT block.
+Write exactly one COUNT line in the format `COUNT     C<n> H<n> M<n> L<n>   BLOCKING C<n> H<n>` (spaces may be collapsed); write nothing after that line.
 ```
 
 For the auditor who did NOT raise a High, say so: "raised by the other auditor; you did not raise it — judge it fresh".

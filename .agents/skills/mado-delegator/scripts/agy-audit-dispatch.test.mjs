@@ -15,6 +15,34 @@ import {
   assertRefused, assertConserved, REFUSALS, narrow
 } from './agy-audit-dispatch.helpers.mjs';
 
+test('i1194 footer-hidden input is ready, while unsafe rows and mismatched text refuse', () => {
+  // Execute the production Screen parser against synthetic panes, without starting agy or Herdr.
+  const probe = String.raw`
+import ast, re, sys
+source = open(sys.argv[1], encoding='utf-8').read().split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+tree = ast.parse(source)
+names = {'RULE', 'MODE', 'CARD', 'ANSI', 'FRAME', 'MARKER', 'box_text', 'squash', 'Screen'}
+nodes = [node for node in tree.body if (isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names)
+         or (isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in node.targets))]
+scope = {'re': re}
+exec(compile(ast.Module(body=nodes, type_ignores=[]), sys.argv[1], 'exec'), scope)
+Screen = scope['Screen']
+rule = '────────────────────────────────────────────'
+def pane(value, below=None):
+    return '\n'.join(['Antigravity CLI', rule, '> ' + value, rule, *(below or [])])
+prompt = 'Final audit round i1194 at head abc'
+assert Screen(pane(prompt, ['? for shortcuts     Gemini 4 Neon · medium'])).ready(prompt)
+assert Screen(pane(prompt)).ready(prompt)
+assert not Screen(pane(prompt, ['Requesting permission', '> 1. Yes'])).ready(prompt)
+assert not Screen(pane(prompt, ['unexpected status'])).ready(prompt)
+assert not Screen(pane('other text')).ready(prompt)
+assert not Screen(pane(prompt, ['plan · Gemini 4 Neon · medium'])).ready(prompt)
+`;
+  const r = spawnSync('python3', ['-c', probe, fileURLToPath(new URL('./dispatch-agy-audit.sh', import.meta.url))],
+    { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+});
+
 test('agy dispatch fixture launches at most two Git setup commands per scenario', t => {
   const s = scenario(t);
   assert.ok(s.setupGitLaunches <= 2, `fixture setup launched git ${s.setupGitLaunches} times`);
