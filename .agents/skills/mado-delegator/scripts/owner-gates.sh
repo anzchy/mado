@@ -28,11 +28,16 @@
 # nothing, so an earlier attempt's evidence is never overwritten; rerun with a new prefix such as <prefix>-a2.
 set -u
 here=${0:A:h}
-role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from='' have_rebase=0 node_experiment='' seen_experiment=0
+role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from='' have_rebase=0 node_experiment='' seen_experiment=0 precheck=0
 # #930: --branch <name> (before <worktree>, with or after --role) refuses a worktree that is not on that branch.
-while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from || ${1:-} == --node-experiment ]]; do
+while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from || ${1:-} == --node-experiment || ${1:-} == --precheck ]]; do
   if [[ $1 == --role ]]; then
     role=${2:-} role_source=--role
+  elif [[ $1 == --precheck ]]; then
+    (( precheck == 0 )) || { echo 'owner-gates: repeated --precheck' >&2; exit 2; }
+    precheck=1
+    shift
+    continue
   elif [[ $1 == --branch ]]; then
     expected_branch=${2:-} have_branch=1
   elif [[ $1 == --node-experiment ]]; then
@@ -43,8 +48,9 @@ while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from || $
   fi
   (( $# >= 2 )) && shift 2 || shift 1
 done
-(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
+(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --precheck runs package tests and coverage only; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
+(( precheck && seen_experiment )) && { echo 'owner-gates: --precheck and --node-experiment cannot be combined' >&2; exit 2; }
 # #1164 (#1145 step 2): one Node-lane concurrency for every node --test below. Unset or empty means 4 (measured on the
 # 130-file lane: 1461 s serial, 396-566 s at 4, no failures); anything but 1..8 is refused, never clamped.
 node_concurrency=${OWNER_GATES_NODE_CONCURRENCY:-4}
@@ -65,6 +71,7 @@ if [[ -z $p || $p == . || $p == .. || $p == */* ]]; then
   print -r -- "owner-gates: prefix '$p' is a bare name, not a path (e.g. i1119-r2); choose the directory with MADO_GATES_OUT=<dir>" >&2
   exit 2
 fi
+(( precheck )) && p=$p-precheck
 # #1119 D: one prefix is one run. An earlier run's summary or log under this prefix is evidence (a refusal or a run that
 # died included), so the run is refused before anything is written; use a new prefix (i1119 -> i1119-a2) for another attempt.
 for artifact in summary.txt diff.nul tdd-separation.json \
@@ -148,23 +155,28 @@ role_env=${OWNER_GATES_ROLE:-}
 [[ -n $role_env ]] && print -r -- "owner-gates: warning: OWNER_GATES_ROLE=$role_env ignored; the role is --role (now $role)" >&2
 hl=$wt/scripts/heavy-lock.sh
 export MADO_HEAVY_LOCK_WAIT_SECS=${MADO_HEAVY_LOCK_WAIT_SECS:-3600}
-mb=$(git merge-base "$base" HEAD 2>/dev/null) || refuse "cannot compute merge-base of $base and HEAD"
-# #892 fix1: NUL-delimited raw paths (gate-policy.mjs DIFF_NAME_ARGS); Git's display form quotes non-ASCII paths.
-diff_file=$o/$p-diff.nul
-git diff --name-only -z --no-renames "$mb" HEAD > "$diff_file" || refuse "cannot list gated diff"
-selection=$(node "$here/owner-gates-tools.mjs" select "$diff_file") || refuse "cannot classify gated diff"
-selection_lines=("${(@f)selection}")
-(( ${#selection_lines} == 4 )) && [[ $selection_lines[1] == native=[01] ]] &&
-  [[ $selection_lines[2] == agents=[01] ]] && [[ $selection_lines[3] == tdd=[01] ]] && [[ $selection_lines[4] == node=[01] ]] ||
-  refuse "invalid suite selection; expected native/agents/tdd/node each exactly 0 or 1"
-native=${${(M)${(f)selection}:#native=*}#native=}
-agents=${${(M)${(f)selection}:#agents=*}#agents=}
-tdd=${${(M)${(f)selection}:#tdd=*}#tdd=}
-node_selected=${selection_lines[4]#node=}
-preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0")
-if (( $? != 0 )); then
-  echo "refused: $preflight" >| "$s" || summary_error
-  exit 2
+diff_file='' preflight=''
+if (( precheck )); then
+  native=1
+else
+  mb=$(git merge-base "$base" HEAD 2>/dev/null) || refuse "cannot compute merge-base of $base and HEAD"
+  # #892 fix1: NUL-delimited raw paths (gate-policy.mjs DIFF_NAME_ARGS); Git's display form quotes non-ASCII paths.
+  diff_file=$o/$p-diff.nul
+  git diff --name-only -z --no-renames "$mb" HEAD > "$diff_file" || refuse "cannot list gated diff"
+  selection=$(node "$here/owner-gates-tools.mjs" select "$diff_file") || refuse "cannot classify gated diff"
+  selection_lines=("${(@f)selection}")
+  (( ${#selection_lines} == 4 )) && [[ $selection_lines[1] == native=[01] ]] &&
+    [[ $selection_lines[2] == agents=[01] ]] && [[ $selection_lines[3] == tdd=[01] ]] && [[ $selection_lines[4] == node=[01] ]] ||
+    refuse "invalid suite selection; expected native/agents/tdd/node each exactly 0 or 1"
+  native=${${(M)${(f)selection}:#native=*}#native=}
+  agents=${${(M)${(f)selection}:#agents=*}#agents=}
+  tdd=${${(M)${(f)selection}:#tdd=*}#tdd=}
+  node_selected=${selection_lines[4]#node=}
+  preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0")
+  if (( $? != 0 )); then
+    echo "refused: $preflight" >| "$s" || summary_error
+    exit 2
+  fi
 fi
 # #760: machine facts before any lane. Over a threshold (OWNER_GATES_MAX_LOAD, OWNER_GATES_MIN_MEM_FREE,
 # OWNER_GATES_MAX_PRESSURE; defaults in owner-gates-tools.mjs) the run is refused with exit 2: no evidence, not a red lane.
@@ -212,6 +224,7 @@ node_version_lines() {
   return 0
 }
 echo "head=$(git rev-parse HEAD)" >| $s || summary_error
+if (( precheck )); then echo 'mode=precheck' >> $s || summary_error; fi
 echo "role=$role" >> $s || summary_error
 # #898 fix2 (opus L-new-1): the default stays delegator (#892); this line says whether --role was passed, so a run without
 # --role (anyone's) is visibly not a `--role delegator` run. Only the delegator's own run is binding.
@@ -249,6 +262,12 @@ if (( native )); then
 grep -E '^(coverage failed after|Package:|Coverage gate:|Invalid coverage evidence:|- shard=|Uncovered locations:)' $o/$p-lcov.log | tr '\n' ' ' >> $s || summary_error
 awk '/^Uncovered locations:/{section=1;next} /^Large LLVM counters/{section=0} section && /^- /{print}' $o/$p-lcov.log | tr '\n' ' ' >> $s || summary_error
 echo >> $s || summary_error
+fi
+if (( precheck )); then
+  grep -E 'Test run with .* tests' "$o/$p-swift.log" | tail -1 >> "$s" || true
+  echo PRECHECK_DONE >> "$s" || summary_error
+  cat "$s" || summary_error
+  exit $failed
 fi
 $hl xcodegen generate > $o/$p-xcodegen.log 2>&1; lane_result xcodegen $?
 app_facing='^(App/|AppTests/|project\.yml$|Packages/MadoKit/Sources/MadoMacUI/)'
