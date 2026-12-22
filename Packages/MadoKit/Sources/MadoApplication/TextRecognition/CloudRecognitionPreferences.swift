@@ -120,7 +120,12 @@ public actor CloudRecognitionSettingsModel {
         testStatus = switch result {
         case _ where Task.isCancelled, .cancelled: nil
         case .passed: .passed
-        case .authenticationFailed, .noPermission, .quotaLimitReached, .tooManyRequests, .baiduUnreachable, .offline: .undetermined
+        case .authenticationFailed: .authenticationFailed
+        case .noPermission: .noPermission
+        case .quotaLimitReached: .quotaLimitReached
+        case .tooManyRequests: .tooManyRequests
+        case .baiduUnreachable: .baiduUnreachable
+        case .offline: .offline
         case .other: .undetermined
         }
         return testStatus
