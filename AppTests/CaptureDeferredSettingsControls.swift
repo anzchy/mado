@@ -13,11 +13,18 @@ import AppKit
         "settings.capture.shortcut-table", "settings.capture.shortcut-restore",
     ]
 
+    /// Live controls disabled until what they need is saved, with a hint that says so (#1185, spec #1183: Test
+    /// without saved Baidu keys, 「填写并保存 API Key 和 Secret Key 后可测试。」). Not 「即将推出」.
+    static let preconditionDisabled: Set<String> = ["settings.capture.ocr-test"]
+
+    /// Every live control that may be disabled by the state it shows.
+    static var stateDependent: Set<String> { barDependent.union(preconditionDisabled) }
+
     static func unexpectedDisabledIDs(_ controls: [NSControl]) -> [String] {
         controls.filter { !$0.isEnabled }.compactMap { control in
             let id = control.accessibilityIdentifier()
             guard !id.isEmpty else { return "(unidentified disabled control)" }
-            return tickets[id] == nil && !barDependent.contains(id) ? id : nil
+            return tickets[id] == nil && !stateDependent.contains(id) ? id : nil
         }
     }
 }

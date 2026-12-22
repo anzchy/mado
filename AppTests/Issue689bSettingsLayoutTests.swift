@@ -87,9 +87,12 @@ func issue689bEmptyErrorSlotTakesNoSpace(_ locale: String) async throws {
     let message = try find("settings.capture.ocr-message", in: panel, as: NSTextField.self)
     let fallback = try find("settings.capture.ocr-fallback-hint", in: panel, as: NSTextField.self)
     let group = try find("settings.capture.ocr", in: panel)
-    // No message: the slot is hidden and the fallback note follows the keys note directly.
+    // No message: the slot is hidden and the fallback note follows the last note directly: the keys note, or under it
+    // the no-keys Test hint (#1185, state 35 `scroll=ocr`).
+    let testHint = try find("settings.capture.ocr-test-hint", in: panel, as: NSTextField.self)
+    let lastNote = testHint.isHidden ? hint.frame.maxY : max(hint.frame.maxY, testHint.frame.maxY)
     #expect(message.stringValue.isEmpty && message.isHidden)
-    #expect(fallback.frame.minY - hint.frame.maxY <= 12, "gap \(fallback.frame.minY - hint.frame.maxY)")
+    #expect(fallback.frame.minY - lastNote <= 12, "gap \(fallback.frame.minY - lastNote)")
     // A message shows between the two notes, whole, and pushes the fallback note down inside the group.
     let toggle = try find("settings.capture.ocr-cloud", in: panel, as: NSSwitch.self)
     toggle.state = .on
