@@ -106,8 +106,12 @@ struct CloudRecognitionSettingsEnvironment {
     /// nothing.
     private var testTask: Task<Void, Never>?
     private var testID = 0
+    /// The model's cancel after 取消 or closing Settings; a Test started later waits for it, so that cancel cannot
+    /// clear the newer Test (fix r1 gM2).
+    private var pendingCancel: Task<Void, Never>?
     private var state: CloudRecognitionSettingsState?
-    private var closeObserver: NSObjectProtocol?
+    /// Read only on the main actor and in `deinit`, after every other reference is gone.
+    nonisolated(unsafe) private var closeObserver: NSObjectProtocol?
     /// The 访问密钥 row's geometry, for `layoutKeyRows()`. `testEntry` is Test's place without keys.
     private var keysRow = (top: CGFloat(0), valueX: CGFloat(0), valueWidth: CGFloat(0), width: CGFloat(0),
                            entryBottom: CGFloat(0), testEntry: NSPoint.zero)
@@ -134,6 +138,10 @@ struct CloudRecognitionSettingsEnvironment {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var isFlipped: Bool { true }
+
+    deinit {
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+    }
 
     /// The panel calls this after it recalculates the window's key view loop. The keys row runs fields (or nothing,
     /// when saved) → 保存 → Test → 移除访问密钥, then on to whatever the window put after the row (D6).
@@ -508,18 +516,31 @@ struct CloudRecognitionSettingsEnvironment {
         return min(2 * line, SettingsHintFit.height(cell, text: text, width: width))
     }
 
-    /// Ends a running Test in this view; the model drops its result itself when a setting changes.
+    /// The last state read, with `test` as this view now knows it.
+    private func keep(test: CloudRecognitionTestStatus?) {
+        guard let state else { return }
+        self.state = CloudRecognitionSettingsState(isOn: state.isOn, hasKeys: state.hasKeys, consent: state.consent,
+                                                   maskedAPIKey: state.maskedAPIKey, test: test)
+    }
+
+    /// Ends a running Test in this view; the model drops its result itself when a setting changes. The view forgets
+    /// the last result at once, and drops any state read started before now, so an earlier ✓ never comes back
+    /// (fix r1 oM1).
     private func stopTest() {
         testID += 1
         testTask?.cancel()
         testTask = nil
+        refreshID += 1
+        keep(test: nil)
     }
 
     private func settingsClosed() {
         stopTest()
         showTest()
         let model = environment.model
-        Task { [weak self] in
+        let earlier = pendingCancel
+        pendingCancel = Task { [weak self] in
+            await earlier?.value
             await model.cancelTest()
             self?.refresh()
         }
@@ -534,10 +555,15 @@ struct CloudRecognitionSettingsEnvironment {
         testID += 1
         let id = testID
         let model = environment.model
+        let cancel = pendingCancel
         testTask = Task { [weak self] in
-            _ = await model.test()
+            await cancel?.value
+            let status = await model.test()
             guard let self, id == self.testID else { return }
+            // The button, spinner and result change together the moment the Test ends (fix r1 oL4).
             self.testTask = nil
+            self.keep(test: status)
+            self.showTest()
             self.refresh()
         }
         showTest()

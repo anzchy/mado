@@ -19,24 +19,43 @@ private actor Secrets1185: CloudSecretStorePort {
 private actor Preferences1185: CloudRecognitionPreferencePort {
     var enabled = false
     var record: CloudRecognitionConsentRecord?
-    func isEnabled() async -> Bool { enabled }
+    /// With `holdReads`, each switch read waits for `releaseReads()`: the view's state read after a Test ends.
+    private var holdReads = false
+    private var heldReads: [CheckedContinuation<Void, Never>] = []
+    func isEnabled() async -> Bool {
+        if holdReads { await withCheckedContinuation { heldReads.append($0) } }
+        return enabled
+    }
     func setEnabled(_ enabled: Bool) async { self.enabled = enabled }
     func consentRecord() async -> CloudRecognitionConsentRecord? { record }
     func setConsentRecord(_ record: CloudRecognitionConsentRecord) async { self.record = record }
+    func hold() { holdReads = true }
+    var held: Int { heldReads.count }
+    func releaseReads() { holdReads = false; heldReads.forEach { $0.resume() }; heldReads = [] }
 }
 
 /// Stands in for Baidu: records each call; with `hold`, a call waits for `release()`.
 private actor Runner1185: BaiduRecognitionTestRunning {
     private(set) var calls = 0
+    /// Runs that were cancelled when they would have asked Baidu.
+    private(set) var cancelled = 0
     var result: BaiduRecognitionTestResult = .passed
     var hold = false
+    /// Hold only the first call (a rapid restart's second Test answers at once).
+    var holdFirstOnly = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
     func runTest(credentials: CloudCredentials) async -> BaiduRecognitionTestResult {
         calls += 1
-        if hold { await withCheckedContinuation { waiting.append($0) } }
-        return Task.isCancelled ? .cancelled : result
+        if hold && (!holdFirstOnly || calls == 1) { await withCheckedContinuation { waiting.append($0) } }
+        if Task.isCancelled {
+            cancelled += 1
+            return .cancelled
+        }
+        return result
     }
-    func set(_ result: BaiduRecognitionTestResult, hold: Bool = false) { self.result = result; self.hold = hold }
+    func set(_ result: BaiduRecognitionTestResult, hold: Bool = false, firstOnly: Bool = false) {
+        self.result = result; self.hold = hold; holdFirstOnly = firstOnly
+    }
     func release() { waiting.forEach { $0.resume() }; waiting = [] }
 }
 
@@ -76,7 +95,9 @@ private actor BarOff1185: CaptureBarPreferencePort {
 }
 
 /// `keys`: saved before the window opens; `on`: consent given and the switch on.
-@MainActor private func fixture1185(_ locale: String, keys: Bool = true, on: Bool = true) async throws -> Fixture1185 {
+/// `consent`: the consent alert's answer (nil: the alert is never answered).
+@MainActor private func fixture1185(_ locale: String, keys: Bool = true, on: Bool = true,
+                                    consent: Bool? = nil) async throws -> Fixture1185 {
     let catalog = locale == "en" ? [:] : try captureCatalog(locale)
     let preferences = Preferences1185()
     let runner = Runner1185()
@@ -90,7 +111,9 @@ private actor BarOff1185: CaptureBarPreferencePort {
         appearanceAdapter: WindowAppearanceAdapter(preferencesStore: display), preferencesStore: display,
         defaults: UserDefaults(suiteName: "issue1185-\(UUID().uuidString)")!, capturePreferences: BarOff1185(),
         captureLocalize: { catalog[$0] ?? $0 },
-        cloudRecognition: CloudRecognitionSettingsEnvironment(model: model, presentConsent: { _, _, _ in }),
+        cloudRecognition: CloudRecognitionSettingsEnvironment(model: model, presentConsent: { _, _, answer in
+            if let consent { answer(consent) }
+        }),
         openURL: { _ in })
     panel.select(.capture)
     let f = Fixture1185(panel: panel, model: model, runner: runner, preferences: preferences, locale: locale)
@@ -304,4 +327,124 @@ func issue1185D6KeyViewLoopRunsKeysThenTestThenRemove(_ keys: Bool) async throws
     #expect(test.nextKeyView === remove)
     #expect(remove.nextKeyView != nil)
     #expect(![apiKey, secretKey, save, test, remove, service].contains { $0 === remove.nextKeyView })
+}
+
+// MARK: - Fix round 1 (oM1, gM2, oL4, gM3): ordering against cancel, close and restart
+
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["cancel", "close"])
+func issue1185StoppingARetestNeverShowsTheEarlierResult(_ stop: String) async throws {
+    // oM1: Test → ✓, Test again, then 取消 (or close Settings): the earlier ✓ must not come back, not even briefly.
+    let f = try await fixture1185("zh-Hans")
+    defer { f.panel.window.close() }
+    try f.click("settings.capture.ocr-test")
+    try await waitUntil { (try? f.line) == "✓ 测试成功，百度已返回文字识别结果。" }
+    await f.runner.set(.passed, hold: true)
+    try f.click("settings.capture.ocr-test")
+    try await waitUntil { await f.runner.calls == 2 }
+    #expect(try f.line == "正在测试…")
+    if stop == "cancel" { try f.click("settings.capture.ocr-test") } else { f.panel.window.close() }
+    // Checked in the same main-actor turn as the click, before any model answer could arrive.
+    #expect(try f.line.isEmpty)
+    #expect(try f.test.title == "测试")
+    await f.runner.release()
+    try await waitUntil { await f.model.state().test == nil }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(try f.line.isEmpty)
+    #expect(await f.runner.cancelled == 1)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1185AFinishedTestShowsTestAndItsResultAtOnce() async throws {
+    // oL4: the moment the Test ends the button reads 测试 again with the result, without waiting for another read of
+    // the settings; so a click never meets a 取消 that would start a Test instead.
+    let f = try await fixture1185("zh-Hans")
+    defer { f.panel.window.close() }
+    await f.runner.set(.passed, hold: true)
+    try f.click("settings.capture.ocr-test")
+    try await waitUntil { await f.runner.calls == 1 }
+    await f.preferences.hold()
+    await f.runner.release()
+    try await waitUntil { await f.preferences.held >= 1 }
+    #expect(try f.test.title == "测试")
+    #expect(try f.line == "✓ 测试成功，百度已返回文字识别结果。")
+    #expect(try f.spinner.isHidden)
+    await f.preferences.releaseReads()
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(try f.line == "✓ 测试成功，百度已返回文字识别结果。")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1185CancelThenTestAtOnceShowsTheNewTestsResult() async throws {
+    // gM2: 取消 then 测试 with no pause; the cancel must not clear the Test started after it.
+    let f = try await fixture1185("zh-Hans")
+    defer { f.panel.window.close() }
+    await f.runner.set(.passed, hold: true, firstOnly: true)
+    try f.click("settings.capture.ocr-test")
+    try await waitUntil { await f.runner.calls == 1 }
+    try f.click("settings.capture.ocr-test")
+    try f.click("settings.capture.ocr-test")
+    #expect(try f.test.title == "取消")
+    await f.runner.release()
+    try await waitUntil { (try? f.line) == "✓ 测试成功，百度已返回文字识别结果。" }
+    #expect(await f.runner.calls == 2)
+    #expect(await f.runner.cancelled == 1)
+    #expect(try f.test.title == "测试")
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(try f.line == "✓ 测试成功，百度已返回文字识别结果。")
+    #expect(await f.model.state().test == .passed)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1185DoubleClickStartsAndCancels() async throws {
+    // gM3: two clicks in a row: the second reads 取消 and cancels; nothing is shown and no Test keeps running.
+    let f = try await fixture1185("zh-Hans")
+    defer { f.panel.window.close() }
+    await f.runner.set(.passed, hold: true)
+    try f.click("settings.capture.ocr-test")
+    try f.click("settings.capture.ocr-test")
+    #expect(try f.test.title == "测试")
+    #expect(try f.line.isEmpty)
+    try await Task.sleep(for: .milliseconds(50))
+    await f.runner.release()
+    try await waitUntil { await f.model.state().test == nil }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(try f.line.isEmpty)
+    #expect(try f.test.title == "测试")
+    #expect(await f.runner.calls - f.runner.cancelled == 0)
+}
+
+/// gM3: what can change from outside the Test button while a Test runs.
+enum Issue1185UIChange: String, CaseIterable, CustomTestStringConvertible {
+    case saveKeys, removeKeys, consentAlert
+    var testDescription: String { rawValue }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: Issue1185UIChange.allCases)
+func issue1185ChangesDuringATestLeaveNoResult(_ change: Issue1185UIChange) async throws {
+    let f = try await fixture1185("zh-Hans", consent: true)
+    defer { f.panel.window.close() }
+    await f.runner.set(.passed, hold: true)
+    try f.click("settings.capture.ocr-test")
+    try await waitUntil { await f.runner.calls == 1 }
+    switch change {
+    case .saveKeys:
+        // New keys saved while the old pair is being tested (the model's save, as the keys row would call it).
+        try await f.model.saveKeys(apiKey: "AKNEWNEWNEW1", secretKey: "SK-new")
+    case .removeKeys:
+        try f.click("settings.capture.ocr-remove")
+        try await waitUntil { (try? f.view("settings.capture.ocr-pill").isHidden) == false }
+    case .consentAlert:
+        // Consent withdrawn, then the switch turned on again: the consent alert is answered yes mid-Test.
+        _ = await f.model.answerConsent(granted: false)
+        let toggle = try f.view("settings.capture.ocr-cloud", as: NSSwitch.self)
+        toggle.state = .on
+        toggle.sendAction(toggle.action, to: toggle.target)
+        try await waitUntil { await f.model.state().isOn }
+    }
+    await f.runner.release()
+    try await waitUntil { (try? f.test.title) == "测试" }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(try f.line.isEmpty)
+    #expect(await f.runner.cancelled == 1)
+    #expect(await f.model.state().test == nil)
 }
