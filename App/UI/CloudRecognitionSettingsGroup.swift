@@ -487,7 +487,10 @@ struct CloudRecognitionSettingsEnvironment {
 
     /// Room the spinner takes before the 正在测试… line.
     private static let spinnerRoom: CGFloat = 20
-    private static let testStatuses: [CloudRecognitionTestStatus] = [.testing, .passed, .cloudOff, .undetermined]
+    private static let testStatuses: [CloudRecognitionTestStatus] = [
+        .testing, .passed, .authenticationFailed, .noPermission, .quotaLimitReached,
+        .tooManyRequests, .baiduUnreachable, .offline, .cloudOff, .undetermined
+    ]
 
     /// The plain words for each Test result (spec #1183 copy table); ✓ and ⚠ are added by `statusLine`.
     static func message(_ status: CloudRecognitionTestStatus) -> String {
@@ -495,7 +498,12 @@ struct CloudRecognitionSettingsEnvironment {
         case .testing: "Testing…"
         case .passed: "Test passed: Baidu returned a text recognition result."
         case .cloudOff: "Cloud Recognition is off. Nothing was sent."
-        case .authenticationFailed, .noPermission, .quotaLimitReached, .tooManyRequests, .baiduUnreachable, .offline: "Test failed."
+        case .authenticationFailed: "Authentication failed. Check the API Key and Secret Key."
+        case .noPermission: "No permission. Check that “General Text Recognition” is enabled in the Baidu AI Cloud console."
+        case .quotaLimitReached: "Quota limit reached. Check the Baidu AI Cloud console."
+        case .tooManyRequests: "Too many requests. Try again in a moment."
+        case .baiduUnreachable: "Can’t reach Baidu’s service. Check the network or try again."
+        case .offline: "Can't connect to the internet. Check the network and try again."
         case .undetermined: "Test failed."
         }
     }
