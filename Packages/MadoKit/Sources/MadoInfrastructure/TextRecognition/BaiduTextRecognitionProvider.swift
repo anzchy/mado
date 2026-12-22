@@ -45,7 +45,37 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
         }
     }
 
-    public func runTest(credentials: CloudCredentials) async -> BaiduRecognitionTestResult { .cancelled }  // Stub-For: i1185-WI-2
+    /// The Settings Test (#1185, spec #1183): a fresh token with `credentials` that neither reads nor replaces the
+    /// cached one (owner 「Test 总是重新取令牌」), then the built-in sample, never a caller's image, to the standard
+    /// endpoint. At least one recognised word passes (「识别到任意文字即通过」); anything else is `other`, logged through
+    /// `onFailure` like a recognition attempt (stage, HTTP status, error_code, reason; never keys, token, image or
+    /// body).
+    public func runTest(credentials: CloudCredentials) async -> BaiduRecognitionTestResult {
+        do throws(Failure) {
+            if Task.isCancelled { throw Failure(.cancelled) }
+            let accessToken = try await Self.requestToken(for: credentials, transport: transport, now: now).value
+            if Task.isCancelled { throw Failure(.cancelled) }
+            let response = try await send(Self.recognitionRequest(upload: BaiduTextRecognitionSample.png,
+                                                                  accessToken: accessToken))
+            if Task.isCancelled { throw Failure(.cancelled) }
+            let payload = try Self.object(response, stage: .recognition)
+            if let code = payload["error_code"] as? Int {
+                throw Failure(Self.map(code), CloudFailureDetail(stage: .recognition, httpStatus: response.statusCode,
+                                                                 errorCode: code, reason: Self.reason(code)))
+            }
+            let words = (payload["words_result"] as? [[String: Any]] ?? []).compactMap { $0["words"] as? String }
+            guard response.statusCode == 200,
+                  words.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                throw Failure(.cloudFailure, CloudFailureDetail(stage: .recognition, httpStatus: response.statusCode,
+                                                                reason: .noWordsResult))
+            }
+            return .passed
+        } catch {
+            if error.error == .cancelled { return .cancelled }
+            if let detail = error.detail { onFailure?(detail) }
+            return .other
+        }
+    }
 
     /// A failed attempt: the error the service sees, and what Baidu or the network said (none for a cancellation).
     struct Failure: Error {
@@ -57,13 +87,7 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
     private func recognise(upload: Data, credentials: CloudCredentials) async throws(Failure) -> String {
         let accessToken = try await accessToken(for: credentials)
         if Task.isCancelled { throw Failure(.cancelled) }
-        var parts = URLComponents(string: Self.recognitionEndpoint)!
-        parts.queryItems = [URLQueryItem(name: "access_token", value: accessToken)]
-        var request = URLRequest(url: parts.url!)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data("image=\(Self.form(upload.base64EncodedString()))".utf8)
-        let response = try await send(request)
+        let response = try await send(Self.recognitionRequest(upload: upload, accessToken: accessToken))
         if Task.isCancelled { throw Failure(.cancelled) }
         let payload = try Self.object(response, stage: .recognition)
         if let code = payload["error_code"] as? Int {
@@ -104,28 +128,8 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
         let transport = self.transport
         let now = self.now
         let task = Task<(String, Date), Error> {
-            var request = URLRequest(url: URL(string: Self.tokenEndpoint)!)
-            request.httpMethod = "POST"
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            request.httpBody = Data("grant_type=client_credentials&client_id=\(Self.form(credentials.apiKey))&client_secret=\(Self.form(credentials.secretKey))".utf8)
-            let response: HTTPResponse
-            do { response = try await transport.send(request, to: .baiduOCR) }
-            catch { throw Self.transportFailure(error, stage: .token) }
-            try Self.refuseRedirect(response, stage: .token)
-            let payload = try Self.object(response, stage: .token)
-            if payload["error"] != nil || payload["error_code"] != nil {
-                // Baidu's OAuth answer is {error, error_description}; its API errors are {error_code, error_msg}. Only
-                // the numeric code or an RFC 6749 error name is kept; the server's text is dropped.
-                let code = payload["error_code"] as? Int
-                throw Failure(.cloudAuth, CloudFailureDetail(stage: .token, httpStatus: response.statusCode, errorCode: code,
-                    reason: code.map(Self.reason) ?? Self.oauthReason(payload["error"])))
-            }
-            guard response.statusCode == 200, let value = payload["access_token"] as? String,
-                  !value.isEmpty, let lifetime = payload["expires_in"] as? Double, lifetime > 0 else {
-                throw Failure(.cloudAuth, CloudFailureDetail(stage: .token, httpStatus: response.statusCode,
-                                                             reason: .noAccessToken))
-            }
-            return (value, now().addingTimeInterval(lifetime))
+            let token = try await Self.requestToken(for: credentials, transport: transport, now: now)
+            return (token.value, token.expires)
         }
         let taskID = UUID()
         tokenTask = (taskID, credentials, task)
@@ -141,6 +145,44 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
             if tokenTask?.id == taskID { tokenTask = nil }
             throw Self.transportFailure(error, stage: .token)
         }
+    }
+
+    /// One token request with `credentials`; the cache is the caller's business.
+    private static func requestToken(for credentials: CloudCredentials, transport: any HTTPTransport,
+                                     now: @Sendable () -> Date) async throws(Failure) -> (value: String, expires: Date) {
+        var request = URLRequest(url: URL(string: tokenEndpoint)!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("grant_type=client_credentials&client_id=\(form(credentials.apiKey))&client_secret=\(form(credentials.secretKey))".utf8)
+        let response: HTTPResponse
+        do { response = try await transport.send(request, to: .baiduOCR) }
+        catch { throw transportFailure(error, stage: .token) }
+        try refuseRedirect(response, stage: .token)
+        let payload = try object(response, stage: .token)
+        if payload["error"] != nil || payload["error_code"] != nil {
+            // Baidu's OAuth answer is {error, error_description}; its API errors are {error_code, error_msg}. Only
+            // the numeric code or an RFC 6749 error name is kept; the server's text is dropped.
+            let code = payload["error_code"] as? Int
+            throw Failure(.cloudAuth, CloudFailureDetail(stage: .token, httpStatus: response.statusCode, errorCode: code,
+                reason: code.map(reason) ?? oauthReason(payload["error"])))
+        }
+        guard response.statusCode == 200, let value = payload["access_token"] as? String,
+              !value.isEmpty, let lifetime = payload["expires_in"] as? Double, lifetime > 0 else {
+            throw Failure(.cloudAuth, CloudFailureDetail(stage: .token, httpStatus: response.statusCode,
+                                                         reason: .noAccessToken))
+        }
+        return (value, now().addingTimeInterval(lifetime))
+    }
+
+    /// The standard general-text request for `upload` (#831).
+    private static func recognitionRequest(upload: Data, accessToken: String) -> URLRequest {
+        var parts = URLComponents(string: recognitionEndpoint)!
+        parts.queryItems = [URLQueryItem(name: "access_token", value: accessToken)]
+        var request = URLRequest(url: parts.url!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("image=\(form(upload.base64EncodedString()))".utf8)
+        return request
     }
 
     private func send(_ request: URLRequest) async throws(Failure) -> HTTPResponse {
