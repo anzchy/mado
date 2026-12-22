@@ -97,8 +97,10 @@ If a needed change crosses a fence: stop, propose the minimal hunk, ask in your 
   was test-first.
 
 ## Gates
+Run this branch's `.agents/skills/mado-delegator/scripts/owner-gates.sh --precheck <worktree> <head-sha> <prefix>` first on a clean committed head, after `git diff --check`. It runs the package tests and coverage gate under their existing heavy locks, including for tooling-only diffs. Read its `swift=` and `lcov=` lines; its `<prefix>-precheck-*` artifacts, `mode=precheck` line and `PRECHECK_DONE` final line distinguish it from the full run. The pre-check is not a PR Gates row; the full run is binding evidence. Give the full run its own fresh prefix.
+
 Follow `.agents/skills/mado-verify/SKILL.md` step 1: a clean worktree at the committed head, `git diff --check`, then
-this branch's `.agents/skills/mado-delegator/scripts/owner-gates.sh <worktree> <head-sha> <prefix>` (Swift, coverage,
+this branch's `.agents/skills/mado-delegator/scripts/owner-gates.sh --role implementer <worktree> <head-sha> <prefix>` (Swift, coverage,
 xcodegen, unsigned build, the full App tests when the change is App-facing, node, ledger, diff check, design). Known
 flakes: only the two-rerun procedure in step 1. Set `MADO_GATES_OUT=<your pane directory>` so your logs stay out of the
 delegator's directory; `<prefix>` is a bare name (no `/`), and every rerun takes a new prefix (`<prefix>-a2`): the script

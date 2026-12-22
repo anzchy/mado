@@ -18,6 +18,17 @@ const step1 = skill.slice(skill.indexOf('## 1. Gate ladder'), skill.indexOf('## 
 const has = (text, re, label) => assert.ok(re.test(text), `${label}: expected ${re}`);
 const lacks = (text, re, label) => assert.ok(!re.test(text), `${label}: unexpected ${re}`);
 
+test('#1192 verification guide and brief run the pre-check before the full gates', () => {
+  const brief = read('.agents/skills/mado-delegator/references/templates/brief-template.md');
+  const precheck = /owner-gates\.sh --precheck <worktree> <head-sha> <prefix>/;
+  has(step1, precheck, 'SKILL.md step 1');
+  has(brief.slice(brief.indexOf('## Gates'), brief.indexOf('## Verify')), precheck, 'brief Gates');
+  assert.ok(step1.indexOf('owner-gates.sh --precheck') < step1.indexOf('owner-gates.sh --role implementer'));
+  assert.ok(brief.indexOf('owner-gates.sh --precheck') < brief.indexOf('owner-gates.sh --role implementer'));
+  has(step1, /pre-check.*(?:not|never).*PR Gates row/i, 'SKILL.md pre-check evidence warning');
+  has(brief, /pre-check.*(?:not|never).*PR Gates row/i, 'brief pre-check evidence warning');
+});
+
 // Every `lane_result` call outside comments and the function definition, in any position (`then lane_result …`,
 // `&& lane_result …`); a name that is not a literal lane (quoted, a variable) throws instead of being skipped.
 export function ownerLanes(script) {
