@@ -34,8 +34,14 @@ public struct CloudRecognitionSettingsState: Equatable, Sendable {
     public let hasKeys: Bool
     public let consent: CloudRecognitionConsent
     public let maskedAPIKey: String?
-    public init(isOn: Bool, hasKeys: Bool, consent: CloudRecognitionConsent, maskedAPIKey: String?) {
+    /// The last Test's status (#1185); nil when none ran since the last change, or it was cancelled.
+    public let test: CloudRecognitionTestStatus?
+    /// Saved keys: Test is enabled (it tests only what is saved).
+    public var canTest: Bool { hasKeys }
+    public init(isOn: Bool, hasKeys: Bool, consent: CloudRecognitionConsent, maskedAPIKey: String?,
+                test: CloudRecognitionTestStatus? = nil) {
         self.isOn = isOn; self.hasKeys = hasKeys; self.consent = consent; self.maskedAPIKey = maskedAPIKey
+        self.test = test
     }
 }
 
@@ -45,13 +51,19 @@ public struct CloudRecognitionSettingsModel: Sendable {
     private let preferences: any CloudRecognitionPreferencePort
     private let keys: BaiduCloudCredentialStore
     private let now: @Sendable () -> Date
+    private let testRunner: (any BaiduRecognitionTestRunning)?
 
     public init(preferences: any CloudRecognitionPreferencePort, keys: BaiduCloudCredentialStore,
-                now: @escaping @Sendable () -> Date = Date.init) {
+                testRunner: (any BaiduRecognitionTestRunning)? = nil, now: @escaping @Sendable () -> Date = Date.init) {
         self.preferences = preferences
         self.keys = keys
+        self.testRunner = testRunner
         self.now = now
     }
+
+    public func test() async -> CloudRecognitionTestStatus? { nil }  // Stub-For: i1185-WI-1
+
+    public func cancelTest() async {}  // Stub-For: i1185-WI-1
 
     public func state() async -> CloudRecognitionSettingsState {
         let credentials = await keys.credentials()
