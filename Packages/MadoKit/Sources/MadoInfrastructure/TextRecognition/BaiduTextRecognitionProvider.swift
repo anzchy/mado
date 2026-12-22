@@ -72,7 +72,7 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
             return .passed
         } catch {
             if error.error == .cancelled { return .cancelled }
-            if let detail = error.detail { onFailure?(detail) }
+            if let detail = error.detail { onFailure?(detail.forTest) }
             return .other
         }
     }

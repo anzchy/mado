@@ -165,7 +165,11 @@ func issue1185AnyOtherAnswerIsOtherWithABoundedDiagnostic(_ failure: Issue1185Fa
     let provider = BaiduTextRecognitionProvider(transport: http, onFailure: { log.append($0) })
     #expect(await provider.runTest(credentials: keys) == .other)
     #expect(await http.requests.count == failure.responses.count)
-    #expect(log.details == [failure.detail])
+    // Fix r1 oL2: the same bounded detail, marked as a Test's.
+    let detail = failure.detail
+    #expect(log.details == [CloudFailureDetail(stage: detail.stage, httpStatus: detail.httpStatus,
+                                               errorCode: detail.errorCode, reason: detail.reason,
+                                               transportError: detail.transportError, purpose: .test)])
     // Only stage, class, HTTP status and error_code (or a transport code): never keys, token, image or body.
     let line = try #require(log.details.first).logMessage
     let sample = BaiduTextRecognitionSample.png.base64EncodedString()

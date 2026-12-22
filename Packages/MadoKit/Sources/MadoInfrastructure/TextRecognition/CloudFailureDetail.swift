@@ -30,9 +30,18 @@ public struct CloudFailureDetail: Sendable, Equatable {
         self.transportError = transportError; self.purpose = purpose
     }
 
-    /// One public log line: `baidu stage=… http=… error_code=… reason=…` or `baidu stage=… transport=…`.
+    /// The same facts, marked as the Settings Test's (fix r1 oL2), so its log line is told apart from recognition's.
+    var forTest: CloudFailureDetail {
+        CloudFailureDetail(stage: stage, httpStatus: httpStatus, errorCode: errorCode, reason: reason,
+                           transportError: transportError, purpose: .test)
+    }
+
+    /// One public log line: `baidu stage=… http=… error_code=… reason=…` or `baidu stage=… transport=…`; a Test's
+    /// line starts `baidu purpose=test`.
     public var logMessage: String {
-        var parts = ["baidu", "stage=\(stage.rawValue)"]
+        var parts = ["baidu"]
+        if purpose == .test { parts.append("purpose=test") }
+        parts.append("stage=\(stage.rawValue)")
         if let httpStatus { parts.append("http=\(httpStatus)") }
         if let errorCode { parts.append("error_code=\(errorCode)") }
         if let reason { parts.append("reason=\(reason.rawValue)") }

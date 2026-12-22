@@ -59,6 +59,9 @@ public actor CloudRecognitionSettingsModel {
     /// on, so a Test still in flight cannot report on settings that are no longer there.
     private var testStatus: CloudRecognitionTestStatus?
     private var generation = 0
+    /// The runner's work for the current Test. Every change cancels it, so nothing more is sent to Baidu once the
+    /// switch, keys or consent change or Settings closes (fix r1 gM1), not only its result dropped.
+    private var running: Task<BaiduRecognitionTestResult, Never>?
 
     /// Without a test runner (fixtures built before #1185), Test sends nothing and reports 「测试未通过」.
     public init(preferences: any CloudRecognitionPreferencePort, keys: BaiduCloudCredentialStore,
@@ -74,6 +77,8 @@ public actor CloudRecognitionSettingsModel {
     private func invalidateTest() {
         generation += 1
         testStatus = nil
+        running?.cancel()
+        running = nil
     }
 
     public func state() async -> CloudRecognitionSettingsState {
@@ -90,9 +95,9 @@ public actor CloudRecognitionSettingsModel {
     /// to test (nil). With the switch off or no consent, nothing is sent: 「云识别已关闭，没有发送。」 (owner 「去掉，没同意就
     /// 不发送」). A cancelled or superseded run reports nothing (nil). Never changes the switch, keys or consent.
     public func test() async -> CloudRecognitionTestStatus? {
-        generation += 1
+        // A new Test stops the one before it.
+        invalidateTest()
         let started = generation
-        testStatus = nil
         guard let credentials = await keys.credentials() else { return nil }
         let enabled = await preferences.isEnabled()
         let consent = CloudRecognitionConsent(await preferences.consentRecord())
@@ -101,9 +106,17 @@ public actor CloudRecognitionSettingsModel {
             testStatus = .cloudOff
             return .cloudOff
         }
+        guard let testRunner else {
+            testStatus = .undetermined
+            return .undetermined
+        }
         testStatus = .testing
-        let result = await testRunner?.runTest(credentials: credentials) ?? .other
+        let work = Task { await testRunner.runTest(credentials: credentials) }
+        running = work
+        // The caller cancelling (取消 in Settings) stops the runner too.
+        let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         guard started == generation else { return nil }
+        running = nil
         testStatus = switch result {
         case _ where Task.isCancelled, .cancelled: nil
         case .passed: .passed

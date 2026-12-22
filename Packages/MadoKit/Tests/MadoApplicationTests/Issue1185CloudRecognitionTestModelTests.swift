@@ -20,7 +20,10 @@ private actor FakeTestRunner: BaiduRecognitionTestRunning {
     func runTest(credentials: CloudCredentials) async -> BaiduRecognitionTestResult {
         calls.append(credentials)
         if hold { await withCheckedContinuation { waiting.append($0) } }
-        if Task.isCancelled { return .cancelled }
+        if Task.isCancelled {
+            cancelled += 1
+            return .cancelled
+        }
         return results.isEmpty ? .passed : results.removeFirst()
     }
 
@@ -30,6 +33,8 @@ private actor FakeTestRunner: BaiduRecognitionTestRunning {
     }
 
     var started: Int { calls.count }
+    /// Runs that found themselves cancelled when Baidu would have been asked: the model stopped them.
+    private(set) var cancelled = 0
 }
 
 private struct Fixture {
@@ -195,6 +200,34 @@ func issue1185ChangeDuringTestDiscardsItsResult(_ change: Issue1185Change) async
     await f.runner.release()
     #expect(await running.value == nil)
     #expect(await f.model.state().test == nil)
+}
+
+@Test(.timeLimit(.minutes(2)), arguments: Issue1185Change.allCases)
+func issue1185ChangeDuringTestCancelsTheRunner(_ change: Issue1185Change) async throws {
+    // Fix r1 gM1: the model stops the runner itself, so nothing more goes to Baidu after the change; dropping the
+    // result alone would still let the OCR upload happen.
+    let f = try await ready([.passed], hold: true)
+    let running = Task { await f.model.test() }
+    try await waitUntil { await f.runner.started == 1 }
+    try await change.apply(to: f.model)
+    await f.runner.release()
+    #expect(await running.value == nil)
+    #expect(await f.runner.cancelled == 1)
+    #expect(await f.model.state().test == nil)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1185ANewTestCancelsTheRunningOne() async throws {
+    let f = try await ready([.passed, .passed], hold: true)
+    let first = Task { await f.model.test() }
+    try await waitUntil { await f.runner.started == 1 }
+    let second = Task { await f.model.test() }
+    try await waitUntil { await f.runner.started == 2 }
+    await f.runner.release()
+    #expect(await first.value == nil)
+    #expect(await second.value == .passed)
+    #expect(await f.runner.cancelled == 1)
+    #expect(await f.model.state().test == .passed)
 }
 
 @Test(.timeLimit(.minutes(2)), arguments: Issue1185Change.allCases)
