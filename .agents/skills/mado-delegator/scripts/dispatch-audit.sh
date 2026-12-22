@@ -304,7 +304,7 @@ def dispatch_opus(pane, prompt):
 def fresh_codex(*args, what="start-fresh-codex.sh"):
     try:
         result = subprocess.run(["bash", os.path.join(HERE, "start-fresh-codex.sh"), *args], text=True,
-                                capture_output=True, timeout=START + 2 * CONFIRM + 120,
+                                capture_output=True, timeout=START + 2 * CONFIRM + FRESH_STARTUP_WAIT + 120,
                                 env={**os.environ, "MADO_FRESH_PROMPTS_MARKER": "1"})
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise NotAcked(f"{what} did not finish: {type(exc).__name__}") from exc
@@ -320,6 +320,8 @@ def dispatch_gpt(opts, prompt):
         pane += ["--screen-cwd", opts["--gpt-screen-cwd"]]
     code, detail, out = fresh_codex(*pane, "--prompt", prompt)
     if code == 0:
+        if "start-fresh-codex: reused-fresh=1" in out.splitlines():
+            return "reused already fresh idle Codex session; no /new sent"
         return None
     # i1046-fix1 (audit M1): fall back only on affirmative evidence that no prompt was attempted: a handled refusal
     # (exit 1) whose last stdout line is prompts-sent=0. A signal, a traceback or any other exit stays NOT DONE.
@@ -596,6 +598,7 @@ def main():
 
 
 START = timer("MADO_DISPATCH_START_SECS", "45")
+FRESH_STARTUP_WAIT = timer("MADO_FRESH_STARTUP_WAIT_SECS", "60")
 CONFIRM = timer("MADO_DISPATCH_CONFIRM_SECS", "20")
 CLEAR = timer("MADO_DISPATCH_CLEAR_SECS", "10")
 POLL = timer("MADO_DISPATCH_POLL_SECS", "0.25")

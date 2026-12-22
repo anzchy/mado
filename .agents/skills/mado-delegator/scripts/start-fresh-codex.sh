@@ -355,6 +355,8 @@ def start(pane, name):
     before = pane_screen(pane)
     if check_composer(pane, before):
         before = pane_screen(pane)
+    if screen_state(before) == "empty":
+        return True
     herdr("pane", "send-text", pane, "/new")
     deadline = time.monotonic() + START
     enters = 0
@@ -376,11 +378,11 @@ def start(pane, name):
                     entered_at = time.monotonic()
             time.sleep(POLL)
         else:
-            # i1046-fix1 (audit M2): an empty fresh prompt is refused here only because it equals the pre-/new screen
-            # (the session ignored /new, the dispatch fallback's main case); say so instead of naming no row.
+            # #1193: a fresh empty prompt is reused before /new. If an older session ignores /new,
+            # report the unchanged screen alongside the parser's reason.
             state, why = screen_verdict(screen)
-            if state == "empty":
-                why = "empty Codex prompt, screen unchanged since before /new"
+            if screen == before:
+                why = f"{why}, screen unchanged since before /new"
             raise Refused(f"fresh directory dialog or empty Codex prompt never appeared ({why}); "
                           f"check {pane} by hand, then rerun prompt-and-confirm")
     except Refused as exc:
@@ -393,6 +395,26 @@ def start(pane, name):
                 raise Refused(f"{exc}; {cleanup}") from exc
         raise
     restore_name(pane, name)
+    wait_startup_idle(pane, name)
+    return False
+
+
+def wait_startup_idle(pane, name):
+    """Codex may report working while a new session starts its MCP servers."""
+    deadline = time.monotonic() + STARTUP_WAIT
+    while True:
+        entry = agent_for(pane, name)
+        check_cwd(entry.get("cwd"))
+        screen = pane_screen(pane)
+        state, why = screen_verdict(screen)
+        if state == "submitted":
+            raise Refused(f"pane {pane} has conversation content during startup wait ({why})")
+        if state == "empty" and entry.get("agent_status") in ("idle", "done"):
+            return
+        if time.monotonic() >= deadline:
+            raise Refused(f"agent is {entry.get('agent_status')} after {STARTUP_WAIT:g}s startup wait; "
+                          f"fresh empty Codex prompt not idle ({why}); check {pane} by hand")
+        time.sleep(POLL)
 
 
 def wait_working(pane, name):
@@ -549,6 +571,7 @@ def names_path(text, path):
 
 try:
     START = timer("MADO_FRESH_START_SECS", "45")
+    STARTUP_WAIT = timer("MADO_FRESH_STARTUP_WAIT_SECS", "60")
     CONFIRM = timer("MADO_FRESH_CONFIRM_SECS", "20")
     POLL = timer("MADO_FRESH_POLL_SECS", "0.25")
     args = sys.argv[1:]
@@ -609,9 +632,11 @@ try:
         print(f"fresh empty Codex prompt in {pane}")
         sys.exit(0)
     if start_mode:
-        start(pane, name)
+        reused_fresh = start(pane, name)
     if prompt is not None:
         prompt_and_confirm(pane, name, prompt)
+        if start_mode and reused_fresh:
+            print("start-fresh-codex: reused-fresh=1")
         print(f"fresh Codex {name} working in {pane}")
     else:
         print(f"fresh Codex {name} ready in {pane}; prompt-and-confirm required")
