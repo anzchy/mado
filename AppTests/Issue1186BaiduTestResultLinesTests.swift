@@ -28,7 +28,7 @@ private let lines1186: [BaiduLine1186] = [
           en: "Can't connect to the internet. Check the network and try again.", zh: "无法联网，请检查网络后重试。"),
 ]
 
-@MainActor @Test(arguments: lines1186)
+@MainActor @Test(.timeLimit(.minutes(2)), arguments: lines1186)
 func issue1186D0StaticCopyRejectsGenericFailure(_ item: BaiduLine1186) {
     #expect(CloudRecognitionSettingsGroup.message(item.status) == item.en)
 }
