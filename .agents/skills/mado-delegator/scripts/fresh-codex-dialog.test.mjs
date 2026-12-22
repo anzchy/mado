@@ -229,18 +229,18 @@ test('#1046 fake herdr: ctrl+c into an empty composer fails hard', t => {
   assert.equal(f.count('ctrl-c-empty-composer'), 1);
 });
 
-// i1046-fix1 (audit M2 gpt = M1 opus): a session that ignores /new and was already an empty fresh prompt refuses with
-// an explicit reason, never "(None)". Audit M1 gpt: every handled refusal prints the structured stdout marker
+// i1046-fix1 (audit M2 gpt = M1 opus): a session that ignores /new refuses with
+// an explicit unchanged-screen reason, never "(None)". Audit M1 gpt: every handled refusal prints the structured stdout marker
 // `start-fresh-codex: prompts-sent=N` when MADO_FRESH_PROMPTS_MARKER=1 (dispatch-audit.sh sets it), the only evidence
 // dispatch-audit.sh accepts that no prompt was attempted; without it the refusal stays one line.
 // Audit L3: a deadline that passes before the first poll still refuses cleanly (no NameError).
 const marker = { MADO_FRESH_PROMPTS_MARKER: '1' };
 
-test('#1046 fix1 an empty fresh prompt that ignores /new: the refusal says the screen is unchanged, never None', t => {
-  const f = fresh(t, { newIgnored: true, emptyPane: 'real-wrapped-idle' }, { phase: 'empty' }, marker);
+test('#1193 an old session that ignores /new: the refusal says the screen is unchanged, never None', t => {
+  const f = fresh(t, { newIgnored: true }, { phase: 'old' }, marker);
   const r = f.start();
   assert.equal(r.status, 1);
-  assert.equal(r.stderr, 'FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared (empty Codex prompt, screen unchanged since before /new); check w1:p5 by hand, then rerun prompt-and-confirm\n');
+  assert.equal(r.stderr, "FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared (no 'Context 0% used' footer row under the Codex title, screen unchanged since before /new); check w1:p5 by hand, then rerun prompt-and-confirm\n");
   assert.doesNotMatch(r.stderr + r.stdout, /None/);
   assert.equal(r.stdout, 'start-fresh-codex: prompts-sent=0\n');
   assert.equal(f.state().prompts, 0);

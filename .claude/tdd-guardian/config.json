@@ -717,6 +717,15 @@
       "timeoutMs": 120000
     },
     {
+      "name": "fresh-codex-startup-node",
+      "description": "#1193 startup wait, busy refusal, and fresh-session reuse with fake herdr.",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/fresh-codex-startup.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
+    },
+    {
       "name": "fresh-codex-dialog-node",
       "description": "Manual #1031 item 1 RED receipts: start-fresh-codex.sh answers the Codex /new directory dialog with option 1, retries a dropped Enter (Enter only, at most 3), confirms an empty fresh prompt and names why on refusal.",
       "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/fresh-codex-dialog.test.mjs",

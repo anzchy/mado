@@ -9,6 +9,18 @@ import {
   scenario, opusOnly, assertOpusRefused, editFake, gptKeys, settle1149, alive1149
 } from './dispatch-audit.helpers.mjs';
 
+test('#1193 an already fresh gpt pane is acknowledged without a second /new and records reuse', t => {
+  const s = scenario(t, { gpt: { emptyPane: 'real-wrapped-idle' } });
+  editFake(s, 'gpt', st => { st.phase = 'empty'; });
+  const r = s.run();
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const gpt = s.record().auditors['gpt-auditor'];
+  assert.equal(gpt.acked, true);
+  assert.equal(gpt.fallback, 'reused already fresh idle Codex session; no /new sent');
+  assert.equal(s.gptS().events.filter(e => e === 'send-new').length, 0);
+  assert.equal(s.gptS().prompts, 1);
+});
+
 test('#1046 D1 a wrapped-footer fresh session after /new: gpt-auditor acknowledged, no fallback needed', t => {
   const s = scenario(t, { gpt: { dialog: true, emptyPane: 'real-wrapped-idle' } });
   const r = s.run();
@@ -20,7 +32,7 @@ test('#1046 D1 a wrapped-footer fresh session after /new: gpt-auditor acknowledg
   assert.equal(s.gptS().events.filter(e => e === 'ctrl-c-empty-composer').length, 0);
 });
 
-test('#1046 D2 start-fresh-codex refuses but the pane is a verified fresh empty composer: prompt-and-confirm runs, the record names it', t => {
+test('#1193 D2 an already fresh empty pane is reused directly and the record names it', t => {
   const s = scenario(t, { gpt: { newIgnored: true, emptyPane: 'real-wrapped-idle' } });
   editFake(s, 'gpt', st => { st.phase = 'empty'; });
   const r = s.run();
@@ -29,11 +41,11 @@ test('#1046 D2 start-fresh-codex refuses but the pane is a verified fresh empty 
   const gpt = s.record().auditors['gpt-auditor'];
   assert.equal(gpt.acked, true);
   assert.equal(gpt.reason, undefined);
-  assert.equal(gpt.fallback, 'prompt-and-confirm after check-fresh verified an empty fresh composer; start-fresh-codex.sh had refused: FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared (empty Codex prompt, screen unchanged since before /new); check w1:p5 by hand, then rerun prompt-and-confirm');
+  assert.equal(gpt.fallback, 'reused already fresh idle Codex session; no /new sent');
   // i1046-fix1 (audit M2 gpt = M1 opus): no refusal or record text names None.
   assert.doesNotMatch(JSON.stringify(s.record()) + r.stderr + r.stdout, /None/);
   assert.equal(s.gptS().prompts, 1);
-  assert.equal(s.gptS().events.filter(e => e === 'send-new').length, 1, '/new is not sent again by the fallback');
+  assert.equal(s.gptS().events.filter(e => e === 'send-new').length, 0, 'an already fresh pane receives no /new');
   assert.deepEqual(gptKeys(s), [], 'no key at all, no ctrl+c');
   assert.ok(s.gptS().lastPrompt.includes(s.head) && s.gptS().lastPrompt.includes('Report-Task: i930-r1'), s.gptS().lastPrompt);
 });
@@ -72,12 +84,12 @@ test('#1046 D4 a run that already sent its prompt is never re-prompted by the fa
   assert.equal(s.record().auditors['gpt-auditor'].fallback, undefined);
 });
 
-test('#1046 D5 the fallback prompt-and-confirm fails: NOT DONE names both, exit 1', t => {
+test('#1193 D5 a prompt failure on a reused fresh pane stays NOT DONE without another prompt', t => {
   const s = scenario(t, { gpt: { newIgnored: true, emptyPane: 'real-wrapped-idle', neverStarts: true } });
   editFake(s, 'gpt', st => { st.phase = 'empty'; });
   const r = s.run();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /gpt-auditor not acknowledged \(start-fresh-codex\.sh: FAIL start-fresh-codex: fresh directory dialog or empty Codex prompt never appeared [^\n]*; fallback prompt-and-confirm: FAIL start-fresh-codex: agent never reached working after two prompt attempts; 2 prompts already sent\)/);
+  assert.match(r.stderr, /gpt-auditor not acknowledged \(start-fresh-codex\.sh: FAIL start-fresh-codex: agent never reached working after two prompt attempts; 2 prompts already sent\)/);
   assert.equal(s.gptS().prompts, 2);
   assert.equal(s.record().auditors['gpt-auditor'].acked, false);
   assert.doesNotMatch(r.stderr + JSON.stringify(s.record()), /None/);
