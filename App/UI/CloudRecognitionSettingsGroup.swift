@@ -495,6 +495,7 @@ struct CloudRecognitionSettingsEnvironment {
         case .testing: "Testing…"
         case .passed: "Test passed: Baidu returned a text recognition result."
         case .cloudOff: "Cloud Recognition is off. Nothing was sent."
+        case .authenticationFailed, .noPermission, .quotaLimitReached, .tooManyRequests, .baiduUnreachable, .offline: "Test failed."
         case .undetermined: "Test failed."
         }
     }
@@ -505,7 +506,7 @@ struct CloudRecognitionSettingsEnvironment {
         switch status {
         case .passed: return "✓ " + message
         case .testing: return message
-        case .cloudOff, .undetermined: return "⚠ " + message
+        case .cloudOff, .undetermined, .authenticationFailed, .noPermission, .quotaLimitReached, .tooManyRequests, .baiduUnreachable, .offline: return "⚠ " + message
         }
     }
 

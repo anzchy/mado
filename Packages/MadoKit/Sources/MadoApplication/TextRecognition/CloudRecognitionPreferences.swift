@@ -120,6 +120,7 @@ public actor CloudRecognitionSettingsModel {
         testStatus = switch result {
         case _ where Task.isCancelled, .cancelled: nil
         case .passed: .passed
+        case .authenticationFailed, .noPermission, .quotaLimitReached, .tooManyRequests, .baiduUnreachable, .offline: .undetermined
         case .other: .undetermined
         }
         return testStatus
@@ -175,6 +176,7 @@ public actor CloudRecognitionSettingsModel {
 public enum BaiduRecognitionTestResult: Sendable, Equatable {
     case passed
     case cancelled
+    case authenticationFailed, noPermission, quotaLimitReached, tooManyRequests, baiduUnreachable, offline
     case other
 }
 
@@ -189,6 +191,7 @@ public protocol BaiduRecognitionTestRunning: Sendable {
 public enum CloudRecognitionTestStatus: Sendable, Equatable {
     case testing
     case passed
+    case authenticationFailed, noPermission, quotaLimitReached, tooManyRequests, baiduUnreachable, offline
     /// The switch is off or there is no consent: nothing was sent.
     case cloudOff
     /// 「测试未通过」: no guess at the cause.
