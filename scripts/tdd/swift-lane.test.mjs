@@ -256,7 +256,7 @@ test('all discovery probes share the heavy lock and issue-specific integration s
   // #1005: the agy-auditor stage's receipts (light, manual); agy-listen-py is the Python one, checked below.
   const manual1005=['agy-perm-node','agy-dispatch-node','agy-check-node','agy-docs-node'];
   // #1031: start-fresh-codex.sh dialog and composer-residue receipts (light, manual).
-  const manual1031=['fresh-codex-dialog-node','fresh-codex-residue-node'];
+  const manual1031=['fresh-codex-dialog-node','fresh-codex-residue-node','fresh-codex-startup-node'];
   // #1119: owner-gates attempt protection (node) and the device build pin check (Python, checked below); light, manual.
   const manual1119=['owner-gates-attempts-node'];
   const manual1130=['node-timing-node','node-batches-node','owner-gates-batches-node'];
