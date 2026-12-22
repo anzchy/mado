@@ -4,7 +4,7 @@ import ImageIO
 import MadoApplication
 import UniformTypeIdentifiers
 
-public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding {
+public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduRecognitionTestRunning {
     /// Baidu's endpoints and upload limits, defined once (ADR-0019 amendment, #831: the standard general-text product,
     /// so an application with only 通用文字识别 enabled works). The transport allows only these two paths.
     static let tokenEndpoint = "https://aip.baidubce.com/oauth/2.0/token"
@@ -44,6 +44,8 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding {
             throw error.error
         }
     }
+
+    public func runTest(credentials: CloudCredentials) async -> BaiduRecognitionTestResult { .cancelled }  // Stub-For: i1185-WI-2
 
     /// A failed attempt: the error the service sees, and what Baidu or the network said (none for a cancellation).
     struct Failure: Error {
