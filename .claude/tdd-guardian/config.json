@@ -796,6 +796,15 @@
       "gateOn": ["manual"],
       "coverage": "none",
       "timeoutMs": 120000
+    },
+    {
+      "name": "baidu-test-states-node",
+      "description": "Manual #1184 RED receipts: state 35 draws every Baidu OCR Test case in Settings › 文字识别 with the #1183 copy (i1184-baidu-test-states.test.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs scripts/design/i1184-baidu-test-states.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 120000
     }
   ],
   "coverageThresholds": {
