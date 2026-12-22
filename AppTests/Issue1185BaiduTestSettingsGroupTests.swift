@@ -448,3 +448,17 @@ func issue1185ChangesDuringATestLeaveNoResult(_ change: Issue1185UIChange) async
     #expect(await f.runner.cancelled == 1)
     #expect(await f.model.state().test == nil)
 }
+
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: [true, false])
+func issue1185DisabledTestIsExemptOnlyWithoutKeys(_ keys: Bool) async throws {
+    // oM3: the "may be disabled" list excuses a disabled Test only while its no-keys hint shows.
+    let f = try await fixture1185("zh-Hans", keys: keys)
+    defer { f.panel.window.close() }
+    let test = try f.test
+    #expect(test.isEnabled == keys)
+    let wasEnabled = test.isEnabled
+    test.isEnabled = false
+    defer { test.isEnabled = wasEnabled }
+    let unexpected = CaptureDeferredSettingsControls.unexpectedDisabledIDs([test])
+    #expect(unexpected == (keys ? ["settings.capture.ocr-test"] : []))
+}
