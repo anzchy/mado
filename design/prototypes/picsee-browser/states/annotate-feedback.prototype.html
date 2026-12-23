@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN" class="theme-light"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1280, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>PROTOTYPE #1204 · 标注按钮反馈</title>
+  <!--
+  PROTOTYPE, throwaway (#1204). Not a design state, not the native app. Branch prototype/1204-annotate-feedback only.
+  Question: what should Annotate's 拷贝 / 存储 / 完成 feedback look like after the #1204 fix?
+  Three variants of page 39 (annotate.html, copied with its tokens), switchable via ?variant=A|B|C or ←/→ in the dark bar:
+    A 顶部提示条   Copy confirms in the existing 「已存储为」 bar, auto-dismissed; 完成 applies a crop and leaves in one click.
+    B 按钮内反馈   the button itself turns busy, then ✓ 已拷贝; 完成 keeps two steps with a callout after the first.
+    C 居中 HUD     a macOS-style HUD over the image for 已拷贝; 完成 one click.
+  Every variant: hover, pressed (:active) and focus states on all strip buttons, busy states for 拷贝 and 存储,
+  「存储…」 plus a mock save panel when the folder is not writable. Scenario toggles and the live state are in the panel at left.
+  Timings are simulated (copy 700 ms, save 900 ms). Nothing is written anywhere.
+-->
+  <style data-stitch-inlined="_ds/picsee-ui-system/tokens/globals.css">:root{--color-bg: #ffffff;--color-surface: #f6f7fb;--color-panel: #ffffff;--color-text: #1a1a1a;--color-muted: #6b7280;--color-border: color-mix(in srgb, var(--color-text) 10%, transparent);--color-border-subtle: color-mix(in srgb, var(--color-text) 6%, transparent);--color-hover: color-mix(in srgb, var(--color-text) 5%, transparent);--shadow-soft: 0 0 0 0.5px color-mix(in srgb, var(--color-text) 12%, transparent), 0 8px 24px color-mix(in srgb, var(--color-text) 8%, transparent);--color-accent: #2563eb;--color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, transparent);--color-accent-text: color-mix(in srgb, var(--color-accent) 80%, var(--color-text));--color-accent-fill: var(--color-accent);--color-accent-fill-hover: color-mix(in srgb, var(--color-accent) 88%, var(--color-text));--color-tab-active-fill: color-mix(in srgb, var(--color-text) 16%, var(--color-surface));--color-tab-active-accent: var(--color-accent);--tab-active-close-opacity: 0.5;--color-focus-ring: var(--color-accent);--color-danger: #dc2626;--color-danger-soft: color-mix(in srgb, var(--color-danger) 12%, transparent);--color-error-text: #b91c1c;--color-highlight: rgba(255, 85, 130, 0.65);--color-control-border: color-mix(in srgb, var(--color-text) 50%, transparent);--color-editor-bg: #ffffff;--color-code-bg: color-mix(in srgb, var(--color-editor-bg) 94%, var(--color-text));--font-sans: "SF Pro Text", "Avenir Next", "Helvetica Neue", sans-serif;--font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;--title-bar-height: 38px;--traffic-lights-end: 0px;--traffic-lights-clearance: 0px;--traffic-lights-clearance-main: 0px;--sidebar-width: 220px;--sidebar-width-min: 180px;--main-min-width: 320px;--bottom-tabs-height: 36px;--editor-content-width: 780px;--content-padding: 40px;--editor-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;--editor-font-size: 16px;--editor-line-height: 1.6;--color-toggle-track-off: #cccccc;--color-running-fill: #dcfce7;--color-running-text: #16a34a;--color-banner-unsaved: #f59e0b;--color-group-bg: color-mix(in srgb, var(--color-surface) 80%, transparent);--color-input-bg: color-mix(in srgb, var(--color-panel) 90%, transparent);--color-text-secondary: #6b7280;--color-bg-secondary: #f6f7fb;--color-bg-tertiary: #eeeff3;--color-on-accent: #fff;--color-scrim: rgba(15, 23, 42, 0.35);--font-size-ui-sm: 12px;--font-size-ui: 13px;--font-size-ui-lg: 14px;--font-size-title: 16px;--radius-inner: 4px;--radius-control: 6px;--radius-popover: 10px;--motion-duration-fast: 150ms;} @media (prefers-reduced-motion: reduce){:root{--motion-duration-fast: 0ms;}} *{box-sizing: border-box;} html, body, #root{height: 100%;} body{margin: 0;font-family: var(--font-sans);background: var(--color-bg);color: var(--color-text);} body.tauri-macos{--traffic-lights-end: 78px;--traffic-lights-clearance: calc(var(--traffic-lights-end) - 16px);--traffic-lights-clearance-main: calc(var(--traffic-lights-end) + 2px);} a{color: inherit;text-decoration: none;}</style>
+  <style data-stitch-inlined="_ds/picsee-ui-system/tokens/light.css">.theme-light{color-scheme: light;--color-bg: #ffffff;--color-surface: #f6f7fb;--color-panel: #ffffff;--color-text: #1a1a1a;--color-muted: #6b7280;--color-border: color-mix(in srgb, var(--color-text) 10%, transparent);--color-border-subtle: color-mix(in srgb, var(--color-text) 6%, transparent);--color-hover: color-mix(in srgb, var(--color-text) 5%, transparent);--shadow-soft: 0 0 0 0.5px color-mix(in srgb, var(--color-text) 12%, transparent), 0 8px 24px color-mix(in srgb, var(--color-text) 8%, transparent);--color-accent: #2563eb;--color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, transparent);--color-accent-text: color-mix(in srgb, var(--color-accent) 80%, var(--color-text));--color-accent-fill: var(--color-accent);--color-accent-fill-hover: color-mix(in srgb, var(--color-accent) 88%, var(--color-text));--color-tab-active-fill: color-mix(in srgb, var(--color-text) 16%, var(--color-surface));--color-tab-active-accent: var(--color-accent);--tab-active-close-opacity: 0.5;--color-danger: #dc2626;--color-danger-soft: color-mix(in srgb, var(--color-danger) 12%, transparent);--color-error-text: #b91c1c;--color-highlight: rgba(255, 85, 130, 0.65);--color-control-border: color-mix(in srgb, var(--color-text) 50%, transparent);--color-editor-bg: #ffffff;--color-code-bg: color-mix(in srgb, var(--color-editor-bg) 94%, var(--color-text));--color-toggle-track-off: #cccccc;--color-running-fill: #dcfce7;--color-running-text: #16a34a;--color-banner-unsaved: #f59e0b;--color-group-bg: color-mix(in srgb, var(--color-surface) 80%, transparent);--color-input-bg: color-mix(in srgb, var(--color-panel) 90%, transparent);--color-text-secondary: var(--color-muted);--color-bg-secondary: var(--color-surface);--color-bg-tertiary: #eeeff3;}</style>
+  <style data-stitch-inlined="_ds/picsee-ui-system/tokens/dark.css">.theme-dark{color-scheme: dark;--color-bg: #0f1115;--color-surface: #161a22;--color-panel: #141821;--color-text: #e5e7eb;--color-muted: #9aa4b2;--color-border: color-mix(in srgb, var(--color-text) 12%, transparent);--color-border-subtle: color-mix(in srgb, var(--color-text) 7%, transparent);--color-hover: color-mix(in srgb, var(--color-text) 8%, transparent);--shadow-soft: 0 0 0 0.5px color-mix(in srgb, var(--color-text) 16%, transparent), 0 8px 24px color-mix(in srgb, black 45%, transparent);--color-accent: #60a5fa;--color-accent-soft: color-mix(in srgb, var(--color-accent) 22%, transparent);--color-accent-text: var(--color-accent);--color-accent-fill: #1d4ed8;--color-accent-fill-hover: color-mix(in srgb, var(--color-accent-fill) 88%, #000);--color-tab-active-fill: color-mix(in srgb, var(--color-text) 30%, var(--color-surface));--color-tab-active-accent: #93c5fd;--tab-active-close-opacity: 0.6;--color-danger: #f87171;--color-danger-soft: color-mix(in srgb, var(--color-danger) 18%, transparent);--color-error-text: #f87171;--color-highlight: rgba(255, 85, 130, 0.40);--color-control-border: color-mix(in srgb, var(--color-text) 50%, transparent);--color-editor-bg: #0f1115;--color-code-bg: color-mix(in srgb, var(--color-editor-bg) 94%, var(--color-text));--color-toggle-track-off: #cccccc;--color-running-fill: #dcfce7;--color-running-text: #16a34a;--color-banner-unsaved: #f59e0b;--color-group-bg: rgba(15, 18, 28, 0.6);--color-input-bg: rgba(15, 18, 28, 0.9);--color-text-secondary: var(--color-muted);--color-bg-secondary: var(--color-surface);--color-bg-tertiary: #1e2330;}</style>
+<style data-viewer-grid-tokens>/* #347: owner A A C, 2026-11-03. Inline this source into pinned state HTML. */
+:root {
+  --tool-background-opacity: 50%;
+  --tool-background-blur: 20px;
+  --tool-background-saturation: 1.6;
+  --tool-content-backing-opacity: 50%;
+  --tool-content-inset: 2px;
+  --tool-content-radius: 4px;
+  --tool-glyph-ink: 0 0 0 var(--color-text);
+  --tool-foreground-halo: 0 0 1px var(--color-panel);
+  --thumbnail-size-min: 140px;
+  --thumbnail-size-default: 220px;
+  --thumbnail-size-max: 280px;
+  --thumbnail-scale-min: calc(140 / 220);
+  --thumbnail-scale-max: calc(280 / 220);
+  --thumbnail-height-base: clamp(135px,14.7vw,225px);
+  --thumbnail-height: var(--thumbnail-height-base);
+  --thumb-min: var(--thumbnail-size-default);
+  --thumbnail-height-wide: 200px;
+  --thumbnail-height-medium: 165px;
+  --thumbnail-height-compact: 150px;
+  --thumbnail-track-compact: 145px;
+}
+</style>
+  <style>
+  * { box-sizing: border-box; }
+  html, body { width: 1280px; height: 800px; margin: 0; overflow: hidden; }
+  body { position: relative; background: var(--color-bg); color: var(--color-text); font-family: var(--font-sans); font-size: var(--font-size-ui); -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; }
+  svg { flex: none; }
+  .traffic { position: absolute; z-index: 6; left: 14px; top: 13px; display: flex; gap: 8px; }
+  .traffic i { width: 12px; height: 12px; border-radius: 50%; background: color-mix(in srgb, var(--color-text) 25%, transparent); }
+  /* The image fitted to the area left of the strip: 1600×2400 at scale 0.32 → 512×768 at (352, 16). */
+  .annotate-image { position: absolute; left: 352px; top: 16px; width: 512px; height: 768px; display: block; }
+  .marks { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+  .marks text { font-family: var(--font-sans); font-weight: 600; }
+  .mosaic { position: absolute; z-index: 1; image-rendering: pixelated; }
+  .solid { position: absolute; z-index: 1; background: black; }
+  /* Annotate D: the vertical tool strip docked on the right edge. */
+  .annotate-strip { position: absolute; z-index: 5; right: 12px; top: 50%; transform: translateY(-50%); width: 48px; display: flex; flex-direction: column; align-items: center; gap: 2px;
+                    padding: 4px; border-radius: var(--radius-popover); background: color-mix(in srgb, var(--color-panel) 72%, transparent);
+                    backdrop-filter: blur(var(--tool-background-blur)) saturate(var(--tool-background-saturation)); box-shadow: var(--shadow-soft);
+                    max-height: calc(100% - 24px); overflow-y: auto; }
+  .annotate-strip .hsep { flex: none; width: 24px; height: 1px; margin: 4px 0; background: var(--color-border); }
+  .tool { flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border: 0; border-radius: var(--radius-control); background: none; }
+  .tool[aria-pressed="true"] { background: var(--color-accent-fill); color: var(--color-on-accent); }
+  .tool:disabled { opacity: .35; }
+  .text-button { flex: none; width: 40px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; font-size: var(--font-size-ui-sm); }
+  .text-button.primary { background: var(--color-accent-fill); color: var(--color-on-accent); }
+  /* The tool options popover, left of the strip, its nub at the active tool. */
+  .tool-options { position: absolute; z-index: 6; right: 72px; width: 236px; display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius-popover);
+                  background: var(--color-panel); box-shadow: var(--shadow-soft); font-size: var(--font-size-ui-sm); }
+  .tool-options::after { content: ""; position: absolute; right: -6px; top: var(--nub, 50%); width: 12px; height: 12px; margin-top: -6px; background: var(--color-panel); transform: rotate(45deg); }
+  .tool-options b { font-size: var(--font-size-ui-sm); }
+  .segmented { justify-self: start; display: inline-flex; padding: 2px; border-radius: var(--radius-control); background: var(--color-hover); }
+  .segmented button { height: 24px; padding: 0 10px; border: 0; border-radius: var(--radius-inner); background: none; color: var(--color-muted); font-size: var(--font-size-ui-sm); }
+  .segmented button[aria-pressed="true"] { background: var(--color-panel); color: var(--color-text); box-shadow: var(--shadow-soft); }
+  .tool-options label { display: flex; align-items: center; gap: 6px; }
+  .tool-options input[type=range] { flex: 1; margin: 0; accent-color: var(--color-accent); }
+  .reversible-hint { margin: 0; line-height: 1.4; color: color-mix(in srgb, var(--color-banner-unsaved) 75%, var(--color-text)); }
+  .link { padding: 0; border: 0; background: none; color: var(--color-accent-text); font-size: var(--font-size-ui-sm); }
+  .muted { margin: 0; line-height: 1.4; color: var(--color-muted); }
+  /* ⌘S confirmation, centred over the image area (the window minus the strip's 64 px). */
+  .save-confirmation { position: absolute; z-index: 8; left: calc((100% - 64px) / 2); top: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+                       padding: 6px 6px 6px 12px; border-radius: var(--radius-popover); background: var(--color-panel); box-shadow: var(--shadow-soft); font-size: var(--font-size-ui-sm); white-space: nowrap; }
+  .save-confirmation .ok { display: inline-flex; color: var(--color-running-text); }
+  .btn { height: 24px; padding: 0 12px; border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-bg); font-size: var(--font-size-ui-sm); white-space: nowrap; }
+  .btn.primary { border: 0; background: var(--color-accent-fill); color: var(--color-on-accent); }
+  .icon-only { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: var(--radius-control); background: none; }
+  /* Esc with unsaved marks: a sheet from the top of the window. */
+  .scrim { position: absolute; inset: 0; z-index: 20; background: var(--color-scrim); }
+  .sheet { position: absolute; z-index: 21; left: 50%; top: 0; transform: translateX(-50%); width: 400px; display: grid; gap: 8px; padding: 18px 20px 16px;
+           border-radius: 0 0 12px 12px; background: var(--color-panel); box-shadow: var(--shadow-soft); }
+  .sheet h2 { margin: 0; font-size: var(--font-size-ui-lg); }
+  .sheet p { margin: 0; color: var(--color-muted); font-size: var(--font-size-ui-sm); line-height: 1.5; }
+  .sheet .actions { display: flex; gap: 8px; margin-top: 8px; }
+  .sheet .actions .btn { height: 28px; }
+  .sheet .actions .btn:first-child { margin-right: auto; }
+  [hidden] { display: none !important; }
+
+  /* ===== PROTOTYPE #1204 additions ===== */
+  .tool:hover:not(:disabled):not([aria-pressed="true"]), .text-button:hover:not(:disabled):not(.primary) { background: var(--color-hover); }
+  .tool:active:not(:disabled):not([aria-pressed="true"]), .text-button:active:not(:disabled):not(.primary) { background: color-mix(in srgb, var(--color-text) 16%, transparent); }
+  .tool[aria-pressed="true"]:active, .text-button.primary:hover:not(:disabled) { background: var(--color-accent-fill-hover); }
+  .text-button.primary:active:not(:disabled) { background: color-mix(in srgb, var(--color-accent-fill) 76%, var(--color-text)); }
+  .tool:focus-visible, .text-button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
+  .text-button { transition: background-color var(--motion-duration-fast), color var(--motion-duration-fast); }
+  .text-button:disabled { opacity: .35; }
+  .text-button.busy { opacity: 1; cursor: progress; }
+  .text-button.done-ok { color: var(--color-running-text); background: color-mix(in srgb, var(--color-running-text) 14%, transparent); }
+  .text-button.wide-label { font-size: 11px; letter-spacing: -.2px; }
+  .spinner { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; vertical-align: -2px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2s; } }
+  .fade-out { animation: fadeout 220ms ease-in forwards; }
+  .fade-in { animation: fadein var(--motion-duration-fast) ease-out; }
+  @keyframes fadeout { to { opacity: 0; transform: translateX(-50%) translateY(-4px); } }
+  @keyframes fadein { from { opacity: 0; } }
+  /* C: HUD centred over the image area */
+  .hud { position: absolute; z-index: 9; left: calc((100% - 64px) / 2); top: 50%; transform: translate(-50%, -50%); width: 148px; height: 148px; display: grid; place-items: center; align-content: center; gap: 10px;
+         border-radius: 18px; background: color-mix(in srgb, var(--color-panel) 78%, transparent); backdrop-filter: blur(20px) saturate(1.6); box-shadow: var(--shadow-soft); font-size: var(--font-size-ui-lg); font-weight: 500; }
+  .hud svg { color: var(--color-text); }
+  .hud.fade-out { animation: hudout 260ms ease-in forwards; }
+  @keyframes hudout { to { opacity: 0; transform: translate(-50%, -50%) scale(.96); } }
+  /* B: callout left of the strip (the tool-options popover style) */
+  .callout { position: absolute; z-index: 7; right: 72px; padding: 8px 12px; border-radius: var(--radius-popover); background: var(--color-panel); box-shadow: var(--shadow-soft); font-size: var(--font-size-ui-sm); white-space: nowrap; display: flex; gap: 8px; align-items: center; }
+  .callout::after { content: ""; position: absolute; right: -6px; top: 50%; width: 12px; height: 12px; margin-top: -6px; background: var(--color-panel); transform: rotate(45deg); }
+  .callout .ok { display: inline-flex; color: var(--color-running-text); }
+  @keyframes pulse { 0%,100% { box-shadow: none; } 50% { box-shadow: 0 0 0 3px var(--color-accent-soft); } }
+  .pulse { animation: pulse 1s ease-in-out 2; }
+  /* crop in progress */
+  .crop-clip { position: absolute; left: 352px; top: 16px; width: 512px; height: 768px; overflow: hidden; z-index: 3; pointer-events: none; }
+  .crop-box { position: absolute; left: 60px; top: 150px; width: 390px; height: 470px; outline: 1px solid #fff; box-shadow: 0 0 0 9999px rgba(0,0,0,.45); }
+  .crop-box i { position: absolute; width: 14px; height: 14px; border: 3px solid #fff; }
+  .crop-box i:nth-child(1) { left: -3px; top: -3px; border-right: 0; border-bottom: 0; } .crop-box i:nth-child(2) { right: -3px; top: -3px; border-left: 0; border-bottom: 0; }
+  .crop-box i:nth-child(3) { left: -3px; bottom: -3px; border-right: 0; border-top: 0; } .crop-box i:nth-child(4) { right: -3px; bottom: -3px; border-left: 0; border-top: 0; }
+  .cropped { clip-path: inset(150px 62px 148px 60px); }
+  .cropped-page { clip-path: inset(166px 478px 164px 412px); }
+  /* mock NSSavePanel */
+  .panel { position: absolute; z-index: 21; left: 50%; top: 0; transform: translateX(-50%); width: 460px; display: grid; gap: 10px; padding: 16px 20px; border-radius: 0 0 12px 12px; background: var(--color-panel); box-shadow: var(--shadow-soft); font-size: var(--font-size-ui-sm); }
+  .panel label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; }
+  .panel input { height: 24px; border: 1px solid var(--color-border); border-radius: var(--radius-inner); padding: 0 6px; font: inherit; background: var(--color-bg); color: var(--color-text); }
+  .panel .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .proto-note { position: fixed; z-index: 100; left: 50%; top: 12px; transform: translateX(-50%); padding: 6px 10px; border-radius: 999px; background: #111; color: #fff; font: 12px var(--font-mono); white-space: nowrap; }
+  .proto-note button { margin-left: 6px; background: #333; color: #fff; border: 0; border-radius: 6px; padding: 2px 8px; font: inherit; cursor: pointer; }
+  .left-note { position: absolute; z-index: 8; left: calc((100% - 0px) / 2); top: 12px; transform: translateX(-50%); }
+  /* prototype chrome: deliberately not the design (dark, monospace) */
+  .proto-bar { position: fixed; z-index: 100; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 999px; background: #111; color: #fff; font: 12px var(--font-mono); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+  .proto-bar button { border: 0; background: #333; color: #fff; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; font: inherit; }
+  .proto-panel { position: fixed; z-index: 100; left: 12px; bottom: 12px; width: 300px; padding: 10px 12px; border-radius: 10px; background: #111; color: #ddd; font: 11px/1.5 var(--font-mono); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+  .proto-panel b { color: #fff; } .proto-panel label { display: block; cursor: pointer; } .proto-panel pre { margin: 6px 0 0; white-space: pre-wrap; color: #9fe39f; }
+  .proto-panel button { margin-top: 6px; background: #333; color: #fff; border: 0; border-radius: 6px; padding: 3px 8px; font: inherit; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+<div id="page"><img class="annotate-image" id="annotate-image" src="assets/images/b3525a0437e56edf3a3f.jpg" alt="DSC_0342.jpg">
+<canvas class="mosaic" id="mosaic" data-redact hidden></canvas>
+<div class="solid" id="solid" data-redact hidden></div>
+<svg class="marks" viewBox="0 0 1280 800" width="1280" height="800" aria-label="标记" role="img" style="color: #dc2626">
+  <g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <rect id="mark-plaque" x="560" y="312" width="96" height="70" rx="1"/>
+    <rect x="528" y="442" width="176" height="60" rx="1"/>
+    <path d="M446 640 L492 572"/><path d="M479 576 L492 572 L495 586"/>
+  </g>
+  <circle cx="752" cy="300" r="14" fill="currentColor"/>
+  <text x="752" y="305.5" text-anchor="middle" font-size="15" fill="#fff">1</text>
+  <text x="376" y="670" font-size="18" fill="currentColor" stroke="#fff" stroke-width="3" paint-order="stroke">从这里上岸</text>
+</svg>
+<div class="crop-clip" id="crop" hidden><div class="crop-box"><i></i><i></i><i></i><i></i></div></div>
+</div>
+
+<div class="annotate-strip" id="annotate-strip" role="toolbar" aria-orientation="vertical" aria-label="标注工具">
+  <button type="button" class="tool" data-tool="select" aria-label="选择" title="选择 V" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l12 8-5.5 1.5L10 18z"/></svg></button>
+  <span class="hsep" aria-hidden="true"></span>
+  <button type="button" class="tool" data-tool="arrow" aria-label="箭头" title="箭头 A" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M10 5h9v9"/></svg></button>
+  <button type="button" class="tool" data-tool="rect" aria-label="矩形" title="矩形 R" aria-pressed="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
+  <button type="button" class="tool" data-tool="text" aria-label="文字" title="文字 T" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg></button>
+  <button type="button" class="tool" data-tool="highlight" aria-label="荧光笔" title="荧光笔 H" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 15-4 4h6l1-1M9 15l8-8 3 3-8 8z"/></svg></button>
+  <button type="button" class="tool" data-tool="pen" aria-label="画笔" title="画笔 P" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l4-1L19 8a2.1 2.1 0 0 0-3-3L5 16z"/></svg></button>
+  <button type="button" class="tool" data-tool="redact" aria-label="遮挡" title="遮挡 M" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="M4 10h16M4 14h16M8 6v12M12 6v12M16 6v12"/></svg></button>
+  <button type="button" class="tool" data-tool="crop" aria-label="裁剪" title="裁剪 C" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v16h16M2 6h16v16"/></svg></button>
+  <button type="button" class="tool" data-tool="step" aria-label="序号" title="序号 N" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M11 9l1.5-1v8"/></svg></button>
+  <span class="hsep" aria-hidden="true"></span>
+  <button type="button" class="tool" aria-label="撤销" title="撤销 ⌘Z"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+  <button type="button" class="tool" aria-label="重做" title="重做 ⇧⌘Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+  <span class="hsep" aria-hidden="true"></span>
+  <button type="button" class="text-button" id="btn-copy" title="拷贝 ⌘C">拷贝</button>
+  <button type="button" class="text-button primary" id="btn-save" title="存储 ⌘S">存储</button>
+  <span class="hsep" aria-hidden="true"></span>
+  <button type="button" class="text-button" id="btn-done" title="完成 Esc">完成</button>
+</div>
+
+<div class="tool-options" id="tool-options" role="dialog" aria-label="遮挡选项" hidden>
+  <b>遮挡</b>
+  <span class="segmented"><button type="button" data-style="mosaic" aria-pressed="true">马赛克</button><button type="button" data-style="solid" aria-pressed="false">实色块</button></span>
+  <label data-mosaic-only>强度 <input type="range" aria-label="马赛克强度"></label>
+  <p class="reversible-hint" data-mosaic-only>强度低的马赛克可能被还原出文字；真正保密的内容请用实色块。 <button type="button" class="link">改用实色块</button></p>
+  <p class="muted" data-solid-only hidden>纯黑色块，不可还原。</p>
+</div>
+
+<div class="save-confirmation" id="save-confirmation" role="status" hidden>
+  <span class="ok"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg></span>
+  <span id="confirm-text">已存储为 DSC_0342-annotated.jpg</span>
+  <button type="button" class="btn" id="confirm-finder">在访达中显示</button>
+  <button type="button" class="icon-only" id="confirm-close" aria-label="关闭" title="关闭"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</div>
+
+<div id="unsaved" hidden>
+  <div class="scrim"></div>
+  <div class="sheet" role="alertdialog" aria-labelledby="unsaved-title">
+    <h2 id="unsaved-title">要存储对“DSC_0342.jpg”的标注吗？</h2>
+    <p>存储会另存为 DSC_0342-annotated.jpg，原图不变。不存储则丢弃这些标记。</p>
+    <div class="actions"><button type="button" class="btn" id="sheet-discard">不存储</button><button type="button" class="btn" id="sheet-cancel">取消</button><button type="button" class="btn primary" id="sheet-save">存储</button></div>
+  </div>
+</div>
+
+<div class="hud" id="hud" role="status" hidden><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span id="hud-text">已拷贝</span></div>
+<div class="callout" id="callout" role="status" hidden><span class="ok"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg></span><span>已应用裁剪 · 再按「完成」离开标注</span></div>
+<div id="savepanel" hidden>
+  <div class="scrim"></div>
+  <div class="panel" role="dialog" aria-label="存储">
+    <b>存储标注副本</b>
+    <label>存储为： <input value="DSC_0342-annotated.jpg"></label>
+    <label>位置： <input value="桌面" readonly></label>
+    <p class="muted">Mado 不能直接写入这张图片所在的文件夹，所以请选择存储位置（ADR-020）。</p>
+    <div class="actions"><button type="button" class="btn" id="panel-cancel">取消</button><button type="button" class="btn primary" id="panel-save">存储</button></div>
+  </div>
+</div>
+<div class="proto-note" id="left-note" hidden>PROTOTYPE：已回到大图浏览（离开本身就是「完成」的反馈，App 里不显示这条） <button type="button" id="reenter">重新进入标注 ⌘E</button></div>
+
+<div class="proto-bar" aria-label="prototype switcher"><button id="prev" title="上一个 ←">‹</button><span id="vlabel"></span><button id="next" title="下一个 →">›</button></div>
+<div class="proto-panel">
+  <b>PROTOTYPE #1204</b> · 场景
+  <label><input type="checkbox" id="opt-crop"> 裁剪进行中（按 C 拖了选框，未应用）</label>
+  <label><input type="checkbox" id="opt-readonly"> 文件夹不可写（存储会弹面板）</label>
+  <label><input type="checkbox" id="opt-slow"> 大图（拷贝/存储慢 3 秒）</label>
+  <label><input type="checkbox" id="opt-dark"> 深色</label>
+  <button id="reset">重置</button>
+  <pre id="state"></pre>
+</div>
+<script>
+// PROTOTYPE #1204: throwaway. Variants A/B/C via ?variant=, ←/→ to cycle. State lives in memory only.
+(() => {
+  const $ = (id) => document.getElementById(id), q = new URLSearchParams(location.search);
+  const VARIANTS = { A: '顶部提示条', B: '按钮内反馈', C: '居中 HUD' };
+  const keys = Object.keys(VARIANTS);
+  let v = keys.includes(q.get('variant')) ? q.get('variant') : 'A';
+  const s = { dirty: true, cropPending: false, cropApplied: false, readonly: false, slow: false, busy: null, annotating: true, clipboard: '（旧内容）', last: '—', saves: 0 };
+  const timers = new Set(); const later = (ms, f) => { const t = setTimeout(() => { timers.delete(t); f(); }, ms); timers.add(t); };
+  const dur = (ms) => s.slow ? ms + 3000 : ms;
+  const copyBtn = $('btn-copy'), saveBtn = $('btn-save'), doneBtn = $('btn-done');
+
+  function render() {
+    $('vlabel').textContent = `${v} (${VARIANTS[v]})`;
+    $('crop').hidden = !(s.cropPending && s.annotating);
+    document.querySelector('.annotate-image').classList.toggle('cropped', s.cropApplied);
+    document.querySelector('.marks').classList.toggle('cropped-page', s.cropApplied);
+    $('annotate-strip').hidden = !s.annotating;
+    document.querySelector('.marks').style.display = s.annotating ? '' : 'none';
+    if (!s.annotating) document.querySelector('.annotate-image').classList.remove('cropped');
+    $('left-note').hidden = s.annotating;
+    saveBtn.disabled = (!!s.busy && s.busy !== 'copy-ok') || (!s.dirty && !s.cropPending);
+    copyBtn.disabled = !!s.busy && s.busy !== 'copy-ok';
+    if (!saveBtn.classList.contains('busy')) saveBtn.textContent = s.readonly ? '存储…' : '存储';
+    saveBtn.title = s.readonly ? '存储… ⌘S（会让你选择位置）' : '存储 ⌘S';
+    saveBtn.classList.toggle('wide-label', s.readonly && !saveBtn.classList.contains('busy'));
+    $('state').textContent = [
+      `variant   ${v} ${VARIANTS[v]}`,
+      `mode      ${s.annotating ? 'Annotate' : 'Viewer'}`,
+      `marks     ${s.dirty ? '未存' : '已存或无'}`,
+      `crop      ${s.cropPending ? '进行中' : s.cropApplied ? '已应用' : '无'}`,
+      `busy      ${s.busy ?? '—'}`,
+      `clipboard ${s.clipboard}`,
+      `last      ${s.last}`,
+      `VoiceOver ${s.vo ?? '—'}`,
+    ].join('\n');
+  }
+  const announce = (t) => { s.vo = `「${t}」`; };
+
+  function clearTransient() {
+    for (const t of timers) clearTimeout(t); timers.clear();
+    for (const id of ['hud', 'callout']) $(id).hidden = true;
+    $('save-confirmation').hidden = true; $('save-confirmation').classList.remove('fade-out');
+    $('confirm-finder').hidden = false;
+    copyBtn.className = 'text-button'; copyBtn.textContent = '拷贝';
+    saveBtn.className = 'text-button primary';
+    s.busy = null;
+  }
+
+  function showBar(text, { finder, autoMs }) {
+    const bar = $('save-confirmation');
+    bar.classList.remove('fade-out'); bar.hidden = false; bar.classList.add('fade-in');
+    $('confirm-text').textContent = text; $('confirm-finder').hidden = !finder;
+    announce(text);
+    if (autoMs) later(autoMs, () => { bar.classList.add('fade-out'); later(230, () => { bar.hidden = true; bar.classList.remove('fade-out'); }); });
+  }
+  function showHud(text) {
+    const h = $('hud'); h.classList.remove('fade-out'); $('hud-text').textContent = text; h.hidden = false; h.classList.add('fade-in'); announce(text);
+    later(1200, () => { h.classList.add('fade-out'); later(270, () => { h.hidden = true; h.classList.remove('fade-out'); }); });
+  }
+  function applyCropIfPending() { if (s.cropPending) { s.cropPending = false; s.cropApplied = true; s.dirty = true; $('opt-crop').checked = false; return true; } return false; }
+
+  function copy() {
+    if (s.busy && s.busy !== 'copy-ok') return;
+    clearTransient(); applyCropIfPending();
+    s.busy = 'copy'; s.last = '拷贝：合成中…';
+    // after 300 ms without a result the button shows it is working
+    later(300, () => { if (s.busy === 'copy') { copyBtn.classList.add('busy'); copyBtn.innerHTML = '<span class="spinner" aria-label="正在拷贝"></span>'; render(); } });
+    later(dur(700), () => {
+      s.clipboard = '标注后的图片 1600×2400' + (s.cropApplied ? '（已裁剪）' : ''); s.last = '拷贝：完成';
+      copyBtn.classList.remove('busy'); copyBtn.textContent = '拷贝';
+      if (v === 'A') { s.busy = null; showBar('已拷贝标注后的图片', { finder: false, autoMs: 2000 }); }
+      if (v === 'B') { s.busy = 'copy-ok'; copyBtn.classList.add('done-ok'); copyBtn.innerHTML = '✓'; copyBtn.title = '已拷贝'; announce('已拷贝标注后的图片');
+                       later(1500, () => { copyBtn.className = 'text-button'; copyBtn.textContent = '拷贝'; copyBtn.title = '拷贝 ⌘C'; s.busy = null; render(); }); }
+      if (v === 'C') { s.busy = null; showHud('已拷贝'); }
+      render();
+    });
+    render();
+  }
+
+  function save(thenLeave) {
+    if (s.busy && s.busy !== 'copy-ok') return;
+    clearTransient(); applyCropIfPending();
+    if (!s.dirty) return render();
+    if (s.readonly) { s.busy = 'panel'; s.last = '存储：等待面板'; $('savepanel').hidden = false; $('savepanel').dataset.leave = thenLeave ? '1' : ''; return render(); }
+    write(thenLeave);
+  }
+  function write(thenLeave) {
+    s.busy = 'save'; s.last = '存储：写入中…';
+    later(300, () => { if (s.busy === 'save') { saveBtn.classList.add('busy'); saveBtn.innerHTML = '<span class="spinner" aria-label="正在存储"></span>'; render(); } });
+    later(dur(900), () => {
+      saveBtn.classList.remove('busy'); s.busy = null; s.dirty = false; s.saves++;
+      const name = 'DSC_0342-annotated' + (s.saves > 1 ? '-' + s.saves : '') + '.jpg';
+      s.last = '存储：' + name;
+      if (thenLeave) { leave(); showLeftNote(); return render(); }
+      showBar('已存储为 ' + name, { finder: true, autoMs: 0 });
+      render();
+    });
+    render();
+  }
+
+  function showLeftNote() { $('left-note').hidden = false; }
+  function leave() { clearTransient(); s.annotating = false; s.cropApplied = false; s.last = '完成：离开标注模式'; announce('已离开标注模式'); }
+
+  function done() {
+    if (s.busy && s.busy !== 'copy-ok') return;
+    $('callout').hidden = true;
+    if (s.cropPending) {
+      if (v === 'B') { // two steps, but the first one is visible
+        applyCropIfPending(); s.last = '完成（第 1 下）：已应用裁剪';
+        const c = $('callout'), r = doneBtn.getBoundingClientRect(); c.style.top = (r.top + r.height / 2 - 17) + 'px'; c.hidden = false;
+        doneBtn.classList.add('pulse'); later(2000, () => doneBtn.classList.remove('pulse')); announce('已应用裁剪，再按完成离开标注');
+        later(3500, () => { c.hidden = true; });
+        return render();
+      }
+      applyCropIfPending(); // A and C: apply and keep leaving in the same click
+    }
+    if (s.dirty) { $('unsaved').hidden = false; s.last = '完成：询问是否存储'; return render(); }
+    leave(); render();
+  }
+
+  copyBtn.onclick = copy; saveBtn.onclick = () => save(false); doneBtn.onclick = done;
+  $('sheet-cancel').onclick = () => { $('unsaved').hidden = true; s.last = '提示：取消，仍在标注'; render(); };
+  $('sheet-discard').onclick = () => { $('unsaved').hidden = true; s.dirty = false; leave(); render(); };
+  $('sheet-save').onclick = () => { $('unsaved').hidden = true; save(true); };
+  $('panel-cancel').onclick = () => { $('savepanel').hidden = true; s.busy = null; s.last = '存储：面板取消，标记仍未存'; render(); };
+  $('panel-save').onclick = () => { const l = $('savepanel').dataset.leave === '1'; $('savepanel').hidden = true; write(l); };
+  $('confirm-close').onclick = () => { $('save-confirmation').hidden = true; };
+  $('reenter').onclick = () => { s.annotating = true; s.dirty = false; s.last = '重新进入标注'; render(); };
+  $('opt-crop').onchange = (e) => { if (!s.annotating) return (e.target.checked = false); s.cropPending = e.target.checked; render(); };
+  $('opt-readonly').onchange = (e) => { s.readonly = e.target.checked; render(); };
+  $('opt-slow').onchange = (e) => { s.slow = e.target.checked; render(); };
+  $('opt-dark').onchange = (e) => { document.documentElement.className = e.target.checked ? 'theme-dark' : 'theme-light'; };
+  $('reset').onclick = () => { clearTransient(); $('unsaved').hidden = true; $('savepanel').hidden = true;
+    Object.assign(s, { dirty: true, cropPending: false, cropApplied: false, annotating: true, clipboard: '（旧内容）', last: '重置', saves: 0, vo: null });
+    $('opt-crop').checked = false; render(); };
+
+  function go(d) { v = keys[(keys.indexOf(v) + d + keys.length) % keys.length]; const u = new URL(location); u.searchParams.set('variant', v); history.replaceState(null, '', u); $('reset').onclick(); }
+  $('prev').onclick = () => go(-1); $('next').onclick = () => go(1);
+  document.addEventListener('keydown', (e) => {
+    if (e.target.closest('input, textarea, [contenteditable]')) return;
+    if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1);
+    else if (e.metaKey && e.key === 'c') { e.preventDefault(); copy(); }
+    else if (e.metaKey && e.key === 's') { e.preventDefault(); save(false); }
+    else if (e.key === 'Escape') { if (!$('unsaved').hidden) $('sheet-cancel').onclick(); else if (!$('savepanel').hidden) $('panel-cancel').onclick(); else if (s.annotating) done(); }
+    else if (e.metaKey && e.key === 'e' && !s.annotating) { e.preventDefault(); $('reenter').onclick(); }
+  });
+  if (q.get('theme') === 'dark') { $('opt-dark').checked = true; document.documentElement.className = 'theme-dark'; }
+  render();
+})();
+</script>
+</body></html>
