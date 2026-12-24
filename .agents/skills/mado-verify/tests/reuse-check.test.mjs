@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { basesAreValid } from '../scripts/reuse-policy.mjs';
+import './app-facing-rules.cases.mjs';
 
 const skill = fileURLToPath(new URL('../', import.meta.url));
 const script = path.join(skill, 'scripts/reuse-check.mjs');
