@@ -51,7 +51,7 @@ function rulesAt(worktree, commit) {
   if (blob !== null) return validateRules(JSON.parse(blob));
   // A deleted declarative file is never a valid legacy policy, even if a script
   // still contains the old line. This also covers add-then-delete in one range.
-  if (git(worktree, ['log', '-1', '--format=%H', commit, '--', RULES_PATH]).trim())
+  if (git(worktree, ['log', '--full-history', '-1', '--format=%H', commit, '--', RULES_PATH]).trim())
     throw new Error('App-facing rules were deleted');
   const found = LEGACY_SCRIPTS.map(file => blobOrNull(worktree, commit, file, ['100644', '100755'])).filter(x => x !== null);
   if (found.length !== 1) throw new Error('Historical App-facing declaration not found uniquely');

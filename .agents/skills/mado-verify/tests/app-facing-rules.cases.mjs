@@ -107,6 +107,35 @@ test('i1211 FIX1 F1 symlink legacy policy remains uncertain', t => {
   assert.match(verdict.reason, /Unsupported policy blob/);
 });
 
+test('i1211 FIX1 F2 linear deletion cannot fall back to valid legacy rules', t => {
+  const f = repo(t, undefined, undefined, { baseLegacy: legacyPath, headLegacy: legacyPath, legacyMode: 0o755 });
+  write(f.worktree, RULES_PATH, rules(prefix('NewApp/')));
+  commit(f.worktree, 'introduce declarative rules');
+  fs.rmSync(path.join(f.worktree, RULES_PATH));
+  f.head = commit(f.worktree, 'delete declarative rules');
+  const verdict = decide(f, ['docs/readme.md']);
+  assert.equal(verdict.mustRun, true);
+  assert.equal(verdict.cannotSkip, true);
+});
+
+test('i1211 FIX1 F2 merge-mediated deletion cannot fall back to valid legacy rules', t => {
+  const f = repo(t, undefined, undefined, { baseLegacy: legacyPath, headLegacy: legacyPath, legacyMode: 0o755 });
+  git(f.worktree, 'switch', '-qc', 'side');
+  write(f.worktree, RULES_PATH, rules(prefix('NewApp/')));
+  commit(f.worktree, 'introduce declarative rules on side branch');
+  git(f.worktree, 'switch', '-q', 'main');
+  write(f.worktree, 'README', 'main advance');
+  commit(f.worktree, 'main advance');
+  git(f.worktree, 'merge', '-q', '--no-ff', '-s', 'ours', 'side', '-m', 'merge with declarative rules absent');
+  f.head = git(f.worktree, 'rev-parse', 'HEAD');
+  assert.equal(git(f.worktree, 'log', '-1', '--format=%H', f.head, '--', RULES_PATH), '',
+    'the merge prunes the side parent under ordinary path history');
+  assert.notEqual(git(f.worktree, 'log', '--full-history', '-1', '--format=%H', f.head, '--', RULES_PATH), '');
+  const verdict = decide(f, ['docs/readme.md']);
+  assert.equal(verdict.mustRun, true);
+  assert.equal(verdict.cannotSkip, true);
+});
+
 test('D06 policy at two commits: unknown legacy, damaged or unsupported data and Git failure require run', t => {
   const unknown = repo(t, undefined, undefined, { baseLegacy: legacyPath, headLegacy: legacyPath });
   write(unknown.worktree, legacyPath, "app_facing='^(docs/)'\n");
