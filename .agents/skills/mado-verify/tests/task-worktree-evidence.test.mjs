@@ -136,6 +136,21 @@ test('#1210 a head with range support refuses an unpinned or forged ordinary rec
   assert.equal(record().status, 0);
 });
 
+test('#1210 check refuses a new-head record whose pin fields were deleted', t => {
+  const f = fixture(t), wt = f.worktree('648-pin-deleted');
+  const rel = '.agents/skills/mado-verify/scripts/verification-range.mjs';
+  fs.mkdirSync(path.dirname(path.join(wt, rel)), { recursive: true });
+  fs.copyFileSync(path.join(path.dirname(evidence), 'verification-range.mjs'), path.join(wt, rel));
+  git(wt, 'add', rel); git(wt, 'commit', '-qm', 'range support');
+  const { head, file } = f.record(wt);
+  const oldShape = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete oldShape.mainTip; delete oldShape.mergeBase;
+  fs.writeFileSync(file, JSON.stringify(oldShape));
+  const result = f.check(wt, head);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /pinned verification range missing for new head/);
+});
+
 test('#901 check refuses a record in a pane home; --legacy-worktree turns it into a warning', t => {
   const f = fixture(t);
   const pane = f.worktree('gpt-imple-1');

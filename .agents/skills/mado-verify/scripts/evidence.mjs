@@ -12,6 +12,8 @@ import { paneHomeReason } from './task-worktree.mjs';
 // A pre-#1210 archived repository can carry this script without the range module. Its unpinned records retain
 // the historical path; a head that contains the new module must supply the pinned tuple.
 const rangeModule = path.join(path.dirname(fileURLToPath(import.meta.url)), 'verification-range.mjs');
+const headHasRangeModule = (worktree, sha) =>
+  spawnSync('git', ['cat-file', '-e', `${sha}:.agents/skills/mado-verify/scripts/verification-range.mjs`], { cwd: worktree }).status === 0;
 const validateVerificationRange = fs.existsSync(rangeModule)
   ? (await import('./verification-range.mjs')).validateVerificationRange
   : () => { throw new Error('pinned range module is missing'); };
@@ -108,7 +110,7 @@ function check(args) {
   if (pinFields.some(key => record[key] !== undefined)) {
     if (pinFields.some(key => record[key] === undefined) || record.base !== record.mergeBase) throw new Error('incomplete pinned verification range');
     validateVerificationRange({ worktree, mainTip: record.mainTip, mergeBase: record.mergeBase, head: named });
-  }
+  } else if (headHasRangeModule(worktree, named)) throw new Error('pinned verification range missing for new head');
   // #892: a node scope skip (implementer run) and a flake disposition are judged against the record's base..head diff.
   const node = Array.isArray(record.gates) ? record.gates.find(g => g?.name === 'node') : undefined;
   const diffFiles = typeof record.base === 'string' && /^[0-9a-f]{7,40}$/i.test(record.base) ? listDiffPaths(worktree, record.base, named) : null;
@@ -216,8 +218,7 @@ try {
     } else {
       if (d.gates.some(g => g.reusedFrom !== undefined)) throw new Error('reused gate requires a verified link');
       if (!d.mainTip || !d.mergeBase) {
-        const introduced = spawnSync('git', ['cat-file', '-e', `${d.head}:.agents/skills/mado-verify/scripts/verification-range.mjs`], { cwd });
-        if (introduced.status === 0) throw new Error('ordinary record requires pinned mainTip and mergeBase from this verification round');
+        if (headHasRangeModule(cwd, d.head)) throw new Error('ordinary record requires pinned mainTip and mergeBase from this verification round');
         // Only a repository whose audited head predates the new module may write the historical record shape.
         base = spawnSync('git', ['merge-base', 'origin/main', d.head], { cwd, encoding: 'utf8' }).stdout.trim();
         if (!/^[0-9a-f]{40}$/.test(base)) throw new Error('historical record cannot resolve its base');
