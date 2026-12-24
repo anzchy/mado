@@ -151,6 +151,75 @@ test('#1210 check refuses a new-head record whose pin fields were deleted', t =>
   assert.match(result.stderr, /pinned verification range missing for new head/);
 });
 
+test('#1210 linked reuse checks on a head with range support, but a forged link is refused', t => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1210-linked-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const wt = path.join(root, '772-linked');
+  fs.mkdirSync(wt);
+  git(wt, 'init', '-q', '-b', 'main');
+  git(wt, 'config', 'user.email', 'fixture@example.invalid');
+  git(wt, 'config', 'user.name', 'Fixture');
+  const verifyScripts = path.dirname(evidence);
+  const delegatorScripts = fileURLToPath(new URL('../../mado-delegator/scripts/', import.meta.url));
+  for (const name of ['gate-policy.mjs', 'evidence.mjs', 'tdd-separation.mjs', 'task-worktree.mjs', 'reuse-policy.mjs', 'reuse-check.mjs', 'reuse-allowlist.json', 'verification-range.mjs']) {
+    const rel = `.agents/skills/mado-verify/scripts/${name}`;
+    fs.mkdirSync(path.dirname(path.join(wt, rel)), { recursive: true });
+    fs.copyFileSync(path.join(verifyScripts, name), path.join(wt, rel));
+  }
+  for (const name of ['rebase-verify.sh', 'rebase-verify-tree.py', 'scan-conflict-markers.py']) {
+    const rel = `.agents/skills/mado-delegator/scripts/${name}`;
+    fs.mkdirSync(path.dirname(path.join(wt, rel)), { recursive: true });
+    fs.copyFileSync(path.join(delegatorScripts, name), path.join(wt, rel));
+  }
+  fs.writeFileSync(path.join(wt, 'feature.txt'), 'base\n');
+  git(wt, 'add', '.'); git(wt, 'commit', '-qm', 'base');
+  const oldBase = git(wt, 'rev-parse', 'HEAD');
+  git(wt, 'update-ref', 'refs/remotes/origin/main', oldBase);
+  git(wt, 'switch', '-qc', 'topic');
+  fs.writeFileSync(path.join(wt, 'feature.txt'), 'topic\n');
+  git(wt, 'commit', '-qam', 'topic');
+  const oldHead = git(wt, 'rev-parse', 'HEAD');
+  const localEvidence = path.join(wt, '.agents/skills/mado-verify/scripts/evidence.mjs');
+  const commentUrl = 'https://github.com/anzchy/mado/issues/772#issuecomment-1';
+  const gates = names.map(name => ({ name, command: name, exitCode: 0 }));
+  const oldInput = path.join(root, 'old-input.json');
+  fs.writeFileSync(oldInput, JSON.stringify({ issue: 772, task: 'fixture', branch: 'topic', head: oldHead,
+    mainTip: oldBase, mergeBase: oldBase, gates, integrity: 'none', byType: [], notVerified: [], commentUrl }));
+  const oldRecord = run('node', [localEvidence, 'record', oldInput], wt);
+  assert.equal(oldRecord.status, 0, oldRecord.stderr);
+  git(wt, 'switch', '-q', 'main');
+  fs.mkdirSync(path.join(wt, 'docs'));
+  fs.writeFileSync(path.join(wt, 'docs/note.md'), 'main advance\n');
+  git(wt, 'add', 'docs/note.md'); git(wt, 'commit', '-qm', 'main advance');
+  const newBase = git(wt, 'rev-parse', 'HEAD');
+  git(wt, 'update-ref', 'refs/remotes/origin/main', newBase);
+  git(wt, 'switch', '-q', 'topic'); git(wt, 'rebase', 'main');
+  const newHead = git(wt, 'rev-parse', 'HEAD');
+  const reuse = run('node', [path.join(wt, '.agents/skills/mado-verify/scripts/reuse-check.mjs'), oldBase, newBase, oldHead, newHead], wt);
+  assert.equal(reuse.status, 0, reuse.stderr);
+  assert.match(reuse.stdout, /^REUSE\b/);
+  const old = JSON.parse(fs.readFileSync(path.join(wt, '.build/mado-verify', `${oldHead}.json`)));
+  const linked = { issue: 772, task: 'fixture', branch: 'topic', head: newHead, base: newBase,
+    link: { oldBase, newBase, oldHead, newHead }, gates: names.map(name =>
+      name === 'swift' || name === 'lcov' ? { ...old.gates.find(g => g.name === name), reusedFrom: oldHead } : { name, command: name, exitCode: 0 }),
+    integrity: 'none', byType: [], notVerified: [], commentUrl: 'https://github.com/anzchy/mado/issues/772#issuecomment-2' };
+  const input = path.join(root, 'linked-input.json');
+  fs.writeFileSync(input, JSON.stringify(linked));
+  const recorded = run('node', [localEvidence, 'record', input], wt);
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const recordFile = path.join(wt, '.build/mado-verify', `${newHead}.json`);
+  const record = JSON.parse(fs.readFileSync(recordFile));
+  assert.equal(record.mainTip, undefined);
+  assert.equal(record.mergeBase, undefined);
+  const check = () => run('node', [localEvidence, 'check', '--head', newHead, '--issue', '772', '--worktree', wt], wt);
+  const valid = check();
+  assert.equal(valid.status, 0, valid.stderr);
+  fs.writeFileSync(recordFile, JSON.stringify({ ...record, link: { ...record.link, oldBase: newBase } }));
+  const forged = check();
+  assert.notEqual(forged.status, 0);
+  assert.match(forged.stderr, /linked|reuse|base/i);
+});
+
 test('#901 check refuses a record in a pane home; --legacy-worktree turns it into a warning', t => {
   const f = fixture(t);
   const pane = f.worktree('gpt-imple-1');

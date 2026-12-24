@@ -110,7 +110,7 @@ function check(args) {
   if (pinFields.some(key => record[key] !== undefined)) {
     if (pinFields.some(key => record[key] === undefined) || record.base !== record.mergeBase) throw new Error('incomplete pinned verification range');
     validateVerificationRange({ worktree, mainTip: record.mainTip, mergeBase: record.mergeBase, head: named });
-  } else if (headHasRangeModule(worktree, named)) throw new Error('pinned verification range missing for new head');
+  } else if (!record.link && headHasRangeModule(worktree, named)) throw new Error('pinned verification range missing for new head');
   // #892: a node scope skip (implementer run) and a flake disposition are judged against the record's base..head diff.
   const node = Array.isArray(record.gates) ? record.gates.find(g => g?.name === 'node') : undefined;
   const diffFiles = typeof record.base === 'string' && /^[0-9a-f]{7,40}$/i.test(record.base) ? listDiffPaths(worktree, record.base, named) : null;
