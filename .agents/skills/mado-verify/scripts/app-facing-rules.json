@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "rules": [
+    { "type": "prefix", "path": "App/" },
+    { "type": "prefix", "path": "AppTests/" },
+    { "type": "exact", "path": "project.yml" },
+    { "type": "prefix", "path": "Packages/MadoKit/Sources/MadoMacUI/" }
+  ]
+}

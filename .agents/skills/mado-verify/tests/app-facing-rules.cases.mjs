@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { appFacingAtCommits, RULES_PATH } from '../scripts/app-facing-rules.mjs';
+
+const legacyPath = '.agents/skills/mado-delegator/scripts/owner-gates.sh';
+const oldLegacyPath = '.agents/skills/picsee-delegator/scripts/owner-gates.sh';
+const declaration = "app_facing='^(App/|AppTests/|project\\.yml$|Packages/MadoKit/Sources/MadoMacUI/)'";
+const rules = (...entries) => JSON.stringify({ version: 1, rules: entries });
+const exact = path => ({ type: 'exact', path });
+const prefix = path => ({ type: 'prefix', path });
+function git(cwd, ...args) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+function write(cwd, name, contents) {
+  const target = path.join(cwd, name);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, contents);
+}
+function commit(cwd, message) {
+  git(cwd, 'add', '-A');
+  git(cwd, 'commit', '-qm', message);
+  return git(cwd, 'rev-parse', 'HEAD');
+}
+function repo(t, baseRules, headRules, { baseLegacy, headLegacy } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-app-facing-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'config', 'user.email', 'fixture@example.invalid');
+  git(dir, 'config', 'user.name', 'Fixture');
+  write(dir, 'README', 'base');
+  if (baseRules !== undefined) write(dir, RULES_PATH, baseRules);
+  if (baseLegacy) write(dir, baseLegacy, `#!/bin/sh\n${declaration}\n`);
+  const mergeBase = commit(dir, 'base');
+  if (headRules === null) fs.rmSync(path.join(dir, RULES_PATH));
+  else if (headRules !== undefined) write(dir, RULES_PATH, headRules);
+  if (headLegacy && baseLegacy && headLegacy !== baseLegacy) fs.rmSync(path.join(dir, baseLegacy));
+  if (headLegacy) write(dir, headLegacy, `#!/bin/sh\n${declaration}\n`);
+  write(dir, 'README', 'head');
+  const head = commit(dir, 'head');
+  return { worktree: dir, mergeBase, head };
+}
+const decide = (fixture, paths) => appFacingAtCommits({ ...fixture, paths });
+
+// D06 policy at two commits. These cases deliberately do not involve D07's rule-file trigger.
+test('D06 policy at two commits: old, new, both and neither match the union', t => {
+  const f = repo(t, rules(prefix('OldApp/'), exact('old.yml')), rules(prefix('NewApp/'), exact('new.yml')));
+  for (const [paths, mustRun] of [
+    [['OldApp/file.swift'], true], [['NewApp/file.swift'], true],
+    [['OldApp/a', 'NewApp/b'], true], [['docs/readme.md'], false],
+    [['OldAppish/a', 'new.yml.bak'], false], [['old.yml'], true], [['new.yml'], true]
+  ]) {
+    const verdict = decide(f, paths);
+    assert.equal(verdict.mustRun, mustRun, paths.join(','));
+    assert.equal(verdict.cannotSkip, mustRun, paths.join(','));
+  }
+  assert.equal(decide(f, [RULES_PATH]).mustRun, false, 'D07 owns rule-file changes');
+});
+
+test('D06 policy at two commits: exact legacy declaration and renamed skill directory', t => {
+  const f = repo(t, undefined, rules(prefix('Other/')), { baseLegacy: oldLegacyPath });
+  assert.equal(decide(f, ['AppTests/Case.swift']).mustRun, true);
+  assert.equal(decide(f, ['project.yml']).mustRun, true);
+  assert.equal(decide(f, ['project.yml.bak']).mustRun, false);
+  assert.equal(decide(f, ['Packages/MadoKit/Sources/MadoMacUI/View.swift']).mustRun, true);
+  const historical = repo(t, undefined, undefined, { baseLegacy: oldLegacyPath, headLegacy: legacyPath });
+  assert.equal(decide(historical, ['docs/readme.md']).cannotSkip, false);
+  assert.equal(decide(historical, ['App/View.swift']).mustRun, true);
+});
+
+test('D06 policy at two commits: unknown legacy, damaged or unsupported data and Git failure require run', t => {
+  const unknown = repo(t, undefined, undefined, { baseLegacy: legacyPath, headLegacy: legacyPath });
+  write(unknown.worktree, legacyPath, "app_facing='^(docs/)'\n");
+  assert.equal(decide(unknown, ['docs/readme.md']).cannotSkip, false, 'working tree changes are irrelevant');
+  const invalidCases = [
+    ['unknown legacy', undefined, undefined, { baseLegacy: legacyPath }],
+    ['unsupported version', rules(prefix('App/')), JSON.stringify({ version: 2, rules: [] })],
+    ['bad JSON', rules(prefix('App/')), '{'],
+    ['bad type', rules(prefix('App/')), rules({ type: 'glob', path: 'docs/*' })],
+    ['deleted new rules', rules(prefix('App/')), null]
+  ];
+  for (const [name, base, head, opts] of invalidCases) {
+    const f = repo(t, base, head, opts);
+    if (name === 'unknown legacy') {
+      write(f.worktree, legacyPath, "app_facing='^(docs/)'\n");
+      commit(f.worktree, 'unknown legacy');
+      f.head = git(f.worktree, 'rev-parse', 'HEAD');
+    }
+    const verdict = decide(f, ['docs/readme.md']);
+    assert.equal(verdict.mustRun, true, name);
+    assert.equal(verdict.cannotSkip, true, name);
+  }
+  assert.equal(decide(unknown, ['docs/readme.md']).cannotSkip, false);
+  assert.equal(appFacingAtCommits({ ...unknown, head: '0'.repeat(40), paths: ['docs/readme.md'] }).cannotSkip, true);
+  assert.equal(appFacingAtCommits({ ...unknown, paths: [] }).cannotSkip, true);
+});
+
+test('D06 policy at two commits: same commit pair replays across worktrees', t => {
+  const f = repo(t, rules(prefix('Old/')), rules(prefix('New/')));
+  const second = path.join(f.worktree, 'second');
+  git(f.worktree, 'worktree', 'add', '-q', '--detach', second, f.head);
+  write(f.worktree, RULES_PATH, rules(prefix('Uncommitted/')));
+  assert.deepEqual(decide(f, ['Old/a']), decide({ ...f, worktree: second }, ['Old/a']));
+  assert.deepEqual(decide(f, ['New/a']), decide({ ...f, worktree: second }, ['New/a']));
+  assert.deepEqual(decide(f, ['docs/a']), decide({ ...f, worktree: second }, ['docs/a']));
+  git(f.worktree, 'worktree', 'remove', '--force', second);
+});
