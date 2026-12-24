@@ -159,6 +159,12 @@ diff_file='' preflight=''
 if (( precheck )); then
   native=1
 else
+  # Preserve the preflight refusal for a script run from another checkout before inspecting its range.
+  preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0")
+  if (( $? != 0 )); then
+    echo "refused: $preflight" >| "$s" || summary_error
+    exit 2
+  fi
   head_sha=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || refuse 'cannot resolve head commit'
   main_tip=$(git rev-parse --verify "${base}^{commit}" 2>/dev/null) || refuse "cannot resolve main snapshot $base"
   [[ $head_sha =~ '^[0-9a-f]{40}$' && $main_tip =~ '^[0-9a-f]{40}$' ]] || refuse 'head and main snapshot must be full commit IDs'
@@ -177,11 +183,6 @@ else
   agents=${${(M)${(f)selection}:#agents=*}#agents=}
   tdd=${${(M)${(f)selection}:#tdd=*}#tdd=}
   node_selected=${selection_lines[4]#node=}
-  preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0")
-  if (( $? != 0 )); then
-    echo "refused: $preflight" >| "$s" || summary_error
-    exit 2
-  fi
 fi
 # #760: machine facts before any lane. Over a threshold (OWNER_GATES_MAX_LOAD, OWNER_GATES_MIN_MEM_FREE,
 # OWNER_GATES_MAX_PRESSURE; defaults in owner-gates-tools.mjs) the run is refused with exit 2: no evidence, not a red lane.
