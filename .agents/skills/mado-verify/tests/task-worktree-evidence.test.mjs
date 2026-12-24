@@ -34,10 +34,11 @@ function fixture(t) {
     git(dir, 'commit', '-qam', 'change');
     return dir;
   };
-  const record = dir => {
+  const record = (dir, pinned) => {
     const head = git(dir, 'rev-parse', 'HEAD');
     const source = path.join(root, `${path.basename(dir)}-input.json`);
-    fs.writeFileSync(source, JSON.stringify({ issue: 648, task: 'i648', branch: 'test', head, integrity: 'none', byType: [], notVerified: ['none'],
+    const base = pinned?.mergeBase ?? git(dir, 'merge-base', 'origin/main', head), mainTip = pinned?.mainTip ?? git(dir, 'rev-parse', 'origin/main');
+    fs.writeFileSync(source, JSON.stringify({ issue: 648, task: 'i648', branch: 'test', head, mainTip, mergeBase: base, integrity: 'none', byType: [], notVerified: ['none'],
       commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: names.map(name => ({ name, command: name, exitCode: 0 })) }));
     const r = run('node', [evidence, 'record', source], dir);
     assert.equal(r.status, 0, r.stderr);
@@ -55,6 +56,84 @@ test('#901 record writes the worktree path; check passes in a task worktree', t 
   const ok = f.check(wt, head);
   assert.equal(ok.status, 0, ok.stderr);
   assert.doesNotMatch(ok.stdout, /WARNING worktree/);
+});
+
+test('#1210 a pinned range survives unrelated main movement and rejects a hidden App prefix', t => {
+  const f = fixture(t);
+  const wt = f.worktree('648-range');
+  const head = git(wt, 'rev-parse', 'HEAD');
+  const base = git(wt, 'merge-base', 'origin/main', head);
+  const range = path.join(path.dirname(evidence), 'verification-range.mjs');
+  const resolve = run('node', [range, 'resolve', '--worktree', wt, '--head', head], wt);
+  assert.equal(resolve.status, 0, resolve.stderr);
+  const pin = JSON.parse(resolve.stdout);
+  assert.deepEqual(pin, { mainTip: base, mergeBase: base, head, base });
+  fs.writeFileSync(path.join(f.root, 'advance.txt'), 'unrelated');
+  fs.writeFileSync(path.join(f.root, 'main-checkout', 'advance.txt'), 'unrelated');
+  git(path.join(f.root, 'main-checkout'), 'add', 'advance.txt');
+  git(path.join(f.root, 'main-checkout'), 'commit', '-qm', 'main advance');
+  git(wt, 'update-ref', 'refs/remotes/origin/main', git(path.join(f.root, 'main-checkout'), 'rev-parse', 'HEAD'));
+  const replay = run('node', [range, 'validate', '--worktree', wt, '--head', head, '--main-tip', pin.mainTip, '--merge-base', pin.mergeBase], wt);
+  assert.equal(replay.status, 0, replay.stderr);
+  assert.deepEqual(JSON.parse(replay.stdout), pin);
+  const forged = run('node', [range, 'validate', '--worktree', wt, '--head', head, '--main-tip', pin.mainTip, '--merge-base', head], wt);
+  assert.notEqual(forged.status, 0);
+  assert.match(forged.stderr, /merge-base|common ancestor/i);
+  const untrusted = run('node', [range, 'validate', '--worktree', wt, '--head', head, '--main-tip', head, '--merge-base', head], wt);
+  assert.notEqual(untrusted.status, 0, 'a branch commit is not a trusted main snapshot');
+  const malformed = run('node', [range, 'validate', '--worktree', wt, '--head', head, '--main-tip', 'not-a-commit', '--merge-base', pin.mergeBase], wt);
+  assert.notEqual(malformed.status, 0);
+});
+
+test('#1210 recording and replay keep the pinned base after main absorbs a branch prefix', t => {
+  const f = fixture(t), wt = f.worktree('648-absorbed');
+  const mainTip = git(wt, 'rev-parse', 'origin/main');
+  fs.mkdirSync(path.join(wt, 'App'));
+  fs.writeFileSync(path.join(wt, 'App', 'A.swift'), 'changed');
+  git(wt, 'add', 'App/A.swift'); git(wt, 'commit', '-qm', 'App prefix');
+  const prefix = git(wt, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(wt, 'docs.txt'), 'later');
+  git(wt, 'add', 'docs.txt'); git(wt, 'commit', '-qm', 'later docs');
+  const head = git(wt, 'rev-parse', 'HEAD');
+  const pin = { mainTip, mergeBase: mainTip, head, base: mainTip };
+  git(wt, 'update-ref', 'refs/remotes/origin/main', prefix);
+  const saved = f.record(wt, pin);
+  const record = JSON.parse(fs.readFileSync(saved.file, 'utf8'));
+  assert.equal(record.base, mainTip);
+  assert.equal(record.mainTip, mainTip);
+  assert.equal(record.mergeBase, mainTip);
+  assert.equal(f.check(wt, head).status, 0);
+  const live = run('node', [path.join(path.dirname(evidence), 'verification-range.mjs'), 'resolve', '--worktree', wt, '--head', head], wt);
+  assert.equal(live.status, 0, live.stderr);
+  assert.equal(JSON.parse(live.stdout).mergeBase, prefix, 'a new round gets the new common ancestor');
+  const forged = { ...record, mergeBase: prefix, base: prefix };
+  fs.writeFileSync(saved.file, JSON.stringify(forged));
+  const refused = f.check(wt, head);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /merge-base/);
+});
+
+test('#1210 a head with range support refuses an unpinned or forged ordinary record', t => {
+  const f = fixture(t), wt = f.worktree('648-strict');
+  const rel = '.agents/skills/mado-verify/scripts/verification-range.mjs';
+  fs.mkdirSync(path.dirname(path.join(wt, rel)), { recursive: true });
+  fs.copyFileSync(path.join(path.dirname(evidence), 'verification-range.mjs'), path.join(wt, rel));
+  git(wt, 'add', rel); git(wt, 'commit', '-qm', 'range support');
+  const head = git(wt, 'rev-parse', 'HEAD'), mainTip = git(wt, 'rev-parse', 'origin/main');
+  const input = path.join(f.root, 'strict-input.json');
+  const data = { issue: 648, task: 'i648', branch: 'test', head, integrity: 'none', byType: [], notVerified: ['none'],
+    commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: names.map(name => ({ name, command: name, exitCode: 0 })) };
+  const record = () => run('node', [evidence, 'record', input], wt);
+  fs.writeFileSync(input, JSON.stringify(data));
+  const missing = record();
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /requires pinned mainTip and mergeBase/);
+  fs.writeFileSync(input, JSON.stringify({ ...data, mainTip, mergeBase: git(wt, 'rev-parse', 'HEAD~1') }));
+  const forged = record();
+  assert.notEqual(forged.status, 0);
+  assert.match(forged.stderr, /merge-base/);
+  fs.writeFileSync(input, JSON.stringify({ ...data, mainTip, mergeBase: mainTip }));
+  assert.equal(record().status, 0);
 });
 
 test('#901 check refuses a record in a pane home; --legacy-worktree turns it into a warning', t => {

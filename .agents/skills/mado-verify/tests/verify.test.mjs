@@ -98,7 +98,7 @@ test('integrity catches a shortened test timeout and enabled flip', t => {
 
 test('evidence renderer scans privacy and record writer requires a real comment URL', t => {
   const f = fixture(t);
-  const data = { issue: 648, task: 'i648', branch: 'test', head: f.base, gates: gates(), integrity: 'none', byType: [{ behavior: 'tool', expected: 'pass', actual: 'pass', result: 'PASS' }], notVerified: ['none'] };
+  const data = { issue: 648, task: 'i648', branch: 'test', head: f.base, mainTip: f.base, mergeBase: f.base, gates: gates(), integrity: 'none', byType: [{ behavior: 'tool', expected: 'pass', actual: 'pass', result: 'PASS' }], notVerified: ['none'] };
   const source = path.join(f.dir, 'input.json'); fs.writeFileSync(source, JSON.stringify(data));
   const rendered = run('node', [script('evidence.mjs'), 'render', source], f.dir);
   assert.equal(rendered.status, 0, rendered.stderr);
@@ -119,7 +119,7 @@ function check(f, head, extra = ['--issue', '648']) {
 function recordFor(f, data) {
   const source = path.join(f.dir, '.build/input.json');
   fs.mkdirSync(path.dirname(source), { recursive: true });
-  fs.writeFileSync(source, JSON.stringify({ issue: 648, task: 'i648', branch: 'test', head: f.head(), integrity: 'none', byType: [], notVerified: ['none'], commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: gates(), ...data }));
+  fs.writeFileSync(source, JSON.stringify({ issue: 648, task: 'i648', branch: 'test', head: f.head(), mainTip: f.base, mergeBase: f.base, integrity: 'none', byType: [], notVerified: ['none'], commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: gates(), ...data }));
   const r = run('node', [script('evidence.mjs'), 'record', source], f.dir);
   assert.equal(r.status, 0, r.stderr);
 }
