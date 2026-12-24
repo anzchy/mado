@@ -19,6 +19,24 @@ test('owner node lane runs the name-check tests required by CI', t => {
   assert.ok(args.includes('.agents/skills/mado-delegator/scripts/fixture.test.mjs'), args.join('\n'));
 });
 
+test('#1210 full gate summary pins three full commit IDs before suite selection', t => {
+  const f = fixture(t);
+  assert.equal(f.result.status, 0, f.result.stderr);
+  for (const key of ['main-tip', 'merge-base', 'head']) assert.match(f.summary, new RegExp(`^${key}=[0-9a-f]{40}$`, 'm'));
+  assert.match(f.summary, /^base=[0-9a-f]{40}$/m);
+});
+
+test('#1210 default origin/main resolves the same complete range as an explicit main snapshot', t => {
+  const explicit = fixture(t);
+  const implicit = fixture(t, 'pass', 2, true, { base: 'origin/main' });
+  assert.equal(implicit.result.status, 0, implicit.result.stderr);
+  for (const key of ['main-tip', 'merge-base', 'head', 'base']) {
+    const line = new RegExp(`^${key}=[0-9a-f]{40}$`, 'm');
+    assert.match(implicit.summary, line);
+    assert.equal(implicit.summary.match(line)[0], explicit.summary.match(line)[0]);
+  }
+});
+
 test('1119 D external artifact after admission is never truncated at diff or lane write', t => {
   for (const [injectAt, injectArtifact] of [['merge-base', 'diff.nul'], ['preflight', 'xcodegen.log']]) {
     const f = fixture(t, 'pass', 2, true, {injectAt, injectArtifact});

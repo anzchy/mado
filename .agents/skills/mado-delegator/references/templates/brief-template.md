@@ -99,6 +99,8 @@ If a needed change crosses a fence: stop, propose the minimal hunk, ask in your 
 ## Gates
 Run this branch's `.agents/skills/mado-delegator/scripts/owner-gates.sh --precheck <worktree> <head-sha> <prefix>` first on a clean committed head, after `git diff --check`. It runs the package tests and coverage gate under their existing heavy locks, including for tooling-only diffs. Read its `swift=` and `lcov=` lines; its `<prefix>-precheck-*` artifacts, `mode=precheck` line and `PRECHECK_DONE` final line distinguish it from the full run. The pre-check is not a PR Gates row; the full run is binding evidence. Give the full run its own fresh prefix.
 
+For the full verification round, pin full `mainTip`, `mergeBase`, `head` with `node .agents/skills/mado-verify/scripts/verification-range.mjs resolve --worktree <worktree> --head <head-sha>` before suite selection. Pass `mainTip` as owner-gates' fourth argument and to Hosted `app-facing --main-tip`, pass `mergeBase` as Hosted `--base`, and copy both into the ordinary evidence input (`base` remains `mergeBase`). Hosted preaudit may start before local gates finish. A new head or rebase starts a new round.
+
 Follow `.agents/skills/mado-verify/SKILL.md` step 1: a clean worktree at the committed head, `git diff --check`, then
 this branch's `.agents/skills/mado-delegator/scripts/owner-gates.sh --role implementer <worktree> <head-sha> <prefix>` (Swift, coverage,
 xcodegen, unsigned build, the full App tests when the change is App-facing, node, ledger, diff check, design). Known
