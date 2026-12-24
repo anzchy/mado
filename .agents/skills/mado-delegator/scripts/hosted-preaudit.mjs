@@ -24,6 +24,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveVerificationRange, validateVerificationRange } from '../../mado-verify/scripts/verification-range.mjs';
 
 export const EXIT = Object.freeze({ green: 0, red: 1, usage: 2, notCounted: 3 });
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -249,7 +250,7 @@ function parseArgs(argv, allowed) {
   }
   return options;
 }
-const USAGE = 'usage: hosted-preaudit.mjs app-facing --worktree <wt> --base <sha> --head <sha>\n' +
+const USAGE = 'usage: hosted-preaudit.mjs app-facing --worktree <wt> --base <mergeBase> --head <sha> [--main-tip <sha>]\n' +
   '       hosted-preaudit.mjs dispatch --worktree <wt> --ref <branch> --head <sha> [--filter <re>] [--repeat <n>] [--out <dir>]\n' +
   '       hosted-preaudit.mjs evaluate --run <run.json> --head <sha> [--log <app-tests.log>] [--result <app-result.json>]\n';
 
@@ -257,9 +258,13 @@ export function main(argv = process.argv.slice(2), { stdout = t => process.stdou
   const [mode, ...rest] = argv;
   try {
     if (mode === 'app-facing') {
-      const o = parseArgs(rest, ['worktree', 'base', 'head']);
+      const o = parseArgs(rest, ['worktree', 'base', 'head', 'main-tip']);
       if (!o.worktree || !o.base || !o.head) throw Object.assign(new Error('missing argument'), { usage: true });
-      const files = git(o.worktree, ['diff', '--name-only', '-z', `${o.base}...${o.head}`]).split('\0').filter(Boolean);
+      const range = o['main-tip']
+        ? validateVerificationRange({ worktree: o.worktree, mainTip: o['main-tip'], mergeBase: o.base, head: o.head })
+        : resolveVerificationRange({ worktree: o.worktree, head: o.head });
+      if (range.mergeBase !== o.base) throw new Error(`merge-base(mainTip, head) is ${range.mergeBase}, not ${o.base}; pass the pinned --main-tip`);
+      const files = git(o.worktree, ['diff', '--name-only', '-z', range.mergeBase, range.head]).split('\0').filter(Boolean);
       stdout(`app-facing=${isAppFacing(files) ? 'yes' : 'no'}\n`);
       return 0;
     }
