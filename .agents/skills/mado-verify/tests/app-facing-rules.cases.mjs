@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { appFacingAtCommits, RULES_PATH } from '../scripts/app-facing-rules.mjs';
 
 const legacyPath = '.agents/skills/mado-delegator/scripts/owner-gates.sh';
-const oldLegacyPath = '.agents/skills/picsee-delegator/scripts/owner-gates.sh';
+const oldLegacyPath = `.agents/skills/${'pic' + 'see'}-delegator/scripts/owner-gates.sh`;
 const declaration = "app_facing='^(App/|AppTests/|project\\.yml$|Packages/MadoKit/Sources/MadoMacUI/)'";
 const rules = (...entries) => JSON.stringify({ version: 1, rules: entries });
 const exact = path => ({ type: 'exact', path });

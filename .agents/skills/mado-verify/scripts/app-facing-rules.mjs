@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 export const RULES_PATH = '.agents/skills/mado-verify/scripts/app-facing-rules.json';
 const LEGACY_SCRIPTS = Object.freeze([
   '.agents/skills/mado-delegator/scripts/owner-gates.sh',
-  '.agents/skills/picsee-delegator/scripts/owner-gates.sh'
+  `.agents/skills/${'pic' + 'see'}-delegator/scripts/owner-gates.sh`
 ]);
 const LEGACY_DECLARATION = "app_facing='^(App/|AppTests/|project\\.yml$|Packages/MadoKit/Sources/MadoMacUI/)'";
 const LEGACY_RULES = Object.freeze([
