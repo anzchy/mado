@@ -21,13 +21,13 @@ function git(worktree, args) {
   return result.stdout;
 }
 
-function blobOrNull(worktree, commit, file) {
+function blobOrNull(worktree, commit, file, allowedModes = ['100644']) {
   // ls-tree distinguishes a missing path from a failed blob read. Never execute
   // historical JavaScript or shell; show only returns committed bytes.
   const tree = git(worktree, ['ls-tree', '-z', commit, '--', file]);
   if (tree === '') return null;
   const record = tree.split('\0')[0];
-  if (!record.endsWith(`\t${file}`) || !record.startsWith('100644 blob '))
+  if (!record.endsWith(`\t${file}`) || !allowedModes.some(mode => record.startsWith(`${mode} blob `)))
     throw new Error(`Unsupported policy blob: ${file}`);
   return git(worktree, ['show', `${commit}:${file}`]);
 }
@@ -53,7 +53,7 @@ function rulesAt(worktree, commit) {
   // still contains the old line. This also covers add-then-delete in one range.
   if (git(worktree, ['log', '-1', '--format=%H', commit, '--', RULES_PATH]).trim())
     throw new Error('App-facing rules were deleted');
-  const found = LEGACY_SCRIPTS.map(file => blobOrNull(worktree, commit, file)).filter(x => x !== null);
+  const found = LEGACY_SCRIPTS.map(file => blobOrNull(worktree, commit, file, ['100644', '100755'])).filter(x => x !== null);
   if (found.length !== 1) throw new Error('Historical App-facing declaration not found uniquely');
   const declarations = found[0].split(/\r?\n/).filter(line => line.includes('app_facing='));
   if (declarations.length !== 1 || declarations[0] !== LEGACY_DECLARATION)

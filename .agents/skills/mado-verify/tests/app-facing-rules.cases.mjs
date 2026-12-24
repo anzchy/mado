@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { appFacingAtCommits, RULES_PATH } from '../scripts/app-facing-rules.mjs';
 
 const legacyPath = '.agents/skills/mado-delegator/scripts/owner-gates.sh';
@@ -27,7 +28,7 @@ function commit(cwd, message) {
   git(cwd, 'commit', '-qm', message);
   return git(cwd, 'rev-parse', 'HEAD');
 }
-function repo(t, baseRules, headRules, { baseLegacy, headLegacy } = {}) {
+function repo(t, baseRules, headRules, { baseLegacy, headLegacy, legacyMode } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-app-facing-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   git(dir, 'init', '-q', '-b', 'main');
@@ -35,12 +36,18 @@ function repo(t, baseRules, headRules, { baseLegacy, headLegacy } = {}) {
   git(dir, 'config', 'user.name', 'Fixture');
   write(dir, 'README', 'base');
   if (baseRules !== undefined) write(dir, RULES_PATH, baseRules);
-  if (baseLegacy) write(dir, baseLegacy, `#!/bin/sh\n${declaration}\n`);
+  if (baseLegacy) {
+    write(dir, baseLegacy, `#!/bin/sh\n${declaration}\n`);
+    if (legacyMode) fs.chmodSync(path.join(dir, baseLegacy), legacyMode);
+  }
   const mergeBase = commit(dir, 'base');
   if (headRules === null) fs.rmSync(path.join(dir, RULES_PATH));
   else if (headRules !== undefined) write(dir, RULES_PATH, headRules);
   if (headLegacy && baseLegacy && headLegacy !== baseLegacy) fs.rmSync(path.join(dir, baseLegacy));
-  if (headLegacy) write(dir, headLegacy, `#!/bin/sh\n${declaration}\n`);
+  if (headLegacy) {
+    write(dir, headLegacy, `#!/bin/sh\n${declaration}\n`);
+    if (legacyMode) fs.chmodSync(path.join(dir, headLegacy), legacyMode);
+  }
   write(dir, 'README', 'head');
   const head = commit(dir, 'head');
   return { worktree: dir, mergeBase, head };
@@ -71,6 +78,33 @@ test('D06 policy at two commits: exact legacy declaration and renamed skill dire
   const historical = repo(t, undefined, undefined, { baseLegacy: oldLegacyPath, headLegacy: legacyPath });
   assert.equal(decide(historical, ['docs/readme.md']).cannotSkip, false);
   assert.equal(decide(historical, ['App/View.swift']).mustRun, true);
+});
+
+test('i1211 FIX1 F1 executable legacy policy and historical repository commits', t => {
+  const executable = repo(t, undefined, undefined, { baseLegacy: legacyPath, headLegacy: legacyPath, legacyMode: 0o755 });
+  assert.match(git(executable.worktree, 'ls-tree', executable.head, legacyPath), /^100755 blob /);
+  assert.equal(decide(executable, ['docs/readme.md']).cannotSkip, false, 'confirmed executable legacy rules allow a docs-only skip');
+  assert.equal(decide(executable, ['App/View.swift']).mustRun, true);
+
+  const worktree = fileURLToPath(new URL('../../../../', import.meta.url));
+  const head = '645413dcdf69511c0548161305c7e9225363180a';
+  const mergeBase = git(worktree, 'rev-parse', `${head}^1`);
+  assert.match(git(worktree, 'ls-tree', head, legacyPath), /^100755 blob /);
+  assert.equal(decide({ worktree, mergeBase, head }, ['docs/readme.md']).cannotSkip, false,
+    'real pre-JSON repository history resolves through the legacy mapping');
+  assert.equal(decide({ worktree, mergeBase, head }, ['App/View.swift']).mustRun, true);
+});
+
+test('i1211 FIX1 F1 symlink legacy policy remains uncertain', t => {
+  const f = repo(t, undefined, undefined, { baseLegacy: legacyPath, headLegacy: legacyPath, legacyMode: 0o755 });
+  fs.rmSync(path.join(f.worktree, legacyPath));
+  fs.symlinkSync('README', path.join(f.worktree, legacyPath));
+  f.head = commit(f.worktree, 'replace legacy policy with symlink');
+  assert.match(git(f.worktree, 'ls-tree', f.head, legacyPath), /^120000 blob /);
+  const verdict = decide(f, ['docs/readme.md']);
+  assert.equal(verdict.mustRun, true);
+  assert.equal(verdict.cannotSkip, true);
+  assert.match(verdict.reason, /Unsupported policy blob/);
 });
 
 test('D06 policy at two commits: unknown legacy, damaged or unsupported data and Git failure require run', t => {
