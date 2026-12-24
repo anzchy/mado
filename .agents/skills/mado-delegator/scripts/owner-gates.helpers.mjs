@@ -130,18 +130,19 @@ console.log('SF:/fixture.swift\\nFN:1,a\\nFN:2,b\\nFNDA:1,a\\nFNDA:${covered ===
   // #891: the competitor lane's test file only leaves a marker when it actually runs.
   fs.writeFileSync(path.join(dir, 'competitor.test.mjs'), `import fs from 'node:fs';\nfs.writeFileSync(process.env.COMPETITOR_MARKER, 'ran');\n`);
   const shell = path.join(dir, 'invoke.zsh');
-  fs.writeFileSync(shell, `git() { if [[ "$1" == rev-parse ]]; then print fixture-sha; elif [[ "$1" == merge-base ]]; then if [[ $INJECT_AT == merge-base ]]; then print -r -- 'external evidence' > "$INJECT_PATH"; fi; print fixture-base; elif [[ "$1" == diff && "$2" == --name-only ]]; then
+  const fakeHead = 'a'.repeat(40), fakeBase = 'b'.repeat(40);
+  fs.writeFileSync(shell, `git() { if [[ "$1" == rev-parse ]]; then if [[ "$*" == *'${fakeBase}^{commit}'* ]]; then print fixture-base; elif [[ "$*" == *'${fakeHead}^{commit}'* ]]; then print fixture-sha; elif [[ "$*" == *origin/main* || "$*" == *fixture-base* || "$*" == *${fakeBase}* ]]; then print ${fakeBase}; else print ${fakeHead}; fi; elif [[ "$1" == merge-base ]]; then if [[ "$2" == --is-ancestor ]]; then return 0; fi; if [[ $INJECT_AT == merge-base ]]; then print -r -- 'external evidence' > "$INJECT_PATH"; fi; print ${fakeBase}; elif [[ "$1" == diff && "$2" == --name-only ]]; then
   # #892 fix1: like git, -z prints raw NUL-terminated paths; without it, a path with non-ASCII bytes is quoted.
   if [[ " $* " == *" -z "* ]]; then if [[ -n $DIFF_PATH ]]; then print -rn -- "$DIFF_PATH"$'\\0'; fi
   elif [[ -n \${DIFF_PATH//[ -~]/} ]]; then print -r -- "\\"$DIFF_PATH\\""; else print -r -- $DIFF_PATH; fi
 fi;  }
 node() { export PATH="$FIXTURE_BIN:$PATH"; "$FIXTURE_BIN/node" "$@"; }
 xcodegen() { "$FIXTURE_BIN/xcodegen" "$@"; }
-source "$OWNER" \${=OWNER_ARGS} "$FIXTURE_DIR" fixture-sha run fixture-base
+source "$OWNER" \${=OWNER_ARGS} "$FIXTURE_DIR" ${fakeHead} run ${options.base ?? 'fixture-base'}
 `);
   if (options.rawLeadingArgs || options.rawTrailingArgs) {
-    const invocation = fs.readFileSync(shell, 'utf8').replace('source "$OWNER" ${=OWNER_ARGS} "$FIXTURE_DIR" fixture-sha run fixture-base',
-      `source "$OWNER" ${options.rawLeadingArgs ?? '${=OWNER_ARGS}'} "$FIXTURE_DIR" fixture-sha run fixture-base ${options.rawTrailingArgs ?? ''}`);
+    const invocation = fs.readFileSync(shell, 'utf8').replace(`source "$OWNER" \${=OWNER_ARGS} "$FIXTURE_DIR" ${fakeHead} run ${options.base ?? 'fixture-base'}`,
+      `source "$OWNER" ${options.rawLeadingArgs ?? '${=OWNER_ARGS}'} "$FIXTURE_DIR" ${fakeHead} run ${options.base ?? 'fixture-base'} ${options.rawTrailingArgs ?? ''}`);
     fs.writeFileSync(shell, invocation);
   }
   // #891: start from fixtureEnv so the caller's heavy-lock handoff and timing overrides never reach the
