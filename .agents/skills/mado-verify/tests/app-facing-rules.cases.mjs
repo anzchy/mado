@@ -80,14 +80,21 @@ test('D06 policy at two commits: exact legacy declaration and renamed skill dire
   assert.equal(decide(historical, ['App/View.swift']).mustRun, true);
 });
 
-test('i1211 FIX1 F1 executable legacy policy and historical repository commits', t => {
+test('i1211 FIX1 F1 executable legacy policy', t => {
   const executable = repo(t, undefined, undefined, { baseLegacy: legacyPath, headLegacy: legacyPath, legacyMode: 0o755 });
   assert.match(git(executable.worktree, 'ls-tree', executable.head, legacyPath), /^100755 blob /);
   assert.equal(decide(executable, ['docs/readme.md']).cannotSkip, false, 'confirmed executable legacy rules allow a docs-only skip');
   assert.equal(decide(executable, ['App/View.swift']).mustRun, true);
+});
 
+test('i1211 FIX1 F1 historical repository commits', t => {
   const worktree = fileURLToPath(new URL('../../../../', import.meta.url));
   const head = '645413dcdf69511c0548161305c7e9225363180a';
+  const available = revision => spawnSync('git', ['cat-file', '-e', revision], { cwd: worktree }).status === 0;
+  if (!available(`${head}^{commit}`) || !available(`${head}^1^{commit}`)) {
+    t.skip('pre-JSON historical commit or its parent is unavailable in this checkout');
+    return;
+  }
   const mergeBase = git(worktree, 'rev-parse', `${head}^1`);
   assert.match(git(worktree, 'ls-tree', head, legacyPath), /^100755 blob /);
   assert.equal(decide({ worktree, mergeBase, head }, ['docs/readme.md']).cannotSkip, false,
