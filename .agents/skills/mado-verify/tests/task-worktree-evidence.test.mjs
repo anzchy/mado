@@ -13,6 +13,16 @@ const names = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests
 const run = (cmd, args, cwd) => spawnSync(cmd, args, { cwd, encoding: 'utf8' });
 const git = (cwd, ...args) => { const r = run('git', args, cwd); assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 
+function ensureReuseToolchain(t) {
+  if (!spawnSync('xcodebuild', ['-version']).error && !spawnSync('swift', ['--version']).error) return;
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1210-toolchain-'));
+  for (const [name, version] of [['xcodebuild', 'Xcode 0.0 (stand-in)'], ['swift', 'Swift version 0.0 (stand-in)']])
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho '${version}'\n`, { mode: 0o755 });
+  const originalPath = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${originalPath}`;
+  t.after(() => { process.env.PATH = originalPath; fs.rmSync(bin, { recursive: true, force: true }); });
+}
+
 function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i901-ev-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -152,6 +162,7 @@ test('#1210 check refuses a new-head record whose pin fields were deleted', t =>
 });
 
 test('#1210 linked reuse checks on a head with range support, but a forged link is refused', t => {
+  ensureReuseToolchain(t);
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mado-i1210-linked-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const wt = path.join(root, '772-linked');
