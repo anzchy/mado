@@ -6,7 +6,7 @@ import Testing
 // away — the default title, the default display settings and the views that cannot come from a coder.
 @MainActor @Suite("#1221 Result HUD and spinner defaults") struct Issue1221DefaultsTests {
     /// Without a title the HUD reads 「Copied」 (localised by the App's strings) and announces it.
-    @Test func issue1221HUDDefaultTitleIsCopied() {
+    @Test(.timeLimit(.minutes(2))) func issue1221HUDDefaultTitleIsCopied() {
         let hud = AnnotateResultHUD(kind: .copied)
         var heard: [String] = []
         hud.announce = { heard.append($0) }
@@ -17,13 +17,13 @@ import Testing
     }
 
     /// A strip that is not given display settings follows the system's.
-    @Test func issue1221StripFollowsSystemDisplayOptionsByDefault() {
+    @Test(.timeLimit(.minutes(2))) func issue1221StripFollowsSystemDisplayOptionsByDefault() {
         let strip = AnnotateStripView(frame: .zero)
         #expect(strip.displayOptions() == AnnotateDisplayOptions.system)
     }
 
     /// A busy button outside a strip turns its spinner: motion is allowed unless someone says otherwise.
-    @Test func issue1221BusyButtonOutsideAStripTurns() throws {
+    @Test(.timeLimit(.minutes(2))) func issue1221BusyButtonOutsideAStripTurns() throws {
         let button = AnnotateButton(style: .text)
         button.frame = NSRect(x: 0, y: 0, width: 40, height: 26)
         button.busyLabel = "Copying"
@@ -34,7 +34,7 @@ import Testing
     }
 
     /// Neither view can be decoded.
-    @Test func issue1221ViewsCannotComeFromACoder() {
+    @Test(.timeLimit(.minutes(2))) func issue1221ViewsCannotComeFromACoder() {
         #expect(AnnotateResultHUD(coder: NSCoder()) == nil)
         #expect(AnnotateSpinnerView(coder: NSCoder()) == nil)
     }
