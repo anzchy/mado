@@ -26,6 +26,7 @@ const READ_RETRY = 1.5;
 // fixture's START is 0.8 s, so a 3 s bound has to set both.
 const ACCEPT_BOUND = {
   MADO_DISPATCH_CLEAR_SECS: '3',
+  MADO_DISPATCH_START_SECS: '3',
 };
 // `start` runs the case with extra environment (default: opus-auditor only, opusOnly).
 const refusedAfterRead = (t, opus, { env, bound, label, status = null, start = extra => opusOnly(t, opus, { ...env, ...extra }) }) => {
