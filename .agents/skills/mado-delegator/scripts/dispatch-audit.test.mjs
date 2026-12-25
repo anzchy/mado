@@ -17,11 +17,19 @@ import {
 // HUD, the agent status) must finish inside the bound. A refusal waits its whole bound, so the case first runs with its
 // short one. A slow runner can finish no read in that time, and the helper then rightly says so ("no screen read
 // finished", or "agent no status"); `refusedAfterRead` returns the run and the bound the reason must name.
+// When it does, the case runs once more with READ_RETRY seconds, a bound a read fits in, and that run is the one
+// asserted. A fast runner keeps the short bound and its run time; only a read that did not finish costs the retry.
 // T2 tests the deadline itself and keeps its bounds.
 const READ_RETRY = 1.5;
 // `start` runs the case with extra environment (default: opus-auditor only, opusOnly).
 const refusedAfterRead = (t, opus, { env, bound, label, status = null, start = extra => opusOnly(t, opus, { ...env, ...extra }) }) => {
   const run = start({});
+  const first = opusReason(run.r);
+  if (first !== undefined && (first.includes('(no screen read finished)') || (status !== null && first.includes(', agent no status, ')))) {
+    t.diagnostic(`${label}: no read finished within ${bound}s; ran again with ${READ_RETRY}s`);
+    const again = start({ MADO_DISPATCH_CLEAR_SECS: String(READ_RETRY), MADO_DISPATCH_START_SECS: String(READ_RETRY) });
+    return { run: again, bound: READ_RETRY, reason: assertOpusRefused(again, label) };
+  }
   return { run, bound, reason: assertOpusRefused(run, label) };
 };
 
