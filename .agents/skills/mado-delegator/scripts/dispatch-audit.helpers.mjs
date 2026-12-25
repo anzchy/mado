@@ -179,6 +179,40 @@ export const refusedNoContext = (run, bound, label, ...words) => {
   return reason;
 };
 
+// #1230 (shared here by #1232 with dispatch-audit-freshness.test.mjs): a refusal reason from the /clear wait is what
+// the helper saw, so a screen read (and, without Context in the HUD, the agent status) must finish inside the bound. A refusal waits its whole bound, so the case first runs with its
+// short one. A slow runner can finish no read in that time, and the helper then rightly says so ("no screen read
+// finished", or "agent no status"); `refusedAfterRead` returns the run and the bound the reason must name.
+// When it does, the case runs once more with READ_RETRY seconds, a bound a read fits in, and that run is the one
+// asserted. A fast runner keeps the short bound and its run time; only a read that did not finish costs the retry.
+// T2 tests the deadline itself and keeps its bounds.
+export const READ_RETRY = 1.5;
+// #1230 fix1: an accepted no-Context /clear needs two polls (two screen reads, two agent lists), and acceptance returns
+// at once, so accept cases get 3 s. The wait is min(MADO_DISPATCH_CLEAR_SECS, MADO_DISPATCH_START_SECS) and the
+// fixture's START is 0.8 s, so a 3 s bound has to set both.
+export const ACCEPT_BOUND = {
+  MADO_DISPATCH_CLEAR_SECS: '3',
+  MADO_DISPATCH_START_SECS: '3',
+};
+// `start` runs the case with extra environment (default: opus-auditor only, opusOnly).
+export const refusedAfterRead = (t, opus, { env, bound, label, status = null, start = extra => opusOnly(t, opus, { ...env, ...extra }) }) => {
+  const run = start({});
+  const first = opusReason(run.r);
+  if (first !== undefined && (first.includes('(no screen read finished)') || (status !== null && first.includes(', agent no status, ')))) {
+    t.diagnostic(`${label}: no read finished within ${bound}s; ran again with ${READ_RETRY}s`);
+    const again = start({ MADO_DISPATCH_CLEAR_SECS: String(READ_RETRY), MADO_DISPATCH_START_SECS: String(READ_RETRY) });
+    return { run: again, bound: READ_RETRY, reason: assertOpusRefused(again, label) };
+  }
+  return { run, bound, reason: assertOpusRefused(run, label) };
+};
+
+// #1232: refusedNoContext on a run in which a screen read and the agent status finished (see refusedAfterRead).
+// Returns the run, the reason and the bound that reason names.
+export const refusedNoContextAfterRead = (t, opus, { env, bound, label, words = [] }) => {
+  const done = refusedAfterRead(t, opus, { env, bound, label, status: 'any' });
+  return { run: done.run, bound: done.bound, reason: refusedNoContext(done.run, done.bound, label, ...words) };
+};
+
 // #1020 (owner 2026-12-05 「批准建 --adopt 小票」): when the delegator sent an audit prompt by hand, `dispatch-audit.sh
 // adopt` writes the stage-1 record instead of a hand edit: the real time (the moment adopt read the pane), manual: true
 // and a mandatory --reason, and acked only for an auditor whose agent herdr shows `working` at that moment. It sends no

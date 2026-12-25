@@ -6,52 +6,62 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   here, helper, scenario, contextReason, opusOnly, assertOpusAcked, assertOpusRefused, noContextReason, within,
-  refusedNoContext
+  refusedNoContext, READ_RETRY, ACCEPT_BOUND, refusedAfterRead, refusedNoContextAfterRead
 } from './dispatch-audit.helpers.mjs';
 
+// #1232: a refusal reason that names the box or the agent status needs a finished screen read and agent list. The
+// cells below first run with their short bound; refusedAfterRead and refusedNoContextAfterRead (helpers) run a case once
+// more with READ_RETRY only when no read or no status finished, and assert that run. Accept cases use ACCEPT_BOUND
+// (the wait is min(CLEAR, START), so both are set). N5, N6, N12 and R3 test the deadline or the no-read reason
+// itself and keep their bounds.
+const noContext = (t, opus, bound, label, ...words) =>
+  refusedNoContextAfterRead(t, opus, { env: { MADO_DISPATCH_CLEAR_SECS: String(bound) }, bound, label, words });
+
 test('#1019 fix1 N1 no Context before /clear and the /clear dropped: the unchanged conversation gets no prompt', t => {
-  refusedNoContext(opusOnly(t, { preNoContext: true, clearIgnored: true }, { MADO_DISPATCH_CLEAR_SECS: '0.3' }), 0.3, 'N1', 'empty', 'idle');
+  noContext(t, { preNoContext: true, clearIgnored: true }, 0.3, 'N1', 'empty', 'idle');
 });
 
 test('#1019 fix1 N2 a /clear that lands only after the deadline: still the old screen, no prompt', t => {
-  refusedNoContext(opusOnly(t, { preNoContext: true, hudNoContext: true, clearDelayReads: 1000 }, { MADO_DISPATCH_CLEAR_SECS: '0.3' }),
-    0.3, 'N2', 'empty', 'idle');
+  noContext(t, { preNoContext: true, hudNoContext: true, clearDelayReads: 1000 }, 0.3, 'N2', 'empty', 'idle');
 });
 
 test('#1019 fix1 N3 a half-cleared redraw is not cleared: conversation rows under the banner, or no banner at all', t => {
   for (const halfCleared of ['tail', 'blank']) {
-    refusedNoContext(opusOnly(t, { hudNoContext: true, halfCleared }, { MADO_DISPATCH_CLEAR_SECS: '0.3' }), 0.3, `N3 ${halfCleared}`, 'empty', 'idle');
+    noContext(t, { hudNoContext: true, halfCleared }, 0.3, `N3 ${halfCleared}`, 'empty', 'idle');
   }
 });
 
 test('#1029 notice and block glyph tails refuse without a prompt', t => {
   for (const opus of [{ hudNoContext: true, halfCleared: 'indented' }, { hudNoContext: true, halfCleared: 'blocks' },
     { hudNoContext: true, noticeTail: true }]) {
-    const run = opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: '0.3' });
-    assertOpusRefused(run, JSON.stringify(opus));
+    const { run, reason, bound } = refusedAfterRead(t, opus, { env: { MADO_DISPATCH_CLEAR_SECS: '0.3' }, bound: 0.3,
+      label: JSON.stringify(opus), status: 'any' });
+    assert.match(reason, noContextReason(bound), JSON.stringify(opus));
     assert.equal(run.opus.prompts, 0);
     assert.equal(run.s.record().auditors['opus-auditor'].acked, false);
   }
 });
 
 test('#1029 a banner with appended conversation text is not a banner', t => {
-  const run = opusOnly(t, { hudNoContext: true, halfCleared: 'bannerSuffix' }, { MADO_DISPATCH_CLEAR_SECS: '0.3' });
-  assertOpusRefused(run);
+  const { reason, bound } = refusedAfterRead(t, { hudNoContext: true, halfCleared: 'bannerSuffix' },
+    { env: { MADO_DISPATCH_CLEAR_SECS: '0.3' }, bound: 0.3, label: 'bannerSuffix', status: 'any' });
+  assert.match(reason, noContextReason(bound), 'bannerSuffix');
 });
 
 test('#1029 already fresh short pane has a safe path', t => {
-  const run = opusOnly(t, { preNoContext: true, preFresh: true, hudNoContext: true, halfCleared: 'short' },
-    { MADO_DISPATCH_CLEAR_SECS: '3', MADO_DISPATCH_START_SECS: '3' });
+  const run = opusOnly(t, { preNoContext: true, preFresh: true, hudNoContext: true, halfCleared: 'short' }, ACCEPT_BOUND);
   assertOpusAcked(run);
 });
 
 test('#1029 N11 a screen already proven fresh before /clear can remain identical', t => {
-  assertOpusAcked(opusOnly(t, { preNoContext: true, preFresh: true, hudNoContext: true },
-    { MADO_DISPATCH_CLEAR_SECS: '3', MADO_DISPATCH_START_SECS: '3' }));
+  assertOpusAcked(opusOnly(t, { preNoContext: true, preFresh: true, hudNoContext: true }, ACCEPT_BOUND));
 });
 
 test('#1019 fix1 N4 a /clear that lands after three stale reads: one prompt, sent only once the cleared screen showed', t => {
-  const run = opusOnly(t, { preNoContext: true, hudNoContext: true, clearDelayReads: 3 });
+  // #1232: five polls (three stale, two agreeing) need about twice ACCEPT_BOUND's time on a slow runner; acceptance
+  // returns at once, so the larger bound costs nothing when the case passes.
+  const run = opusOnly(t, { preNoContext: true, hudNoContext: true, clearDelayReads: 3 },
+    { MADO_DISPATCH_CLEAR_SECS: '6', MADO_DISPATCH_START_SECS: '6' });
   assertOpusAcked(run, 'N4');
   assert.strictEqual(run.opus.promptOnStale, false, 'N4: the prompt went into the screen from before /clear');
 });
@@ -72,11 +82,13 @@ test('#1019 fix1 N6 a long POLL sleep is cut to the time left', t => {
 });
 
 test('#1019 fix1 N7 both timeout reasons name the bound (formatted like 1, not 1.0) and the variables', t => {
-  assert.equal(assertOpusRefused(opusOnly(t, { afterClearPercent: 12 }), 'N7a'), contextReason(0.8));
-  assert.equal(assertOpusRefused(opusOnly(t, { afterClearPercent: 12 }, { MADO_DISPATCH_CLEAR_SECS: '1', MADO_DISPATCH_START_SECS: '4' }), 'N7b'),
-    contextReason(1));
-  assert.match(assertOpusRefused(opusOnly(t, { hudNoContext: true, boxText: 'x' }, { MADO_DISPATCH_CLEAR_SECS: '0.2' }), 'N7c'),
-    noContextReason(0.2));
+  // #1232: each reason needs a finished read; a retry names READ_RETRY (1.5, still not 1.50).
+  const a = refusedAfterRead(t, { afterClearPercent: 12 }, { env: {}, bound: 0.8, label: 'N7a' });
+  assert.equal(a.reason, contextReason(a.bound));
+  const b = refusedAfterRead(t, { afterClearPercent: 12 }, { env: { MADO_DISPATCH_CLEAR_SECS: '1', MADO_DISPATCH_START_SECS: '4' }, bound: 1, label: 'N7b' });
+  assert.equal(b.reason, contextReason(b.bound));
+  const c = refusedAfterRead(t, { hudNoContext: true, boxText: 'x' }, { env: { MADO_DISPATCH_CLEAR_SECS: '0.2' }, bound: 0.2, label: 'N7c', status: 'any' });
+  assert.match(c.reason, noContextReason(c.bound));
 });
 
 test('#1019 fix1 N8 freshness table: a prompt only after Context 0% or a proven clear inside the bound (seed 10191)', t => {
@@ -145,18 +157,18 @@ test('#1019 fix1 N12 one qualifying poll is not enough: a second one must agree 
 // every conversation marker counts; a notice row above the box is not conversation.
 test('#1019 fix1 G1 two qualifying polls that differ, or that a non-qualifying poll separates, are not two agreeing polls', t => {
   for (const flicker of ['ab', 'typing']) {
-    refusedNoContext(opusOnly(t, { hudNoContext: true, flicker }, { MADO_DISPATCH_CLEAR_SECS: '0.6' }), 0.6, `G1 ${flicker}`, 'idle');
+    noContext(t, { hudNoContext: true, flicker }, 0.6, `G1 ${flicker}`, 'idle');
   }
 });
 
 test('#1019 fix1 G2/G3 a banner-like row lower down, or a user row without a reply, is still a conversation', t => {
   for (const halfCleared of ['scrolled', 'user']) {
-    refusedNoContext(opusOnly(t, { hudNoContext: true, halfCleared }, { MADO_DISPATCH_CLEAR_SECS: '0.3' }), 0.3, `G ${halfCleared}`, 'empty', 'idle');
+    noContext(t, { hudNoContext: true, halfCleared }, 0.3, `G ${halfCleared}`, 'empty', 'idle');
   }
 });
 
 test('#1019 fix1 G4 a notice row above the box (live `✘ Auto-update failed`) is not conversation: acknowledged', t => {
-  const run = opusOnly(t, { hudNoContext: true, notice: true });
+  const run = opusOnly(t, { hudNoContext: true, notice: true }, ACCEPT_BOUND);
   assertOpusAcked(run, 'G4');
   assert.strictEqual(run.opus.promptOnStale, false, 'G4');
 });
@@ -164,11 +176,11 @@ test('#1019 fix1 G4 a notice row above the box (live `✘ Auto-update failed`) i
 // Final review (tdd-reviewer M1, L1): a banner is Claude's logo row naming `Claude Code v<n>` on top, and only blank rows
 // or right-aligned notices may follow it above the box; a reason never claims a HUD it did not read.
 test('#1019 fix1 R1 prose naming Claude Code on the top rows is not the banner: a stale conversation gets no prompt', t => {
-  refusedNoContext(opusOnly(t, { hudNoContext: true, halfCleared: 'prose' }, { MADO_DISPATCH_CLEAR_SECS: '0.3' }), 0.3, 'R1', 'empty', 'idle');
+  noContext(t, { hudNoContext: true, halfCleared: 'prose' }, 0.3, 'R1', 'empty', 'idle');
 });
 
 test('#1019 fix1 R2 the live fresh-session capture without its Context line counts as cleared', t => {
-  const run = opusOnly(t, { hudNoContext: true, afterFixture: 'idle-fresh.ansi' });
+  const run = opusOnly(t, { hudNoContext: true, afterFixture: 'idle-fresh.ansi' }, ACCEPT_BOUND);
   assertOpusAcked(run, 'R2');
   assert.strictEqual(run.opus.promptOnStale, false, 'R2');
 });
@@ -178,4 +190,13 @@ test('#1019 fix1 R3 when no screen read finished, the reason says so instead of 
   const reason = assertOpusRefused(run, 'R3');
   assert.match(reason, /^\/clear was not confirmed on w1:p6 \(no screen read finished\) within 0\.3s \(min of MADO_DISPATCH_CLEAR_SECS, default 10, and MADO_DISPATCH_START_SECS\); no prompt sent$/);
   within(run, 0.3, 'R3');
+});
+
+test('#1232 a no-Context refusal reason waits on a finished screen read: a read slower than the bound runs the cell again', t => {
+  // slowRead 0.35 blocks every post-/clear read and agent list longer than the 0.3 s bound, as on a slow runner.
+  for (const [opus, label] of [[{ hudNoContext: true, halfCleared: 'tail', slowRead: 0.35 }, 'slow N3 tail'],
+    [{ hudNoContext: true, halfCleared: 'prose', slowRead: 0.35 }, 'slow R1']]) {
+    const { bound } = noContext(t, opus, 0.3, label, 'empty', 'idle');
+    assert.equal(bound, READ_RETRY, label);
+  }
 });

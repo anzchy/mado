@@ -10,35 +10,9 @@ import { spawnSync } from 'node:child_process';
 import './fixtures/dispatch-audit/deadline-reliability.test.mjs';
 import {
   here, helper, env0, git, assertObjectAbsent, listFakeDir, listFake, scenario, untouched, BOUND_NOTE,
-  contextReason, CONTEXT_PREFIX, opusOnly, opusReason, assertOpusAcked, assertOpusRefused
+  contextReason, CONTEXT_PREFIX, opusOnly, opusReason, assertOpusAcked, assertOpusRefused, READ_RETRY, ACCEPT_BOUND,
+  refusedAfterRead
 } from './dispatch-audit.helpers.mjs';
-
-// #1230: a refusal reason from the /clear wait is what the helper saw, so a screen read (and, without Context in the
-// HUD, the agent status) must finish inside the bound. A refusal waits its whole bound, so the case first runs with its
-// short one. A slow runner can finish no read in that time, and the helper then rightly says so ("no screen read
-// finished", or "agent no status"); `refusedAfterRead` returns the run and the bound the reason must name.
-// When it does, the case runs once more with READ_RETRY seconds, a bound a read fits in, and that run is the one
-// asserted. A fast runner keeps the short bound and its run time; only a read that did not finish costs the retry.
-// T2 tests the deadline itself and keeps its bounds.
-const READ_RETRY = 1.5;
-// #1230 fix1: an accepted no-Context /clear needs two polls (two screen reads, two agent lists), and acceptance returns
-// at once, so accept cases get 3 s. The wait is min(MADO_DISPATCH_CLEAR_SECS, MADO_DISPATCH_START_SECS) and the
-// fixture's START is 0.8 s, so a 3 s bound has to set both.
-const ACCEPT_BOUND = {
-  MADO_DISPATCH_CLEAR_SECS: '3',
-  MADO_DISPATCH_START_SECS: '3',
-};
-// `start` runs the case with extra environment (default: opus-auditor only, opusOnly).
-const refusedAfterRead = (t, opus, { env, bound, label, status = null, start = extra => opusOnly(t, opus, { ...env, ...extra }) }) => {
-  const run = start({});
-  const first = opusReason(run.r);
-  if (first !== undefined && (first.includes('(no screen read finished)') || (status !== null && first.includes(', agent no status, ')))) {
-    t.diagnostic(`${label}: no read finished within ${bound}s; ran again with ${READ_RETRY}s`);
-    const again = start({ MADO_DISPATCH_CLEAR_SECS: String(READ_RETRY), MADO_DISPATCH_START_SECS: String(READ_RETRY) });
-    return { run: again, bound: READ_RETRY, reason: assertOpusRefused(again, label) };
-  }
-  return { run, bound, reason: assertOpusRefused(run, label) };
-};
 
 test('#930 both auditors acknowledge: done is reported once, with a record bound to the head', t => {
   const s = scenario(t);
