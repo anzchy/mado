@@ -112,7 +112,8 @@ extension CanvasWindowController {
         }
         if state.document.marks.contains(where: { $0.kind == .redaction }) { loadAnnotateRedactionSource() }
         annotateViews.strip?.update(AnnotateStripState(tool: state.tool, canUndo: state.document.canUndo,
-            canRedo: state.document.canRedo, canSave: session.canSaveAnnotatedCopy || annotatePendingText, canCopy: state.fileURL != nil))
+            canRedo: state.document.canRedo, canSave: session.canSaveAnnotatedCopy || annotatePendingText, canCopy: state.fileURL != nil,
+            busy: annotateStripBusy))
         if let confirmed = annotateViews.confirmedMarks, confirmed != state.document.marks { dismissAnnotateConfirmation() }
     }
 
@@ -180,6 +181,8 @@ extension CanvasWindowController {
 
     private func tearDownAnnotateUI() {
         guard annotateViews.strip != nil || annotateViews.overlay != nil || annotateViews.confirmation != nil else { return }
+        // #1221: the copy's busy state and its HUD end with the mode.
+        endAnnotateFeedback()
         for view: NSView? in [annotateViews.overlay, annotateViews.strip, annotateViews.redactionOptions,
                               annotateViews.confirmation] {
             view?.removeFromSuperview()
@@ -198,6 +201,11 @@ extension CanvasWindowController {
     }
 
     private func performAnnotateStripAction(_ action: AnnotateStripAction) {
+        // #1221: while a copy runs, 拷贝, 存储 and 完成 are dropped before anything changes (no typed text committed).
+        switch action {
+        case .copy, .save, .done: if annotateBusy { return }
+        case .tool, .undo, .redo: break
+        }
         // #1220 fix1: 完成 commits typed text only past leaveAnnotateMode's busy/pending guard, so a refused click
         // changes nothing; the other actions keep committing first.
         if action != .done { commitAnnotateText() }
