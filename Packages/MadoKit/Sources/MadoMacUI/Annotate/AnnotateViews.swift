@@ -53,6 +53,8 @@ public enum AnnotatePaint {
     var filled = false { didSet { if filled != oldValue { refreshTitle(); needsDisplay = true } } }
     /// #1220 stub (Stub-For: i1220-WI-1): the pointer in window coordinates, for re-checking hover; tests inject it.
     var pointerLocation: () -> NSPoint? = { nil }
+    /// #1220 stub (Stub-For: i1220-WI-1): called with each event the press-tracking loop pulls, before it is handled; tests observe the loop through it.
+    var trackingObserver: ((NSEvent) -> Void)?
 
     init(style: Style) {
         self.style = style
