@@ -276,6 +276,53 @@ awk '/^Uncovered locations:/{section=1;next} /^Large LLVM counters/{section=0} s
 echo >> $s || summary_error
 fi
 if (( precheck )); then
+  precheck_node_result() {
+    local code=$1 detail=${2:-}
+    echo "node=$code${detail:+ $detail}" >> "$s" || summary_error
+    if (( code != 0 )); then
+      failed=1
+      node "$here/owner-gates-tools.mjs" fact node "$code" "$o/$p-node.log" "$diff_file" >> "$s" || true
+    fi
+  }
+  echo "node-concurrency=$node_concurrency" >> "$s" || summary_error
+  if (( node_selected )); then
+    node_plan=$(node "$here/owner-gates-tools.mjs" precheck-node-suites "$wt" "$diff_file" 2>&1)
+    node_setup_code=$?
+    if (( node_setup_code == 0 )); then
+      node_lines=("${(@f)node_plan}")
+      node_counts=${node_lines[1]#partial }
+      node_count=${node_counts%%/*} node_total=${node_counts#*/}
+      if [[ $node_lines[1] != 'partial '* || $node_count != <-> || $node_total != <-> ]] ||
+          (( node_count < 1 || node_count > node_total || ${#node_lines} != 1 + 2 * node_count )); then
+        node_setup_code=2
+        node_plan='invalid partial Node selection'
+      fi
+    fi
+    if (( node_setup_code == 0 )); then
+      node_files=() node_reasons=()
+      for (( i=2; i<=${#node_lines}; i+=2 )); do
+        [[ $node_lines[i] == 'file '* && $node_lines[i+1] == 'reason '* ]] || { node_setup_code=2; break; }
+        file=${node_lines[i]#file } reason=${node_lines[i+1]#reason }
+        [[ -n $file && $file != /* && $file != ../* && $file != */../* && -n $reason ]] || { node_setup_code=2; break; }
+        node_files+=("$file") node_reasons+=("$reason")
+      done
+      (( node_setup_code == 0 && ${#node_files} == node_count )) || node_plan='invalid partial Node selection'
+    fi
+    if (( node_setup_code == 0 )); then
+      echo "node-partial=$node_count/$node_total selected (partial selection)" >> "$s" || summary_error
+      for (( i=1; i<=${#node_files}; i++ )); do
+        print -r -- "node-selected=$node_files[i] reason=$node_reasons[i]" >> "$s" || summary_error
+      done
+      $hl env -u MADO_HEAVY_LOCK_HELD -u MADO_HEAVY_CONTROL_FD -u MADO_HEAVY_FLOCK_EXPECTED -u MDPRO_HEAVY_LOCK_HELD \
+        node --test --test-concurrency=$node_concurrency --test-reporter=spec "${node_files[@]}" > "$o/$p-node.log" 2>&1
+      precheck_node_result $?
+    else
+      print -r -- "$node_plan" > "$o/$p-node.log" || summary_error
+      precheck_node_result 70 'partial selection unavailable'
+    fi
+  else
+    echo 'node=skipped (no Node inputs)' >> "$s" || summary_error
+  fi
   if (( native )); then grep -E 'Test run with .* tests' "$o/$p-swift.log" | tail -1 >> "$s" || true; fi
   echo PRECHECK_DONE >> "$s" || summary_error
   cat "$s" || summary_error

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
 import { root, fixture } from './owner-gates.helpers.mjs';
+import { precheckNodeFiles } from './owner-gates-tools.mjs';
 
 const run = (t, mode = 'pass', covered = 2, options = {}) => {
   const f = fixture(t, mode, covered, false, { ...options, args: ['--precheck', ...(options.args ?? [])] });
@@ -97,6 +98,101 @@ test('1217 precheck refuses malformed and failed classification before lanes', t
   }
 });
 
+function nodeTree(t, files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'precheck-node-tree-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  for (const [file, body] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), {recursive:true});
+    fs.writeFileSync(path.join(dir, file), body);
+  }
+  return dir;
+}
+
+test('1217 affected Node selection covers changed tests, references, import closure and repo scans', t => {
+  const changed = '.agents/skills/mado-delegator/scripts/owner-gates-tools.mjs';
+  const dir = nodeTree(t, {
+    'scripts/ci/for-where-ban.test.mjs': '',
+    'scripts/name-checks/module-name.test.mjs': '',
+    'scripts/perf/node-batches.test.mjs': `const copy = '${changed}';`,
+    '.agents/skills/mado-delegator/scripts/changed.test.mjs': '',
+    '.agents/skills/mado-delegator/scripts/indirect.test.mjs': "import './helper.mjs';",
+    '.agents/skills/mado-delegator/scripts/helper.mjs': "import './owner-gates-tools.mjs';",
+    '.agents/skills/mado-delegator/scripts/unrelated.test.mjs': '',
+    'scripts/perf/unrelated.test.mjs': '',
+    'tests/outside-lane.test.mjs': `const copy = '${changed}';`,
+  });
+  const result = precheckNodeFiles(dir, [changed, '.agents/skills/mado-delegator/scripts/changed.test.mjs'],
+    [{file:'.agents/skills/mado-delegator/scripts/unrelated.test.mjs', reason:'reviewed exception', ticket:'#1217'}]);
+  const selected = new Map(result.selected.map(item => [item.file, item.reasons]));
+  assert.equal(result.total, 6);
+  assert.deepEqual(selected.get('.agents/skills/mado-delegator/scripts/changed.test.mjs'), ['changed test']);
+  assert.deepEqual(selected.get('.agents/skills/mado-delegator/scripts/indirect.test.mjs'), [`references ${changed}`]);
+  assert.deepEqual(selected.get('scripts/perf/node-batches.test.mjs'), [`references ${changed}`]);
+  assert.deepEqual(selected.get('scripts/ci/for-where-ban.test.mjs'), ['repo-wide scan']);
+  assert.deepEqual(selected.get('scripts/name-checks/module-name.test.mjs'), ['repo-wide scan']);
+  assert.equal(selected.has('.agents/skills/mado-delegator/scripts/unrelated.test.mjs'), false);
+  assert.equal(selected.has('tests/outside-lane.test.mjs'), false);
+});
+
+test('1217 same-directory script reference selects the worktree-preconditions shape', t => {
+  const dir = nodeTree(t, {
+    'scripts/ci/for-where-ban.test.mjs': '',
+    'scripts/name-checks/module-name.test.mjs': '',
+    '.agents/skills/mado-delegator/scripts/worktree-preconditions.test.mjs': "const gates = path.join(here, 'owner-gates.sh');",
+  });
+  const changed = '.agents/skills/mado-delegator/scripts/owner-gates.sh';
+  const result = precheckNodeFiles(dir, [changed], []);
+  assert.deepEqual(result.selected.find(item => item.file.endsWith('worktree-preconditions.test.mjs'))?.reasons,
+    [`references ${changed}`]);
+});
+
+test('1217 known-flakes shape selects a test that names a changed script outside its directory', t => {
+  const changed = '.agents/skills/mado-delegator/scripts/owner-gates.sh';
+  const dir = nodeTree(t, {
+    'scripts/ci/for-where-ban.test.mjs': '',
+    'scripts/name-checks/module-name.test.mjs': '',
+    '.agents/skills/mado-verify/tests/known-flakes.test.mjs': `const owner = fs.readFileSync(path.join(root, '${changed}'), 'utf8');`,
+  });
+  const result = precheckNodeFiles(dir, [changed], []);
+  assert.deepEqual(result.selected.find(item => item.file.endsWith('known-flakes.test.mjs'))?.reasons,
+    [`references ${changed}`]);
+});
+
+test('1217 Node-needed selection refuses an empty candidate set or missing repo scan', t => {
+  const empty = nodeTree(t, {});
+  assert.throws(() => precheckNodeFiles(empty, ['scripts/new.mjs'], []), /node lane matched no test files/);
+  const incomplete = nodeTree(t, {'scripts/ci/fixture.test.mjs': ''});
+  assert.throws(() => precheckNodeFiles(incomplete, ['scripts/new.mjs'], []), /missing source scan/);
+});
+
+test('1217 precheck runs a partial Node lane under the lock and reports its failure without rerun', t => {
+  for (const mode of ['pass', 'node-fail']) {
+    const f = run(t, mode, 2, {diff: '.agents/skills/mado-delegator/scripts/owner-gates.sh',
+      env: {OWNER_GATES_NODE_CONCURRENCY:'3', PROBE_COMPETITOR:'1'}});
+    assert.equal(f.result.status, mode === 'pass' ? 0 : 1, f.result.stderr + f.summary);
+    assert.match(f.summary, /^node-concurrency=3$/m);
+    assert.match(f.summary, /^node-partial=\d+\/\d+ selected \(partial selection\)$/m);
+    assert.match(f.summary, /^node-selected=scripts\/ci\/for-where-ban\.test\.mjs reason=repo-wide scan$/m);
+    assert.match(f.summary, /^node-selected=scripts\/name-checks\/module-name\.test\.mjs reason=repo-wide scan$/m);
+    assert.match(f.summary, new RegExp(`^node=${mode === 'pass' ? 0 : 1}$`, 'm'));
+    assert.match(f.summary, /^PRECHECK_DONE$/m);
+    assert.doesNotMatch(f.summary, /^node-rerun=|^node-verdict=flaky/m);
+    const records = fs.readFileSync(f.nodeRecords, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.equal(records.length, 1);
+    assert.deepEqual(records[0].argv.slice(0, 3), ['--test', '--test-concurrency=3', '--test-reporter=spec']);
+    assert.deepEqual(records[0].env, {MADO_HEAVY_LOCK_HELD:'', MADO_HEAVY_CONTROL_FD:'', MADO_HEAVY_FLOCK_EXPECTED:'', MDPRO_HEAVY_LOCK_HELD:''});
+    assert.equal(records[0].competitor.status, 75);
+  }
+});
+
+test('1217 node=0 precheck skips Node and source scans', t => {
+  const f = run(t, 'pass', 2, {diff:'App/MadoApp.swift'});
+  assert.equal(f.result.status, 0, f.result.stderr);
+  assert.match(f.summary, /^node=skipped \(no Node inputs\)$/m);
+  assert.equal(fs.existsSync(f.nodeRecords), false);
+  assert.equal(fs.existsSync(path.join(f.out, 'run-precheck-source-scans.log')), false);
+});
+
 test('pre-check reports a failed Swift run and does not reuse old coverage', t => {
   const f = run(t, 'fail');
   assert.equal(f.result.status, 1, f.result.stderr);
@@ -123,7 +219,8 @@ test('pre-check cannot become a passing PR Gates row', t => {
   const rows = spawnSync(process.execPath, [path.join(root, 'scripts/agents/gates-rows.mjs'), summaryPath], { encoding: 'utf8' });
   assert.equal(rows.status, 0, rows.stderr);
   assert.match(rows.stdout, /\| package-tests \| NOT VERIFIED \|/);
-  assert.match(rows.stdout, /owner-gates summary incomplete/);
+  // The row reader classifies a precheck's explicit node=skipped line as malformed; either way every row is NOT VERIFIED.
+  assert.match(rows.stdout, /owner-gates summary malformed/);
   assert.doesNotMatch(rows.stdout, /\| package-tests \| PASS \|/);
 });
 

@@ -240,8 +240,51 @@ export function nodeLaneFiles(root, _selection, exceptions) {
   return {files, excepted};
 }
 
-export function precheckNodeFiles(_root, _changedFiles, _exceptions) {
-  throw new Error('precheckNodeFiles is a stub');
+export function precheckNodeFiles(root, changedFiles, exceptions = readExceptions(NODE_LANE_EXCEPTIONS)) {
+  const {files} = nodeLaneFiles(root, null, exceptions);
+  if (!files.length) throw new Error('node lane matched no test files');
+  for (const scan of SOURCE_SCANS) if (!files.includes(scan)) throw new Error(`missing source scan: ${scan}`);
+  const changed = [...new Set(changedFiles)].sort();
+  const source = new Map();
+  const read = file => {
+    if (!source.has(file)) source.set(file, fs.readFileSync(path.join(root, file), 'utf8'));
+    return source.get(file);
+  };
+  const references = (file, target) => {
+    const seen = new Set();
+    const visit = current => {
+      if (seen.has(current)) return false;
+      seen.add(current);
+      let body;
+      try { body = read(current); } catch { throw new Error(`cannot read Node dependency: ${current}`); }
+      if (body.includes(target)) return true;
+      const localName = path.posix.basename(target);
+      if (path.posix.dirname(current) === path.posix.dirname(target) &&
+          ["'", '"', '`'].some(quote => body.includes(`${quote}${localName}${quote}`))) return true;
+      const imports = /(?:\bimport\s*(?:[^'";\n]*?\s+from\s*)?|\bexport\s+[^'";\n]*?\s+from\s*|\brequire\s*\(\s*)['"](\.[^'"]+)['"]/g;
+      for (const match of body.matchAll(imports)) {
+        const relative = path.posix.normalize(path.posix.join(path.posix.dirname(current), match[1]));
+        if (relative.startsWith('../') || path.posix.isAbsolute(relative)) continue;
+        if (relative === target) return true;
+        const candidates = path.posix.extname(relative) ? [relative] : [relative, `${relative}.mjs`, `${relative}.js`, `${relative}.cjs`, `${relative}/index.mjs`];
+        for (const dependency of candidates) {
+          if (fs.existsSync(path.join(root, dependency)) && visit(dependency)) return true;
+        }
+      }
+      return false;
+    };
+    return visit(file);
+  };
+  const selected = [];
+  for (const file of files.slice().sort()) {
+    const reasons = [];
+    if (changed.includes(file)) reasons.push('changed test');
+    for (const target of changed) if (references(file, target)) reasons.push(`references ${target}`);
+    if (SOURCE_SCANS.includes(file)) reasons.push('repo-wide scan');
+    if (reasons.length) selected.push({file, reasons});
+  }
+  if (!selected.length) throw new Error('node precheck selected no test files');
+  return {selected, total:files.length};
 }
 
 // Uncovered CI test files, then every problem: an unreadable command shape, a command with no path, or a path that
@@ -573,6 +616,16 @@ async function main() {
     if (!files.length) throw new Error('node lane matched no test files');
     console.log(`excepted=${excepted.length} (${excepted.join(', ') || 'none'})`);
     for (const file of files) console.log(file);
+  } else if (cmd === 'precheck-node-suites') {
+    const [wt, diff] = args;
+    const changed = parseNulPaths(fs.readFileSync(diff, 'utf8'));
+    const {selected, total} = precheckNodeFiles(wt, changed);
+    console.log(`partial ${selected.length}/${total}`);
+    for (const {file, reasons} of selected) {
+      if (file.includes('\n') || reasons.some(reason => reason.includes('\n'))) throw new Error('newline in Node selection');
+      console.log(`file ${file}`);
+      console.log(`reason ${reasons.join('; ')}`);
+    }
   } else if (cmd === 'source-scans') {
     const [wt] = args;
     const missing = SOURCE_SCANS.filter(file => !fs.existsSync(path.join(wt, file)));
@@ -601,6 +654,6 @@ async function main() {
     const lines = prClassGaps(wt, texts, readExceptions(NODE_LANE_EXCEPTIONS), readPending(NODE_LANE_CI_PENDING));
     for (const line of lines) console.log(line);
     if (lines.length) process.exitCode = 1;
-  } else { console.error('usage: owner-gates-tools.mjs select|fact|rerun-plan|preflight|node-suites|source-scans|load-preflight|ci-gaps'); process.exitCode = 2; }
+  } else { console.error('usage: owner-gates-tools.mjs select|fact|rerun-plan|preflight|node-suites|precheck-node-suites|source-scans|load-preflight|ci-gaps'); process.exitCode = 2; }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
