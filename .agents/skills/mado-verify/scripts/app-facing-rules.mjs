@@ -71,6 +71,10 @@ export function appFacingAtCommits({ worktree, mergeBase, head, paths }) {
       git(worktree, ['cat-file', '-t', head]).trim() !== 'commit')
       throw new Error('Pinned object is not a commit');
     git(worktree, ['merge-base', '--is-ancestor', mergeBase, head]);
+    // D07 is a path trigger outside the declarative policy. Read no policy
+    // content here: even an empty, damaged or deleted rules blob cannot cancel it.
+    if (paths.includes(RULES_PATH))
+      return { mustRun: true, cannotSkip: true, oldMatched: false, newMatched: false, reason: 'App-facing rules file changed' };
     const oldRules = rulesAt(worktree, mergeBase);
     const newRules = rulesAt(worktree, head);
     const matches = set => paths.some(file => set.some(rule => rule.type === 'exact' ? file === rule.path : file.startsWith(rule.path)));

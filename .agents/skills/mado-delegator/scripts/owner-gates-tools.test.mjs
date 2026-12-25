@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { DIFF_NAME_ARGS, failingTestInDiff, nodeLaneRequired, NODE_LANE_PREFIXES } from '../../mado-verify/scripts/gate-policy.mjs';
 import { rerunPlan, selectSuites, failureFact, preflight, inspectLock, workflowNodeTests, expandPattern, readExceptions, nodeLaneFiles, uncoveredWorkflowTests, NODE_LANE_EXCEPTIONS, prClassGaps, readPending, NODE_LANE_CI_PENDING, loadThresholds, parseFacts, loadVerdict, competingHeavyProcesses } from './owner-gates-tools.mjs';
+import { RULES_PATH } from '../../mado-verify/scripts/app-facing-rules.mjs';
 import { buildPlan } from '../../../../scripts/perf/node-split.mjs';
 import { PR_CLASSES } from './owner-gates-tools.mjs';
 
@@ -44,7 +45,7 @@ test('892 WI-1 the node lane is required exactly for diffs under scripts/, .agen
   assert.equal(selectSuites([]).node, true);
 });
 
-test('892 WI-1 select prints native, agents, tdd and node, one per line', t => {
+test('892 WI-1 select prints native, agents, tdd, node and the D07 rules trigger', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'select-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   // #892 fix1: the diff file is NUL-delimited (`git diff --name-only -z`).
@@ -52,8 +53,24 @@ test('892 WI-1 select prints native, agents, tdd and node, one per line', t => {
     fs.writeFileSync(path.join(dir, 'diff.nul'), diff);
     const r = spawnSync(process.execPath, [new URL('./owner-gates-tools.mjs', import.meta.url).pathname, 'select', path.join(dir, 'diff.nul')], {encoding: 'utf8'});
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, new RegExp(`^native=1\\nagents=[01]\\ntdd=[01]\\nnode=${node}\\n$`));
+    assert.match(r.stdout, new RegExp(`^native=1\\nagents=[01]\\ntdd=[01]\\nnode=${node}\\nrules=0\\n$`));
   }
+});
+
+test('D07 select recognizes only the complete rules path in a NUL diff', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'select-rules-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const diff = path.join(dir, 'diff.nul');
+  const select = files => {
+    fs.writeFileSync(diff, files.join('\0') + '\0');
+    const r = spawnSync(process.execPath, [new URL('./owner-gates-tools.mjs', import.meta.url).pathname, 'select', diff], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  assert.match(select([RULES_PATH]), /^rules=1$/m);
+  for (const file of [`${RULES_PATH}.bak`, RULES_PATH.toUpperCase(), 'docs/x.md', 'Packages/MadoKit/Sources/MadoCore/A.swift'])
+    assert.match(select([file]), /^rules=0$/m, file);
+  assert.match(select(['docs/a\nApp/b.swift', RULES_PATH]), /^rules=1$/m);
 });
 
 test('WI-2 facts parse captured spec and heavy-lock output', () => {
