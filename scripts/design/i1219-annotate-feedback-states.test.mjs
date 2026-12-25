@@ -134,7 +134,9 @@ test('#1219 default page: no HUD, no busy, no demo state; the viewer bar CSS sta
 
 const SAMPLES = { arrow: '[data-tool="arrow"]', rect: '[data-tool="rect"]', copy: '[data-action="copy"]', save: '[data-action="save"]' };
 const PRESSED_PLAIN = 'color-mix(in srgb, var(--color-text) 16%, transparent)';
-const PRESSED_ACCENT = 'color-mix(in srgb, var(--color-accent-fill) 76%, var(--color-text))';
+// Filled buttons press one step past hover, in the direction of --color-accent-fill-hover's own recipe: light mixes with
+// --color-text, dark with #000 (mixing dark's light text would lighten the fill and drop white 12 px text to 4.38:1).
+const PRESSED_ACCENT = { light: 'color-mix(in srgb, var(--color-accent-fill) 76%, var(--color-text))', dark: 'color-mix(in srgb, var(--color-accent-fill) 76%, #000)' };
 
 test('#1219 ?state=hover|pressed|focus|disabled draw each button kind; live :hover/:active match', async () => {
   for (const theme of ['light', 'dark']) {
@@ -146,10 +148,12 @@ test('#1219 ?state=hover|pressed|focus|disabled draw each button kind; live :hov
       hover: { arrow: await resolve('background-color', 'var(--color-hover)'), copy: await resolve('background-color', 'var(--color-hover)'),
         rect: await resolve('background-color', 'var(--color-accent-fill-hover)'), save: await resolve('background-color', 'var(--color-accent-fill-hover)') },
       pressed: { arrow: await resolve('background-color', PRESSED_PLAIN), copy: await resolve('background-color', PRESSED_PLAIN),
-        rect: await resolve('background-color', PRESSED_ACCENT), save: await resolve('background-color', PRESSED_ACCENT) },
+        rect: await resolve('background-color', PRESSED_ACCENT[theme]), save: await resolve('background-color', PRESSED_ACCENT[theme]) },
       focus: defaults,
     };
     const ring = await resolve('outline-color', 'var(--color-focus-ring)');
+    const strip = parse((await style('#annotate-strip', 'background-color')).backgroundColor);
+    const canvas = parse(await resolve('background-color', 'var(--color-bg)'));
     for (const state of ['hover', 'pressed', 'focus']) {
       await load(`?state=${state}${t}`);
       for (const [key, selector] of Object.entries(SAMPLES)) {
@@ -157,6 +161,11 @@ test('#1219 ?state=hover|pressed|focus|disabled draw each button kind; live :hov
         const label = `${theme} ${state} ${key}`;
         assert.ok(await evalOn(selector, (e, s) => e.classList.contains(`is-${s}`), state), `${label}: class is-${state}`);
         assert.equal(got.backgroundColor, want[state][key], `${label} fill`);
+        // The label or glyph stays readable on the state's fill over the strip material. The image is fitted left of the
+        // strip, so the strip always sits over the window background (--color-bg).
+        const ink = parse(await evalOn(selector, e => getComputedStyle(e).color));
+        const ratio = contrast(ink, over(parse(got.backgroundColor), over(strip, canvas)));
+        assert.ok(ratio >= (key === 'copy' || key === 'save' ? 4.5 : 3), `${label} contrast ${ratio.toFixed(2)}`);
         assert.equal(got.borderRadius, '6px', `${label} radius`);
         assert.deepEqual(got.rect.width, key === 'copy' || key === 'save' ? 40 : 32, `${label} width`);
         if (state === 'focus') assert.deepEqual([got.outlineStyle, got.outlineWidth, got.outlineColor, got.outlineOffset], ['solid', '2px', ring, '1px'], label);
