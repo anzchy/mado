@@ -336,12 +336,15 @@ public enum AnnotatePaint {
     }
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        ring.contentsScale = window?.backingScaleFactor ?? 2
+        ring.contentsScale = ringScale
     }
+
+    /// Sharp at the window's scale; @2x until the view has a window.
+    private var ringScale: CGFloat { window?.backingScaleFactor ?? 2 }
 
     /// The ring fills the view and turns about its own centre: AppKit never lays out a sublayer.
     private func layoutRing() {
-        ring.contentsScale = window?.backingScaleFactor ?? 2
+        ring.contentsScale = ringScale
         ring.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         ring.bounds = CGRect(origin: .zero, size: bounds.size)
         ring.position = CGPoint(x: bounds.midX, y: bounds.midY)
