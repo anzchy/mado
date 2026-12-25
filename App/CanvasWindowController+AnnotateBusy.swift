@@ -141,16 +141,21 @@ extension CanvasWindowController {
             guard let self, let hud, self.annotateViews.resultHUD === hud else { return }
             self.annotateViews.resultHUD = nil
             self.annotateViews.resultHUDTimer = nil
+            // Still reachable while it fades, so nothing can show beside it (fix1 M1).
+            self.annotateViews.fadingResultHUD = hud
             hud.dismiss(animated: true)
         }
     }
 
-    /// Removes the HUD at once (a failure, a replacement, leaving the mode).
+    /// Removes the HUD at once (a failure, a replacement, leaving the mode), and one still fading out. The fade's own
+    /// end only removes its own view, so it cannot touch a newer HUD.
     func removeAnnotateResultHUD() {
         annotateViews.resultHUDTimer?.cancel()
         annotateViews.resultHUDTimer = nil
         annotateViews.resultHUD?.dismiss(animated: false)
         annotateViews.resultHUD = nil
+        annotateViews.fadingResultHUD?.dismiss(animated: false)
+        annotateViews.fadingResultHUD = nil
     }
 
     /// Leaving the mode ends the busy state and the HUD with it; their timers never fire.

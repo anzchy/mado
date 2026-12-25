@@ -43,6 +43,8 @@ struct AnnotateWindowViews {
     /// #1221: the Result HUD over the image area and the timer that removes it.
     var resultHUD: AnnotateResultHUD?
     var resultHUDTimer: AnnotateFeedbackTimer?
+    /// #1221 fix1 M1: an expired HUD during its 0.15 s fade-out; a new HUD, a failure or leaving removes it at once.
+    weak var fadingResultHUD: AnnotateResultHUD?
     /// #1221 fix1 F1: a copy failure waiting for an open leave prompt's answer.
     var heldCopyFailure: AnnotatedCopyError?
 }
