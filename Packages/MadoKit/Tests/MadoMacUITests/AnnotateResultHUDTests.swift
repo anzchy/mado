@@ -402,4 +402,69 @@ private struct HUDOracle {
         host.strip.update(StripHost.state(busy: .copy))
         #expect(host.copy.spinner?.layer?.animation(forKey: "annotate.spin") == nil, "a new busy state starts still")
     }
+
+    /// B3 (fix2, device smoke i1221-smoke-1225c): in a real window, laid out and displayed and laid out again, the
+    /// turning ring's centre stays on the button's centre at 0°, 90°, 180° and 270° of its turn (within 0.5 pt), and the
+    /// whole ring stays inside the button, in light and dark and across a Reduce Motion change while busy. The turning
+    /// layer is whichever layer under the spinner carries the "annotate.spin" animation; it is measured under the
+    /// animation's rotation in the button's own layer coordinates.
+    @Test(.timeLimit(.minutes(2))) func issue1221SpinnerTurnsAboutTheButtonCentre() throws {
+        for dark in [false, true] {
+            let host = StripHost(dark: dark)
+            defer { host.close() }
+            host.window.orderFrontRegardless()
+            func settle() {
+                host.container.layoutSubtreeIfNeeded()
+                host.window.displayIfNeeded()
+                host.window.display()
+            }
+            settle()
+            host.strip.update(StripHost.state(busy: .copy))
+            settle()
+            // The button and its spinner are laid out again: the window grows and shrinks.
+            for height in [820.0, 800.0] {
+                host.window.setContentSize(NSSize(width: 1280, height: height))
+                settle()
+            }
+            try expectRingCentred(host, "dark=\(dark)")
+            // Reduce Motion on and off again during the copy.
+            host.options = AnnotateDisplayOptions(reduceMotion: true)
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+            settle()
+            host.options = AnnotateDisplayOptions()
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+            settle()
+            try expectRingCentred(host, "dark=\(dark) after Reduce Motion off")
+        }
+    }
+
+    private func expectRingCentred(_ host: StripHost, _ what: String) throws {
+        let button = try #require(host.copy.layer, "\(what): the button is layer-backed")
+        let spinner = try #require(host.copy.spinner?.layer, "\(what): busy shows a spinner")
+        func turning(_ layer: CALayer) -> CALayer? {
+            if layer.animation(forKey: "annotate.spin") != nil { return layer }
+            return (layer.sublayers ?? []).lazy.compactMap(turning).first
+        }
+        let ring = try #require(turning(spinner), "\(what): a layer turns")
+        let centre = CGPoint(x: button.bounds.midX, y: button.bounds.midY)
+        let saved = ring.transform
+        defer {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            ring.transform = saved
+            CATransaction.commit()
+        }
+        for degrees in [0.0, 90, 180, 270] {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            ring.transform = CATransform3DMakeRotation(degrees * .pi / 180, 0, 0, 1)
+            CATransaction.commit()
+            let b = ring.bounds
+            let mid = button.convert(CGPoint(x: b.midX, y: b.midY), from: ring)
+            #expect(abs(mid.x - centre.x) <= 0.5 && abs(mid.y - centre.y) <= 0.5,
+                    "\(what) at \(degrees)°: ring centre \(mid), button centre \(centre)")
+            let corners = [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY),
+                           CGPoint(x: b.minX, y: b.maxY), CGPoint(x: b.maxX, y: b.maxY)].map { button.convert($0, from: ring) }
+            #expect(corners.allSatisfy { button.bounds.insetBy(dx: -0.5, dy: -0.5).contains($0) },
+                    "\(what) at \(degrees)°: the ring stays inside the button: \(corners)")
+        }
+    }
 }
