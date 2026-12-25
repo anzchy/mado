@@ -409,6 +409,8 @@ extension CanvasWindowController {
                                                       reason: reason), window: window) { [weak self] choice in
                 guard let self else { return refused() }
                 let choice = intercept?(choice) == true ? .cancel : choice
+                // #1221 fix1 F1: 存储 and 不存储 end a running copy at once; 取消 lets it finish.
+                if choice != .cancel { self.endAnnotateCopy() }
                 self.finishAnnotateLeave(self.session.resolveAnnotatePrompt(choice))
             }
         case .saving, .refused: refused()
@@ -445,12 +447,14 @@ extension CanvasWindowController {
     private func annotateFlattened(_ source: URL, marks: [AnnotationMark], crop: CGRect?, services: AccessServices,
                                    access: AccessRequest) async throws(AnnotatedCopyError) -> AnnotateSource {
         let original = try await annotateOriginal(source, services: services, access: access)
+        // #1221 fix1 M2: a cancelled copy stops between decode and flatten (a save is never cancelled).
+        guard !Task.isCancelled else { throw .accessLost }
         // Full-size flattening runs off the main actor (gpt M3); only the result comes back to the window.
         let flatten = annotateFlatten
         let task = Task.detached(priority: .userInitiated) {
             AnnotateSource(image: try flatten(original.image, original.orientation, marks, crop), orientation: 1)
         }
-        do { return try await task.value }
+        do { return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() } }
         catch { throw .encodeFailed }
     }
 
@@ -586,6 +590,8 @@ extension CanvasWindowController {
                              crop: CGRect?) async -> Result<CGImage, AnnotatedCopyError> {
         do throws(AnnotatedCopyError) {
             let (services, access, _) = try await annotateAccess(source)
+            // #1221 fix1 M2: a copy that ended early takes no lease and decodes nothing.
+            guard !Task.isCancelled else { return .failure(.accessLost) }
             let flat = try await annotateFlattened(source, marks: marks, crop: crop, services: services, access: access)
             return .success(flat.image)
         } catch {

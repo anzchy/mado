@@ -43,6 +43,8 @@ struct AnnotateWindowViews {
     /// #1221: the Result HUD over the image area and the timer that removes it.
     var resultHUD: AnnotateResultHUD?
     var resultHUDTimer: AnnotateFeedbackTimer?
+    /// #1221 fix1 F1: a copy failure waiting for an open leave prompt's answer.
+    var heldCopyFailure: AnnotatedCopyError?
 }
 
 /// The window's surfaces: the shared departure alert on this window (#1065) and page 39's 「已存储为」
@@ -115,6 +117,7 @@ extension CanvasWindowController {
             canRedo: state.document.canRedo, canSave: session.canSaveAnnotatedCopy || annotatePendingText, canCopy: state.fileURL != nil,
             busy: annotateStripBusy))
         if let confirmed = annotateViews.confirmedMarks, confirmed != state.document.marks { dismissAnnotateConfirmation() }
+        showHeldAnnotateCopyFailure()
     }
 
     private func installAnnotateUI(in content: NSView) {

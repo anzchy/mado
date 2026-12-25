@@ -194,6 +194,7 @@ extension CanvasWindowController {
         let prompt = EditDeparturePrompt(fileName: session.imageLoader.fileURL?.lastPathComponent ?? "", reason: reason)
         annotateUI.askToLeave(prompt, window: window) { [weak self] choice in
             guard let self else { return refused() }
+            if choice != .cancel { self.endAnnotateCopy() } // #1221 fix1 F1
             switch choice {
             case .cancel: finish(nil, false)
             case .discard: finish(self.sendEdit(.discardAndProceed), reason != .quitApp)

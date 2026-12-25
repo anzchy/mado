@@ -35,6 +35,8 @@ import MadoMacUI
     /// Past 0.3 s the button shows the spinner until the end.
     var showsSpinner = false
     var spinnerTimer: AnnotateFeedbackTimer?
+    /// fix1 M2: the render; cancelled when the operation ends early, so the decode and its file lease stop too.
+    var task: Task<Void, Never>?
     init(action: AnnotateBusyAction) { self.action = action }
 }
 
@@ -67,8 +69,10 @@ extension CanvasWindowController {
             guard let self else { return .failure(.accessLost) }
             return await self.renderAnnotatedCopy(source, marks: marks, crop: crop)
         }
-        Task { [weak self] in
+        operation.task = Task { [weak self] in
             let result = await render(source, marks, crop)
+            // A cancelled render shows nothing (fix1 M2).
+            guard !Task.isCancelled else { return }
             self?.annotateCopyEnded(operation, result)
         }
     }
@@ -92,11 +96,34 @@ extension CanvasWindowController {
         }
     }
 
-    /// The old HUD goes and the button is restored before the existing alert; never ✓.
+    /// The old HUD goes and the button is restored before the existing alert; never ✓. fix1 F1: under an open leave
+    /// prompt the alert waits for the answer (`showHeldAnnotateCopyFailure` after 取消; 存储/不存储 drop it).
     private func annotateCopyFailed(_ error: AnnotatedCopyError) {
         removeAnnotateResultHUD()
+        annotateViews.heldCopyFailure = error
         syncAnnotateUI()
+    }
+
+    /// A leave prompt (Annotate's or the shared departure alert) is waiting for its answer.
+    var annotateLeavePromptOpen: Bool { session.annotateMode?.prompt != nil || departureAlertShown }
+
+    /// fix1 F1: shows a copy failure held back while a prompt was open, once none is (a plain ⌘S save does not hold
+    /// it: during a save the behaviour stays as before).
+    func showHeldAnnotateCopyFailure() {
+        guard let error = annotateViews.heldCopyFailure, session.isAnnotating, !annotateLeavePromptOpen else { return }
+        annotateViews.heldCopyFailure = nil
         annotateUI.showSaveFailure(error, window: window)
+    }
+
+    /// fix1 F1/M2: ends the running copy at once: operation, spinner and render task, and any alert it held back.
+    /// Nothing it returns later has an effect. 存储/不存储 in a leave prompt and leaving the mode call it; the caller
+    /// syncs the strip.
+    func endAnnotateCopy() {
+        annotateViews.heldCopyFailure = nil
+        guard let operation = annotateViews.busy else { return }
+        operation.spinnerTimer?.cancel()
+        operation.task?.cancel()
+        annotateViews.busy = nil
     }
 
     /// Replaces any HUD with a new one for its kind's lifetime, counted from now (the successful result). The first
@@ -128,8 +155,7 @@ extension CanvasWindowController {
 
     /// Leaving the mode ends the busy state and the HUD with it; their timers never fire.
     func endAnnotateFeedback() {
-        annotateViews.busy?.spinnerTimer?.cancel()
-        annotateViews.busy = nil
+        endAnnotateCopy()
         removeAnnotateResultHUD()
     }
 
