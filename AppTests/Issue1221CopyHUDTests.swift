@@ -37,11 +37,17 @@ import MadoMacUI
     /// Counts results the window has handled: bumped on the turn after the seam returns, which is after the window's
     /// own code that runs straight on from the await.
     private(set) var handled = 0
+    /// fix1 M2: renders whose task was cancelled while they waited.
+    private(set) var cancelled = 0
     private var waiting: [CheckedContinuation<Result<CGImage, AnnotatedCopyError>, Never>] = []
     var seam: @MainActor (URL, [AnnotationMark], CGRect?) async -> Result<CGImage, AnnotatedCopyError> {
         { [self] source, marks, crop in
             calls.append(Call(source: source, marks: marks, crop: crop))
-            let result = await withCheckedContinuation { waiting.append($0) }
+            let result = await withTaskCancellationHandler {
+                await withCheckedContinuation { waiting.append($0) }
+            } onCancel: {
+                Task { @MainActor in self.cancelled += 1 }
+            }
             Task { @MainActor in self.handled += 1 }
             return result
         }
@@ -70,7 +76,17 @@ import MadoMacUI
         asked.append(prompt.reason)
         if let answer { reply(answer) } else { pending = reply }
     }
-    func chooseSaveLocation(folder: URL, name: String, type: UTType, window: NSWindow?) async -> URL? { nil }
+    /// fix1 F1: holds the save panel open until `releasePanel` (which cancels it).
+    var holdPanel = false
+    private(set) var panelWaiting: CheckedContinuation<URL?, Never>?
+    func chooseSaveLocation(folder: URL, name: String, type: UTType, window: NSWindow?) async -> URL? {
+        guard holdPanel else { return nil }
+        return await withCheckedContinuation { panelWaiting = $0 }
+    }
+    func releasePanel() {
+        panelWaiting?.resume(returning: nil)
+        panelWaiting = nil
+    }
     func showSaved(_ url: URL, window: NSWindow?) { saved.append(url) }
     func showSaveFailure(_ error: AnnotatedCopyError, window: NSWindow?) {
         failures.append(error)
@@ -91,7 +107,7 @@ import MadoMacUI
 @MainActor private func issue1221CopyName() -> String { String(localized: "Copy") }
 
 /// A 4×4 opaque image the render seam returns.
-private func issue1221Image() throws -> CGImage {
+func issue1221Image() throws -> CGImage {
     let context = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
@@ -117,7 +133,7 @@ struct Issue1221WaitError: Error, CustomStringConvertible { let description: Str
 }
 
 /// One window in Annotate Mode with the clock, the held render, the write and the announcements replaced.
-@MainActor private final class Issue1221Window {
+@MainActor final class Issue1221Window {
     let context: Issue690Context
     let controller: CanvasWindowController
     let clock = Issue1221Clock()
@@ -127,8 +143,8 @@ struct Issue1221WaitError: Error, CustomStringConvertible { let description: Str
     var writes = 0
     var writeSucceeds = true
 
-    init(size: CGSize? = page39Size) async throws {
-        context = try await Issue690Context(size: size)
+    init(size: CGSize? = page39Size, grant: Bool = true) async throws {
+        context = try await Issue690Context(size: size, grant: grant)
         controller = try await context.open()
         ui.controller = controller
         controller.annotateUI = ui
@@ -148,6 +164,7 @@ struct Issue1221WaitError: Error, CustomStringConvertible { let description: Str
     }
 
     func close() {
+        ui.releasePanel()
         render.finishAll()
         context.close()
     }
