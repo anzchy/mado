@@ -1,0 +1,381 @@
+// #1219 (spec #1218, P7-11, EDIT-07, EDIT-08): page 39 draws the Annotate strip's button states, the busy states,
+// the Result HUD (已拷贝 / 已存储为 + 在访达中显示) and 「存储…」, each by a query parameter with a stable selector.
+// Runs in design:check, including shallow Linux CI checkouts; no git history is required. Font-dependent fit is only
+// measured on macOS (the page's SF Pro / PingFang stack); elsewhere the test checks that nothing clips or shrinks.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { readFileSync } from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+
+const base = 'design/prototypes/picsee-browser/states/';
+const html = readFileSync(path.join(base, 'annotate.html'), 'utf8');
+const readme = readFileSync(path.join(base, 'README.md'), 'utf8');
+const LONG = '2026-12-24 京都伏见稻荷大社 千本鸟居 清晨长曝光 第三组 DSC_0342-annotated.jpg';
+
+let server, browser, page, origin;
+const serverErrors = [];
+
+before(async () => {
+  server = http.createServer((request, response) => {
+    const file = path.join(base, decodeURIComponent(new URL(request.url, 'http://localhost').pathname));
+    try {
+      const bytes = readFileSync(file);
+      response.setHeader('Content-Type', file.endsWith('.html') ? 'text/html' : file.endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream');
+      response.end(bytes);
+    } catch (error) {
+      serverErrors.push(`${file}: ${error.message}`);
+      response.writeHead(500);
+      response.end();
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+});
+
+after(async () => {
+  await browser?.close();
+  await new Promise(resolve => server.close(resolve));
+});
+
+async function load(query = '') {
+  const errors = [];
+  const onError = error => errors.push(error.message);
+  page.on('pageerror', onError);
+  const response = await page.goto(`${origin}/annotate.html${query}`);
+  await page.waitForLoadState('load');
+  page.off('pageerror', onError);
+  assert.equal(response.status(), 200, query);
+  assert.deepEqual(serverErrors, [], 'fixture server read errors');
+  assert.deepEqual(errors, [], `${query}: page errors`);
+}
+
+// Resolve a CSS colour expression in the current page (tokens of the current theme) to its computed form.
+const resolve = (property, value) => page.evaluate(({ property, value }) => {
+  const probe = document.createElement('i');
+  probe.style.setProperty(property, value);
+  document.body.append(probe);
+  const out = getComputedStyle(probe).getPropertyValue(property);
+  probe.remove();
+  return out;
+}, { property, value });
+
+async function style(selector, ...properties) {
+  const got = await page.evaluate(({ selector, properties }) => {
+  const element = document.querySelector(selector);
+  if (!element) return null;
+  const computed = getComputedStyle(element), rect = element.getBoundingClientRect();
+  return {
+    rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    visible: element.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    ...Object.fromEntries(properties.map(p => [p.replace(/-(\w)/g, (_, c) => c.toUpperCase()), computed.getPropertyValue(p)])),
+  };
+  }, { selector, properties });
+  assert.ok(got, `missing ${selector}`);
+  return got;
+}
+
+// page.$eval that fails by assertion, not by a thrown lookup error, when the element is missing.
+async function evalOn(selector, fn, arg) {
+  const got = await page.evaluate(({ selector, source, arg }) => {
+    const element = document.querySelector(selector);
+    return element ? { value: (0, eval)(`(${source})`)(element, arg) } : null;
+  }, { selector, source: fn.toString(), arg });
+  assert.ok(got, `missing ${selector}`);
+  return got.value;
+}
+
+// sRGB parsing for rgb()/rgba()/color(srgb …) computed values; returns [r, g, b, a] in 0…1.
+function parse(color) {
+  let m = color.match(/^rgba?\(([^)]+)\)$/);
+  if (m) {
+    const [r, g, b, a = 1] = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+    return [r / 255, g / 255, b / 255, a];
+  }
+  m = color.match(/^color\(srgb ([^)]+)\)$/);
+  if (m) {
+    const [r, g, b, a = 1] = m[1].split(/[ /]+/).filter(Boolean).map(Number);
+    return [r, g, b, a];
+  }
+  throw Error(`unparsed colour ${color}`);
+}
+const over = (top, under) => top.slice(0, 3).map((c, i) => c * top[3] + under[i] * (1 - top[3])).concat(1);
+const luminance = c => c.slice(0, 3).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const intersects = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+test('#1219 default page: no HUD, no busy, no demo state; the viewer bar CSS stays and is never shown', async () => {
+  for (const theme of ['', '?theme=dark']) {
+    await load(theme);
+    const state = await page.evaluate(() => ({
+      hud: document.querySelector('#result-hud')?.checkVisibility() ?? null,
+      busy: document.querySelectorAll('[aria-busy="true"], .is-busy, .spinner').length,
+      demo: document.querySelectorAll('.is-hover, .is-pressed, .is-focus').length,
+      labels: [...document.querySelectorAll('.annotate-strip .text-button')].map(b => [b.dataset.action, b.textContent.trim(), b.title]),
+      bar: document.querySelector('#save-confirmation').checkVisibility(),
+    }));
+    assert.equal(state.hud, false, `${theme} #result-hud exists and is hidden`);
+    assert.equal(state.busy, 0, `${theme} busy`);
+    assert.equal(state.demo, 0, `${theme} demo states`);
+    assert.deepEqual(state.labels, [['copy', '拷贝', '拷贝 ⌘C'], ['save', '存储', '存储 ⌘S'], ['done', '完成', '完成 Esc']]);
+    assert.equal(state.bar, false);
+  }
+  // .save-confirmation (the viewer's Export / Save Copy bar) keeps its rule word for word.
+  assert.match(html, /\.save-confirmation \{ position: absolute; z-index: 8; left: calc\(\(100% - 64px\) \/ 2\); top: 12px; transform: translateX\(-50%\);/);
+  for (const query of ['?saved=1', '?hud=saved', '?hud=copied']) {
+    await load(query);
+    assert.equal((await style('#save-confirmation')).visible, false, `${query}: the 已存储为 top bar is not an Annotate state any more`);
+  }
+});
+
+const SAMPLES = { arrow: '[data-tool="arrow"]', rect: '[data-tool="rect"]', copy: '[data-action="copy"]', save: '[data-action="save"]' };
+const PRESSED_PLAIN = 'color-mix(in srgb, var(--color-text) 16%, transparent)';
+const PRESSED_ACCENT = 'color-mix(in srgb, var(--color-accent-fill) 76%, var(--color-text))';
+
+test('#1219 ?state=hover|pressed|focus|disabled draw each button kind; live :hover/:active match', async () => {
+  for (const theme of ['light', 'dark']) {
+    const t = theme === 'dark' ? '&theme=dark' : '';
+    await load(`?theme=${theme}`);
+    const defaults = {};
+    for (const [key, selector] of Object.entries(SAMPLES)) defaults[key] = (await style(selector, 'background-color')).backgroundColor;
+    const want = {
+      hover: { arrow: await resolve('background-color', 'var(--color-hover)'), copy: await resolve('background-color', 'var(--color-hover)'),
+        rect: await resolve('background-color', 'var(--color-accent-fill-hover)'), save: await resolve('background-color', 'var(--color-accent-fill-hover)') },
+      pressed: { arrow: await resolve('background-color', PRESSED_PLAIN), copy: await resolve('background-color', PRESSED_PLAIN),
+        rect: await resolve('background-color', PRESSED_ACCENT), save: await resolve('background-color', PRESSED_ACCENT) },
+      focus: defaults,
+    };
+    const ring = await resolve('outline-color', 'var(--color-focus-ring)');
+    for (const state of ['hover', 'pressed', 'focus']) {
+      await load(`?state=${state}${t}`);
+      for (const [key, selector] of Object.entries(SAMPLES)) {
+        const got = await style(selector, 'background-color', 'outline-style', 'outline-width', 'outline-color', 'outline-offset', 'border-radius');
+        const label = `${theme} ${state} ${key}`;
+        assert.ok(await evalOn(selector, (e, s) => e.classList.contains(`is-${s}`), state), `${label}: class is-${state}`);
+        assert.equal(got.backgroundColor, want[state][key], `${label} fill`);
+        assert.equal(got.borderRadius, '6px', `${label} radius`);
+        assert.deepEqual(got.rect.width, key === 'copy' || key === 'save' ? 40 : 32, `${label} width`);
+        if (state === 'focus') assert.deepEqual([got.outlineStyle, got.outlineWidth, got.outlineColor, got.outlineOffset], ['solid', '2px', ring, '1px'], label);
+        else assert.equal(got.outlineStyle, 'none', `${label} outline`);
+      }
+      const others = await page.$$eval('.annotate-strip button', (buttons, s) => buttons.filter(b => b.classList.contains(`is-${s}`)).length, state);
+      assert.equal(others, 4, `${theme} ${state}: exactly the four samples`);
+      if (state === 'hover' && theme === 'light') {
+        // README: 箭头 32×32 tool at the strip's x, 拷贝 40×26.
+        const arrow = await style(SAMPLES.arrow), copy = await style(SAMPLES.copy);
+        assert.deepEqual([arrow.rect.width, arrow.rect.height, copy.rect.width, copy.rect.height], [32, 32, 40, 26]);
+      }
+    }
+    await load(`?state=disabled${t}`);
+    for (const selector of ['[data-action="undo"]', '[data-action="redo"]', SAMPLES.copy, SAMPLES.save]) {
+      const got = await evalOn(selector, e => ({ disabled: e.disabled, opacity: getComputedStyle(e).opacity }));
+      assert.deepEqual(got, { disabled: true, opacity: '0.35' }, `${theme} disabled ${selector}`);
+    }
+    // The live pseudo-classes give the same fills as the drawn states.
+    await load(`?theme=${theme}`);
+    for (const key of ['arrow', 'save']) {
+      await page.hover(SAMPLES[key]);
+      assert.equal((await style(SAMPLES[key], 'background-color')).backgroundColor, want.hover[key], `${theme} live :hover ${key}`);
+      await page.mouse.down();
+      assert.equal((await style(SAMPLES[key], 'background-color')).backgroundColor, want.pressed[key], `${theme} live :active ${key}`);
+      await page.mouse.up();
+      await page.mouse.move(10, 400);
+    }
+  }
+});
+
+test('#1219 ?busy=copy|save: the pressed button shows a spinner in place; reduced motion stops it', async () => {
+  for (const [busy, action, label, enLabel] of [['copy', 'copy', '正在拷贝', 'Copying'], ['save', 'save', '正在存储', 'Saving']]) {
+    for (const theme of ['', '&theme=dark']) {
+      await load(`?busy=${busy}${theme}`);
+      const got = await evalOn(`[data-action="${action}"]`, b => {
+        const s = b.querySelector('.spinner'), cs = s && getComputedStyle(s), r = b.getBoundingClientRect(), sr = s?.getBoundingClientRect();
+        return {
+          busy: b.getAttribute('aria-busy'), cls: b.classList.contains('is-busy'), label: b.getAttribute('aria-label'), text: b.textContent.trim(),
+          width: r.width, height: r.height, spinner: s && { w: sr.width, h: sr.height, border: cs.borderTopWidth, right: cs.borderRightColor,
+            color: cs.borderTopColor, buttonColor: getComputedStyle(b).color, animation: cs.animationName, duration: cs.animationDuration,
+            cx: sr.x + sr.width / 2 - (r.x + r.width / 2), cy: sr.y + sr.height / 2 - (r.y + r.height / 2) },
+        };
+      });
+      assert.deepEqual([got.busy, got.cls, got.label, got.text, got.width, got.height], ['true', true, label, '', 40, 26], `${busy}${theme}`);
+      assert.ok(got.spinner, `${busy}: .spinner`);
+      assert.deepEqual([got.spinner.w, got.spinner.h, got.spinner.border, got.spinner.color], [12, 12, '1.5px', got.spinner.buttonColor]);
+      assert.match(got.spinner.right, /rgba\(0, 0, 0, 0\)|transparent/);
+      assert.equal(got.spinner.animation, 'annotate-spin');
+      assert.equal(got.spinner.duration, '0.7s');
+      assert.ok(Math.abs(got.spinner.cx) <= 0.5 && Math.abs(got.spinner.cy) <= 0.5, `${busy}: spinner centred`);
+      const idle = await page.$$eval('.annotate-strip .text-button', (b, a) => b.filter(x => x.dataset.action !== a && (x.getAttribute('aria-busy') || x.disabled)).length, action);
+      assert.equal(idle, 0, `${busy}: other buttons keep their look (input is dropped, not disabled)`);
+    }
+    await load(`?busy=${busy}&motion=reduced`);
+    assert.equal(await evalOn(`[data-action="${action}"] .spinner`, s => getComputedStyle(s).animationName), 'none', `${busy} reduced motion`);
+    await load(`?busy=${busy}&lang=en`);
+    assert.equal(await evalOn(`[data-action="${action}"]`, b => b.getAttribute('aria-label')), enLabel);
+  }
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.spinner \{ animation: none; \}/);
+});
+
+async function hudFacts() {
+  const facts = await page.evaluate(() => {
+    const h = document.querySelector('#result-hud');
+    if (!h) return null;
+    const s = getComputedStyle(h), r = h.getBoundingClientRect(), body = document.body.getBoundingClientRect();
+    const strip = document.querySelector('#annotate-strip').getBoundingClientRect();
+    const part = sel => { const e = h.querySelector(sel); if (!e || !e.checkVisibility()) return null; const c = getComputedStyle(e);
+      return { text: e.textContent, color: c.color, size: c.fontSize, weight: c.fontWeight, title: e.title, full: e.dataset.fullName,
+        scroll: e.scrollWidth, client: e.clientWidth, tab: e.tabIndex, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height }; };
+    return {
+      visible: h.checkVisibility(), kind: h.dataset.kind, role: h.getAttribute('role'), label: h.getAttribute('aria-label'), tabindex: h.getAttribute('tabindex'),
+      rect: { x: r.x, y: r.y, width: r.width, height: r.height }, body: { width: body.width, height: body.height },
+      strip: { x: strip.x, y: strip.y, width: strip.width, height: strip.height },
+      radius: s.borderRadius, background: s.backgroundColor, backdrop: s.backdropFilter, shadow: s.boxShadow, border: [s.borderTopStyle, s.borderTopWidth, s.borderTopColor],
+      pointer: s.pointerEvents, check: part('.hud-check'), title: part('.hud-title'), name: part('.hud-name'), finder: part('.hud-finder'),
+      focusables: [...h.querySelectorAll('button, [tabindex], a, input')].filter(e => e.tabIndex >= 0 && e.checkVisibility()).map(e => e.className),
+    };
+  });
+  assert.ok(facts, 'missing #result-hud');
+  return facts;
+}
+
+function assertCentred(f, label) {
+  const cx = f.rect.x + f.rect.width / 2, cy = f.rect.y + f.rect.height / 2;
+  assert.ok(Math.abs(cx - (f.body.width - 64) / 2) <= 0.5, `${label}: x centre ${cx} vs ${(f.body.width - 64) / 2}`);
+  assert.ok(Math.abs(cy - f.body.height / 2) <= 0.5, `${label}: y centre ${cy} vs ${f.body.height / 2}`);
+  assert.equal(intersects(f.rect, f.strip), false, `${label}: HUD covers the strip`);
+  assert.ok(f.rect.x >= 16 && f.rect.x + f.rect.width <= f.body.width - 64 - 16 + 0.5, `${label}: HUD inside the image area margins`);
+}
+
+async function assertMaterial(f, label) {
+  assert.equal(f.radius, await resolve('border-radius', 'var(--radius-popover)'), `${label} radius`);
+  assert.equal(f.background, await resolve('background-color', 'color-mix(in srgb, var(--color-panel) 72%, transparent)'), `${label} background`);
+  assert.equal(f.backdrop, 'blur(20px) saturate(1.6)', `${label} backdrop`);
+  assert.equal(f.shadow, await resolve('box-shadow', 'var(--shadow-soft)'), `${label} shadow`);
+  // Text over the 72% material, worst case on a white or a black image.
+  for (const [part, min] of [['title', 4.5], ['name', 4.5], ['check', 3]]) {
+    if (!f[part]) continue;
+    for (const backdrop of [[1, 1, 1, 1], [0, 0, 0, 1]]) {
+      const ratio = contrast(parse(f[part].color), over(parse(f.background), backdrop));
+      assert.ok(ratio >= min, `${label} ${part} contrast ${ratio.toFixed(2)} on ${backdrop[0] ? 'white' : 'black'}`);
+    }
+  }
+}
+
+test('#1219 ?hud=copied: 已拷贝 HUD centred in the image area, click-through, 148×148', async () => {
+  for (const [theme, lang, text] of [['', '', '已拷贝'], ['&theme=dark', '', '已拷贝'], ['', '&lang=en', 'Copied']]) {
+    await load(`?hud=copied${theme}${lang}`);
+    const f = await hudFacts(), label = `copied${theme}${lang}`;
+    assert.deepEqual([f.visible, f.kind, f.role, f.tabindex], [true, 'copied', 'status', null], label);
+    assert.deepEqual([f.rect.width, f.rect.height], [148, 148], `${label} size`);
+    assert.deepEqual([f.rect.x, f.rect.y], [534, 326], `${label} origin`);
+    assertCentred(f, label);
+    await assertMaterial(f, label);
+    assert.equal(f.pointer, 'none', `${label}: the copy HUD takes no clicks`);
+    assert.deepEqual([f.title.text, f.title.size, f.title.weight], [text, '14px', '500']);
+    assert.deepEqual([f.check.w, f.check.h], [44, 44]);
+    assert.equal(f.name, null);
+    assert.equal(f.finder, null);
+    assert.deepEqual(f.focusables, []);
+    assert.equal(f.label, text);
+  }
+});
+
+test('#1219 ?hud=saved (and ?saved=1): 已存储为, the file name and 在访达中显示, centred; only the button takes focus', async () => {
+  for (const [query, title, finder] of [['?hud=saved', '已存储为', '在访达中显示'], ['?saved=1', '已存储为', '在访达中显示'],
+    ['?hud=saved&theme=dark', '已存储为', '在访达中显示'], ['?hud=saved&lang=en', 'Saved as', 'Show in Finder']]) {
+    await load(query);
+    const f = await hudFacts();
+    assert.deepEqual([f.visible, f.kind, f.role, f.tabindex], [true, 'saved', 'status', null], query);
+    assertCentred(f, query);
+    await assertMaterial(f, query);
+    assert.equal(f.pointer, 'auto', `${query}: the save HUD takes clicks`);
+    assert.ok(f.rect.width >= 148 && f.rect.width <= 360, `${query}: width ${f.rect.width}`);
+    assert.deepEqual([f.title.text, f.title.size, f.title.weight], [title, '14px', '500'], query);
+    assert.deepEqual([f.name.text, f.name.size, f.name.full], ['DSC_0342-annotated.jpg', '12px', 'DSC_0342-annotated.jpg'], query);
+    assert.equal(f.finder.text, finder);
+    assert.equal(f.finder.h, 24);
+    assert.deepEqual(f.focusables, ['btn hud-finder'], `${query}: only 在访达中显示 is a Tab stop`);
+    assert.equal(f.label, `${title} DSC_0342-annotated.jpg`);
+  }
+});
+
+test('#1219 long file name: middle ellipsis inside the HUD, full name kept; small window keeps the strip clear', async () => {
+  for (const [query, width, height] of [['?hud=saved&name=long', 1280, 800], ['?hud=saved&name=long&window=small', 440, 360],
+    ['?hud=saved&name=long&window=small&theme=dark', 440, 360], ['?hud=copied&window=small', 440, 360]]) {
+    await load(query);
+    const f = await hudFacts();
+    assert.deepEqual([f.body.width, f.body.height], [width, height], `${query} window`);
+    assertCentred(f, query);
+    if (f.kind === 'copied') continue;
+    assert.ok(f.rect.width <= Math.min(360, width - 64 - 32) + 0.5, `${query}: HUD width ${f.rect.width}`);
+    assert.equal(f.name.full, LONG);
+    assert.equal(f.name.title, LONG);
+    assert.equal(f.label, `已存储为 ${LONG}`);
+    assert.ok(f.name.scroll <= f.name.client, `${query}: name clipped (${f.name.scroll} > ${f.name.client})`);
+    const [head, tail] = f.name.text.split('…');
+    assert.ok(tail !== undefined && head.length > 0 && tail.length > 0, `${query}: middle ellipsis in ${f.name.text}`);
+    assert.ok(LONG.startsWith(head) && LONG.endsWith(tail), `${query}: ${f.name.text}`);
+    assert.ok(tail.endsWith('-annotated.jpg'), `${query}: the end of the name stays readable`);
+  }
+  // The small window refits the image to the area left of the strip.
+  await load('?window=small');
+  const image = await style('#annotate-image');
+  assert.ok(image.rect.x + image.rect.width <= 440 - 64 - 16 + 0.5 && image.rect.y >= 16 - 0.5, 'small window image fit');
+});
+
+test('#1219 reduced transparency and increased contrast', async () => {
+  for (const theme of ['', '&theme=dark']) {
+    for (const hud of ['copied', 'saved']) {
+      await load(`?hud=${hud}&transparency=reduced${theme}`);
+      let f = await hudFacts();
+      assert.equal(f.background, await resolve('background-color', 'var(--color-panel)'), `${hud}${theme} reduced transparency: opaque`);
+      assert.equal(f.backdrop, 'none');
+      await load(`?hud=${hud}&contrast=more${theme}`);
+      f = await hudFacts();
+      assert.equal(f.background, await resolve('background-color', 'var(--color-panel)'), `${hud}${theme} contrast: opaque`);
+      assert.deepEqual(f.border, ['solid', '1px', await resolve('border-top-color', 'var(--color-control-border)')], `${hud}${theme} contrast border`);
+      if (hud === 'copied') assert.deepEqual([f.rect.width, f.rect.height], [148, 148], 'border inside the 148 box');
+    }
+    for (const state of ['hover', 'pressed']) {
+      await load(`?state=${state}&contrast=more${theme}`);
+      const ring = await resolve('box-shadow', 'inset 0 0 0 1px var(--color-control-border)');
+      for (const selector of Object.values(SAMPLES)) {
+        assert.equal((await style(selector, 'box-shadow')).boxShadow, ring, `${state}${theme} contrast ${selector}`);
+      }
+    }
+  }
+  assert.match(html, /@media \(prefers-reduced-transparency: reduce\) \{[^}]*\.result-hud/);
+  assert.match(html, /@media \(prefers-contrast: more\) \{[^}]*\.result-hud/);
+});
+
+test('#1219 ?panel=1: 「存储…」 / 「Save…」 in the 40 px button at 12 px, never clipped', async () => {
+  for (const [query, text, title] of [['?panel=1', '存储…', '存储… ⌘S'], ['?panel=1&theme=dark', '存储…', '存储… ⌘S'], ['?panel=1&lang=en', 'Save…', 'Save… ⌘S']]) {
+    await load(query);
+    const got = await evalOn('[data-action="save"]', b => {
+      const c = getComputedStyle(b), range = document.createRange();
+      range.selectNodeContents(b);
+      return { text: b.textContent, title: b.title, width: b.getBoundingClientRect().width, size: c.fontSize, white: c.whiteSpace,
+        overflow: c.overflowX, textOverflow: c.textOverflow, letter: c.letterSpacing, ink: range.getBoundingClientRect().width, height: range.getBoundingClientRect().height };
+    });
+    assert.deepEqual([got.text, got.title, got.width, got.size, got.white, got.overflow, got.textOverflow, got.letter],
+      [text, title, 40, '12px', 'nowrap', 'visible', 'clip', 'normal'], query);
+    if (process.platform === 'darwin') assert.ok(got.ink <= 40, `${query}: ${text} measures ${got.ink} px in 40`);
+  }
+  await load('?lang=en');
+  assert.deepEqual(await page.$$eval('.annotate-strip .text-button', b => b.map(x => [x.textContent, x.title])),
+    [['Copy', 'Copy ⌘C'], ['Save', 'Save ⌘S'], ['Done', 'Done Esc']]);
+});
+
+test('#1219 the header comment and the README 39 row list every new sub-case', () => {
+  const comment = html.match(/<!--([\s\S]*?)-->/)[1];
+  const row = readme.split('\n').find(line => line.startsWith('| `annotate.html`'));
+  for (const token of ['?hud=copied', '?hud=saved', '?busy=copy', '?busy=save', '?panel=1', '?state=hover', '?state=pressed', '?state=focus',
+    '?state=disabled', '?name=long', '?window=small', '?lang=en', '?motion=reduced', '?transparency=reduced', '?contrast=more', '1.2 s', '3 s', '0.3 s']) {
+    assert.ok(comment.includes(token), `header comment lacks ${token}`);
+    if (token.startsWith('?')) assert.ok(row.includes(token), `README 39 row lacks ${token}`);
+  }
+  assert.ok(comment.includes('.save-confirmation') && /Export|导出/.test(comment), 'header says who still uses .save-confirmation');
+});
