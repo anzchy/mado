@@ -149,6 +149,8 @@ public enum AnnotatePaint {
                 break
             }
             isHighlighted = inside
+            // The exit AppKit queues stays behind the drag filter until the release, so hover follows the drag here.
+            if paintsStates { hovered = inside }
         }
         isHighlighted = false
         refreshHover()
@@ -156,7 +158,7 @@ public enum AnnotatePaint {
 
     private func nextTrackedEvent(_ window: NSWindow) -> NSEvent? {
         if let nextTrackingEvent { return nextTrackingEvent(window) }
-        return window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: trackingDeadline, inMode: .eventTracking,
+        return window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: trackingDeadline, inMode: trackingMode,
                                 dequeue: true)
     }
 

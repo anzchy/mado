@@ -815,6 +815,28 @@ private let pressSamples: [AnnotateStripItem] = [.arrow, .rectangle, .copy, .sav
     }
 }
 
+/// 3.19: press from hover and drag out: while the pointer is outside, before the release, the rest look (no hover
+/// fill: AppKit's exit stays queued behind the loop's drag filter).
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1220PressFromHoverRestWhileDraggedOut() throws {
+    let host = Host()
+    defer { host.close() }
+    let rest = try host.render()
+    for item in pressSamples {
+        host.hover(item)
+        let path = [host.windowPoint(item, dx: -20), host.windowPoint(item, dx: -30), host.windowPoint(item, dx: -40)]
+        var outside: [Bool] = []
+        var index = 0
+        host.press(item, path: path, release: path[2]) { event in
+            if index > 0 { outside.append((try? host.region(host.render(), item)) == host.region(rest, item)) }
+            index += 1
+            host.pointer.location = event.locationInWindow
+        }
+        #expect(outside == [true, true, true], "\(item): rest look while dragged out \(outside)")
+        host.button(item).mouseExited(with: host.enterExit(.mouseExited, path[2]))
+        host.pointer.location = nil
+    }
+}
+
 /// 3.13: press from hover, out and back, release inside: the hover look after release.
 @Test(.timeLimit(.minutes(2))) @MainActor func issue1220PressFromHoverReleaseInsideShowsHover() throws {
     let oracle = try Oracle(dark: false)
@@ -881,22 +903,41 @@ private let pressSamples: [AnnotateStripItem] = [.arrow, .rectangle, .copy, .sav
     for item: AnnotateStripItem in [.arrow, .copy] { #expect(host.button(item).pointerLocation() == nil, "\(item)") }
 }
 
-/// 3.17: with no script the loop reads the window's own queue; with nothing there it ends with no action and no
-/// pressed look left behind.
-@Test(.timeLimit(.minutes(2))) @MainActor func issue1220DefaultEventSourceReadsTheWindowQueue() throws {
-    let host = Host()
-    defer { host.close() }
-    let rest = try host.render()
-    for item: AnnotateStripItem in [.arrow, .save] {
-        let b = host.button(item)
-        b.nextTrackingEvent = nil
-        b.trackingDeadline = .distantPast
-        var pulled = 0
-        b.trackingObserver = { _ in pulled += 1 }
-        b.mouseDown(with: host.mouse(.leftMouseDown, host.centreInWindow(item)))
-        #expect(pulled == 0 && host.log.isEmpty, "\(item): nothing queued, nothing pulled or sent")
-        #expect(!b.isHighlighted, "\(item): the press look ends with the loop")
-        #expect(host.region(try host.render(), item) == host.region(rest, item))
+/// 3.17: with no script the loop reads the window's own queue. Nothing there: it ends with no action and no pressed
+/// look left behind. A release waiting there: pulled, and the action runs once. Reading the real queue ends the swift
+/// test process after the suite (later suites never run), so this runs in a child process.
+@Test(.timeLimit(.minutes(2))) func issue1220DefaultEventSourceReadsTheWindowQueue() async {
+    await #expect(processExitsWith: .success) {
+        let failure = await MainActor.run { () -> String? in
+            _ = NSApplication.shared
+            let host = Host()
+            defer { host.close() }
+            guard let rest = try? host.render() else { return "no rest render" }
+            for (item, sent) in [(AnnotateStripItem.arrow, AnnotateStripAction.tool(.arrow)), (.save, .save)] {
+                let b = host.button(item)
+                b.nextTrackingEvent = nil
+                b.trackingDeadline = .distantPast
+                var pulled = 0
+                b.trackingObserver = { _ in pulled += 1 }
+                b.mouseDown(with: host.mouse(.leftMouseDown, host.centreInWindow(item)))
+                guard pulled == 0, host.log.isEmpty else { return "\(item): pulled \(pulled), sent \(host.log)" }
+                guard !b.isHighlighted, (try? host.region(host.render(), item)) == host.region(rest, item) else {
+                    return "\(item): a pressed look was left behind"
+                }
+                host.window.postEvent(host.mouse(.leftMouseUp, host.centreInWindow(item)), atStart: false)
+                b.trackingDeadline = Date(timeIntervalSinceNow: 5)
+                b.mouseDown(with: host.mouse(.leftMouseDown, host.centreInWindow(item)))
+                guard pulled == 1, host.log == [sent], !b.isHighlighted else {
+                    return "\(item): queued release pulled \(pulled), sent \(host.log)"
+                }
+                host.log = []
+            }
+            return nil
+        }
+        if let failure {
+            FileHandle.standardError.write(Data("issue1220 3.17: \(failure)\n".utf8))
+            exit(1)
+        }
     }
 }
 
