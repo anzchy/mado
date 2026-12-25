@@ -104,10 +104,15 @@ public enum AnnotatePaint {
     /// #1220 fix1: the number of the topmost window at a screen point; hover needs our window on top there. Tests
     /// inject it.
     var windowNumberAtPoint: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
-    /// #1221: the accessible name while busy; non-nil shows the spinner in place of the title (stub).
-    var busyLabel: String?
-    /// #1221: the spinner shown while busy (stub).
-    var spinner: NSView? { nil }
+    /// #1221 page 39 `?busy=copy`: the accessible name while busy (「正在拷贝」); non-nil shows the spinner in place of the
+    /// title, in the button's own colour; the frame and the fills stay.
+    var busyLabel: String? { didSet { if busyLabel != oldValue { refreshBusy() } } }
+    /// #1221: whether the spinner stands still (Reduce Motion); the strip passes its display settings.
+    var reduceMotion: () -> Bool = { false }
+    /// #1221: the spinner shown while busy.
+    var spinner: NSView? { spinnerView }
+    private var spinnerView: AnnotateSpinnerView?
+    private var restAccessibilityLabel: String?
     /// #1220: the pointer is over the enabled, visible button (page 39 `.is-hover`).
     private(set) var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
     /// The strip's buttons take page 39's hover and pressed looks; the confirmation's buttons keep theirs.
@@ -221,6 +226,30 @@ public enum AnnotatePaint {
                                 inMode: trackingMode, dequeue: true)
     }
 
+    /// #1221: shows or ends the busy look; also re-reads Reduce Motion while busy.
+    func refreshBusy() {
+        guard let busyLabel else {
+            spinnerView?.removeFromSuperview()
+            spinnerView = nil
+            if let restAccessibilityLabel { setAccessibilityLabel(restAccessibilityLabel) }
+            restAccessibilityLabel = nil
+            needsDisplay = true
+            return
+        }
+        if spinnerView == nil {
+            restAccessibilityLabel = accessibilityLabel()
+            let side = AnnotateSpinnerView.side
+            let spinner = AnnotateSpinnerView(frame: NSRect(x: ((bounds.width - side) / 2).rounded(),
+                                                            y: ((bounds.height - side) / 2).rounded(), width: side, height: side))
+            addSubview(spinner)
+            spinnerView = spinner
+        }
+        spinnerView?.color = filled ? DesignColor.onPrimary.nsColor : DesignColor.textPrimary.nsColor
+        spinnerView?.setTurning(!reduceMotion())
+        setAccessibilityLabel(busyLabel)
+        needsDisplay = true
+    }
+
     func refreshTitle() {
         guard style != .tool, style != .icon, !title.isEmpty else {
             contentTintColor = filled ? DesignColor.onPrimary.nsColor : DesignColor.textPrimary.nsColor
@@ -259,7 +288,58 @@ public enum AnnotatePaint {
                 inset.stroke()
             }
         }
-        super.draw(dirtyRect)
+        // #1221: busy, the spinner takes the label's place.
+        if busyLabel == nil { super.draw(dirtyRect) }
+    }
+}
+
+/// #1221 annotate.html:142-144 `.spinner`: a 12 pt ring, 1.5 pt stroke, its right quarter open (border-right-color
+/// transparent), turning once per 0.7 s; still, but shown, under Reduce Motion.
+@MainActor final class AnnotateSpinnerView: NSView {
+    static let side: CGFloat = 12
+    static let turn: CFTimeInterval = 0.7
+    var color: NSColor = DesignColor.textPrimary.nsColor { didSet { needsDisplay = true } }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func setTurning(_ turning: Bool) {
+        guard let layer else { return }
+        guard turning else {
+            layer.removeAnimation(forKey: "annotate.spin")
+            return
+        }
+        guard layer.animation(forKey: "annotate.spin") == nil else { return }
+        // Turn about the centre.
+        layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        layer.position = CGPoint(x: frame.midX, y: frame.midY)
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0
+        spin.toValue = -2 * Double.pi
+        spin.duration = Self.turn
+        spin.repeatCount = .infinity
+        spin.timingFunction = CAMediaTimingFunction(name: .linear)
+        layer.add(spin, forKey: "annotate.spin")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let width: CGFloat = 1.5
+            let centre = NSPoint(x: bounds.midX, y: bounds.midY)
+            let path = NSBezierPath()
+            // The right quarter (from -45° to 45°) is open.
+            path.appendArc(withCenter: centre, radius: (bounds.width - width) / 2, startAngle: 45, endAngle: 315)
+            path.lineWidth = width
+            color.setStroke()
+            path.stroke()
+        }
     }
 }
 
@@ -337,6 +417,9 @@ public enum AnnotatePaint {
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification,
                                                object: scrollView.contentView)
+        // #1221: Reduce Motion stops a turning spinner (and starts it again).
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         scrollView.autoresizingMask = [.width, .height]
         scrollView.frame = bounds
         addSubview(scrollView)
@@ -356,6 +439,7 @@ public enum AnnotatePaint {
             button.frame = text ? NSRect(x: 4, y: y, width: 40, height: 26) : NSRect(x: 8, y: y, width: 32, height: 32)
             y += button.frame.height + 2
             configure(button, item)
+            button.reduceMotion = { [weak self] in self?.displayOptions().reduceMotion ?? false }
             buttons[item] = button
             document.addSubview(button)
             if [.select, .step, .redo, .save].contains(item) { separator() }
@@ -366,8 +450,12 @@ public enum AnnotatePaint {
 
     public func button(_ item: AnnotateStripItem) -> NSButton { buttons[item]! }
 
-    /// #1221: the display settings the busy spinner follows; tests inject them (stub).
+    /// #1221: the display settings the busy spinner follows; tests inject them.
     public var displayOptions: () -> AnnotateDisplayOptions = { .system }
+
+    @objc private func displayOptionsChanged() {
+        for button in buttons.values where button.busyLabel != nil { button.refreshBusy() }
+    }
 
     @objc private func clipScrolled(_ note: Notification) {
         for button in buttons.values { button.refreshHover() }
@@ -464,6 +552,22 @@ public enum AnnotatePaint {
             case .save: button.isEnabled = state.canSave
             default: button.isEnabled = true // 完成
             }
+            // #1221: the busy action's button shows the spinner; the others keep their look (OQ-3).
+            button.busyLabel = Self.busyItem(state.busy) == item ? Self.busyName(state.busy) : nil
+        }
+    }
+
+    private static func busyItem(_ action: AnnotateBusyAction?) -> AnnotateStripItem? {
+        switch action {
+        case .copy: .copy
+        case nil: nil
+        }
+    }
+
+    private static func busyName(_ action: AnnotateBusyAction?) -> String? {
+        switch action {
+        case .copy: String(localized: "Copying")
+        case nil: nil
         }
     }
 
