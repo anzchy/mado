@@ -261,6 +261,9 @@ export function precheckNodeFiles(root, changedFiles, exceptions = readException
       const localName = path.posix.basename(target);
       if (path.posix.dirname(current) === path.posix.dirname(target) &&
           ["'", '"', '`'].some(quote => body.includes(`${quote}${localName}${quote}`))) return true;
+      for (const match of body.matchAll(/['"`]((?:\.\.?\/)[^'"`\n]+)['"`]/g)) {
+        if (path.posix.normalize(path.posix.join(path.posix.dirname(current), match[1])) === target) return true;
+      }
       const imports = /(?:\bimport\s*(?:[^'";\n]*?\s+from\s*)?|\bexport\s+[^'";\n]*?\s+from\s*|\brequire\s*\(\s*)['"](\.[^'"]+)['"]/g;
       for (const match of body.matchAll(imports)) {
         const relative = path.posix.normalize(path.posix.join(path.posix.dirname(current), match[1]));

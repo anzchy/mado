@@ -158,6 +158,18 @@ test('1217 known-flakes shape selects a test that names a changed script outside
     [`references ${changed}`]);
 });
 
+test('1217 relative script text selects a test without an import statement', t => {
+  const changed = '.agents/skills/mado-delegator/scripts/owner-gates.sh';
+  const dir = nodeTree(t, {
+    'scripts/ci/for-where-ban.test.mjs': '',
+    'scripts/name-checks/module-name.test.mjs': '',
+    '.agents/skills/mado-delegator/scripts/relative.test.mjs': "const script = new URL('./owner-gates.sh', import.meta.url);",
+  });
+  const result = precheckNodeFiles(dir, [changed], []);
+  assert.deepEqual(result.selected.find(item => item.file.endsWith('relative.test.mjs'))?.reasons,
+    [`references ${changed}`]);
+});
+
 test('1217 Node-needed selection refuses an empty candidate set or missing repo scan', t => {
   const empty = nodeTree(t, {});
   assert.throws(() => precheckNodeFiles(empty, ['scripts/new.mjs'], []), /node lane matched no test files/);
