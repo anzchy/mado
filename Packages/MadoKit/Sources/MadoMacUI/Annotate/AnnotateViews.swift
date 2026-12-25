@@ -73,7 +73,7 @@ public enum AnnotatePaint {
     /// Tool buttons and 存储 are accent-filled while pressed or primary.
     var filled = false { didSet { if filled != oldValue { refreshTitle(); needsDisplay = true } } }
     /// #1220: the pointer in window coordinates, read when hover is re-checked; nil off-window. Tests inject it.
-    var pointerLocation: () -> NSPoint? = { nil }
+    lazy var pointerLocation: () -> NSPoint? = { [weak self] in self?.window?.mouseLocationOutsideOfEventStream }
     /// #1220: called with each event the press-tracking loop pulls, before it is handled; tests observe the loop.
     var trackingObserver: ((NSEvent) -> Void)?
     /// #1220: scripted drags and release for the press-tracking loop; nil reads the window's queue. Tests script it:
@@ -100,7 +100,6 @@ public enum AnnotatePaint {
         // draw() paints the pressed look; AppKit's own highlight would darken the glyph and title.
         (cell as? NSButtonCell)?.highlightsBy = []
         (cell as? NSButtonCell)?.showsStateBy = []
-        pointerLocation = { [weak self] in self?.window?.mouseLocationOutsideOfEventStream }
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                        owner: self))
     }
