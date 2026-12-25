@@ -918,6 +918,9 @@ private let pressSamples: [AnnotateStripItem] = [.arrow, .rectangle, .copy, .sav
             _ = NSApplication.shared
             let host = Host()
             defer { host.close() }
+            // Ordered in (off-screen): a posted event's location is rebased against the frame the window server
+            // knows, which a window never ordered in may not have yet (intermittently the release landed outside).
+            host.window.orderBack(nil)
             guard let rest = try? host.render() else { return "no rest render" }
             for (item, sent) in [(AnnotateStripItem.arrow, AnnotateStripAction.tool(.arrow)), (.save, .save)] {
                 let b = host.button(item)
