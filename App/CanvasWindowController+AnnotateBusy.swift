@@ -6,7 +6,12 @@ import MadoMacUI
 /// #1221: one scheduled action of the feedback clock; cancelling it stops it from running.
 @MainActor final class AnnotateFeedbackTimer {
     private(set) var isCancelled = false
-    func cancel() { isCancelled = true }
+    /// The real clock's sleeping task; cancelling the timer ends it too (fix1 sweep).
+    var task: Task<Void, Never>?
+    func cancel() {
+        isCancelled = true
+        task?.cancel()
+    }
 }
 
 /// #1221: the time the busy look (0.3 s) and the Result HUD (1.2 s) are counted on; tests advance it by hand.
@@ -18,7 +23,8 @@ import MadoMacUI
 @MainActor final class MainQueueFeedbackClock: AnnotateFeedbackClock {
     func after(_ seconds: TimeInterval, _ action: @escaping @MainActor () -> Void) -> AnnotateFeedbackTimer {
         let timer = AnnotateFeedbackTimer()
-        Task { @MainActor in
+        // The task holds the timer until it ends, as before: an unreferenced timer still fires.
+        timer.task = Task { @MainActor in
             try? await Task.sleep(for: .seconds(seconds))
             guard !timer.isCancelled else { return }
             action()
