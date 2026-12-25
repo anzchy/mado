@@ -194,6 +194,61 @@ test('D07 evidence rejects App scope skips for every rules path transition', t =
   }
 });
 
+test('D07 same pinned pair forces all three public entries and refuses ordinary and linked App skips', t => {
+  ensureReuseToolchain(t);
+  const f = fixture(t), wt = f.worktree('648-same-pair');
+  fs.writeFileSync(path.join(wt, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
+  const target = path.join(wt, RULES_PATH);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, '{"version":1,"rules":[]}\n');
+  git(wt, 'add', 'sample.test.swift', RULES_PATH);
+  git(wt, 'commit', '-qm', 'rules-only rebase result');
+  const head = git(wt, 'rev-parse', 'HEAD'), mainTip = git(wt, 'rev-parse', 'origin/main');
+  const mergeBase = git(wt, 'merge-base', mainTip, head);
+  assert.equal(mergeBase, mainTip);
+  const diff = run('git', ['diff', '--name-only', '-z', '--no-renames', mergeBase, head], wt);
+  assert.equal(diff.status, 0, diff.stderr);
+  assert.equal(diff.stdout, `${RULES_PATH}\0`, 'the same pinned pair contains only the rules path');
+  const diffFile = path.join(f.root, 'same-pair.nul');
+  fs.writeFileSync(diffFile, diff.stdout);
+  const delegator = fileURLToPath(new URL('../../mado-delegator/scripts/', import.meta.url));
+  const selected = run('node', [path.join(delegator, 'owner-gates-tools.mjs'), 'select', diffFile], wt);
+  assert.equal(selected.status, 0, selected.stderr);
+  assert.match(selected.stdout, /^rules=1$/m, 'local full gates must select App tests');
+  const hosted = run('node', [path.join(delegator, 'hosted-preaudit.mjs'), 'app-facing',
+    '--worktree', wt, '--base', mergeBase, '--main-tip', mainTip, '--head', head], wt);
+  assert.equal(hosted.status, 0, hosted.stderr);
+  assert.equal(hosted.stdout, 'app-facing=yes\n');
+
+  const clean = names.map(name => ({ name, command: name, exitCode: 0 }));
+  const skip = clean.map(g => g.name === 'apptests'
+    ? { ...g, keyLine: 'apptests=skip (no App-facing change)' } : g);
+  const source = path.join(f.root, 'same-pair-input.json');
+  const data = { issue: 648, task: 'i648', branch: 'test', head, mainTip, mergeBase,
+    integrity: 'none', byType: [], notVerified: ['none'],
+    commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: skip };
+  const record = value => {
+    fs.writeFileSync(source, JSON.stringify(value));
+    return run('node', [evidence, 'record', source], wt);
+  };
+  for (const value of [data, { ...data, base: mergeBase, link: {
+    oldBase: mergeBase, oldHead: mergeBase, newBase: mergeBase, newHead: head } }]) {
+    const refused = record(value);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /App scope skip.*rules file/i);
+  }
+  const saved = f.record(wt);
+  for (const linked of [false, true]) {
+    const forged = JSON.parse(fs.readFileSync(saved.file, 'utf8'));
+    forged.gates = skip;
+    if (linked) forged.link = { oldBase: mergeBase, oldHead: mergeBase, newBase: mergeBase, newHead: head };
+    fs.writeFileSync(saved.file, JSON.stringify(forged));
+    const refused = f.check(wt, head);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /App scope skip.*rules file/i);
+  }
+});
+
 test('#1210 a pinned range survives unrelated main movement and rejects a hidden App prefix', t => {
   const f = fixture(t);
   const wt = f.worktree('648-range');
