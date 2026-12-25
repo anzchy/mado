@@ -193,7 +193,9 @@ extension CanvasWindowController {
     }
 
     private func performAnnotateStripAction(_ action: AnnotateStripAction) {
-        commitAnnotateText()
+        // #1220 fix1: 完成 commits typed text only past leaveAnnotateMode's busy/pending guard, so a refused click
+        // changes nothing; the other actions keep committing first.
+        if action != .done { commitAnnotateText() }
         switch action {
         case .tool(let tool): session.selectAnnotateTool(tool)
         case .undo: session.undoAnnotation()
