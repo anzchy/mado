@@ -43,13 +43,22 @@ private actor LoginItem: CaptureLoginItemPort {
     var unregisters = 0
     var opened = 0
     init(_ status: CaptureLoginItemStatus) { current = status }
-    func status() -> CaptureLoginItemStatus { current }
+    func status() async -> CaptureLoginItemStatus {
+        await gate("status")
+        return current
+    }
     var registerError: NSError?
-    func register() throws {
+    /// #1228: holds `register()` open after it is counted, as a slow system call does, so a test can't take the count
+    /// for the finished row.
+    var registerDelay: Duration = .zero
+    func register() async throws {
         registers += 1
+        if registerDelay > .zero { try? await Task.sleep(for: registerDelay) }
+        await gate("register")
         if let registerError { throw registerError }
         current = statusAfterRegister
     }
+    func delayRegister(_ delay: Duration) { registerDelay = delay }
     func allowRegister() { registerError = nil }
     func refuseRegister(_ message: String) {
         registerError = NSError(domain: "issue685", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
@@ -57,8 +66,9 @@ private actor LoginItem: CaptureLoginItemPort {
     /// #1021: Settings now removes a login item left with the bar off whenever it reads the row; a refused removal
     /// keeps the item (and so the removal-failed row) until `allowUnregister()`.
     var refusesUnregister = false
-    func unregister() {
+    func unregister() async {
         unregisters += 1
+        await gate("unregister")
         if !refusesUnregister { current = .notRegistered }
     }
     func refuseUnregister() { refusesUnregister = true }
@@ -66,6 +76,20 @@ private actor LoginItem: CaptureLoginItemPort {
     func openLoginItemsSettings() { opened += 1 }
     func set(_ status: CaptureLoginItemStatus) { current = status }
     func approveLater() { statusAfterRegister = .requiresApproval }
+    /// #1228 fix1: `hold(call)` parks every later `status`, `register` or `unregister` call (after it is counted) until
+    /// `release(call)`, so a test can place a Settings refresh exactly around the switch's own operation.
+    private var holding: Set<String> = []
+    private var held: [String: [CheckedContinuation<Void, Never>]] = [:]
+    func hold(_ call: String) { holding.insert(call) }
+    func waiting(_ call: String) -> Int { held[call]?.count ?? 0 }
+    func release(_ call: String) {
+        holding.remove(call)
+        for continuation in held.removeValue(forKey: call) ?? [] { continuation.resume() }
+    }
+    private func gate(_ call: String) async {
+        guard holding.contains(call) else { return }
+        await withCheckedContinuation { held[call, default: []].append($0) }
+    }
 }
 
 @MainActor private final class Signals {
@@ -511,6 +535,10 @@ private let ctrlOpt: NSEvent.ModifierFlags = [.control, .option]
     toggle.performClick(nil)
     await eventually { await login.registers == 1 }
     await eventually { toggle.isEnabled }
+    // #1228: a refresh started before the click can re-enable the switch before the refusal is shown; wait for the row
+    // the refusal produces.
+    let refusal = "The capture helper could not be added as a login item: Refused by the test"
+    await eventually { toggle.isEnabled && toggle.state == .off && hint.stringValue == refusal }
     #expect(await login.registers == 1)
     #expect(toggle.state == .off)
     #expect(toggle.isEnabled)
@@ -521,11 +549,96 @@ private let ctrlOpt: NSEvent.ModifierFlags = [.control, .option]
     // A second try that works turns it on and clears the failure.
     await login.set(.notFound)
     await login.allowRegister()
+    // #1228: CI once read the row while the second registration was still finishing (switch on, still greyed, old
+    // hint). A slow registration makes that window wide on every run.
+    await login.delayRegister(.milliseconds(300))
     toggle.performClick(nil)
     await eventually { await login.registers == 2 }
     await eventually { toggle.state == .on }
+    // #1228: the click itself turns the switch on, so neither wait above means the registration finished. The refresh
+    // that follows it sets state, enabled and hint together; wait for all three.
+    let ready = "When on, the Capture Bar appears when you log in to your Mac."
+    await eventually { toggle.state == .on && toggle.isEnabled && hint.stringValue == ready }
     #expect(toggle.state == .on && toggle.isEnabled)
     #expect(hint.stringValue == "When on, the Capture Bar appears when you log in to your Mac.")
+}
+
+// #1228 fix1 (audit F1): a Settings refresh that overlaps the switch's own registration or removal, either started
+// before the click and released while the call is held, or started while it is held, must not re-enable the switch or
+// change its state or hint; other rows still refresh. When the call ends the row shows the system's status.
+@MainActor private func loginOperationOverlap(turningOn: Bool, refreshStartsBeforeClick: Bool,
+                                              refusedAgain: Bool = false) async throws {
+    let login = LoginItem(turningOn ? .notFound : .enabled)
+    let folder = Folder()
+    let fixture = Fixture(folder: folder, login: login)
+    defer { fixture.panel.window.close() }
+    let toggle = try #require(fixture.view("settings.capture.login") as? NSSwitch)
+    let hint = try #require(fixture.view("settings.capture.login-hint") as? NSTextField)
+    let path = try #require(fixture.view("settings.capture.folder") as? NSTextField)
+    let ready = "When on, the Capture Bar appears when you log in to your Mac."
+    let refusal = "The capture helper could not be added as a login item: Refused by the test"
+    await eventually { toggle.isEnabled && toggle.state == (turningOn ? .off : .on) && hint.stringValue == ready }
+    #expect(toggle.isEnabled && toggle.state == (turningOn ? .off : .on))
+    if turningOn {
+        // An earlier refusal, so the row shows it when the user tries again.
+        await login.refuseRegister("Refused by the test")
+        toggle.performClick(nil)
+        await eventually { toggle.isEnabled && toggle.state == .off && hint.stringValue == refusal }
+        #expect(hint.stringValue == refusal)
+        if refusedAgain { await login.refuseRegister("Refused again") } else { await login.allowRegister() }
+    }
+    let call = turningOn ? "register" : "unregister"
+    let clicked: NSControl.StateValue = turningOn ? .on : .off
+    let hintAtClick = hint.stringValue
+    await login.hold(call)
+    @MainActor func startRefresh() async {
+        await folder.setFolderRecord(CaptureFolderRecord(bookmark: Data([2]), display: "~/Pictures/Overlap", fellBack: false))
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: fixture.panel.window)
+    }
+    if refreshStartsBeforeClick {
+        await login.hold("status")
+        await startRefresh()
+        await eventually { await login.waiting("status") == 1 }
+        #expect(await login.waiting("status") == 1)
+    }
+    toggle.performClick(nil)
+    #expect(toggle.state == clicked && !toggle.isEnabled)
+    await eventually { await login.waiting(call) == 1 }
+    #expect(await login.waiting(call) == 1)
+    if refreshStartsBeforeClick { await login.release("status") } else { await startRefresh() }
+    // The folder path is written after the login row in the same refresh, so the refresh has finished here.
+    await eventually { path.stringValue == "~/Pictures/Overlap" }
+    #expect(path.stringValue == "~/Pictures/Overlap", "other rows still refresh")
+    #expect(toggle.state == clicked, "the refresh kept the clicked state")
+    #expect(!toggle.isEnabled, "the switch stays disabled while the call runs")
+    #expect(hint.stringValue == hintAtClick, "the hint stays as it was at the click")
+    await login.release(call)
+    let finalState: NSControl.StateValue = turningOn && !refusedAgain ? .on : .off
+    let finalHint = refusedAgain ? "The capture helper could not be added as a login item: Refused again" : ready
+    await eventually { toggle.isEnabled && toggle.state == finalState && hint.stringValue == finalHint }
+    #expect(toggle.state == finalState)
+    #expect(toggle.isEnabled)
+    #expect(hint.stringValue == finalHint)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1228LoginRowHoldsWhenAnEarlierRefreshResumesDuringRegistration() async throws {
+    try await loginOperationOverlap(turningOn: true, refreshStartsBeforeClick: true)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1228LoginRowHoldsWhenARefreshStartsDuringRegistration() async throws {
+    try await loginOperationOverlap(turningOn: true, refreshStartsBeforeClick: false)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1228LoginRowHoldsWhenAnEarlierRefreshResumesDuringRemoval() async throws {
+    try await loginOperationOverlap(turningOn: false, refreshStartsBeforeClick: true)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1228LoginRowHoldsWhenARefreshStartsDuringRemoval() async throws {
+    try await loginOperationOverlap(turningOn: false, refreshStartsBeforeClick: false)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1228RefusedRegistrationIsStillNamedAfterAnOverlappingRefresh() async throws {
+    try await loginOperationOverlap(turningOn: true, refreshStartsBeforeClick: false, refusedAgain: true)
 }
 
 // Fix r2 F3 (device smoke685 step A): a field kept recording after the user clicked elsewhere or switched apps, so the
