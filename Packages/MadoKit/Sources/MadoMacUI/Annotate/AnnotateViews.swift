@@ -455,7 +455,10 @@ public enum AnnotatePaint {
     public var displayOptions: () -> AnnotateDisplayOptions = { .system }
 
     @objc private func displayOptionsChanged() {
-        for button in buttons.values where button.busyLabel != nil { button.refreshBusy() }
+        for button in buttons.values {
+            guard button.busyLabel != nil else { continue }
+            button.refreshBusy()
+        }
     }
 
     @objc private func clipScrolled(_ note: Notification) {
