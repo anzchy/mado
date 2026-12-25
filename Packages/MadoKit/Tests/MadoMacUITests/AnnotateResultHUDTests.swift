@@ -448,7 +448,7 @@ private struct HUDOracle {
         host.container.layoutSubtreeIfNeeded()
         host.window.display()
         let spin = try #require(annotateSpin(host.copy.spinner) as? CABasicAnimation, "turning")
-        let ring = try #require((host.copy.spinner as? AnnotateSpinnerView)?.ring)
+        let ring = try #require(annotateSpinLayer(host.copy.spinner), "a layer turns")
         let content = try #require(host.window.contentView)
         let root = try #require(content.layer)
         // The content view's layer shares its view's coordinates; AppKit then takes them to the window's, which run up.
@@ -500,6 +500,17 @@ private struct HUDOracle {
 @MainActor func annotateSpin(_ spinner: NSView?) -> CAAnimation? {
     func find(_ layer: CALayer) -> CAAnimation? {
         if let spin = layer.animation(forKey: "annotate.spin") { return spin }
+        return (layer.sublayers ?? []).lazy.compactMap(find).first
+    }
+    guard let layer = spinner?.layer else { return nil }
+    return find(layer)
+}
+
+/// #1221 fix2: the layer that carries the "annotate.spin" turn in the spinner's layer tree; nil when nothing turns. Reads
+/// only layers, so this file also builds against the spinner before fix2 (the replay of i1221-FIX2-WI-1).
+@MainActor func annotateSpinLayer(_ spinner: NSView?) -> CALayer? {
+    func find(_ layer: CALayer) -> CALayer? {
+        if layer.animation(forKey: "annotate.spin") != nil { return layer }
         return (layer.sublayers ?? []).lazy.compactMap(find).first
     }
     guard let layer = spinner?.layer else { return nil }
