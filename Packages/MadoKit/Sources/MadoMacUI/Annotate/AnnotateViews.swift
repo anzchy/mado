@@ -35,6 +35,33 @@ public enum AnnotatePaint {
             return NSColor(srgbRed: mix(0), green: mix(1), blue: mix(2), alpha: 1)
         }
     }
+
+    /// #1220 page 39 (annotate.html:132) `.is-pressed` on a plain strip button: color-mix(in srgb, --color-text 16%,
+    /// transparent). Built from the registry's text colour; there is no pressed token.
+    public static var stripPressedPlain: NSColor {
+        NSColor(name: nil) { appearance in
+            let text = DesignColor.textPrimary.components(theme(appearance))
+            return NSColor(srgbRed: text[0], green: text[1], blue: text[2], alpha: 0.16)
+        }
+    }
+
+    /// #1220 page 39 `.is-pressed` on the selected tool and 存储 (annotate.html:134, :138). This is the states README's
+    /// 按下填充例外 (states/README.md:68-70): the accent fill has no pressed token, so the page darkens it with a mix,
+    /// 76% --color-accent-fill with 24% --color-text in light (#2251b9) and with 24% #000 in dark (#163ba4), because
+    /// dark's text colour is light and would wash the fill out. The only place these two mixes live.
+    public static var stripPressedFilled: NSColor {
+        NSColor(name: nil) { appearance in
+            let dark = theme(appearance) == .dark
+            let fill: [Double] = DesignColor.primaryFill.components(dark ? .dark : .light)
+            let partner: [Double] = dark ? [0, 0, 0] : DesignColor.textPrimary.components(.light)
+            func mix(_ i: Int) -> CGFloat { CGFloat(fill[i] * 0.76 + partner[i] * 0.24) }
+            return NSColor(srgbRed: mix(0), green: mix(1), blue: mix(2), alpha: 1)
+        }
+    }
+
+    private static func theme(_ appearance: NSAppearance) -> DesignTheme {
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
+    }
 }
 
 // MARK: - Shared drawing
@@ -45,6 +72,33 @@ public enum AnnotatePaint {
     let style: Style
     /// Tool buttons and 存储 are accent-filled while pressed or primary.
     var filled = false { didSet { if filled != oldValue { refreshTitle(); needsDisplay = true } } }
+    /// #1220: the pointer in window coordinates, read when hover is re-checked; nil off-window. Tests inject it.
+    lazy var pointerLocation: () -> NSPoint? = { [weak self] in self?.window?.mouseLocationOutsideOfEventStream }
+    /// #1220: called with each event the press-tracking loop pulls, before it is handled; tests observe the loop.
+    var trackingObserver: ((NSEvent) -> Void)?
+    /// #1220: scripted drags and release for the press-tracking loop; nil reads the window's queue. Tests script it:
+    /// an event posted to the app's queue ends the swift test process.
+    var nextTrackingEvent: ((NSWindow) -> NSEvent?)?
+    /// #1220: how long the loop waits on the window's queue for the next event; tests use .distantPast to read the
+    /// real queue without blocking.
+    var trackingDeadline: Date = .distantFuture
+    /// #1220: the run-loop mode the loop waits in. Tests poll in a private mode: pumping .eventTracking inside the
+    /// swift test process drains the main queue re-entrantly and ends the process after the suite.
+    var trackingMode: RunLoop.Mode = .eventTracking
+    /// #1220 fix1: the longest single wait of the press loop; between waits it re-checks that the press still holds.
+    var trackingSlice: TimeInterval = 0.05
+    /// #1220 fix1: whether the left mouse button is physically down; a lost mouse-up ends the press. Tests inject it.
+    var leftButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    /// #1220 fix1b: how long the loop keeps waiting for a mouse-up after an empty wait finds the left button up, counted
+    /// in waits of `trackingSlice` (0.25 s = 5). Tests inject it.
+    var mouseUpGrace: TimeInterval = 0.25
+    /// #1220 fix1: the number of the topmost window at a screen point; hover needs our window on top there. Tests
+    /// inject it.
+    var windowNumberAtPoint: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
+    /// #1220: the pointer is over the enabled, visible button (page 39 `.is-hover`).
+    private(set) var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
+    /// The strip's buttons take page 39's hover and pressed looks; the confirmation's buttons keep theirs.
+    private var paintsStates: Bool { style == .tool || style == .text || style == .primary }
 
     init(style: Style) {
         self.style = style
@@ -55,11 +109,104 @@ public enum AnnotatePaint {
         imagePosition = .imageOnly
         filled = style == .primary
         setButtonType(.momentaryChange)
+        guard paintsStates else { return }
+        // draw() paints the pressed look; AppKit's own highlight would darken the glyph and title.
+        (cell as? NSButtonCell)?.highlightsBy = []
+        (cell as? NSButtonCell)?.showsStateBy = []
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self))
     }
     required init?(coder: NSCoder) { nil }
 
     override var title: String { didSet { refreshTitle() } }
-    override var isEnabled: Bool { didSet { refreshTitle(); needsDisplay = true } }
+    override var isEnabled: Bool { didSet { refreshTitle(); needsDisplay = true; refreshHover() } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { needsDisplay = true } } }
+
+    // MARK: Hover
+
+    override func mouseEntered(with event: NSEvent) { refreshHover() }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func viewDidHide() { super.viewDidHide(); refreshHover() }
+    override func viewDidUnhide() { super.viewDidUnhide(); refreshHover() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refreshHover() }
+
+    /// Re-reads hover from the pointer: after a disable, scroll, hide or window change no enter/exit arrives, so a
+    /// hover would stick, or a button newly under the pointer would miss it (OQ-1).
+    func refreshHover() {
+        guard paintsStates else { return }
+        hovered = hoverHolds(at: pointerLocation())
+    }
+
+    /// The one hover rule: enabled, shown, in a window, the point (window coordinates) inside the visible part of the
+    /// button, and our window topmost there (#1220 fix1: no hover under another window; an inactive but uncovered
+    /// window keeps it).
+    private func hoverHolds(at point: NSPoint?) -> Bool {
+        guard isEnabled, !isHiddenOrHasHiddenAncestor, let window, let point else { return false }
+        // visibleRect is not limited to the button's bounds: views don't clip to bounds from macOS 14.
+        let visible = convert(visibleRect.intersection(bounds), to: nil)
+        guard !visible.isEmpty, visible.contains(point) else { return false }
+        return windowNumberAtPoint(window.convertPoint(toScreen: point)) == window.windowNumber
+    }
+
+    // MARK: Press
+
+    /// Page 39's press: pressed while the pointer is inside, rest while it is dragged out, pressed again when it comes
+    /// back; the action runs only on a release inside. Our own loop, so the highlight the strip paints is the one it
+    /// tracks; the confirmation's buttons share it and keep AppKit's own highlight.
+    ///
+    /// #1220 fix1: the loop waits in slices of `trackingSlice`. The press ends without an action once it can no longer
+    /// hold (the button left the window it was pressed in, that window was ordered out, the button was disabled or
+    /// hidden), checked before every wait and on every event including the release. A release already queued is
+    /// pulled before the physical button is read, so it wins.
+    ///
+    /// #1220 fix1b: a lost mouse-up. `pressedMouseButtons` is current state, not the event stream, so a normal release
+    /// can read "up" while its mouse-up is still on its way to the queue. An empty wait that finds the button up starts
+    /// a grace of `mouseUpGrace` (in waits of `trackingSlice`); the press ends without an action only when that many
+    /// further waits also come back empty with the button up. A drag or release in the grace is handled as usual, and
+    /// the button reading down again starts the grace over.
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled, let window else { return }
+        let shown = window.isVisible
+        let graceWaits = trackingSlice > 0 ? max(0, Int((mouseUpGrace / trackingSlice - 1e-9).rounded(.up))) : 0
+        var upWaits = 0
+        isHighlighted = true
+        defer {
+            isHighlighted = false
+            refreshHover()
+        }
+        while pressHolds(in: window, shown: shown) {
+            guard let next = nextTrackedEvent(window) else {
+                if leftButtonDown() { upWaits = 0; continue }
+                upWaits += 1
+                guard upWaits <= graceWaits else { return }
+                continue
+            }
+            trackingObserver?(next)
+            guard pressHolds(in: window, shown: shown) else { return }
+            let inside = isMousePoint(convert(next.locationInWindow, from: nil), in: bounds)
+            if next.type == .leftMouseUp {
+                isHighlighted = false
+                if inside { sendAction(action, to: target) }
+                return
+            }
+            isHighlighted = inside
+            // The exit AppKit queues stays behind the drag filter until the release, so hover follows the drag here.
+            if paintsStates { hovered = inside && hoverHolds(at: next.locationInWindow) }
+        }
+    }
+
+    /// The press can still end in an action: the button is in the window it was pressed in, that window is still
+    /// ordered in (a window never ordered in, as in tests, is not judged on it), and the button is enabled and shown.
+    private func pressHolds(in pressed: NSWindow, shown: Bool) -> Bool {
+        window === pressed && (!shown || pressed.isVisible) && isEnabled && !isHiddenOrHasHiddenAncestor
+    }
+
+    private func nextTrackedEvent(_ window: NSWindow) -> NSEvent? {
+        if let nextTrackingEvent { return nextTrackingEvent(window) }
+        return window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp],
+                                until: min(trackingDeadline, Date(timeIntervalSinceNow: trackingSlice)),
+                                inMode: trackingMode, dequeue: true)
+    }
 
     func refreshTitle() {
         guard style != .tool, style != .icon, !title.isEmpty else {
@@ -78,8 +225,17 @@ public enum AnnotatePaint {
     override func draw(_ dirtyRect: NSRect) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let shape = NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6)
+            // Disabled: .35 and no hover or pressed fill. Pressed wins over hover.
+            let pressed = paintsStates && isEnabled && isHighlighted, hover = paintsStates && isEnabled && hovered
             if filled {
-                DesignColor.primaryFill.nsColor.withAlphaComponent(isEnabled ? 1 : 0.35).setFill()
+                let fill: NSColor = if !isEnabled { DesignColor.primaryFill.nsColor.withAlphaComponent(0.35) }
+                    else if pressed { AnnotatePaint.stripPressedFilled }
+                    else if hover { DesignColor.primaryFillHover.nsColor }
+                    else { DesignColor.primaryFill.nsColor }
+                fill.setFill()
+                shape.fill()
+            } else if pressed || hover {
+                (pressed ? AnnotatePaint.stripPressedPlain : DesignColor.hoverBackground.nsColor).setFill()
                 shape.fill()
             } else if style == .bordered {
                 DesignColor.canvasBackground.nsColor.setFill()
@@ -164,6 +320,10 @@ public enum AnnotatePaint {
         scrollView.contentInsets = NSEdgeInsetsZero
         scrollView.contentView.drawsBackground = false
         scrollView.documentView = document
+        // #1220: a scroll moves buttons under a still pointer without enter/exit events.
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification,
+                                               object: scrollView.contentView)
         scrollView.autoresizingMask = [.width, .height]
         scrollView.frame = bounds
         addSubview(scrollView)
@@ -192,6 +352,10 @@ public enum AnnotatePaint {
     required init?(coder: NSCoder) { nil }
 
     public func button(_ item: AnnotateStripItem) -> NSButton { buttons[item]! }
+
+    @objc private func clipScrolled(_ note: Notification) {
+        for button in buttons.values { button.refreshHover() }
+    }
 
     /// #693: the vertical centre of `item` in the strip's own top-left points, after scrolling.
     public func centreY(of item: AnnotateStripItem) -> CGFloat {

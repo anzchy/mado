@@ -193,15 +193,18 @@ extension CanvasWindowController {
     }
 
     private func performAnnotateStripAction(_ action: AnnotateStripAction) {
-        commitAnnotateText()
+        // #1220 fix1: 完成 commits typed text only past leaveAnnotateMode's busy/pending guard, so a refused click
+        // changes nothing; the other actions keep committing first.
+        if action != .done { commitAnnotateText() }
         switch action {
         case .tool(let tool): session.selectAnnotateTool(tool)
         case .undo: session.undoAnnotation()
         case .redo: session.redoAnnotation()
         case .copy: copy(nil)
         case .save: saveAnnotatedCopy()
-        // #693: 完成 first applies a pending crop; with none it leaves.
-        case .done: if !session.applyPendingCrop() { leaveAnnotateMode(.escape, proceed: {}) }
+        // #1220: 完成 leaves in one click. The leave applies a pending crop first (requestLeaveAnnotateMode) and asks
+        // about unsaved changes; a click while a leave or a save is pending is refused before anything changes.
+        case .done: leaveAnnotateMode(.escape, proceed: {})
         }
         syncAnnotateUI()
     }
