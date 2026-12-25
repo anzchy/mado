@@ -479,8 +479,10 @@ test('#1219 fix1 M2: under increased contrast bordered controls have a 3:1 bound
       b = await boundary(selector, surface);
       await page.emulateMedia({ contrast: null });
       assert.ok(b.style === 'solid' && b.width === '1px' && b.inner >= 3 && b.outer >= 3, `${query}${theme} prefers-contrast ${selector}: ${b.inner.toFixed(2)} / ${b.outer.toFixed(2)}`);
+      await page.emulateMedia({ contrast: 'more' }); // the HUD border is read under the media query too (applies live)
       const hud = query === '?hud=saved' ? await hudFacts() : null;
       if (hud) assert.deepEqual(hud.border.slice(0, 2), ['solid', '1px'], 'prefers-contrast HUD border');
+      await page.emulateMedia({ contrast: null });
     }
   }
 });

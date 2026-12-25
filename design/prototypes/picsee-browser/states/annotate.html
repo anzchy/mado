@@ -25,14 +25,19 @@
   the Result HUD, centred in the image area (the window minus the strip's 64 px, 16 px margins), never over the strip.
   The 已拷贝 HUD is 148×148 and takes no clicks; the 存储 HUD shows ✓, 已存储为, the file name actually written (middle
   ellipsis when it does not fit; the full name stays in title and aria-label) and 在访达中显示, the HUD's only Tab stop; it is
-  at most 360 wide. Both use the strip's material (panel 72%, the tool blur), --radius-popover and --shadow-soft.
+  148 to 360 wide (min-width, max-width). Both use the strip's material (panel 72%, the tool blur), --radius-popover and --shadow-soft.
   Timings (notes, not drawn): the 已拷贝 HUD stays 1.2 s, the 存储 HUD 3 s, counted from success; hover or focus on the
   存储 HUD keeps it (a HUD appearing under a resting pointer does not). The spinner replaces the pressed button's label
   after 0.3 s; until the result 拷贝, 存储, 完成, ⌘C, ⌘S and Esc are dropped (not queued, the buttons keep their look) and
-  drawing continues. The HUD fades in and out over --motion-duration-fast with no scale or shift under reduced motion.
+  drawing continues (the result uses the marks as they were at the click). The HUD fades in and out over --motion-duration-fast with no scale or shift under reduced motion.
   A new result replaces the HUD; a mark change or leaving removes the 存储 HUD. Esc never goes to the HUD.
+  Exception (decision 3): saving while leaving (存储, the Save Copy choice, in the unsaved sheet ?sheet=unsaved) shows the
+  same 存储 HUD over the viewer once Annotate Mode has closed, centred in the viewer's image area, 3 s from success, kept while
+  hovered or focused; 完成 with nothing to save shows no HUD. This page draws only the Annotate side.
+  While 存储 reads 存储… / Save… the button is 44 px wide (the strip's inner 48 minus 2 px per side); everything else keeps its
+  size. Measured with the native 12 pt system font: 存储… 33.5, Save… 36.8, so at least 3.6 px per side.
   The old 「已存储为」 top bar (.save-confirmation, #save-confirmation) is no longer an Annotate state; its CSS and markup stay
-  here because the viewer's 导出… (Export) and ⌘S Save Copy confirmation still use it; it is never shown on this page.
+  here because the viewer's 导出… (Export) and ⌘S Save Copy confirmation still use it (the save-while-leaving case above uses the Result HUD, not this bar); it is never shown on this page.
   The bare URL is the pinned main case: the rectangle tool active with five marks (two rectangles, an arrow, step 1 and a text mark), light. Sub-cases, by query:
     ?tool=redact         the redaction tool active: options popover left of the strip with 马赛克/实色块, 强度 and the
                          permanent reversibility hint (5.4) with 改用实色块; a mosaic mark over the gate's plaque
@@ -41,9 +46,11 @@
     ?hud=copied          after 拷贝 / ⌘C: the 已拷贝 HUD (#result-hud[data-kind="copied"])
     ?hud=saved           after 存储 / ⌘S: the 存储 HUD with DSC_0342-annotated.jpg (#result-hud[data-kind="saved"])
     ?name=long           with ?hud=saved: a long file name, shortened in the middle
+    ?name=short          with ?hud=saved: a short file name (a-annotated.png); the HUD keeps its 148 px minimum width
     ?busy=copy           拷贝 busy past 0.3 s: spinner in [data-action="copy"], aria-busy, 「正在拷贝」
     ?busy=save           存储 busy past 0.3 s: spinner in [data-action="save"], aria-busy, 「正在存储」
-    ?panel=1             存储 will open the save panel (e.g. a single file in a folder Mado cannot write): 「存储…」
+    ?panel=1             存储 will open the save panel (e.g. a single file in a folder Mado cannot write): 「存储…」 in a
+                         44 px button (.opens-panel); also with ?busy=save
     ?state=hover         the hover fill on four samples: 箭头 (tool), 矩形 (selected tool), 拷贝 (text), 存储 (primary)
     ?state=pressed       the pressed fill on the same four samples (.is-pressed; live :active uses the same rules)
     ?state=focus         the focus ring on the same four samples (.is-focus; the app keeps the system ring, #502)
@@ -53,7 +60,7 @@
     ?motion=reduced      as under Reduce Motion: the spinner stands still (also @media prefers-reduced-motion)
     ?transparency=reduced  as under Reduce Transparency: the HUD is opaque (also @media prefers-reduced-transparency)
     ?contrast=more       as under Increase Contrast: opaque HUD with a 1 px border; hover and pressed get a 1 px inner
-                         ring (also @media prefers-contrast: more)
+                         ring; bordered buttons (.btn) take --color-control-border (also @media prefers-contrast: more)
     ?sheet=unsaved       Esc with unsaved marks: the sheet 不存储 / 取消 / 存储
     ?theme=dark          dark tokens (combines with the others; the #1219 parameters combine with each other)
 -->
@@ -109,6 +116,10 @@
   .tool:disabled { opacity: .35; }
   .text-button { flex: none; width: 40px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; font-size: var(--font-size-ui-sm); }
   .text-button.primary { background: var(--color-accent-fill); color: var(--color-on-accent); }
+  /* #1219 F3: while 存储 reads 存储… / Save… (it will open the save panel) the button is 44 wide, the strip's inner 48 minus
+     2 per side, so the label keeps at least 2 px each side at the native 12 pt system font (存储… 33.5, Save… 36.8).
+     The strip stays 48 wide (the 64 px reserve does not change); height, font and every other button stay the same. */
+  .text-button.opens-panel { width: 44px; margin: 0 -2px; }
   /* #1219 button states. Live :hover/:active/:focus-visible and the .is-hover/.is-pressed/.is-focus classes that
      ?state= sets share each rule. Pressed is hover's next step: plain buttons 16% text, filled buttons 76% fill + 24% text (dark: + 24% #000). */
   .text-button { white-space: nowrap; }
@@ -152,7 +163,7 @@
   .btn.primary { border: 0; background: var(--color-accent-fill); color: var(--color-on-accent); }
   .icon-only { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: var(--radius-control); background: none; }
   /* #1219 Result HUD, centred in the image area: the window minus the strip's 64 px, with 16 px margins. */
-  .result-hud { position: absolute; z-index: 9; inset: 16px 80px 16px 16px; margin: auto; width: fit-content; height: fit-content; max-width: 360px;
+  .result-hud { position: absolute; z-index: 9; inset: 16px 80px 16px 16px; margin: auto; width: fit-content; height: fit-content; min-width: 148px; max-width: 360px;
                 display: grid; justify-items: center; align-content: center; gap: 8px; padding: 20px 24px 16px; border-radius: var(--radius-popover);
                 background: color-mix(in srgb, var(--color-panel) 72%, transparent); backdrop-filter: blur(var(--tool-background-blur)) saturate(var(--tool-background-saturation));
                 box-shadow: var(--shadow-soft); color: var(--color-text); font-size: var(--font-size-ui-lg); font-weight: 500; }
@@ -167,9 +178,12 @@
   html[data-transparency="reduced"] .result-hud { background: var(--color-panel); backdrop-filter: none; }
   @media (prefers-contrast: more) {
     .result-hud { background: var(--color-panel); backdrop-filter: none; border: 1px solid var(--color-control-border); }
+    .btn:not(.primary) { border-color: var(--color-control-border); }
     .tool:hover:not(:disabled), .tool:active:not(:disabled), .text-button:hover:not(:disabled), .text-button:active:not(:disabled) { box-shadow: inset 0 0 0 1px var(--color-control-border); }
   }
   html[data-contrast="more"] .result-hud { background: var(--color-panel); backdrop-filter: none; border: 1px solid var(--color-control-border); }
+  /* Bordered controls (在访达中显示, the sheet's 不存储 / 取消) take the 50% control border: at least 3:1 on the panel in both themes. */
+  html[data-contrast="more"] .btn:not(.primary) { border-color: var(--color-control-border); }
   html[data-contrast="more"] .tool:hover:not(:disabled), html[data-contrast="more"] .tool:active:not(:disabled), html[data-contrast="more"] .tool.is-hover:not(:disabled),
   html[data-contrast="more"] .tool.is-pressed:not(:disabled), html[data-contrast="more"] .text-button:hover:not(:disabled), html[data-contrast="more"] .text-button:active:not(:disabled),
   html[data-contrast="more"] .text-button.is-hover:not(:disabled), html[data-contrast="more"] .text-button.is-pressed:not(:disabled) { box-shadow: inset 0 0 0 1px var(--color-control-border); }
@@ -300,6 +314,7 @@ function feedback(q, $) {
     const label = action === 'save' ? saveLabel : text[action];
     button(action).textContent = label; button(action).title = `${label} ${keys[action]}`;
   }
+  if (q.get('panel') === '1') button('save').classList.add('opens-panel');
   if (q.get('motion') === 'reduced') root.dataset.motion = 'reduced';
   if (q.get('transparency') === 'reduced') root.dataset.transparency = 'reduced';
   if (q.get('contrast') === 'more') root.dataset.contrast = 'more';
@@ -328,7 +343,8 @@ function feedback(q, $) {
   const kind = q.get('hud') || (q.get('saved') === '1' ? 'saved' : null);
   if (kind !== 'copied' && kind !== 'saved') return;
   const hud = $('result-hud'), title = hud.querySelector('.hud-title'), name = hud.querySelector('.hud-name'), finder = hud.querySelector('.hud-finder');
-  const file = kind === 'saved' && q.get('name') === 'long' ? '2026-12-24 京都伏见稻荷大社 千本鸟居 清晨长曝光 第三组 DSC_0342-annotated.jpg' : 'DSC_0342-annotated.jpg';
+  const names = { long: '2026-12-24 京都伏见稻荷大社 千本鸟居 清晨长曝光 第三组 DSC_0342-annotated.jpg', short: 'a-annotated.png' };
+  const file = (kind === 'saved' && names[q.get('name')]) || 'DSC_0342-annotated.jpg';
   hud.dataset.kind = kind;
   title.textContent = kind === 'copied' ? text.copied : text.saved;
   hud.setAttribute('aria-label', kind === 'copied' ? text.copied : `${text.saved} ${file}`);
