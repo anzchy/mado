@@ -13,6 +13,33 @@ import {
   contextReason, CONTEXT_PREFIX, opusOnly, opusReason, assertOpusAcked, assertOpusRefused
 } from './dispatch-audit.helpers.mjs';
 
+// #1230: a refusal reason from the /clear wait is what the helper saw, so a screen read (and, without Context in the
+// HUD, the agent status) must finish inside the bound. A refusal waits its whole bound, so the case first runs with its
+// short one. A slow runner can finish no read in that time, and the helper then rightly says so ("no screen read
+// finished", or "agent no status"); `refusedAfterRead` returns the run and the bound the reason must name.
+// When it does, the case runs once more with READ_RETRY seconds, a bound a read fits in, and that run is the one
+// asserted. A fast runner keeps the short bound and its run time; only a read that did not finish costs the retry.
+// T2 tests the deadline itself and keeps its bounds.
+const READ_RETRY = 1.5;
+// #1230 fix1: an accepted no-Context /clear needs two polls (two screen reads, two agent lists), and acceptance returns
+// at once, so accept cases get 3 s. The wait is min(MADO_DISPATCH_CLEAR_SECS, MADO_DISPATCH_START_SECS) and the
+// fixture's START is 0.8 s, so a 3 s bound has to set both.
+const ACCEPT_BOUND = {
+  MADO_DISPATCH_CLEAR_SECS: '3',
+  MADO_DISPATCH_START_SECS: '3',
+};
+// `start` runs the case with extra environment (default: opus-auditor only, opusOnly).
+const refusedAfterRead = (t, opus, { env, bound, label, status = null, start = extra => opusOnly(t, opus, { ...env, ...extra }) }) => {
+  const run = start({});
+  const first = opusReason(run.r);
+  if (first !== undefined && (first.includes('(no screen read finished)') || (status !== null && first.includes(', agent no status, ')))) {
+    t.diagnostic(`${label}: no read finished within ${bound}s; ran again with ${READ_RETRY}s`);
+    const again = start({ MADO_DISPATCH_CLEAR_SECS: String(READ_RETRY), MADO_DISPATCH_START_SECS: String(READ_RETRY) });
+    return { run: again, bound: READ_RETRY, reason: assertOpusRefused(again, label) };
+  }
+  return { run, bound, reason: assertOpusRefused(run, label) };
+};
+
 test('#930 both auditors acknowledge: done is reported once, with a record bound to the head', t => {
   const s = scenario(t);
   const r = s.run();
@@ -129,11 +156,13 @@ test('#930 a swallowed opus prompt is retried once; a /clear that never shows Co
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.equal(s.opusS().prompts, 2);
 
-  const c = scenario(t, { opus: { clearIgnored: true } });
-  const rc = c.run();
-  assert.equal(rc.status, 1);
-  assert.match(rc.stderr, /opus-auditor not acknowledged \(.*Context 0%.*\)/);
-  assert.equal(c.opusS().prompts, 0);
+  // #1230: the Context 0% reason needs a finished read; see refusedAfterRead.
+  const ignored = refusedAfterRead(t, null, { bound: 0.8, label: 'clearIgnored', start: extra => {
+    const c = scenario(t, { opus: { clearIgnored: true } });
+    Object.assign(c.env, extra);
+    return { r: c.run(), opus: c.opusS(), rec: c.record() };
+  } });
+  assert.equal(ignored.reason, contextReason(ignored.bound));
 
   const b = scenario(t, { opusStatus: 'working' });
   const rb = b.run();
@@ -338,8 +367,27 @@ test('#1019 F1 the fake opus screens classify as listen-notify.py says (empty, d
   assert.deepEqual(states, ['empty', 'empty', 'typing', 'typing', 'unknown', 'dialog']);
 });
 
+test('#1230 a refusal reason waits on a finished screen read: a read slower than the short bound gets a bound it fits in', t => {
+  // slowRead blocks every post-/clear read (and agent list) 0.35 s: no read fits the 0.2 s bound the refusal cells use.
+  const context = refusedAfterRead(t, { boxText: 'x y', statusAfterClear: 'done', afterClearPercent: 12, slowRead: 0.35 },
+    { env: { MADO_DISPATCH_CLEAR_SECS: '0.2' }, bound: 0.2, label: 'slow read, Context 12%' });
+  assert.equal(context.reason, contextReason(READ_RETRY));
+  const box = refusedAfterRead(t, { hudNoContext: true, statusAfterClear: 'working', slowRead: 0.35 },
+    { env: { MADO_DISPATCH_CLEAR_SECS: '0.2' }, bound: 0.2, label: 'slow read, no Context', status: 'working' });
+  assert.match(box.reason, /^\/clear was not confirmed on w1:p6 \(no Context in the HUD; input box empty, agent working, screen cleared\) within 1\.5s /);
+});
+
+test('#1230 fix1 a slow two-poll no-Context acceptance fits ACCEPT_BOUND; CLEAR 3 alone leaves the 0.8 s START cap', t => {
+  // slowRead blocks every post-/clear read and agent list 0.25 s: two polls take at least 1 s, beyond 0.8 s.
+  const opus = { hudNoContext: true, slowRead: 0.25 };
+  const capped = assertOpusRefused(opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: '3' }), 'slow accept, CLEAR 3 only');
+  assert.match(capped, / within 0\.8s \(min of MADO_DISPATCH_CLEAR_SECS/);
+  assertOpusAcked(opusOnly(t, opus, ACCEPT_BOUND), 'slow accept, ACCEPT_BOUND');
+});
+
 test('#1019 T-a a HUD without Context after /clear, empty box, idle: one prompt, acknowledged', t => {
-  const run = opusOnly(t, { hudNoContext: true });
+  // #1230: acceptance needs two polls and returns at once, so it gets the 3 s accept bound T1's accept cells use.
+  const run = opusOnly(t, { hudNoContext: true }, { MADO_DISPATCH_CLEAR_SECS: '3', MADO_DISPATCH_START_SECS: '3' });
   assertOpusAcked(run);
   // #1019 fix1: the pre-/clear fingerprint read (visible, ANSI) comes before Escape; the keys keep their order.
   assert.deepEqual(run.opus.events.filter(e => !e.startsWith('pane read')).slice(0, 3), ['pane send-keys Escape', 'pane send-text /clear', 'pane send-keys Enter']);
@@ -349,15 +397,15 @@ test('#1019 T-a a HUD without Context after /clear, empty box, idle: one prompt,
 });
 
 test('#1019 T-b Context 12% after /clear is refused with the existing reason, even with an empty box and an idle agent', t => {
-  const run = opusOnly(t, { afterClearPercent: 12, statusAfterClear: 'idle' });
-  assert.equal(assertOpusRefused(run), contextReason(0.8));
+  const { run, reason, bound } = refusedAfterRead(t, { afterClearPercent: 12, statusAfterClear: 'idle' }, { env: {}, bound: 0.8, label: 'T-b' });
+  assert.equal(reason, contextReason(bound));
   assert.ok(run.opus.events.filter(event => event === 'pane read --source visible --format ansi').length >= 2,
     'the pre-clear and nonzero post-clear screen reads both completed');
   assert.equal(run.rec.auditors['gpt-auditor'].acked, true);
 });
 
 test('#1019 T-c Context 0% is acknowledged as before, whatever the box and the status', t => {
-  assertOpusAcked(opusOnly(t, { noBox: true, statusAfterClear: 'working' }));
+  assertOpusAcked(opusOnly(t, { noBox: true, statusAfterClear: 'working' }, { MADO_DISPATCH_CLEAR_SECS: '3', MADO_DISPATCH_START_SECS: '3' }));
 });
 
 test('#1019 T-d/T-e/T-f/T-h/T-i no Context and not shown clear: refused with the box state and the status, no prompt', t => {
@@ -372,7 +420,8 @@ test('#1019 T-d/T-e/T-f/T-h/T-i no Context and not shown clear: refused with the
     [{ hudNoContext: true, dialog: true }, ['dialog', 'idle']],
   ]) {
     const label = JSON.stringify(opus);
-    const reason = assertOpusRefused(opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: '0.2' }), label);
+    const { reason } = refusedAfterRead(t, opus, { env: { MADO_DISPATCH_CLEAR_SECS: '0.2' }, bound: 0.2, label,
+      status: 'statusAfterClear' in opus ? opus.statusAfterClear : 'idle' });
     assert.ok(!reason.startsWith(CONTEXT_PREFIX), label);
     assert.match(reason, /^\/clear was not confirmed on w1:p6 \(no Context in the HUD; /, label);
     for (const word of words) assert.ok(reason.includes(word), `${label}: ${reason} lacks ${word}`);
@@ -381,7 +430,7 @@ test('#1019 T-d/T-e/T-f/T-h/T-i no Context and not shown clear: refused with the
 });
 
 test('#1019 T-g a dim prompt suggestion in the box counts as empty', t => {
-  assertOpusAcked(opusOnly(t, { hudNoContext: true, dimSuggestion: true }));
+  assertOpusAcked(opusOnly(t, { hudNoContext: true, dimSuggestion: true }, { MADO_DISPATCH_CLEAR_SECS: '3', MADO_DISPATCH_START_SECS: '3' }));
 });
 
 test('#1019 T1 decision table: HUD x box x status follows the oracle (seed 1019)', t => {
@@ -399,15 +448,15 @@ test('#1019 T1 decision table: HUD x box x status follows the oracle (seed 1019)
     const opus = { ...BOX[box], statusAfterClear: status, ...(hud === 'absent' ? { hudNoContext: true } : { afterClearPercent: hud }) };
     const ok = hud === 0 || (hud === 'absent' && ['empty', 'dim'].includes(box) && ['idle', 'done'].includes(status));
     // #1019 fix1: an accepted no-Context cell needs two polls (four herdr spawns) inside the bound; 0.2 s is too tight
-    // under gate load, so accept cells get 3 s (acceptance returns early) and refusal cells keep the 0.2 s bound.
-    const run = opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: ok ? '3' : '0.2' });
+    // under gate load, so accept cells get ACCEPT_BOUND (acceptance returns early) and refusal cells start at 0.2 s.
     if (ok) {
       // A working agent after /clear (Context 0%) is acknowledged at once by the prompt's working check.
-      assertOpusAcked(run, label);
+      assertOpusAcked(opusOnly(t, opus, ACCEPT_BOUND), label);
       continue;
     }
-    const reason = assertOpusRefused(run, label);
-    if (hud === 12) assert.equal(reason, contextReason(0.2), label);
+    // #1230: a refusal reason needs a finished read; see refusedAfterRead.
+    const { reason, bound } = refusedAfterRead(t, opus, { env: { MADO_DISPATCH_CLEAR_SECS: '0.2' }, bound: 0.2, label, status });
+    if (hud === 12) assert.equal(reason, contextReason(bound), label);
     else { assert.ok(!reason.startsWith(CONTEXT_PREFIX), label); assert.ok(reason.includes(status), `${label}: ${reason}`); }
   }
 });
@@ -439,7 +488,8 @@ test('#1019 T3 an invalid MADO_DISPATCH_CLEAR_SECS exits 2 before any pane is to
 });
 
 test('#1019 T4 the retry gate is unchanged without Context: a swallowed prompt is not sent again', t => {
-  const run = opusOnly(t, { hudNoContext: true, swallowFirst: true });
+  // #1230: the reason needs the two-poll acceptance first, which returns at once; 3 s like T1's accept cells.
+  const run = opusOnly(t, { hudNoContext: true, swallowFirst: true }, { MADO_DISPATCH_CLEAR_SECS: '3', MADO_DISPATCH_START_SECS: '3' });
   assert.equal(run.r.status, 1, run.r.stderr);
   assert.equal(opusReason(run.r), 'prompt sent but the agent never reached working');
   assert.equal(run.opus.prompts, 1);
@@ -449,7 +499,7 @@ test('#1019 T7 a refused /clear gate leaves the round dispatchable with --only o
   const run = opusOnly(t, { hudNoContext: true, statusAfterClear: 'working' }, { MADO_DISPATCH_CLEAR_SECS: '0.2' });
   assertOpusRefused(run);
   run.s.setOpus({ hudNoContext: true });
-  run.s.env.MADO_DISPATCH_CLEAR_SECS = '3'; // #1019 fix1: the accepted rerun needs two polls; 0.2 s is too tight under load
+  Object.assign(run.s.env, ACCEPT_BOUND); // #1019 fix1: the accepted rerun needs two polls; 0.2 s is too tight under load
   const again = run.s.run('--only', 'opus');
   assert.equal(again.status, 0, again.stderr + again.stdout);
   assert.equal(run.s.record().done, true);
