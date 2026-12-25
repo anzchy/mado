@@ -207,6 +207,10 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
     private var captureLoginRetry: NSButton?
     /// Why the last 登录时启动 turn-on failed, until the next try (#685 fix r2 F2).
     private var captureLoginRegisterError: String?
+    /// #1228: true from the switch's click until its register or unregister returns. `captureLoginEpoch` steps at the
+    /// click and at the end, so only a refresh started after the end writes the login row.
+    private var captureLoginBusy = false
+    private var captureLoginEpoch = 0
     private var captureFolderPath: NSTextField?
     private var captureFolderChange: NSButton?
     private var captureFilenameHint: NSTextField?
@@ -666,6 +670,7 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         guard captureEnabled != nil else { return }
         captureRefreshID += 1
         let refreshID = captureRefreshID
+        let loginEpoch = captureLoginEpoch
         Task {
             let enabled = await capturePreferences.isCaptureBarEnabled()
             let permission = await capturePreferences.capturePermissionState()
@@ -689,20 +694,24 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             case .notAsked: capturePermissionStatus?.stringValue = captureLocalize("Not Asked")
             case nil: capturePermissionStatus?.stringValue = captureLocalize("Unknown")
             }
-            let login = CaptureLoginPresentation.make(status: loginStatus, barEnabled: enabled)
-            captureLogin?.state = login.isOn ? .on : .off
-            captureLogin?.isEnabled = login.isEditable
-            captureLoginApproval?.isHidden = !login.needsApproval
-            captureLoginRetry?.isHidden = !login.removalFailed
-            let registerFailure = login.isOn ? nil : captureLoginRegisterError
-            captureLoginHint?.stringValue = login.needsApproval
-                ? captureLocalize("Mado Capture needs your approval in System Settings › General › Login Items.")
-                : registerFailure.map {
-                    String(format: captureLocalize("The capture helper could not be added as a login item: %@"), $0)
-                } ?? (login.removalFailed
-                ? captureLocalize("The login item could not be removed, so the capture helper may still start at login.")
-                : captureLocalize("When on, the Capture Bar appears when you log in to your Mac."))
-            if let hint = captureLoginHint { layoutLoginHint(valueX: hint.frame.minX) }
+            // #1228: while the switch's own call runs, or for a refresh started before it ended, the login row keeps
+            // what it shows (the clicked state, greyed, the hint from the click); the refresh after the call writes it.
+            if !captureLoginBusy && loginEpoch == captureLoginEpoch {
+                let login = CaptureLoginPresentation.make(status: loginStatus, barEnabled: enabled)
+                captureLogin?.state = login.isOn ? .on : .off
+                captureLogin?.isEnabled = login.isEditable
+                captureLoginApproval?.isHidden = !login.needsApproval
+                captureLoginRetry?.isHidden = !login.removalFailed
+                let registerFailure = login.isOn ? nil : captureLoginRegisterError
+                captureLoginHint?.stringValue = login.needsApproval
+                    ? captureLocalize("Mado Capture needs your approval in System Settings › General › Login Items.")
+                    : registerFailure.map {
+                        String(format: captureLocalize("The capture helper could not be added as a login item: %@"), $0)
+                    } ?? (login.removalFailed
+                    ? captureLocalize("The login item could not be removed, so the capture helper may still start at login.")
+                    : captureLocalize("When on, the Capture Bar appears when you log in to your Mac."))
+                if let hint = captureLoginHint { layoutLoginHint(valueX: hint.frame.minX) }
+            }
             captureFolderPath?.stringValue = folder.fellBack ? CaptureFolderRecord.downloads.display : folder.display
             captureFilenameHint?.stringValue = folder.fellBack
                 ? String(format: captureLocalize("The chosen folder %@ can't be opened, so captures go to ~/Downloads. Choose it again."),
@@ -744,6 +753,8 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
     @objc private func changeLogin(_ sender: NSSwitch) {
         let on = sender.state == .on
         sender.isEnabled = false
+        captureLoginBusy = true
+        captureLoginEpoch += 1
         Task {
             // A refusal leaves the status as it was; the refresh shows what the system reports. A refused register
             // is named on the row until the next try (fix r2 F2).
@@ -754,6 +765,8 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             } else {
                 try? await captureLoginItem.unregister()
             }
+            captureLoginBusy = false
+            captureLoginEpoch += 1
             refreshCapture()
         }
     }
