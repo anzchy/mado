@@ -131,12 +131,18 @@ public enum AnnotatePaint {
     /// hover would stick, or a button newly under the pointer would miss it (OQ-1).
     func refreshHover() {
         guard paintsStates else { return }
-        hovered = isEnabled && window != nil && !isHiddenOrHasHiddenAncestor && {
-            guard let point = pointerLocation() else { return false }
-            // visibleRect is not limited to the button's bounds: views don't clip to bounds from macOS 14.
-            let visible = convert(visibleRect.intersection(bounds), to: nil)
-            return !visible.isEmpty && visible.contains(point)
-        }()
+        hovered = hoverHolds(at: pointerLocation())
+    }
+
+    /// The one hover rule: enabled, shown, in a window, the point (window coordinates) inside the visible part of the
+    /// button, and our window topmost there (#1220 fix1: no hover under another window; an inactive but uncovered
+    /// window keeps it).
+    private func hoverHolds(at point: NSPoint?) -> Bool {
+        guard isEnabled, !isHiddenOrHasHiddenAncestor, let window, let point else { return false }
+        // visibleRect is not limited to the button's bounds: views don't clip to bounds from macOS 14.
+        let visible = convert(visibleRect.intersection(bounds), to: nil)
+        guard !visible.isEmpty, visible.contains(point) else { return false }
+        return windowNumberAtPoint(window.convertPoint(toScreen: point)) == window.windowNumber
     }
 
     // MARK: Press
@@ -172,7 +178,7 @@ public enum AnnotatePaint {
             }
             isHighlighted = inside
             // The exit AppKit queues stays behind the drag filter until the release, so hover follows the drag here.
-            if paintsStates { hovered = inside }
+            if paintsStates { hovered = inside && hoverHolds(at: next.locationInWindow) }
         }
     }
 
