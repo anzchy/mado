@@ -1009,14 +1009,16 @@ private let pressSamples: [AnnotateStripItem] = [.arrow, .rectangle, .copy, .sav
     }
 }
 
-/// F1 M1: a lost mouse-up (the button is physically up, nothing queued) ends the press without an action, but only
-/// once the button is up: an empty wait while it is still down keeps the press.
+/// F1 M1: a lost mouse-up (the button is physically up, nothing ever queued) ends the press without an action, but only
+/// once the button is up: an empty wait while it is still down keeps the press. (fix1b: the release that ended this
+/// script is gone: one arriving after the button reads up now falls in the grace and runs the action, see
+/// AnnotateButtonMouseUpGraceTests.)
 @Test(.timeLimit(.minutes(2))) @MainActor func issue1220Fix1LostMouseUpEndsWithoutAction() {
     let host = Host()
     defer { host.close() }
     for item: AnnotateStripItem in [.arrow, .save] {
         let centre = host.centreInWindow(item)
-        let steps: [NSEvent?] = [host.mouse(.leftMouseDragged, centre), nil, nil, host.mouse(.leftMouseUp, centre)]
+        let steps: [NSEvent?] = [host.mouse(.leftMouseDragged, centre), nil, nil]
         let pulled = host.pressScripted(item, steps, down: { $0 < 3 })
         #expect(pulled == 3, "\(item): kept through the empty wait while down, ended once up; pulled \(pulled)")
         #expect(host.log.isEmpty, "\(item): \(host.log)")
