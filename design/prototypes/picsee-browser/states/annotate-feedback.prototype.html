@@ -10,7 +10,8 @@
   Three variants of page 39 (annotate.html, copied with its tokens), switchable via ?variant=A|B|C or ←/→ in the dark bar:
     A 顶部提示条   Copy confirms in the existing 「已存储为」 bar, auto-dismissed; 完成 applies a crop and leaves in one click.
     B 按钮内反馈   the button itself turns busy, then ✓ 已拷贝; 完成 keeps two steps with a callout after the first.
-    C 居中 HUD     a macOS-style HUD over the image for 已拷贝; 完成 one click.
+    C 居中 HUD     a macOS-style HUD over the image for 已拷贝 and 已存储 (owner 2026-12-24: 「我倾向于都居中，存储没有居中」);
+                   the save HUD names the file, offers 在访达中显示 and stays while hovered; 存储并离开 shows it over the viewer; 完成 one click.
   Every variant: hover, pressed (:active) and focus states on all strip buttons, busy states for 拷贝 and 存储,
   「存储…」 plus a mock save panel when the folder is not writable. Scenario toggles and the live state are in the panel at left.
   Timings are simulated (copy 700 ms, save 900 ms). Nothing is written anywhere.
@@ -122,6 +123,9 @@
   .hud svg { color: var(--color-text); }
   .hud.fade-out { animation: hudout 260ms ease-in forwards; }
   @keyframes hudout { to { opacity: 0; transform: translate(-50%, -50%) scale(.96); } }
+  .hud.wide { width: auto; min-width: 148px; height: auto; padding: 22px 24px 18px; }
+  .hud .hud-sub { font-size: var(--font-size-ui-sm); font-weight: 400; color: var(--color-muted); white-space: nowrap; }
+  .hud .btn { margin-top: 2px; }
   /* B: callout left of the strip (the tool-options popover style) */
   .callout { position: absolute; z-index: 7; right: 72px; padding: 8px 12px; border-radius: var(--radius-popover); background: var(--color-panel); box-shadow: var(--shadow-soft); font-size: var(--font-size-ui-sm); white-space: nowrap; display: flex; gap: 8px; align-items: center; }
   .callout::after { content: ""; position: absolute; right: -6px; top: 50%; width: 12px; height: 12px; margin-top: -6px; background: var(--color-panel); transform: rotate(45deg); }
@@ -215,7 +219,7 @@
   </div>
 </div>
 
-<div class="hud" id="hud" role="status" hidden><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span id="hud-text">已拷贝</span></div>
+<div class="hud" id="hud" role="status" hidden><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span id="hud-text">已拷贝</span><span class="hud-sub" id="hud-sub" hidden></span><button type="button" class="btn" id="hud-finder" hidden>在访达中显示</button></div>
 <div class="callout" id="callout" role="status" hidden><span class="ok"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg></span><span>已应用裁剪 · 再按「完成」离开标注</span></div>
 <div id="savepanel" hidden>
   <div class="scrim"></div>
@@ -295,9 +299,14 @@
     announce(text);
     if (autoMs) later(autoMs, () => { bar.classList.add('fade-out'); later(230, () => { bar.hidden = true; bar.classList.remove('fade-out'); }); });
   }
-  function showHud(text) {
-    const h = $('hud'); h.classList.remove('fade-out'); $('hud-text').textContent = text; h.hidden = false; h.classList.add('fade-in'); announce(text);
-    later(1200, () => { h.classList.add('fade-out'); later(270, () => { h.hidden = true; h.classList.remove('fade-out'); }); });
+  // C: one centred HUD for every result. Plain (已拷贝): 1.2 s. With a file (已存储): name + 在访达中显示, 3 s, held while hovered.
+  function showHud(text, { sub, finder } = {}) {
+    const h = $('hud'); h.classList.remove('fade-out'); $('hud-text').textContent = text;
+    $('hud-sub').hidden = !sub; $('hud-sub').textContent = sub || ''; $('hud-finder').hidden = !finder;
+    h.classList.toggle('wide', !!(sub || finder)); h.hidden = false; h.classList.add('fade-in');
+    announce(sub ? `${text} ${sub}` : text);
+    const hide = () => { if (h.matches(':hover')) return later(500, hide); h.classList.add('fade-out'); later(270, () => { h.hidden = true; h.classList.remove('fade-out', 'wide'); }); };
+    later(finder ? 3000 : 1200, hide);
   }
   function applyCropIfPending() { if (s.cropPending) { s.cropPending = false; s.cropApplied = true; s.dirty = true; $('opt-crop').checked = false; return true; } return false; }
 
@@ -333,8 +342,9 @@
       saveBtn.classList.remove('busy'); s.busy = null; s.dirty = false; s.saves++;
       const name = 'DSC_0342-annotated' + (s.saves > 1 ? '-' + s.saves : '') + '.jpg';
       s.last = '存储：' + name;
-      if (thenLeave) { leave(); showLeftNote(); return render(); }
-      showBar('已存储为 ' + name, { finder: true, autoMs: 0 });
+      if (thenLeave) { leave(); showLeftNote(); if (v === 'C') showHud('已存储', { sub: name }); return render(); }
+      if (v === 'C') showHud('已存储', { sub: name, finder: true });
+      else showBar('已存储为 ' + name, { finder: true, autoMs: 0 });
       render();
     });
     render();
