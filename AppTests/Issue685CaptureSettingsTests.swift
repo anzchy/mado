@@ -516,6 +516,10 @@ private let ctrlOpt: NSEvent.ModifierFlags = [.control, .option]
     toggle.performClick(nil)
     await eventually { await login.registers == 1 }
     await eventually { toggle.isEnabled }
+    // #1228: a refresh started before the click can re-enable the switch before the refusal is shown; wait for the row
+    // the refusal produces.
+    let refusal = "The capture helper could not be added as a login item: Refused by the test"
+    await eventually { toggle.isEnabled && toggle.state == .off && hint.stringValue == refusal }
     #expect(await login.registers == 1)
     #expect(toggle.state == .off)
     #expect(toggle.isEnabled)
@@ -532,6 +536,10 @@ private let ctrlOpt: NSEvent.ModifierFlags = [.control, .option]
     toggle.performClick(nil)
     await eventually { await login.registers == 2 }
     await eventually { toggle.state == .on }
+    // #1228: the click itself turns the switch on, so neither wait above means the registration finished. The refresh
+    // that follows it sets state, enabled and hint together; wait for all three.
+    let ready = "When on, the Capture Bar appears when you log in to your Mac."
+    await eventually { toggle.state == .on && toggle.isEnabled && hint.stringValue == ready }
     #expect(toggle.state == .on && toggle.isEnabled)
     #expect(hint.stringValue == "When on, the Capture Bar appears when you log in to your Mac.")
 }
