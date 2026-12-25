@@ -881,6 +881,49 @@ private let pressSamples: [AnnotateStripItem] = [.arrow, .rectangle, .copy, .sav
     for item: AnnotateStripItem in [.arrow, .copy] { #expect(host.button(item).pointerLocation() == nil, "\(item)") }
 }
 
+/// 3.17: with no script the loop reads the window's own queue; with nothing there it ends with no action and no
+/// pressed look left behind.
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1220DefaultEventSourceReadsTheWindowQueue() throws {
+    let host = Host()
+    defer { host.close() }
+    let rest = try host.render()
+    for item: AnnotateStripItem in [.arrow, .save] {
+        let b = host.button(item)
+        b.nextTrackingEvent = nil
+        b.trackingDeadline = .distantPast
+        var pulled = 0
+        b.trackingObserver = { _ in pulled += 1 }
+        b.mouseDown(with: host.mouse(.leftMouseDown, host.centreInWindow(item)))
+        #expect(pulled == 0 && host.log.isEmpty, "\(item): nothing queued, nothing pulled or sent")
+        #expect(!b.isHighlighted, "\(item): the press look ends with the loop")
+        #expect(host.region(try host.render(), item) == host.region(rest, item))
+    }
+}
+
+/// 3.18: the confirmation's buttons share the press loop (a release inside runs the action once, a release outside
+/// none) but take no strip hover: no tracking area, no state fill.
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1220ConfirmationButtonsPressWithoutStripStates() throws {
+    let host = Host()
+    defer { host.close() }
+    let confirmation = AnnotateSaveConfirmationView(fileName: "a-annotated.png")
+    host.container.addSubview(confirmation)
+    var revealed = 0, closed = 0
+    confirmation.onReveal = { revealed += 1 }
+    confirmation.onClose = { closed += 1 }
+    for case let button as AnnotateButton in [confirmation.revealButton, confirmation.closeButton] {
+        #expect(button.trackingAreas.isEmpty, "no hover tracking on the confirmation's buttons")
+        let inside = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        let outside = button.convert(NSPoint(x: button.bounds.minX - 20, y: button.bounds.midY), to: nil)
+        for release in [outside, inside] {
+            var script = [host.mouse(.leftMouseUp, release)]
+            button.nextTrackingEvent = { _ in script.isEmpty ? nil : script.removeFirst() }
+            button.mouseDown(with: host.mouse(.leftMouseDown, inside))
+            #expect(script.isEmpty && !button.isHighlighted)
+        }
+    }
+    #expect(revealed == 1 && closed == 1, "one action each, for the release inside only")
+}
+
 }
 
 // MARK: - Support

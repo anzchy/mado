@@ -76,9 +76,12 @@ public enum AnnotatePaint {
     var pointerLocation: () -> NSPoint? = { nil }
     /// #1220: called with each event the press-tracking loop pulls, before it is handled; tests observe the loop.
     var trackingObserver: ((NSEvent) -> Void)?
-    /// #1220: where the press-tracking loop pulls its drags and release from. Tests script it: pulling from the
-    /// real queue in event-tracking mode stops the test process's main run loop, which ends the run.
-    var nextTrackingEvent: (NSWindow) -> NSEvent? = { $0.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) }
+    /// #1220: scripted drags and release for the press-tracking loop; nil reads the window's queue. Tests script it:
+    /// an event posted to the app's queue ends the swift test process.
+    var nextTrackingEvent: ((NSWindow) -> NSEvent?)?
+    /// #1220: how long the loop waits on the window's queue for the next event; tests use .distantPast to read the
+    /// real queue without blocking.
+    var trackingDeadline: Date = .distantFuture
     /// #1220: the pointer is over the enabled, visible button (page 39 `.is-hover`).
     private(set) var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
     /// The strip's buttons take page 39's hover and pressed looks; the confirmation's buttons keep theirs.
@@ -130,13 +133,12 @@ public enum AnnotatePaint {
     // MARK: Press
 
     /// Page 39's press: pressed while the pointer is inside, rest while it is dragged out, pressed again when it comes
-    /// back; the action runs only on a release inside. The strip's own loop, so the highlight it paints is the one
-    /// it tracks.
+    /// back; the action runs only on a release inside. Our own loop, so the highlight the strip paints is the one it
+    /// tracks; the confirmation's buttons share it and keep AppKit's own highlight.
     override func mouseDown(with event: NSEvent) {
-        guard paintsStates else { super.mouseDown(with: event); return }
         guard isEnabled, let window else { return }
         isHighlighted = true
-        while let next = nextTrackingEvent(window) {
+        while let next = nextTrackedEvent(window) {
             trackingObserver?(next)
             let inside = isMousePoint(convert(next.locationInWindow, from: nil), in: bounds)
             if next.type == .leftMouseUp {
@@ -146,7 +148,14 @@ public enum AnnotatePaint {
             }
             isHighlighted = inside
         }
+        isHighlighted = false
         refreshHover()
+    }
+
+    private func nextTrackedEvent(_ window: NSWindow) -> NSEvent? {
+        if let nextTrackingEvent { return nextTrackingEvent(window) }
+        return window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: trackingDeadline, inMode: .eventTracking,
+                                dequeue: true)
     }
 
     func refreshTitle() {
