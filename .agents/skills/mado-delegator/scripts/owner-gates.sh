@@ -26,6 +26,9 @@
 # #944 / #1119 D: <prefix> is a bare name (a '/' exits 2 before anything is written; the directory is MADO_GATES_OUT). One
 # prefix is one run: when <prefix>-summary.txt or any lane log of that prefix already exists, the run exits 2 and writes
 # nothing, so an earlier attempt's evidence is never overwritten; rerun with a new prefix such as <prefix>-a2.
+# --precheck classifies the pinned diff with the full suite selector: native=1 runs Swift and coverage, native=0 skips them;
+# node=1 runs a partial Node selection of affected tests under the heavy lock, node=0 skips it. It keeps the script-identity
+# and orphan-lock checks, writes mode=precheck and PRECHECK_DONE, and is never a PR Gates row.
 set -u
 here=${0:A:h}
 role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from='' have_rebase=0 node_experiment='' seen_experiment=0 precheck=0
@@ -48,7 +51,7 @@ while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from || $
   fi
   (( $# >= 2 )) && shift 2 || shift 1
 done
-(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --precheck runs package tests and coverage only; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
+(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] [--precheck] <worktree> <sha> <prefix> [base]; --precheck selects from the diff (native=1 Swift and coverage; node=1 partial Node) and ends PRECHECK_DONE, not a PR Gates row; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
 (( precheck && seen_experiment )) && { echo 'owner-gates: --precheck and --node-experiment cannot be combined' >&2; exit 2; }
 # #1164 (#1145 step 2): one Node-lane concurrency for every node --test below. Unset or empty means 4 (measured on the

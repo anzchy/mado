@@ -29,6 +29,26 @@ test('#1192 verification guide and brief run the pre-check before the full gates
   has(brief, /pre-check.*(?:not|never).*PR Gates row/i, 'brief pre-check evidence warning');
 });
 
+test('1217 precheck instructions describe diff-scoped native and partial Node lanes', () => {
+  const brief = read('.agents/skills/mado-delegator/references/templates/brief-template.md');
+  const guide = read('.agents/skills/mado-delegator/references/guide.md');
+  const surfaces = {
+    script: owner.slice(0, owner.indexOf('wt=$1')),
+    brief: brief.slice(brief.indexOf('## Gates'), brief.indexOf('## Verify')),
+    verify: step1.slice(0, step1.indexOf('Run gates in a clean worktree')),
+    guide: guide.slice(guide.indexOf('  #1212 D07:'), guide.indexOf('  #1212 D07:') + 1400),
+  };
+  for (const [label, value] of Object.entries(surfaces)) {
+    const text = value.replace(/\s+/g, ' ');
+    has(text, /precheck.*diff/i, label);
+    has(text, /native=1.*Swift.*coverage|Swift.*coverage.*native=1/i, label);
+    has(text, /node=1.*partial.*Node|partial.*Node.*node=1/i, label);
+    has(text, /PRECHECK_DONE/, label);
+    has(text, /PR Gates row/, label);
+    lacks(text, /including for tooling-only diffs|Package-only/, label);
+  }
+});
+
 // Every `lane_result` call outside comments and the function definition, in any position (`then lane_result …`,
 // `&& lane_result …`); a name that is not a literal lane (quoted, a variable) throws instead of being skipped.
 export function ownerLanes(script) {
