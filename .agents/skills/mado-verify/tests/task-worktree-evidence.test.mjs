@@ -45,12 +45,13 @@ function fixture(t) {
     git(dir, 'commit', '-qam', 'change');
     return dir;
   };
-  const record = (dir, pinned) => {
+  const record = (dir, pinned, appKeyLine) => {
     const head = git(dir, 'rev-parse', 'HEAD');
     const source = path.join(root, `${path.basename(dir)}-input.json`);
     const base = pinned?.mergeBase ?? git(dir, 'merge-base', 'origin/main', head), mainTip = pinned?.mainTip ?? git(dir, 'rev-parse', 'origin/main');
     fs.writeFileSync(source, JSON.stringify({ issue: 648, task: 'i648', branch: 'test', head, mainTip, mergeBase: base, integrity: 'none', byType: [], notVerified: ['none'],
-      commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: names.map(name => ({ name, command: name, exitCode: 0 })) }));
+      commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: names.map(name => ({ name, command: name, exitCode: 0,
+        ...(name === 'apptests' && appKeyLine ? { keyLine: appKeyLine } : {}) })) }));
     const r = run('node', [evidence, 'record', source], dir);
     assert.equal(r.status, 0, r.stderr);
     return { head, file: path.join(dir, '.build/mado-verify', `${head}.json`) };
@@ -81,7 +82,8 @@ test('D07 a pinned rules-only range refuses textual and structured App scope ski
   const head = git(wt, 'rev-parse', 'HEAD'), base = git(wt, 'rev-parse', 'origin/main');
   assert.deepEqual(git(wt, 'diff', '--name-only', '--no-renames', base, head).split('\n'), [RULES_PATH]);
   const source = path.join(f.root, 'rules-input.json');
-  const clean = names.map(name => ({ name, command: name, exitCode: 0 }));
+  const clean = names.map(name => ({ name, command: name, exitCode: 0,
+    ...(name === 'apptests' ? { keyLine: 'apptests=0' } : {}) }));
   const data = { issue: 648, task: 'i648', branch: 'test', head, mainTip: base, mergeBase: base,
     integrity: 'none', byType: [], notVerified: ['none'], role: 'implementer',
     commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: clean };
@@ -127,7 +129,7 @@ test('D07 linked evidence refuses a textual App scope skip before reuse review',
   const refused = run('node', [evidence, 'record', source], wt);
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /App scope skip.*rules file/i);
-  const saved = f.record(wt);
+  const saved = f.record(wt, undefined, 'apptests=0');
   const forged = JSON.parse(fs.readFileSync(saved.file, 'utf8'));
   forged.link = data.link;
   forged.gates = data.gates;
@@ -185,6 +187,80 @@ test('D07 fix1 refuses every App key-line skip spelling at record and check for 
     assert.notEqual(checked.status, 0, `check ${JSON.stringify(claim)} linked=${linked}`);
     assert.match(checked.stderr, /App scope skip.*rules file/i);
   }
+});
+
+test('D07 fix2 requires affirmative App evidence on a rules change for ordinary and linked records', t => {
+  ensureReuseToolchain(t);
+  const f = fixture(t), home = path.join(f.root, 'main-checkout');
+  const rulesFile = path.join(home, RULES_PATH);
+  fs.mkdirSync(path.dirname(rulesFile), { recursive: true });
+  fs.writeFileSync(rulesFile, '{"version":1,"rules":[]}\n');
+  git(home, 'add', RULES_PATH); git(home, 'commit', '-qm', 'rules base');
+  const base = git(home, 'rev-parse', 'HEAD');
+  git(home, 'update-ref', 'refs/remotes/origin/main', base);
+  const wt = f.worktree('648-rules-result');
+  fs.writeFileSync(path.join(wt, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
+  fs.writeFileSync(path.join(wt, RULES_PATH), '{\n  "version": 1,\n  "rules": []\n}\n');
+  git(wt, 'add', 'sample.test.swift', RULES_PATH);
+  git(wt, 'commit', '-qm', 'rules format only');
+  const head = git(wt, 'rev-parse', 'HEAD');
+  assert.deepEqual(git(wt, 'diff', '--name-only', '--no-renames', base, head).split('\n'), [RULES_PATH]);
+  const source = path.join(f.root, 'rules-result-input.json');
+  const saved = path.join(wt, '.build/mado-verify', `${head}.json`);
+  const link = { oldBase: base, oldHead: base, newBase: base, newHead: head };
+  const gatesWith = app => names.map(name => ({ name, command: name, exitCode: 0,
+    ...(name === 'apptests' ? app : {}) }));
+  const data = { issue: 648, task: 'i648', branch: 'test', head, mainTip: base, mergeBase: base,
+    integrity: 'none', byType: [], notVerified: ['none'],
+    commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: [] };
+  const record = value => {
+    fs.writeFileSync(source, JSON.stringify(value));
+    return run('node', [evidence, 'record', source], wt);
+  };
+
+  for (const keyLine of ['apptests=0', 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0']) {
+    const accepted = record({ ...data, gates: gatesWith({ keyLine }) });
+    assert.equal(accepted.status, 0, accepted.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(saved, 'utf8')).lanes.apptests.status, 'executed');
+    const checked = f.check(wt, head);
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.match(checked.stdout, /^OK head=/m);
+  }
+  const cleanRecord = JSON.parse(fs.readFileSync(saved, 'utf8'));
+  const claims = [
+    { keyLine: 'apptests: skip (no App-facing change)' },
+    {},
+    { keyLine: 'apptests: complete' },
+    { keyLine: 'Tests run: 2, Failures: 1, Errors: 0, Skipped: 0' },
+  ];
+  for (const claim of claims) for (const linked of [false, true]) {
+    const gates = gatesWith(claim);
+    const input = linked ? { ...data, base, link, gates } : { ...data, gates };
+    const refused = record(input);
+    assert.notEqual(refused.status, 0, `record ${JSON.stringify(claim)} linked=${linked}`);
+    assert.match(refused.stderr, /App scope skip.*rules file/i);
+    fs.writeFileSync(saved, JSON.stringify({ ...cleanRecord, gates, ...(linked ? { link } : {}) }));
+    const checked = f.check(wt, head);
+    assert.notEqual(checked.status, 0, `check ${JSON.stringify(claim)} linked=${linked}`);
+    assert.match(checked.stderr, /App scope skip.*rules file/i);
+    assert.doesNotMatch(checked.stdout, /^OK head=/m);
+  }
+
+  const docs = f.worktree('648-docs-result');
+  fs.writeFileSync(path.join(docs, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
+  fs.mkdirSync(path.join(docs, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(docs, 'docs/x.md'), 'docs change\n');
+  git(docs, 'add', 'sample.test.swift', 'docs/x.md');
+  git(docs, 'commit', '-qm', 'docs only');
+  const docsHead = git(docs, 'rev-parse', 'HEAD');
+  assert.deepEqual(git(docs, 'diff', '--name-only', '--no-renames', base, docsHead).split('\n'), ['docs/x.md']);
+  const docsInput = { ...data, head: docsHead, gates: gatesWith({ keyLine: 'apptests=skip (no App-facing change)' }) };
+  const docsSource = path.join(f.root, 'docs-result-input.json');
+  fs.writeFileSync(docsSource, JSON.stringify(docsInput));
+  const acceptedDocs = run('node', [evidence, 'record', docsSource], docs);
+  assert.equal(acceptedDocs.status, 0, acceptedDocs.stderr);
+  const checkedDocs = f.check(docs, docsHead);
+  assert.equal(checkedDocs.status, 0, checkedDocs.stderr);
 });
 
 test('D07 unchanged rules still allow ordinary docs and MadoCore scope skips', t => {
@@ -287,7 +363,7 @@ test('D07 same pinned pair forces all three public entries and refuses ordinary 
     assert.notEqual(refused.status, 0);
     assert.match(refused.stderr, /App scope skip.*rules file/i);
   }
-  const saved = f.record(wt);
+  const saved = f.record(wt, undefined, 'apptests=0');
   for (const linked of [false, true]) {
     const forged = JSON.parse(fs.readFileSync(saved.file, 'utf8'));
     forged.gates = skip;

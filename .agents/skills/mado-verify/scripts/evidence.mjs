@@ -29,10 +29,15 @@ function permissionSkipProblem(gates) {
   }
   return null;
 }
-function appSkipClaim(app, lanes) {
+function executedAppResult(app, lanes) {
+  if (!app || app.exitCode !== 0 || app.scopeSkip !== undefined || app.notVerified !== undefined ||
+      lanes?.apptests?.status === 'scope-skip' || /\bapptests\s*=/i.test(String(app.command ?? ''))) return false;
+  const keyLine = String(app.keyLine ?? '').trim();
+  return keyLine === 'apptests=0' ||
+    /^Tests run: [1-9]\d*, Failures: 0, Errors: 0, Skipped: \d+(?:; skipped-permission=2; hosted CI binding)?$/.test(keyLine);
+}
+function priorAppSkipClaim(app, lanes) {
   if (!app) return false;
-  // The gate summary uses apptests=skip for a scope skip and apptests=0 for an executed pass.
-  // Treat every other apptests= key line as a skip claim so alternate wording cannot bypass D07.
   const keyLine = String(app.keyLine ?? '').trim();
   return app.scopeSkip !== undefined || lanes?.apptests?.status === 'scope-skip' ||
     /\bapptests\s*=/i.test(String(app.command ?? '')) ||
@@ -40,10 +45,15 @@ function appSkipClaim(app, lanes) {
 }
 function rejectRulesFileAppSkip(worktree, base, head, gates, lanes) {
   const app = gates?.find(g => g?.name === 'apptests');
-  if (!appSkipClaim(app, lanes) || !base) return;
+  if (!base || executedAppResult(app, lanes)) return;
   const files = listDiffPaths(worktree, base, head);
-  if (files === null) throw new Error('App scope skip: cannot list the pinned diff');
-  if (files.includes(RULES_PATH)) throw new Error('App scope skip refused: pinned diff changes the rules file');
+  // Preserve the earlier diagnostic order for an unlistable range. Only a known App skip claim
+  // owns that error; other gate/range validation still reports its own failure.
+  if (files === null) {
+    if (priorAppSkipClaim(app, lanes)) throw new Error('App scope skip: cannot list the pinned diff');
+    return;
+  }
+  if (files.includes(RULES_PATH)) throw new Error('App scope skip refused: pinned diff changes the rules file; executed App result required');
 }
 function privacyHits(body) {
   return [
