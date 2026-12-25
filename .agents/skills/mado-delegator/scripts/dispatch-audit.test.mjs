@@ -21,6 +21,12 @@ import {
 // asserted. A fast runner keeps the short bound and its run time; only a read that did not finish costs the retry.
 // T2 tests the deadline itself and keeps its bounds.
 const READ_RETRY = 1.5;
+// #1230 fix1: an accepted no-Context /clear needs two polls (two screen reads, two agent lists), and acceptance returns
+// at once, so accept cases get 3 s. The wait is min(MADO_DISPATCH_CLEAR_SECS, MADO_DISPATCH_START_SECS) and the
+// fixture's START is 0.8 s, so a 3 s bound has to set both.
+const ACCEPT_BOUND = {
+  MADO_DISPATCH_CLEAR_SECS: '3',
+};
 // `start` runs the case with extra environment (default: opus-auditor only, opusOnly).
 const refusedAfterRead = (t, opus, { env, bound, label, status = null, start = extra => opusOnly(t, opus, { ...env, ...extra }) }) => {
   const run = start({});
@@ -370,6 +376,14 @@ test('#1230 a refusal reason waits on a finished screen read: a read slower than
   assert.match(box.reason, /^\/clear was not confirmed on w1:p6 \(no Context in the HUD; input box empty, agent working, screen cleared\) within 1\.5s /);
 });
 
+test('#1230 fix1 a slow two-poll no-Context acceptance fits ACCEPT_BOUND; CLEAR 3 alone leaves the 0.8 s START cap', t => {
+  // slowRead blocks every post-/clear read and agent list 0.25 s: two polls take at least 1 s, beyond 0.8 s.
+  const opus = { hudNoContext: true, slowRead: 0.25 };
+  const capped = assertOpusRefused(opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: '3' }), 'slow accept, CLEAR 3 only');
+  assert.match(capped, / within 0\.8s \(min of MADO_DISPATCH_CLEAR_SECS/);
+  assertOpusAcked(opusOnly(t, opus, ACCEPT_BOUND), 'slow accept, ACCEPT_BOUND');
+});
+
 test('#1019 T-a a HUD without Context after /clear, empty box, idle: one prompt, acknowledged', t => {
   // #1230: acceptance needs two polls and returns at once, so it gets the 3 s accept bound T1's accept cells use.
   const run = opusOnly(t, { hudNoContext: true }, { MADO_DISPATCH_CLEAR_SECS: '3', MADO_DISPATCH_START_SECS: '3' });
@@ -433,10 +447,10 @@ test('#1019 T1 decision table: HUD x box x status follows the oracle (seed 1019)
     const opus = { ...BOX[box], statusAfterClear: status, ...(hud === 'absent' ? { hudNoContext: true } : { afterClearPercent: hud }) };
     const ok = hud === 0 || (hud === 'absent' && ['empty', 'dim'].includes(box) && ['idle', 'done'].includes(status));
     // #1019 fix1: an accepted no-Context cell needs two polls (four herdr spawns) inside the bound; 0.2 s is too tight
-    // under gate load, so accept cells get 3 s (acceptance returns early) and refusal cells keep the 0.2 s bound.
+    // under gate load, so accept cells get ACCEPT_BOUND (acceptance returns early) and refusal cells start at 0.2 s.
     if (ok) {
       // A working agent after /clear (Context 0%) is acknowledged at once by the prompt's working check.
-      assertOpusAcked(opusOnly(t, opus, { MADO_DISPATCH_CLEAR_SECS: '3' }), label);
+      assertOpusAcked(opusOnly(t, opus, ACCEPT_BOUND), label);
       continue;
     }
     // #1230: a refusal reason needs a finished read; see refusedAfterRead.
@@ -484,7 +498,7 @@ test('#1019 T7 a refused /clear gate leaves the round dispatchable with --only o
   const run = opusOnly(t, { hudNoContext: true, statusAfterClear: 'working' }, { MADO_DISPATCH_CLEAR_SECS: '0.2' });
   assertOpusRefused(run);
   run.s.setOpus({ hudNoContext: true });
-  run.s.env.MADO_DISPATCH_CLEAR_SECS = '3'; // #1019 fix1: the accepted rerun needs two polls; 0.2 s is too tight under load
+  Object.assign(run.s.env, ACCEPT_BOUND); // #1019 fix1: the accepted rerun needs two polls; 0.2 s is too tight under load
   const again = run.s.run('--only', 'opus');
   assert.equal(again.status, 0, again.stderr + again.stdout);
   assert.equal(run.s.record().done, true);
