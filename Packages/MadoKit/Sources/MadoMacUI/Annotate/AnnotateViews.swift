@@ -85,6 +85,10 @@ public enum AnnotatePaint {
     /// #1220: the run-loop mode the loop waits in. Tests poll in a private mode: pumping .eventTracking inside the
     /// swift test process drains the main queue re-entrantly and ends the process after the suite.
     var trackingMode: RunLoop.Mode = .eventTracking
+    /// #1220 fix1: the longest single wait of the press loop; between waits it re-checks that the press still holds.
+    var trackingSlice: TimeInterval = 0.05
+    /// #1220 fix1: whether the left mouse button is physically down; a lost mouse-up ends the press. Tests inject it.
+    var leftButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     /// #1220: the pointer is over the enabled, visible button (page 39 `.is-hover`).
     private(set) var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
     /// The strip's buttons take page 39's hover and pressed looks; the confirmation's buttons keep theirs.
