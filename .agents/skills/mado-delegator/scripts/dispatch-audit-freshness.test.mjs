@@ -58,7 +58,10 @@ test('#1029 N11 a screen already proven fresh before /clear can remain identical
 });
 
 test('#1019 fix1 N4 a /clear that lands after three stale reads: one prompt, sent only once the cleared screen showed', t => {
-  const run = opusOnly(t, { preNoContext: true, hudNoContext: true, clearDelayReads: 3 }, ACCEPT_BOUND);
+  // #1232: five polls (three stale, two agreeing) need about twice ACCEPT_BOUND's time on a slow runner; acceptance
+  // returns at once, so the larger bound costs nothing when the case passes.
+  const run = opusOnly(t, { preNoContext: true, hudNoContext: true, clearDelayReads: 3 },
+    { MADO_DISPATCH_CLEAR_SECS: '6', MADO_DISPATCH_START_SECS: '6' });
   assertOpusAcked(run, 'N4');
   assert.strictEqual(run.opus.promptOnStale, false, 'N4: the prompt went into the screen from before /clear');
 });
