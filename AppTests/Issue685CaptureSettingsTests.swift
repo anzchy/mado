@@ -45,11 +45,16 @@ private actor LoginItem: CaptureLoginItemPort {
     init(_ status: CaptureLoginItemStatus) { current = status }
     func status() -> CaptureLoginItemStatus { current }
     var registerError: NSError?
-    func register() throws {
+    /// #1228: holds `register()` open after it is counted, as a slow system call does, so a test can't take the count
+    /// for the finished row.
+    var registerDelay: Duration = .zero
+    func register() async throws {
         registers += 1
+        if registerDelay > .zero { try? await Task.sleep(for: registerDelay) }
         if let registerError { throw registerError }
         current = statusAfterRegister
     }
+    func delayRegister(_ delay: Duration) { registerDelay = delay }
     func allowRegister() { registerError = nil }
     func refuseRegister(_ message: String) {
         registerError = NSError(domain: "issue685", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
@@ -521,6 +526,9 @@ private let ctrlOpt: NSEvent.ModifierFlags = [.control, .option]
     // A second try that works turns it on and clears the failure.
     await login.set(.notFound)
     await login.allowRegister()
+    // #1228: CI once read the row while the second registration was still finishing (switch on, still greyed, old
+    // hint). A slow registration makes that window wide on every run.
+    await login.delayRegister(.milliseconds(300))
     toggle.performClick(nil)
     await eventually { await login.registers == 2 }
     await eventually { toggle.state == .on }
