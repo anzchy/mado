@@ -203,7 +203,9 @@ test('#1219 ?busy=copy|save: the pressed button shows a spinner in place; reduce
       });
       assert.deepEqual([got.busy, got.cls, got.label, got.text, got.width, got.height], ['true', true, label, '', 40, 26], `${busy}${theme}`);
       assert.ok(got.spinner, `${busy}: .spinner`);
-      assert.deepEqual([got.spinner.w, got.spinner.h, got.spinner.border, got.spinner.color], [12, 12, '1.5px', got.spinner.buttonColor]);
+      assert.deepEqual([got.spinner.w, got.spinner.h, got.spinner.color], [12, 12, got.spinner.buttonColor]);
+      // Chromium snaps a 1.5 px border to whole device pixels at scale 1 (computed 1px), so the declared width is asserted.
+      assert.match(html, /\.spinner \{ width: 12px; height: 12px; border-radius: 50%; border: 1\.5px solid currentColor; border-right-color: transparent;/);
       assert.match(got.spinner.right, /rgba\(0, 0, 0, 0\)|transparent/);
       assert.equal(got.spinner.animation, 'annotate-spin');
       assert.equal(got.spinner.duration, '0.7s');
