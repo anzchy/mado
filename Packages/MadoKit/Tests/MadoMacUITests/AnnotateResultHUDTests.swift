@@ -44,8 +44,9 @@ private typealias CSSColor = PinnedDesign.Color
 
     func hud(title: String = "Copied") -> AnnotateResultHUD {
         let hud = AnnotateResultHUD(kind: .copied, title: title)
-        hud.displayOptions = { [unowned self] in self.options }
-        hud.announce = { [unowned self] in self.announced.append($0) }
+        // Weak: a HUD from an earlier case can outlive its host and still hear the display-options notification.
+        hud.displayOptions = { [weak self] in self?.options ?? AnnotateDisplayOptions() }
+        hud.announce = { [weak self] in self?.announced.append($0) }
         container.addSubview(hud)
         hud.present(animated: false)
         container.layoutSubtreeIfNeeded()
@@ -79,6 +80,19 @@ private func mix(_ a: CSSColor, _ weight: Double, over b: [Double]) -> [Double] 
     (0..<3).map { rgb(a)[$0] * weight + b[$0] * (1 - weight) }
 }
 
+/// One rule of the pinned annotate.html (PinnedDesign.page checked its SHA first), found by its first line's start and
+/// joined up to its closing brace.
+private func pinnedRuleLine(_ start: String) throws -> String {
+    _ = try PinnedDesign.page("annotate")
+    let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("design/prototypes/picsee-browser/states/annotate.html")
+    let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+    let first = try #require(lines.firstIndex { $0.hasPrefix(start) }, "annotate.html line starting \(start)")
+    let end = try #require(lines[first...].firstIndex { $0.contains("}") }, "the rule at \(start) closes")
+    return lines[first...end].joined(separator: " ")
+}
+
 private struct HUDOracle {
     let panel: CSSColor, text: CSSColor, background: CSSColor, controlBorder: CSSColor
     init(dark: Bool) throws {
@@ -106,8 +120,10 @@ private struct HUDOracle {
         #expect(try page.exactDeclaration(".result-hud", "color") == "var(--color-text)")
         #expect(try page.exactDeclaration(".result-hud", "font-size") == "var(--font-size-ui-lg)")
         #expect(try page.exactDeclaration(".result-hud", "font-weight") == "500")
-        #expect(try page.exactDeclaration(".result-hud", "background")
-                == "color-mix(in srgb, var(--color-panel) 72%, transparent)")
+        // The base rules sit outside the @media overrides, which exactDeclaration would pick (the last rule wins).
+        let base = try pinnedRuleLine("  .result-hud {")
+        #expect(base.contains("background: color-mix(in srgb, var(--color-panel) 72%, transparent);"), "\(base)")
+        #expect(base.contains("backdrop-filter: blur(var(--tool-background-blur)) saturate(var(--tool-background-saturation));"))
         #expect(try page.exactDeclaration(".result-hud .hud-check", "width") == "44px")
         #expect(try page.exactDeclaration(".result-hud .hud-check", "height") == "44px")
         #expect(try page.exactDeclaration("html[data-transparency=\"reduced\"] .result-hud", "background") == "var(--color-panel)")
@@ -118,11 +134,11 @@ private struct HUDOracle {
         #expect(try page.exactDeclaration(".spinner", "width") == "12px")
         #expect(try page.exactDeclaration(".spinner", "border") == "1.5px solid currentColor")
         #expect(try page.exactDeclaration(".spinner", "border-right-color") == "transparent")
-        #expect(try page.exactDeclaration(".spinner", "animation") == "annotate-spin .7s linear infinite")
+        #expect(try pinnedRuleLine("  .spinner {").contains("animation: annotate-spin .7s linear infinite;"))
         #expect(try page.exactDeclaration("html[data-motion=\"reduced\"] .spinner", "animation") == "none")
         // Tokens the native values come from.
         #expect(try page.exactDeclaration(":root", "--radius-popover") == "10px")
-        #expect(try page.exactDeclaration(":root", "--motion-duration-fast") == "150ms")
+        #expect(try page.rootToken("--motion-duration-fast") == "150ms")
         #expect(try page.exactDeclaration(":root", "--font-size-ui-lg") == "14px")
         // The native constants follow them.
         #expect(AnnotateResultHUD.side == 148)
@@ -269,7 +285,7 @@ private struct HUDOracle {
             defer { host.close() }
             host.options = AnnotateDisplayOptions(reduceMotion: reduced)
             let hud = AnnotateResultHUD(kind: .copied, title: "Copied")
-            hud.displayOptions = { host.options }
+            hud.displayOptions = { [weak host] in host?.options ?? AnnotateDisplayOptions() }
             host.container.addSubview(hud)
             let before = host.frame(hud)
             hud.present(animated: true)
@@ -308,7 +324,7 @@ private struct HUDOracle {
         window.isReleasedWhenClosed = false
         window.contentView = container
         container.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        strip.displayOptions = { [unowned self] in self.options }
+        strip.displayOptions = { [weak self] in self?.options ?? AnnotateDisplayOptions() }
         container.addSubview(strip)
         strip.update(Self.state(busy: nil))
     }
