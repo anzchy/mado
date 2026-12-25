@@ -234,6 +234,21 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     var editedCopyFeedback: (@MainActor (SaveEditedCopyResult) -> Void)?
     var annotatePendingLeave: AnnotatePendingLeave?
     var annotatePasteboard: NSPasteboard = .general
+    /// #1221: the copy's busy look and Result HUD count time on this clock; tests advance it by hand.
+    lazy var annotateFeedbackClock: any AnnotateFeedbackClock = MainQueueFeedbackClock()
+    /// #1221: renders the copied image from the click's snapshot; nil decodes and flattens the original. Tests suspend
+    /// or fail it.
+    var annotateCopyRender: (@MainActor (URL, [AnnotationMark], CGRect?) async -> Result<CGImage, AnnotatedCopyError>)?
+    /// #1221: clears the pasteboard and writes the image; false when the write was refused. Tests make it refuse.
+    var annotateClipboardWrite: @MainActor (NSPasteboard, NSImage) -> Bool = { pasteboard, image in
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([image])
+    }
+    /// #1221: the VoiceOver announcement of a Result HUD; tests count it.
+    var annotateAnnounce: @MainActor (String, NSWindow?) -> Void = { message, window in
+        NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
     /// 在访达中显示 on page 39's confirmation; tests record it instead of driving Finder.
     var annotateRevealInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 

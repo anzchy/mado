@@ -11,11 +11,20 @@ public enum AnnotateStripAction: Equatable, Sendable {
     case tool(AnnotateTool), undo, redo, copy, save, done
 }
 
+/// #1221: the window's one running action that shows a busy look (copy; #1222 adds save).
+public enum AnnotateBusyAction: Equatable, Sendable {
+    case copy
+}
+
 public struct AnnotateStripState: Equatable, Sendable {
     public var tool: AnnotateTool?
     public var canUndo: Bool, canRedo: Bool, canSave: Bool, canCopy: Bool
-    public init(tool: AnnotateTool?, canUndo: Bool, canRedo: Bool, canSave: Bool, canCopy: Bool) {
+    /// #1221: the action whose button shows the spinner (only once the action has run past 0.3 s).
+    public var busy: AnnotateBusyAction?
+    public init(tool: AnnotateTool?, canUndo: Bool, canRedo: Bool, canSave: Bool, canCopy: Bool,
+                busy: AnnotateBusyAction? = nil) {
         self.tool = tool; self.canUndo = canUndo; self.canRedo = canRedo; self.canSave = canSave; self.canCopy = canCopy
+        self.busy = busy
     }
 }
 
@@ -95,6 +104,10 @@ public enum AnnotatePaint {
     /// #1220 fix1: the number of the topmost window at a screen point; hover needs our window on top there. Tests
     /// inject it.
     var windowNumberAtPoint: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
+    /// #1221: the accessible name while busy; non-nil shows the spinner in place of the title (stub).
+    var busyLabel: String?
+    /// #1221: the spinner shown while busy (stub).
+    var spinner: NSView? { nil }
     /// #1220: the pointer is over the enabled, visible button (page 39 `.is-hover`).
     private(set) var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
     /// The strip's buttons take page 39's hover and pressed looks; the confirmation's buttons keep theirs.
@@ -352,6 +365,9 @@ public enum AnnotatePaint {
     required init?(coder: NSCoder) { nil }
 
     public func button(_ item: AnnotateStripItem) -> NSButton { buttons[item]! }
+
+    /// #1221: the display settings the busy spinner follows; tests inject them (stub).
+    public var displayOptions: () -> AnnotateDisplayOptions = { .system }
 
     @objc private func clipScrolled(_ note: Notification) {
         for button in buttons.values { button.refreshHover() }

@@ -38,6 +38,11 @@ struct AnnotateWindowViews {
     var chromeWasHidden: Bool?
     /// Names this window saved in the folder; the scan may not have seen them yet.
     var savedNames: [String] = []
+    /// #1221: the running copy; ends with the mode.
+    var busy: AnnotateBusyOperation?
+    /// #1221: the Result HUD over the image area and the timer that removes it.
+    var resultHUD: AnnotateResultHUD?
+    var resultHUDTimer: AnnotateFeedbackTimer?
 }
 
 /// The window's surfaces: the shared departure alert on this window (#1065) and page 39's 「已存储为」
