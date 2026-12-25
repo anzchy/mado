@@ -362,7 +362,9 @@ test('#1219 reduced transparency and increased contrast', async () => {
   assert.match(html, /@media \(prefers-contrast: more\) \{[^}]*\.result-hud/);
 });
 
-test('#1219 ?panel=1: 「存储…」 / 「Save…」 in the 40 px button at 12 px, never clipped', async () => {
+// Fix round 1 (F3, delegator decision): only while the label reads 存储… / Save… the save button is 44 px wide (strip inner
+// width 48 minus 2 px per side); everything else keeps its size.
+test('#1219 ?panel=1: 「存储…」 / 「Save…」 in the 44 px button at 12 px, never clipped', async () => {
   for (const [query, text, title] of [['?panel=1', '存储…', '存储… ⌘S'], ['?panel=1&theme=dark', '存储…', '存储… ⌘S'], ['?panel=1&lang=en', 'Save…', 'Save… ⌘S']]) {
     await load(query);
     const got = await evalOn('[data-action="save"]', b => {
@@ -372,8 +374,8 @@ test('#1219 ?panel=1: 「存储…」 / 「Save…」 in the 40 px button at 12 
         overflow: c.overflowX, textOverflow: c.textOverflow, letter: c.letterSpacing, ink: range.getBoundingClientRect().width, height: range.getBoundingClientRect().height };
     });
     assert.deepEqual([got.text, got.title, got.width, got.size, got.white, got.overflow, got.textOverflow, got.letter],
-      [text, title, 40, '12px', 'nowrap', 'visible', 'clip', 'normal'], query);
-    if (process.platform === 'darwin') assert.ok(got.ink <= 40, `${query}: ${text} measures ${got.ink} px in 40`);
+      [text, title, 44, '12px', 'nowrap', 'visible', 'clip', 'normal'], query);
+    if (process.platform === 'darwin') assert.ok(got.ink <= 44 - 4, `${query}: ${text} measures ${got.ink} px, wants 2 px per side in 44`);
   }
   await load('?lang=en');
   assert.deepEqual(await page.$$eval('.annotate-strip .text-button', b => b.map(x => [x.textContent, x.title])),
@@ -389,4 +391,109 @@ test('#1219 the header comment and the README 39 row list every new sub-case', (
     if (token.startsWith('?')) assert.ok(row.includes(token), `README 39 row lacks ${token}`);
   }
   assert.ok(comment.includes('.save-confirmation') && /Export|导出/.test(comment), 'header says who still uses .save-confirmation');
+});
+
+// ---- Fix round 1 (#1219 audit r1: F1 F2 F3 M1 M2 M3) ----
+
+test('#1219 fix1 F3: the 44 px save button only under 存储…; strip, reserve, height and other buttons unchanged', async () => {
+  for (const query of ['?panel=1', '?panel=1&lang=en', '?busy=save&panel=1', '?panel=1&theme=dark', '?state=hover&panel=1']) {
+    await load(query);
+    const got = await page.evaluate(() => {
+      const r = s => document.querySelector(s).getBoundingClientRect();
+      const save = r('[data-action="save"]'), strip = r('#annotate-strip'), copy = r('[data-action="copy"]'), done = r('[data-action="done"]');
+      return { save: [save.width, save.height, save.x + save.width / 2], strip: [strip.width, strip.x + strip.width / 2],
+        copy: [copy.width, copy.height], done: [done.width, done.height], tools: [...document.querySelectorAll('.tool')].map(t => t.getBoundingClientRect().width),
+        font: getComputedStyle(document.querySelector('[data-action="save"]')).fontSize, scroll: document.querySelector('#annotate-strip').scrollWidth,
+        client: document.querySelector('#annotate-strip').clientWidth };
+    });
+    assert.deepEqual([got.save[0], got.save[1], got.save[2]], [44, 26, got.strip[1]], `${query}: save 44×26, centred in the strip`);
+    assert.deepEqual([got.strip[0], got.copy, got.done, got.font], [48, [40, 26], [40, 26], '12px'], `${query}: strip and other buttons`);
+    assert.ok(got.tools.every(w => w === 32), `${query}: tools stay 32`);
+    assert.ok(got.scroll <= got.client, `${query}: the wider button does not make the strip scroll sideways`);
+    if (query.includes('busy')) assert.ok(await evalOn('[data-action="save"]', b => !!b.querySelector('.spinner')), 'busy keeps the spinner');
+  }
+  for (const query of ['', '?busy=save', '?state=pressed', '?lang=en']) {
+    await load(query);
+    assert.equal((await style('[data-action="save"]')).rect.width, 40, `${query || 'bare'}: 存储 stays 40`);
+  }
+});
+
+test('#1219 fix1 F1: every page 39 geometry row names a selector that is visible under its query', async () => {
+  const rows = readme.split('\n').filter(line => line.startsWith('| 39 '));
+  assert.ok(rows.length >= 8, 'page 39 geometry rows');
+  let query = '', checked = 0;
+  for (const row of rows) {
+    const [where, element] = row.split('|').slice(1, 3).map(c => c.trim());
+    if (where.includes('两种外观')) continue;
+    const q = where.match(/`(\?[^`]*)`/);
+    if (q) query = q[1]; else if (where.includes('`annotate.html`')) query = '';
+    const selectors = [...element.matchAll(/`([^`]+)`/g)].map(m => m[1]).filter(t => /^[.#\[]/.test(t));
+    if (!selectors.length) continue;
+    await load(query);
+    for (const selector of selectors) {
+      const visible = await page.evaluate(s => document.querySelector(s)?.checkVisibility() ?? null, selector);
+      assert.equal(visible, true, `README row "${where}" → ${selector} not visible under ${query || 'the bare page'}`);
+      checked++;
+    }
+  }
+  assert.ok(checked >= 8, `checked ${checked} selectors`);
+  const saved = rows.find(r => r.includes('`?saved=1`'));
+  assert.ok(saved && saved.includes('#result-hud'), 'the ?saved=1 row names the save HUD');
+});
+
+test('#1219 fix1 F2 M1 F3: the leaving exception, the pressed-fill exception and the 44 px rule are written down', () => {
+  const comment = html.match(/<!--([\s\S]*?)-->/)[1];
+  const row = readme.split('\n').find(line => line.startsWith('| `annotate.html`'));
+  // F2 (decision 3): saving while leaving shows the same save HUD over the viewer, 3 s, held while hovered or focused.
+  assert.match(comment, /sav\w* while leaving[^.]*same 存储 HUD[^.]*over the viewer/i, 'header: leaving exception');
+  assert.match(row, /离开[^。]*存储[^。]*查看器上[^。]*同一个存储 HUD/, 'README row: leaving exception');
+  // M1: the pressed recipes as an explicit exception with the native values per theme.
+  const section = readme.slice(readme.indexOf('按下填充例外'));
+  assert.ok(readme.includes('按下填充例外'), 'README pressed-fill exception section');
+  for (const token of ['16%', '76%', '#000', '--color-text', '--color-accent-fill', '浅色', '深色', '4.38']) assert.ok(section.slice(0, 1500).includes(token), `exception lacks ${token}`);
+  // F3: the 44 px rule.
+  assert.ok(comment.includes('44 px') && row.includes('44'), 'the 44 px Save… width is documented');
+});
+
+async function boundary(selector, surfaceSelector) {
+  const f = await page.evaluate(({ selector, surfaceSelector }) => {
+    const e = document.querySelector(selector), s = document.querySelector(surfaceSelector), c = getComputedStyle(e);
+    return { border: c.borderTopColor, width: c.borderTopWidth, style: c.borderTopStyle, fill: c.backgroundColor,
+      surface: getComputedStyle(s).backgroundColor, visible: e.checkVisibility() };
+  }, { selector, surfaceSelector });
+  assert.ok(f.visible, `${selector} visible`);
+  const canvas = parse(await resolve('background-color', 'var(--color-bg)'));
+  const surface = over(parse(f.surface), canvas), fill = over(parse(f.fill), surface), edge = parse(f.border);
+  return { ...f, inner: contrast(over(edge, fill), fill), outer: contrast(over(edge, surface), surface) };
+}
+
+test('#1219 fix1 M2: under increased contrast bordered controls have a 3:1 boundary (query and real media)', async () => {
+  const cases = [['?hud=saved', '.hud-finder', '#result-hud'], ['?sheet=unsaved', '.sheet .actions .btn:not(.primary)', '.sheet']];
+  for (const theme of ['', '&theme=dark']) {
+    for (const [query, selector, surface] of cases) {
+      await load(`${query}&contrast=more${theme}`);
+      let b = await boundary(selector, surface);
+      assert.ok(b.style === 'solid' && b.width === '1px' && b.inner >= 3 && b.outer >= 3, `${query}${theme} ?contrast=more ${selector}: ${b.inner.toFixed(2)} / ${b.outer.toFixed(2)}`);
+      await page.emulateMedia({ contrast: 'more' });
+      await load(`${query}${theme}`);
+      b = await boundary(selector, surface);
+      await page.emulateMedia({ contrast: null });
+      assert.ok(b.style === 'solid' && b.width === '1px' && b.inner >= 3 && b.outer >= 3, `${query}${theme} prefers-contrast ${selector}: ${b.inner.toFixed(2)} / ${b.outer.toFixed(2)}`);
+      const hud = query === '?hud=saved' ? await hudFacts() : null;
+      if (hud) assert.deepEqual(hud.border.slice(0, 2), ['solid', '1px'], 'prefers-contrast HUD border');
+    }
+  }
+});
+
+test('#1219 fix1 M3: the save HUD is at least 148 wide with a short file name', async () => {
+  for (const query of ['?hud=saved&name=short', '?hud=saved&name=short&theme=dark', '?hud=saved&name=short&window=small']) {
+    await load(query);
+    const f = await hudFacts();
+    assert.equal(f.name.text, 'a-annotated.png', query);
+    assert.ok(f.rect.width >= 148, `${query}: width ${f.rect.width}`);
+    assertCentred(f, query);
+    assert.equal(await evalOn('#result-hud', e => getComputedStyle(e).minWidth), '148px');
+  }
+  const comment = html.match(/<!--([\s\S]*?)-->/)[1];
+  assert.ok(comment.includes('?name=short') && readme.includes('?name=short'), '?name=short documented');
 });
