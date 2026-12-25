@@ -165,6 +165,7 @@ function repo() {
   git('add', 'AppTests/A.swift');
   git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'app');
   const head = git('rev-parse', 'HEAD').stdout.trim();
+  git('update-ref', 'refs/remotes/origin/main', base);
   // A bare origin holding the branch at head.
   const origin = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-preaudit-origin-'));
   spawnSync('git', ['init', '-q', '--bare', origin]);
@@ -178,6 +179,29 @@ test('app-facing CLI classifies a real diff', () => {
   let out = '';
   assert.equal(main(['app-facing', '--worktree', dir, '--base', base, '--head', head], { stdout: t => { out += t; } }), 0);
   assert.equal(out, 'app-facing=yes\n');
+});
+
+test('#1210 app-facing refuses a forged base that hides the App change', () => {
+  const { dir, base, head } = repo();
+  let out = '', err = '';
+  const exit = main(['app-facing', '--worktree', dir, '--base', head, '--main-tip', base, '--head', head],
+    { stdout: t => { out += t; }, stderr: t => { err += t; } });
+  assert.equal(exit, EXIT.usage);
+  assert.equal(out, '');
+  assert.match(err, /merge-base|common ancestor/i);
+});
+
+test('#1210 app-facing replays the fixed range after main absorbs the App commit', () => {
+  const { dir, base, head } = repo();
+  const update = spawnSync('git', ['-C', dir, 'update-ref', 'refs/remotes/origin/main', head]);
+  assert.equal(update.status, 0);
+  let out = '';
+  assert.equal(main(['app-facing', '--worktree', dir, '--base', base, '--main-tip', base, '--head', head],
+    { stdout: t => { out += t; } }), 0);
+  assert.equal(out, 'app-facing=yes\n');
+  let err = '';
+  assert.equal(main(['app-facing', '--worktree', dir, '--base', base, '--head', head], { stderr: t => { err += t; } }), EXIT.usage);
+  assert.match(err, /pass the pinned --main-tip/);
 });
 
 test('dispatch refuses unless origin has exactly the verified head', () => {

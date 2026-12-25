@@ -3,11 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { failingTestInDiff, flakyGates, gateVerdict, listDiffPaths, nodeLaneRequired, notVerifiedGates, reviewRefKind, sourceScansRequired,
   TDD_SEPARATION_MODE, tddSeparationFindings, tddSeparationRequired } from './gate-policy.mjs';
 import { evaluateSeparation, summaryLine } from './tdd-separation.mjs';
 import { directFingerprints, evaluateReuse, linkedLanes, verifyLinkedRecord } from './reuse-policy.mjs';
 import { paneHomeReason } from './task-worktree.mjs';
+// A pre-#1210 archived repository can carry this script without the range module. Its unpinned records retain
+// the historical path; a head that contains the new module must supply the pinned tuple.
+const rangeModule = path.join(path.dirname(fileURLToPath(import.meta.url)), 'verification-range.mjs');
+const headHasRangeModule = (worktree, sha) =>
+  spawnSync('git', ['cat-file', '-e', `${sha}:.agents/skills/mado-verify/scripts/verification-range.mjs`], { cwd: worktree }).status === 0;
+const validateVerificationRange = fs.existsSync(rangeModule)
+  ? (await import('./verification-range.mjs')).validateVerificationRange
+  : () => { throw new Error('pinned range module is missing'); };
 
 const [mode, input] = process.argv.slice(2);
 function permissionSkipProblem(gates) {
@@ -37,7 +46,7 @@ function render(d) {
   const separation = d.tddSeparation ? `\n\n#### RED separation\n${summaryLine(d.tddSeparation)}${(d.tddSeparation.receipts ?? []).filter(e => e.status !== 'held').map(e => `\n- ${e.id}: ${e.status}${e.waiver ? ` (${e.waiver})` : ''}; ${e.problems.join('; ')}`).join('')}${(d.tddSeparation.outside ?? []).map(o => `\n- commit ${o.commit.slice(0, 7)} outside any RED window${o.waiver ? ` (${o.waiver})` : ''}: ${o.paths.join(', ')}`).join('')}${(d.tddSeparation.exceptions ?? []).map(e => `\n- exception ${e.kind} ${e.commit.slice(0, 7)}: ${e.note ?? e.subject}`).join('')}` : '';
   const rows = d.byType.map(x => `| ${x.behavior} | ${x.expected} | ${x.actual} | ${x.result} |`).join('\n');
   const shots = d.screenshots?.length ? `\n\n#### 截图（仅 UI 修改）\n| 状态 | 修复前（base \`${d.base?.slice(0, 7)}\`） | 修复后（head \`${sha7}\`） | 机器 |\n|---|---|---|---|\n${d.screenshots.map(s => `| ${s.state} | ${s.before} | ${s.after} | ${s.machine} |`).join('\n')}` : '';
-  return `<!-- mado-verify issue=${d.issue} task=${d.task} head=${d.head} -->\n### mado-verify：#${d.issue} · \`${d.task}\` · \`${d.branch}\` @ \`${sha7}\`\n\n工具链：${d.toolchain || 'NOT VERIFIED'}；机器：${d.machine || 'NOT VERIFIED'}；沙盒模式（Codex）：${d.sandbox || 'n/a'}${d.link ? '\nGitHub CI remains binding on the new head; the reused local lanes were not executed there.' : ''}\n\n#### 门禁\n${gates}${separation}\n\n#### 测试完整性\n${d.integrity}\n\n#### 按类型加跑\n| 行为（brief / 账簿行） | 预期 | 实际 | 结果 |\n|---|---|---|---|\n${rows}${shots}\n\n#### NOT VERIFIED\n${d.notVerified.map(x => `- ${x}`).join('\n')}\n`;
+  return `<!-- mado-verify issue=${d.issue} task=${d.task} head=${d.head} -->\n### mado-verify：#${d.issue} · \`${d.task}\` · \`${d.branch}\` @ \`${sha7}\`\n\n${d.mainTip && d.mergeBase ? `范围：mainTip=\`${d.mainTip}\` mergeBase=\`${d.mergeBase}\` head=\`${d.head}\` (base=mergeBase)\n` : ''}工具链：${d.toolchain || 'NOT VERIFIED'}；机器：${d.machine || 'NOT VERIFIED'}；沙盒模式（Codex）：${d.sandbox || 'n/a'}${d.link ? '\nGitHub CI remains binding on the new head; the reused local lanes were not executed there.' : ''}\n\n#### 门禁\n${gates}${separation}\n\n#### 测试完整性\n${d.integrity}\n\n#### 按类型加跑\n| 行为（brief / 账簿行） | 预期 | 实际 | 结果 |\n|---|---|---|---|\n${rows}${shots}\n\n#### NOT VERIFIED\n${d.notVerified.map(x => `- ${x}`).join('\n')}\n`;
 }
 function head() { const r = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }); if (r.status) throw new Error('not a git repo'); return r.stdout.trim(); }
 // Pinned to the canonical repository name (renamed from anzchy/picsee; GitHub redirects the old name). No network lookup:
@@ -96,6 +105,12 @@ function check(args) {
   else if (record.gates?.some(g => g.reusedFrom !== undefined) ||
            Object.values(record.lanes || {}).some(lane => lane.status === 'reused') || record.ciBinding)
     throw new Error('reused lanes require a verified linked record');
+  // Records written before #1210 have no pin and retain their historical check path (D03 handles their skip policy).
+  const pinFields = ['mainTip', 'mergeBase'];
+  if (pinFields.some(key => record[key] !== undefined)) {
+    if (pinFields.some(key => record[key] === undefined) || record.base !== record.mergeBase) throw new Error('incomplete pinned verification range');
+    validateVerificationRange({ worktree, mainTip: record.mainTip, mergeBase: record.mergeBase, head: named });
+  } else if (!record.link && headHasRangeModule(worktree, named)) throw new Error('pinned verification range missing for new head');
   // #892: a node scope skip (implementer run) and a flake disposition are judged against the record's base..head diff.
   const node = Array.isArray(record.gates) ? record.gates.find(g => g?.name === 'node') : undefined;
   const diffFiles = typeof record.base === 'string' && /^[0-9a-f]{7,40}$/i.test(record.base) ? listDiffPaths(worktree, record.base, named) : null;
@@ -163,6 +178,10 @@ try {
   if (mode !== 'record') {
     const skipProblem = permissionSkipProblem(d.gates);
     if (skipProblem) throw new Error(skipProblem);
+    if (d.mainTip !== undefined || d.mergeBase !== undefined) {
+      if (!d.mainTip || !d.mergeBase || (d.base !== undefined && d.base !== d.mergeBase)) throw new Error('incomplete pinned verification range');
+      validateVerificationRange({ worktree: process.cwd(), mainTip: d.mainTip, mergeBase: d.mergeBase, head: d.head });
+    }
   }
   if (d.link) {
     if (d.head !== d.link.newHead || d.base !== d.link.newBase) throw new Error('linked record head/base mismatch');
@@ -198,13 +217,22 @@ try {
       lanes = linkedLanes(d.gates, link.oldHead, decision.original);
     } else {
       if (d.gates.some(g => g.reusedFrom !== undefined)) throw new Error('reused gate requires a verified link');
-      base = spawnSync('git', ['merge-base', 'origin/main', d.head], { encoding: 'utf8' }).stdout.trim();
+      if (!d.mainTip || !d.mergeBase) {
+        if (headHasRangeModule(cwd, d.head)) throw new Error('ordinary record requires pinned mainTip and mergeBase from this verification round');
+        // Only a repository whose audited head predates the new module may write the historical record shape.
+        base = spawnSync('git', ['merge-base', 'origin/main', d.head], { cwd, encoding: 'utf8' }).stdout.trim();
+        if (!/^[0-9a-f]{40}$/.test(base)) throw new Error('historical record cannot resolve its base');
+      } else {
+        const range = validateVerificationRange({ worktree: cwd, mainTip: d.mainTip, mergeBase: d.mergeBase, head: d.head });
+        if (d.base !== undefined && d.base !== range.base) throw new Error('evidence base differs from pinned mergeBase');
+        base = range.base;
+      }
       fingerprints = directFingerprints(cwd, d.head);
       lanes = Object.fromEntries(d.gates.map(g => [g.name, { status: g.notVerified ? 'not-verified' : g.disposition ? 'flaky-disposition' : g.scopeSkip ? 'scope-skip' : g.skippedPermission === 2 ? 'skipped-permission' : 'executed' }]));
     }
     // #901: the worktree the record was written in; check refuses it elsewhere and in a pane home.
     const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).stdout.trim();
-    const record = { head: d.head, base, worktree: fs.realpathSync(top || cwd), ...(d.role ? { role: d.role } : {}), fingerprints, link, lanes,
+    const record = { head: d.head, base, ...(!link ? { mainTip: d.mainTip, mergeBase: d.mergeBase } : {}), worktree: fs.realpathSync(top || cwd), ...(d.role ? { role: d.role } : {}), fingerprints, link, lanes,
       ...(link ? { ciBinding: 'required-new-head' } : {}), ...(d.tddSeparation ? { tddSeparation: d.tddSeparation } : {}), gates: d.gates, complete: verdict.complete,
       problems: verdict.problems, commentUrl: d.commentUrl, issue: d.issue, recordedAt: new Date().toISOString() };
     if (link) verifyLinkedRecord(cwd, record);

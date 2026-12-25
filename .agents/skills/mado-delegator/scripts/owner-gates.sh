@@ -159,7 +159,18 @@ diff_file='' preflight=''
 if (( precheck )); then
   native=1
 else
-  mb=$(git merge-base "$base" HEAD 2>/dev/null) || refuse "cannot compute merge-base of $base and HEAD"
+  # Preserve the preflight refusal for a script run from another checkout before inspecting its range.
+  preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0")
+  if (( $? != 0 )); then
+    echo "refused: $preflight" >| "$s" || summary_error
+    exit 2
+  fi
+  head_sha=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || refuse 'cannot resolve head commit'
+  main_tip=$(git rev-parse --verify "${base}^{commit}" 2>/dev/null) || refuse "cannot resolve main snapshot $base"
+  [[ $head_sha =~ '^[0-9a-f]{40}$' && $main_tip =~ '^[0-9a-f]{40}$' ]] || refuse 'head and main snapshot must be full commit IDs'
+  git merge-base --is-ancestor "$main_tip" refs/remotes/origin/main >/dev/null 2>&1 || refuse 'main snapshot is not traceable to origin/main'
+  mb=$(git merge-base "$main_tip" "$head_sha" 2>/dev/null) || refuse "cannot compute merge-base of $main_tip and $head_sha"
+  [[ $mb =~ '^[0-9a-f]{40}$' ]] || refuse 'merge-base must be a full commit ID'
   # #892 fix1: NUL-delimited raw paths (gate-policy.mjs DIFF_NAME_ARGS); Git's display form quotes non-ASCII paths.
   diff_file=$o/$p-diff.nul
   git diff --name-only -z --no-renames "$mb" HEAD > "$diff_file" || refuse "cannot list gated diff"
@@ -172,11 +183,6 @@ else
   agents=${${(M)${(f)selection}:#agents=*}#agents=}
   tdd=${${(M)${(f)selection}:#tdd=*}#tdd=}
   node_selected=${selection_lines[4]#node=}
-  preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0")
-  if (( $? != 0 )); then
-    echo "refused: $preflight" >| "$s" || summary_error
-    exit 2
-  fi
 fi
 # #760: machine facts before any lane. Over a threshold (OWNER_GATES_MAX_LOAD, OWNER_GATES_MIN_MEM_FREE,
 # OWNER_GATES_MAX_PRESSURE; defaults in owner-gates-tools.mjs) the run is refused with exit 2: no evidence, not a red lane.
@@ -224,6 +230,11 @@ node_version_lines() {
   return 0
 }
 echo "head=$(git rev-parse HEAD)" >| $s || summary_error
+if (( ! precheck )); then
+  print -r -- "main-tip=$main_tip" >> $s || summary_error
+  print -r -- "merge-base=$mb" >> $s || summary_error
+  print -r -- "base=$mb" >> $s || summary_error
+fi
 if (( precheck )); then echo 'mode=precheck' >> $s || summary_error; fi
 echo "role=$role" >> $s || summary_error
 # #898 fix2 (opus L-new-1): the default stays delegator (#892); this line says whether --role was passed, so a run without
@@ -437,7 +448,10 @@ fi
 sep_rebase=()
 [[ -n $rebased_from ]] && sep_rebase=(--rebased-from "$rebased_from")
 sep_tmp=$(mktemp "$o/.${p}-tdd-separation.XXXXXXXX") || summary_error
-sep_line=$(node "$here/../../mado-verify/scripts/tdd-separation.mjs" gate --worktree "$wt" --base "$mb" --head "$(git rev-parse HEAD)" \
+# Resolve the pinned object IDs again at this late lane; never read the moving origin/main or HEAD refs here.
+sep_base=$(git rev-parse --verify "${mb}^{commit}" 2>/dev/null) || refuse 'pinned merge-base disappeared before separation'
+sep_head=$(git rev-parse --verify "${head_sha}^{commit}" 2>/dev/null) || refuse 'pinned head disappeared before separation'
+sep_line=$(node "$here/../../mado-verify/scripts/tdd-separation.mjs" gate --worktree "$wt" --base "$sep_base" --head "$sep_head" \
   --out "$sep_tmp" "${sep_rebase[@]}" "${sep_accept[@]}" 2> "$o/$p-tdd-separation.log")
 sep_code=$?
 if [[ -s $sep_tmp ]]; then
