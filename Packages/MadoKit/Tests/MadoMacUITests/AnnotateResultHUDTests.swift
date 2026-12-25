@@ -392,15 +392,15 @@ private struct HUDOracle {
         defer { host.close() }
         host.strip.update(StripHost.state(busy: .copy))
         let spinner = try #require(host.copy.spinner)
-        let spin = try #require(spinner.layer?.animation(forKey: "annotate.spin") as? CABasicAnimation, "turning")
+        let spin = try #require(annotateSpin(spinner) as? CABasicAnimation, "turning")
         #expect(spin.duration == 0.7 && spin.repeatCount == .infinity && spin.keyPath == "transform.rotation.z")
         host.options = AnnotateDisplayOptions(reduceMotion: true)
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-        #expect(spinner.layer?.animation(forKey: "annotate.spin") == nil, "reduced motion stops it")
+        #expect(annotateSpin(spinner) == nil, "reduced motion stops it")
         #expect(host.copy.spinner === spinner && !spinner.isHidden, "and it is still shown")
         host.strip.update(StripHost.state(busy: nil))
         host.strip.update(StripHost.state(busy: .copy))
-        #expect(host.copy.spinner?.layer?.animation(forKey: "annotate.spin") == nil, "a new busy state starts still")
+        #expect(annotateSpin(host.copy.spinner) == nil, "a new busy state starts still")
     }
 
     /// B3 (fix2, device smoke i1221-smoke-1225c): in a real window, laid out and displayed and laid out again, the
@@ -467,4 +467,15 @@ private struct HUDOracle {
                     "\(what) at \(degrees)°: the ring stays inside the button: \(corners)")
         }
     }
+}
+
+/// #1221 fix2: the "annotate.spin" turn anywhere in the spinner's layer tree (its own layer or one beneath it); nil when
+/// nothing turns.
+@MainActor func annotateSpin(_ spinner: NSView?) -> CAAnimation? {
+    func find(_ layer: CALayer) -> CAAnimation? {
+        if let spin = layer.animation(forKey: "annotate.spin") { return spin }
+        return (layer.sublayers ?? []).lazy.compactMap(find).first
+    }
+    guard let layer = spinner?.layer else { return nil }
+    return find(layer)
 }

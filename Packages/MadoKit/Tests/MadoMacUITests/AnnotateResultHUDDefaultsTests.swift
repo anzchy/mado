@@ -28,7 +28,7 @@ import Testing
         button.frame = NSRect(x: 0, y: 0, width: 40, height: 26)
         button.busyLabel = "Copying"
         let spinner = try #require(button.spinner)
-        #expect(spinner.layer?.animation(forKey: "annotate.spin") != nil)
+        #expect(annotateSpin(spinner) != nil)
         // The spinner never takes the click from its button.
         #expect(spinner.hitTest(NSPoint(x: 6, y: 6)) == nil)
     }
