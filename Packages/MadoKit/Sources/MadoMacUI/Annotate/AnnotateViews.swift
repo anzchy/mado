@@ -55,6 +55,8 @@ public enum AnnotatePaint {
     var pointerLocation: () -> NSPoint? = { nil }
     /// #1220 stub (Stub-For: i1220-WI-1): called with each event the press-tracking loop pulls, before it is handled; tests observe the loop through it.
     var trackingObserver: ((NSEvent) -> Void)?
+    /// #1220 stub (Stub-For: i1220-WI-1): where the press-tracking loop will pull its drags and release from; tests script it.
+    var nextTrackingEvent: (NSWindow) -> NSEvent? = { _ in nil }
 
     init(style: Style) {
         self.style = style
