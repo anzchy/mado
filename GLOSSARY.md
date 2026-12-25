@@ -133,6 +133,10 @@ _Avoid_: edit mode, markup, editor
 A new image file, next to the original and named with "-annotated", holding the original with the marks merged in.
 _Avoid_: edited image, overwrite, project file
 
+**Result HUD**（结果浮层）:
+A brief confirmation centred over the image area that tells the user an action with no visible effect has succeeded, such as copying or saving in **Annotate Mode**; it goes away by itself and never blocks the window.
+_Avoid_: toast, banner, alert, notice bar
+
 ### Editing
 
 **Crop**（裁剪）:
