@@ -157,13 +157,14 @@ private func near(_ a: CGRect, _ b: CGRect, _ tolerance: CGFloat = 0.5) -> Bool 
         try context.returnKey()
         #expect(context.crop() == a && context.pendingCrop() == nil)
         #expect(try context.overlay().crop == a)
-        // Another drag outside it, then 完成: replaced, still annotating.
+        // Another drag outside it, then 完成: replaced and, in the same click, the unsaved prompt (#1220, owner
+        // 「#1204 选择 C」); 取消 stays.
         let b = try #require(context.expectedCrop(CGPoint(x: 600, y: 400), CGPoint(x: 700, y: 600)))
         try context.drag(from: CGPoint(x: 600, y: 400), to: CGPoint(x: 700, y: 600))
         #expect(context.pendingCrop() == b)
         try context.strip().button(.done).performClick(nil)
         #expect(context.crop() == b && context.pendingCrop() == nil)
-        #expect(controller.session.isAnnotating && context.ui.asked.isEmpty, "完成 applied the crop instead of leaving")
+        #expect(controller.session.isAnnotating && context.ui.asked == [.escape], "完成 applied the crop and asked once")
         // ⌫ clears it.
         try context.backspace()
         #expect(context.crop() == nil)
@@ -183,9 +184,9 @@ private func near(_ a: CGRect, _ b: CGRect, _ tolerance: CGFloat = 0.5) -> Bool 
         #expect(context.marks().count == 1)
         try context.backspace()
         #expect(context.marks().isEmpty && context.crop() == b)
-        // A second 完成 with nothing pending asks about the unsaved crop.
+        // Another 完成 with nothing pending asks about the unsaved crop again.
         try context.strip().button(.done).performClick(nil)
-        #expect(context.ui.asked == [.escape])
+        #expect(context.ui.asked == [.escape, .escape])
         #expect(controller.session.isAnnotating)
     }
 
