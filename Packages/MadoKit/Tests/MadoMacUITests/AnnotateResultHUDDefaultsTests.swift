@@ -33,6 +33,29 @@ import Testing
         #expect(spinner.hitTest(NSPoint(x: 6, y: 6)) == nil)
     }
 
+    /// fix2: the turning ring fills the spinner and stays on its centre when the spinner is resized, and it draws at
+    /// the scale of the window it is in (@2x before it has one).
+    @Test(.timeLimit(.minutes(2))) func issue1221SpinnerRingFollowsSizeAndScale() throws {
+        let spinner = AnnotateSpinnerView(frame: NSRect(x: 0, y: 0, width: 12, height: 12))
+        #expect(spinner.ring.contentsScale == 2)
+        #expect(spinner.ring.bounds.size == CGSize(width: 12, height: 12))
+        spinner.setFrameSize(NSSize(width: 20, height: 20))
+        #expect(spinner.ring.bounds.size == CGSize(width: 20, height: 20))
+        #expect(spinner.ring.position == CGPoint(x: 10, y: 10))
+        #expect(spinner.ring.anchorPoint == CGPoint(x: 0.5, y: 0.5))
+        let path = try #require(spinner.ring.path?.boundingBoxOfPath)
+        // The open right quarter makes the arc symmetric top to bottom only.
+        #expect(CGRect(x: 0, y: 0, width: 20, height: 20).contains(path) && abs(path.midY - 10) <= 0.01,
+                "the ring stays in its view: \(path)")
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 100, height: 100), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView?.addSubview(spinner)
+        spinner.viewDidChangeBackingProperties()
+        #expect(spinner.ring.contentsScale == window.backingScaleFactor)
+    }
+
     /// Neither view can be decoded.
     @Test(.timeLimit(.minutes(2))) func issue1221ViewsCannotComeFromACoder() {
         #expect(AnnotateResultHUD(coder: NSCoder()) == nil)
