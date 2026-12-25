@@ -35,6 +35,12 @@ public enum AnnotatePaint {
             return NSColor(srgbRed: mix(0), green: mix(1), blue: mix(2), alpha: 1)
         }
     }
+
+    /// #1220 stub (Stub-For: i1220-WI-1): page 39's pressed fill for plain strip buttons.
+    public static var stripPressedPlain: NSColor { .clear }
+
+    /// #1220 stub (Stub-For: i1220-WI-1): page 39's pressed fill for the selected tool and 存储.
+    public static var stripPressedFilled: NSColor { .clear }
 }
 
 // MARK: - Shared drawing
@@ -45,6 +51,8 @@ public enum AnnotatePaint {
     let style: Style
     /// Tool buttons and 存储 are accent-filled while pressed or primary.
     var filled = false { didSet { if filled != oldValue { refreshTitle(); needsDisplay = true } } }
+    /// #1220 stub (Stub-For: i1220-WI-1): the pointer in window coordinates, for re-checking hover; tests inject it.
+    var pointerLocation: () -> NSPoint? = { nil }
 
     init(style: Style) {
         self.style = style
