@@ -89,7 +89,8 @@ public enum AnnotatePaint {
     var trackingSlice: TimeInterval = 0.05
     /// #1220 fix1: whether the left mouse button is physically down; a lost mouse-up ends the press. Tests inject it.
     var leftButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
-    /// #1220 fix1b: how long the loop keeps waiting for a mouse-up after an empty wait finds the left button up.
+    /// #1220 fix1b: how long the loop keeps waiting for a mouse-up after an empty wait finds the left button up, counted
+    /// in waits of `trackingSlice` (0.25 s = 5). Tests inject it.
     var mouseUpGrace: TimeInterval = 0.25
     /// #1220 fix1: the number of the topmost window at a screen point; hover needs our window on top there. Tests
     /// inject it.
@@ -155,11 +156,19 @@ public enum AnnotatePaint {
     ///
     /// #1220 fix1: the loop waits in slices of `trackingSlice`. The press ends without an action once it can no longer
     /// hold (the button left the window it was pressed in, that window was ordered out, the button was disabled or
-    /// hidden), checked on every event including the release, or on an empty wait once the left button is physically
-    /// up (a lost mouse-up). A release already queued is pulled before that check, so it wins.
+    /// hidden), checked before every wait and on every event including the release. A release already queued is
+    /// pulled before the physical button is read, so it wins.
+    ///
+    /// #1220 fix1b: a lost mouse-up. `pressedMouseButtons` is current state, not the event stream, so a normal release
+    /// can read "up" while its mouse-up is still on its way to the queue. An empty wait that finds the button up starts
+    /// a grace of `mouseUpGrace` (in waits of `trackingSlice`); the press ends without an action only when that many
+    /// further waits also come back empty with the button up. A drag or release in the grace is handled as usual, and
+    /// the button reading down again starts the grace over.
     override func mouseDown(with event: NSEvent) {
         guard isEnabled, let window else { return }
         let shown = window.isVisible
+        let graceWaits = trackingSlice > 0 ? max(0, Int((mouseUpGrace / trackingSlice - 1e-9).rounded(.up))) : 0
+        var upWaits = 0
         isHighlighted = true
         defer {
             isHighlighted = false
@@ -167,7 +176,9 @@ public enum AnnotatePaint {
         }
         while pressHolds(in: window, shown: shown) {
             guard let next = nextTrackedEvent(window) else {
-                guard leftButtonDown() else { return }
+                if leftButtonDown() { upWaits = 0; continue }
+                upWaits += 1
+                guard upWaits <= graceWaits else { return }
                 continue
             }
             trackingObserver?(next)
