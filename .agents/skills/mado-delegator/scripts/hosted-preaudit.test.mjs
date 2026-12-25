@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { EXIT, appFacingPattern, dispatchAndEvaluate, evaluateFiles, evaluateRun, isAppFacing, main, parseCounts } from './hosted-preaudit.mjs';
+import { RULES_PATH } from '../../mado-verify/scripts/app-facing-rules.mjs';
 
 // #912: the delegator's hosted App run before audit. Exports are shaped like `gh run view --json …`.
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -179,6 +180,45 @@ test('app-facing CLI classifies a real diff', () => {
   let out = '';
   assert.equal(main(['app-facing', '--worktree', dir, '--base', base, '--head', head], { stdout: t => { out += t; } }), 0);
   assert.equal(out, 'app-facing=yes\n');
+});
+
+test('D07 Hosted app-facing forces rules additions, edits, deletion and both rename directions', t => {
+  for (const kind of ['add', 'content', 'format', 'delete', 'rename-out', 'rename-in', 'docs', 'core']) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-rules-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const git = (...args) => {
+      const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    const write = (name, body) => {
+      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      fs.writeFileSync(path.join(dir, name), body);
+    };
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'fixture@example.invalid');
+    git('config', 'user.name', 'Fixture');
+    write('README', 'base');
+    if (!['add', 'rename-in'].includes(kind)) write(RULES_PATH, '{"version":1,"rules":[]}\n');
+    if (kind === 'rename-in') write(`${RULES_PATH}.old`, '{"version":1,"rules":[]}\n');
+    git('add', '-A'); git('commit', '-qm', 'base');
+    const base = git('rev-parse', 'HEAD');
+    git('update-ref', 'refs/remotes/origin/main', base);
+    if (kind === 'add') write(RULES_PATH, '{"version":1,"rules":[]}\n');
+    if (kind === 'content') write(RULES_PATH, '{"version":1,"rules":[{"type":"exact","path":"docs/x"}]}\n');
+    if (kind === 'format') write(RULES_PATH, '{\n  "version": 1,\n  "rules": []\n}\n');
+    if (kind === 'delete') fs.rmSync(path.join(dir, RULES_PATH));
+    if (kind === 'rename-out') git('mv', RULES_PATH, `${RULES_PATH}.old`);
+    if (kind === 'rename-in') git('mv', `${RULES_PATH}.old`, RULES_PATH);
+    if (kind === 'docs') write('docs/x.md', 'docs');
+    if (kind === 'core') write('Packages/MadoKit/Sources/MadoCore/A.swift', 'core');
+    git('add', '-A'); git('commit', '-qm', kind);
+    const head = git('rev-parse', 'HEAD');
+    let out = '';
+    assert.equal(main(['app-facing', '--worktree', dir, '--base', base, '--main-tip', base, '--head', head],
+      { stdout: value => { out += value; } }), 0, kind);
+    assert.equal(out, `app-facing=${['docs', 'core'].includes(kind) ? 'no' : 'yes'}\n`, kind);
+  }
 });
 
 test('#1210 app-facing refuses a forged base that hides the App change', () => {

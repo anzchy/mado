@@ -176,13 +176,15 @@ else
   git diff --name-only -z --no-renames "$mb" HEAD > "$diff_file" || refuse "cannot list gated diff"
   selection=$(node "$here/owner-gates-tools.mjs" select "$diff_file") || refuse "cannot classify gated diff"
   selection_lines=("${(@f)selection}")
-  (( ${#selection_lines} == 4 )) && [[ $selection_lines[1] == native=[01] ]] &&
-    [[ $selection_lines[2] == agents=[01] ]] && [[ $selection_lines[3] == tdd=[01] ]] && [[ $selection_lines[4] == node=[01] ]] ||
-    refuse "invalid suite selection; expected native/agents/tdd/node each exactly 0 or 1"
+  (( ${#selection_lines} == 5 )) && [[ $selection_lines[1] == native=[01] ]] &&
+    [[ $selection_lines[2] == agents=[01] ]] && [[ $selection_lines[3] == tdd=[01] ]] &&
+    [[ $selection_lines[4] == node=[01] ]] && [[ $selection_lines[5] == rules=[01] ]] ||
+    refuse "invalid suite selection; expected native/agents/tdd/node/rules each exactly 0 or 1"
   native=${${(M)${(f)selection}:#native=*}#native=}
   agents=${${(M)${(f)selection}:#agents=*}#agents=}
   tdd=${${(M)${(f)selection}:#tdd=*}#tdd=}
   node_selected=${selection_lines[4]#node=}
+  rules_changed=${selection_lines[5]#rules=}
 fi
 # #760: machine facts before any lane. Over a threshold (OWNER_GATES_MAX_LOAD, OWNER_GATES_MIN_MEM_FREE,
 # OWNER_GATES_MAX_PRESSURE; defaults in owner-gates-tools.mjs) the run is refused with exit 2: no evidence, not a red lane.
@@ -283,7 +285,7 @@ fi
 $hl xcodegen generate > $o/$p-xcodegen.log 2>&1; lane_result xcodegen $?
 app_facing='^(App/|AppTests/|project\.yml$|Packages/MadoKit/Sources/MadoMacUI/)'
 # One path per line for grep: a newline inside a name can only add a match, never hide a path that starts with App/.
-if tr '\0' '\n' < "$diff_file" | grep -Eq "$app_facing"; then
+if (( rules_changed )) || tr '\0' '\n' < "$diff_file" | grep -Eq "$app_facing"; then
   $hl xcodebuild build-for-testing -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO \
     -derivedDataPath .build/dd-ci > "$o/$p-xcodebuild.log" 2>&1
   build_code=$?

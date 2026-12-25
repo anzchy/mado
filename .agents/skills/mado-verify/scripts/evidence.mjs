@@ -9,6 +9,7 @@ import { failingTestInDiff, flakyGates, gateVerdict, listDiffPaths, nodeLaneRequ
 import { evaluateSeparation, summaryLine } from './tdd-separation.mjs';
 import { directFingerprints, evaluateReuse, linkedLanes, verifyLinkedRecord } from './reuse-policy.mjs';
 import { paneHomeReason } from './task-worktree.mjs';
+import { RULES_PATH } from './app-facing-rules.mjs';
 // A pre-#1210 archived repository can carry this script without the range module. Its unpinned records retain
 // the historical path; a head that contains the new module must supply the pinned tuple.
 const rangeModule = path.join(path.dirname(fileURLToPath(import.meta.url)), 'verification-range.mjs');
@@ -27,6 +28,32 @@ function permissionSkipProblem(gates) {
       return 'invalid apptests skipped-permission evidence';
   }
   return null;
+}
+function executedAppResult(app, lanes) {
+  if (!app || app.exitCode !== 0 || app.scopeSkip !== undefined || app.notVerified !== undefined ||
+      lanes?.apptests?.status === 'scope-skip' || /\bapptests\s*=/i.test(String(app.command ?? ''))) return false;
+  const keyLine = String(app.keyLine ?? '').trim();
+  return keyLine === 'apptests=0' ||
+    /^Tests run: [1-9]\d*, Failures: 0, Errors: 0, Skipped: \d+(?:; skipped-permission=2; hosted CI binding)?$/.test(keyLine);
+}
+function priorAppSkipClaim(app, lanes) {
+  if (!app) return false;
+  const keyLine = String(app.keyLine ?? '').trim();
+  return app.scopeSkip !== undefined || lanes?.apptests?.status === 'scope-skip' ||
+    /\bapptests\s*=/i.test(String(app.command ?? '')) ||
+    (/\bapptests\s*=/i.test(keyLine) && !/^apptests=0$/i.test(keyLine));
+}
+function rejectRulesFileAppSkip(worktree, base, head, gates, lanes) {
+  const app = gates?.find(g => g?.name === 'apptests');
+  if (!base || executedAppResult(app, lanes)) return;
+  const files = listDiffPaths(worktree, base, head);
+  // Preserve the earlier diagnostic order for an unlistable range. Only a known App skip claim
+  // owns that error; other gate/range validation still reports its own failure.
+  if (files === null) {
+    if (priorAppSkipClaim(app, lanes)) throw new Error('App scope skip: cannot list the pinned diff');
+    return;
+  }
+  if (files.includes(RULES_PATH)) throw new Error('App scope skip refused: pinned diff changes the rules file; executed App result required');
 }
 function privacyHits(body) {
   return [
@@ -101,6 +128,7 @@ function check(args) {
   if (paneHome && !legacyWorktree)
     throw new Error(`${paneHome}; task evidence belongs to the task worktree picsee-wt/${record.issue}-<slug>. A task dispatched before #901 that still runs in its pane home: pass --legacy-worktree`);
   if (paneHome) worktreeWarnings.push(`WARNING worktree ${paneHome}; accepted with --legacy-worktree for a task dispatched before #901`);
+  rejectRulesFileAppSkip(top, record.base, named, record.gates, record.lanes);
   if (record.link) verifyLinkedRecord(top, record);
   else if (record.gates?.some(g => g.reusedFrom !== undefined) ||
            Object.values(record.lanes || {}).some(lane => lane.status === 'reused') || record.ciBinding)
@@ -183,6 +211,8 @@ try {
       validateVerificationRange({ worktree: process.cwd(), mainTip: d.mainTip, mergeBase: d.mergeBase, head: d.head });
     }
   }
+  if (mode === 'record')
+    rejectRulesFileAppSkip(process.cwd(), d.link ? d.link.newBase : d.mergeBase, d.head, d.gates);
   if (d.link) {
     if (d.head !== d.link.newHead || d.base !== d.link.newBase) throw new Error('linked record head/base mismatch');
     const decision = evaluateReuse(process.cwd(), d.link.oldBase, d.link.newBase, d.link.oldHead, d.link.newHead);

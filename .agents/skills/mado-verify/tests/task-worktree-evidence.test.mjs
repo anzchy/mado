@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { RULES_PATH } from '../scripts/app-facing-rules.mjs';
 
 // #901: evidence.mjs record writes the worktree path; check refuses a record checked in a pane home or copied
 // from another worktree. Tasks dispatched before #901 finish where they are with --legacy-worktree (a warning).
@@ -44,12 +45,13 @@ function fixture(t) {
     git(dir, 'commit', '-qam', 'change');
     return dir;
   };
-  const record = (dir, pinned) => {
+  const record = (dir, pinned, appKeyLine) => {
     const head = git(dir, 'rev-parse', 'HEAD');
     const source = path.join(root, `${path.basename(dir)}-input.json`);
     const base = pinned?.mergeBase ?? git(dir, 'merge-base', 'origin/main', head), mainTip = pinned?.mainTip ?? git(dir, 'rev-parse', 'origin/main');
     fs.writeFileSync(source, JSON.stringify({ issue: 648, task: 'i648', branch: 'test', head, mainTip, mergeBase: base, integrity: 'none', byType: [], notVerified: ['none'],
-      commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: names.map(name => ({ name, command: name, exitCode: 0 })) }));
+      commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: names.map(name => ({ name, command: name, exitCode: 0,
+        ...(name === 'apptests' && appKeyLine ? { keyLine: appKeyLine } : {}) })) }));
     const r = run('node', [evidence, 'record', source], dir);
     assert.equal(r.status, 0, r.stderr);
     return { head, file: path.join(dir, '.build/mado-verify', `${head}.json`) };
@@ -66,6 +68,311 @@ test('#901 record writes the worktree path; check passes in a task worktree', t 
   const ok = f.check(wt, head);
   assert.equal(ok.status, 0, ok.stderr);
   assert.doesNotMatch(ok.stdout, /WARNING worktree/);
+});
+
+test('D07 a pinned rules-only range refuses textual and structured App scope skips at record and check', t => {
+  ensureReuseToolchain(t);
+  const f = fixture(t), wt = f.worktree('648-rules');
+  fs.writeFileSync(path.join(wt, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
+  const rulesFile = path.join(wt, RULES_PATH);
+  fs.mkdirSync(path.dirname(rulesFile), { recursive: true });
+  fs.writeFileSync(rulesFile, '{"version":1,"rules":[]}\n');
+  git(wt, 'add', 'sample.test.swift', RULES_PATH);
+  git(wt, 'commit', '-qm', 'rebase leaves rules file only');
+  const head = git(wt, 'rev-parse', 'HEAD'), base = git(wt, 'rev-parse', 'origin/main');
+  assert.deepEqual(git(wt, 'diff', '--name-only', '--no-renames', base, head).split('\n'), [RULES_PATH]);
+  const source = path.join(f.root, 'rules-input.json');
+  const clean = names.map(name => ({ name, command: name, exitCode: 0,
+    ...(name === 'apptests' ? { keyLine: 'apptests=0' } : {}) }));
+  const data = { issue: 648, task: 'i648', branch: 'test', head, mainTip: base, mergeBase: base,
+    integrity: 'none', byType: [], notVerified: ['none'], role: 'implementer',
+    commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: clean };
+  const record = () => run('node', [evidence, 'record', source], wt);
+  for (const claim of [{ keyLine: 'apptests=skip (no App-facing change)' }, { scopeSkip: 'no App-facing change' }]) {
+    data.gates = clean.map(g => g.name === 'apptests' ? { ...g, ...claim } : g);
+    fs.writeFileSync(source, JSON.stringify(data));
+    const refused = record();
+    assert.notEqual(refused.status, 0, JSON.stringify(claim));
+    assert.match(refused.stderr, /App scope skip.*rules file/i);
+  }
+  data.gates = clean;
+  fs.writeFileSync(source, JSON.stringify(data));
+  assert.equal(record().status, 0);
+  const saved = path.join(wt, '.build/mado-verify', `${head}.json`);
+  for (const claim of [{ keyLine: 'apptests=skip (no App-facing change)' }, { scopeSkip: 'no App-facing change' }]) {
+    const forged = JSON.parse(fs.readFileSync(saved, 'utf8'));
+    forged.gates = clean.map(g => g.name === 'apptests' ? { ...g, ...claim } : g);
+    if (claim.scopeSkip) forged.lanes.apptests.status = 'scope-skip';
+    fs.writeFileSync(saved, JSON.stringify(forged));
+    const refused = f.check(wt, head);
+    assert.notEqual(refused.status, 0, JSON.stringify(claim));
+    assert.match(refused.stderr, /App scope skip.*rules file/i);
+  }
+});
+
+test('D07 linked evidence refuses a textual App scope skip before reuse review', t => {
+  ensureReuseToolchain(t);
+  const f = fixture(t), wt = f.worktree('648-linked-rules');
+  const rulesFile = path.join(wt, RULES_PATH);
+  fs.mkdirSync(path.dirname(rulesFile), { recursive: true });
+  fs.writeFileSync(rulesFile, '{"version":1,"rules":[]}\n');
+  git(wt, 'add', RULES_PATH); git(wt, 'commit', '-qm', 'rules');
+  const head = git(wt, 'rev-parse', 'HEAD'), base = git(wt, 'rev-parse', 'origin/main');
+  const source = path.join(f.root, 'linked-rules-input.json');
+  const data = { issue: 648, task: 'i648', branch: 'test', head, base,
+    link: { oldBase: base, oldHead: base, newBase: base, newHead: head },
+    integrity: 'none', byType: [], notVerified: ['none'],
+    commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9',
+    gates: names.map(name => ({ name, command: name, exitCode: 0,
+      ...(name === 'apptests' ? { keyLine: 'apptests=skip (no App-facing change)' } : {}) })) };
+  fs.writeFileSync(source, JSON.stringify(data));
+  const refused = run('node', [evidence, 'record', source], wt);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /App scope skip.*rules file/i);
+  const saved = f.record(wt, undefined, 'apptests=0');
+  const forged = JSON.parse(fs.readFileSync(saved.file, 'utf8'));
+  forged.link = data.link;
+  forged.gates = data.gates;
+  fs.writeFileSync(saved.file, JSON.stringify(forged));
+  const checked = f.check(wt, head);
+  assert.notEqual(checked.status, 0);
+  assert.match(checked.stderr, /App scope skip.*rules file/i);
+});
+
+test('D07 fix1 refuses every App key-line skip spelling at record and check for ordinary and linked routes', t => {
+  ensureReuseToolchain(t);
+  const f = fixture(t), wt = f.worktree('648-rules-keylines');
+  fs.writeFileSync(path.join(wt, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
+  const target = path.join(wt, RULES_PATH);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, '{"version":1,"rules":[]}\n');
+  git(wt, 'add', 'sample.test.swift', RULES_PATH);
+  git(wt, 'commit', '-qm', 'rules-only pinned range');
+  const head = git(wt, 'rev-parse', 'HEAD'), base = git(wt, 'rev-parse', 'origin/main');
+  assert.deepEqual(git(wt, 'diff', '--name-only', '--no-renames', base, head).split('\n'), [RULES_PATH]);
+  const clean = names.map(name => ({ name, command: name, exitCode: 0,
+    ...(name === 'apptests' ? { keyLine: 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0' } : {}) }));
+  const source = path.join(f.root, 'rules-keylines-input.json');
+  const data = { issue: 648, task: 'i648', branch: 'test', head, mainTip: base, mergeBase: base,
+    integrity: 'none', byType: [], notVerified: ['none'],
+    commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: clean };
+  const link = { oldBase: base, oldHead: base, newBase: base, newHead: head };
+  const record = value => {
+    fs.writeFileSync(source, JSON.stringify(value));
+    return run('node', [evidence, 'record', source], wt);
+  };
+  assert.equal(record(data).status, 0, 'an executed App result is valid on a rules-only range');
+  const saved = path.join(wt, '.build/mado-verify', `${head}.json`);
+  const cleanRecord = JSON.parse(fs.readFileSync(saved, 'utf8'));
+  assert.equal(f.check(wt, head).status, 0, 'the executed App result checks');
+
+  const claims = [
+    { keyLine: 'apptests=skip(no App-facing change)' },
+    { keyLine: 'APPTESTS=SKIP (NO APP-FACING CHANGE)' },
+    { keyLine: 'apptests=skip (no App-facing change); extra trailing text' },
+    { keyLine: 'apptests=skip (anything)' },
+    { keyLine: 'apptests=pending (not run)' },
+    { command: 'owner-gates.sh apptests=skip (anything)' },
+  ];
+  for (const claim of claims) for (const linked of [false, true]) {
+    const gates = clean.map(g => g.name === 'apptests' ? { ...g, ...claim } : g);
+    const input = linked ? { ...data, base, link, gates } : { ...data, gates };
+    const refused = record(input);
+    assert.notEqual(refused.status, 0, `record ${JSON.stringify(claim)} linked=${linked}`);
+    assert.match(refused.stderr, /App scope skip.*rules file/i);
+
+    const forged = { ...cleanRecord, gates, ...(linked ? { link } : {}) };
+    fs.writeFileSync(saved, JSON.stringify(forged));
+    const checked = f.check(wt, head);
+    assert.notEqual(checked.status, 0, `check ${JSON.stringify(claim)} linked=${linked}`);
+    assert.match(checked.stderr, /App scope skip.*rules file/i);
+  }
+});
+
+test('D07 fix2 requires affirmative App evidence on a rules change for ordinary and linked records', t => {
+  ensureReuseToolchain(t);
+  const f = fixture(t), home = path.join(f.root, 'main-checkout');
+  const rulesFile = path.join(home, RULES_PATH);
+  fs.mkdirSync(path.dirname(rulesFile), { recursive: true });
+  fs.writeFileSync(rulesFile, '{"version":1,"rules":[]}\n');
+  git(home, 'add', RULES_PATH); git(home, 'commit', '-qm', 'rules base');
+  const base = git(home, 'rev-parse', 'HEAD');
+  git(home, 'update-ref', 'refs/remotes/origin/main', base);
+  const wt = f.worktree('648-rules-result');
+  fs.writeFileSync(path.join(wt, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
+  fs.writeFileSync(path.join(wt, RULES_PATH), '{\n  "version": 1,\n  "rules": []\n}\n');
+  git(wt, 'add', 'sample.test.swift', RULES_PATH);
+  git(wt, 'commit', '-qm', 'rules format only');
+  const head = git(wt, 'rev-parse', 'HEAD');
+  assert.deepEqual(git(wt, 'diff', '--name-only', '--no-renames', base, head).split('\n'), [RULES_PATH]);
+  const source = path.join(f.root, 'rules-result-input.json');
+  const saved = path.join(wt, '.build/mado-verify', `${head}.json`);
+  const link = { oldBase: base, oldHead: base, newBase: base, newHead: head };
+  const gatesWith = app => names.map(name => ({ name, command: name, exitCode: 0,
+    ...(name === 'apptests' ? app : {}) }));
+  const data = { issue: 648, task: 'i648', branch: 'test', head, mainTip: base, mergeBase: base,
+    integrity: 'none', byType: [], notVerified: ['none'],
+    commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: [] };
+  const record = value => {
+    fs.writeFileSync(source, JSON.stringify(value));
+    return run('node', [evidence, 'record', source], wt);
+  };
+
+  for (const keyLine of ['apptests=0', 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0']) {
+    const accepted = record({ ...data, gates: gatesWith({ keyLine }) });
+    assert.equal(accepted.status, 0, accepted.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(saved, 'utf8')).lanes.apptests.status, 'executed');
+    const checked = f.check(wt, head);
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.match(checked.stdout, /^OK head=/m);
+  }
+  const cleanRecord = JSON.parse(fs.readFileSync(saved, 'utf8'));
+  const claims = [
+    { keyLine: 'apptests: skip (no App-facing change)' },
+    {},
+    { keyLine: 'apptests: complete' },
+    { keyLine: 'Tests run: 2, Failures: 1, Errors: 0, Skipped: 0' },
+  ];
+  for (const claim of claims) for (const linked of [false, true]) {
+    const gates = gatesWith(claim);
+    const input = linked ? { ...data, base, link, gates } : { ...data, gates };
+    const refused = record(input);
+    assert.notEqual(refused.status, 0, `record ${JSON.stringify(claim)} linked=${linked}`);
+    assert.match(refused.stderr, /App scope skip.*rules file/i);
+    fs.writeFileSync(saved, JSON.stringify({ ...cleanRecord, gates, ...(linked ? { link } : {}) }));
+    const checked = f.check(wt, head);
+    assert.notEqual(checked.status, 0, `check ${JSON.stringify(claim)} linked=${linked}`);
+    assert.match(checked.stderr, /App scope skip.*rules file/i);
+    assert.doesNotMatch(checked.stdout, /^OK head=/m);
+  }
+
+  const docs = f.worktree('648-docs-result');
+  fs.writeFileSync(path.join(docs, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
+  fs.mkdirSync(path.join(docs, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(docs, 'docs/x.md'), 'docs change\n');
+  git(docs, 'add', 'sample.test.swift', 'docs/x.md');
+  git(docs, 'commit', '-qm', 'docs only');
+  const docsHead = git(docs, 'rev-parse', 'HEAD');
+  assert.deepEqual(git(docs, 'diff', '--name-only', '--no-renames', base, docsHead).split('\n'), ['docs/x.md']);
+  const docsInput = { ...data, head: docsHead, gates: gatesWith({ keyLine: 'apptests=skip (no App-facing change)' }) };
+  const docsSource = path.join(f.root, 'docs-result-input.json');
+  fs.writeFileSync(docsSource, JSON.stringify(docsInput));
+  const acceptedDocs = run('node', [evidence, 'record', docsSource], docs);
+  assert.equal(acceptedDocs.status, 0, acceptedDocs.stderr);
+  const checkedDocs = f.check(docs, docsHead);
+  assert.equal(checkedDocs.status, 0, checkedDocs.stderr);
+});
+
+test('D07 unchanged rules still allow ordinary docs and MadoCore scope skips', t => {
+  ensureReuseToolchain(t);
+  const f = fixture(t);
+  for (const [name, file] of [['docs', 'docs/x.md'], ['core', 'Packages/MadoKit/Sources/MadoCore/A.swift']]) {
+    const wt = f.worktree(`648-${name}-skip`);
+    const target = path.join(wt, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, name);
+    git(wt, 'add', file); git(wt, 'commit', '-qm', name);
+    const head = git(wt, 'rev-parse', 'HEAD'), base = git(wt, 'rev-parse', 'origin/main');
+    const source = path.join(f.root, `${name}-input.json`);
+    fs.writeFileSync(source, JSON.stringify({ issue: 648, task: 'i648', branch: 'test', head, mainTip: base, mergeBase: base,
+      integrity: 'none', byType: [], notVerified: ['none'],
+      commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9',
+      gates: names.map(gate => ({ name: gate, command: gate, exitCode: 0,
+        ...(gate === 'apptests' ? { keyLine: 'apptests=skip (no App-facing change)' } : {}) })) }));
+    const recorded = run('node', [evidence, 'record', source], wt);
+    assert.equal(recorded.status, 0, recorded.stderr);
+    const checked = f.check(wt, head);
+    assert.equal(checked.status, 0, checked.stderr);
+  }
+});
+
+test('D07 evidence rejects App scope skips for every rules path transition', t => {
+  for (const kind of ['add', 'content', 'format', 'delete', 'rename-out', 'rename-in']) {
+    const f = fixture(t), home = path.join(f.root, 'main-checkout');
+    const rulesFile = path.join(home, RULES_PATH);
+    fs.mkdirSync(path.dirname(rulesFile), { recursive: true });
+    if (!['add', 'rename-in'].includes(kind)) fs.writeFileSync(rulesFile, '{"version":1,"rules":[]}\n');
+    if (kind === 'rename-in') fs.writeFileSync(`${rulesFile}.old`, '{"version":1,"rules":[]}\n');
+    git(home, 'add', '-A'); git(home, 'commit', '--allow-empty', '-qm', 'policy base');
+    const base = git(home, 'rev-parse', 'HEAD');
+    git(home, 'update-ref', 'refs/remotes/origin/main', base);
+    const wt = f.worktree('648-variation'), target = path.join(wt, RULES_PATH);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(path.join(wt, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
+    if (kind === 'add') fs.writeFileSync(target, '{"version":1,"rules":[]}\n');
+    if (kind === 'content') fs.writeFileSync(target, '{"version":1,"rules":[{"type":"exact","path":"docs/x"}]}\n');
+    if (kind === 'format') fs.writeFileSync(target, '{\n "version": 1,\n "rules": []\n}\n');
+    if (kind === 'delete') fs.rmSync(target);
+    if (kind === 'rename-out') git(wt, 'mv', RULES_PATH, `${RULES_PATH}.old`);
+    if (kind === 'rename-in') git(wt, 'mv', `${RULES_PATH}.old`, RULES_PATH);
+    git(wt, 'add', '-A'); git(wt, 'commit', '-qm', kind);
+    const head = git(wt, 'rev-parse', 'HEAD');
+    assert.ok(git(wt, 'diff', '--name-only', '--no-renames', base, head).split('\n').includes(RULES_PATH), kind);
+    const source = path.join(f.root, 'input.json');
+    fs.writeFileSync(source, JSON.stringify({ issue: 648, task: 'i648', branch: 'test', head, mainTip: base, mergeBase: base,
+      integrity: 'none', byType: [], notVerified: ['none'],
+      commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9',
+      gates: names.map(name => ({ name, command: name, exitCode: 0,
+        ...(name === 'apptests' ? { keyLine: 'apptests=skip (no App-facing change)' } : {}) })) }));
+    const refused = run('node', [evidence, 'record', source], wt);
+    assert.notEqual(refused.status, 0, kind);
+    assert.match(refused.stderr, /App scope skip.*rules file/i, kind);
+  }
+});
+
+test('D07 same pinned pair forces all three public entries and refuses ordinary and linked App skips', t => {
+  ensureReuseToolchain(t);
+  const f = fixture(t), wt = f.worktree('648-same-pair');
+  fs.writeFileSync(path.join(wt, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
+  const target = path.join(wt, RULES_PATH);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, '{"version":1,"rules":[]}\n');
+  git(wt, 'add', 'sample.test.swift', RULES_PATH);
+  git(wt, 'commit', '-qm', 'rules-only rebase result');
+  const head = git(wt, 'rev-parse', 'HEAD'), mainTip = git(wt, 'rev-parse', 'origin/main');
+  const mergeBase = git(wt, 'merge-base', mainTip, head);
+  assert.equal(mergeBase, mainTip);
+  const diff = run('git', ['diff', '--name-only', '-z', '--no-renames', mergeBase, head], wt);
+  assert.equal(diff.status, 0, diff.stderr);
+  assert.equal(diff.stdout, `${RULES_PATH}\0`, 'the same pinned pair contains only the rules path');
+  const diffFile = path.join(f.root, 'same-pair.nul');
+  fs.writeFileSync(diffFile, diff.stdout);
+  const delegator = fileURLToPath(new URL('../../mado-delegator/scripts/', import.meta.url));
+  const selected = run('node', [path.join(delegator, 'owner-gates-tools.mjs'), 'select', diffFile], wt);
+  assert.equal(selected.status, 0, selected.stderr);
+  assert.match(selected.stdout, /^rules=1$/m, 'local full gates must select App tests');
+  const hosted = run('node', [path.join(delegator, 'hosted-preaudit.mjs'), 'app-facing',
+    '--worktree', wt, '--base', mergeBase, '--main-tip', mainTip, '--head', head], wt);
+  assert.equal(hosted.status, 0, hosted.stderr);
+  assert.equal(hosted.stdout, 'app-facing=yes\n');
+
+  const clean = names.map(name => ({ name, command: name, exitCode: 0 }));
+  const skip = clean.map(g => g.name === 'apptests'
+    ? { ...g, keyLine: 'apptests=skip (no App-facing change)' } : g);
+  const source = path.join(f.root, 'same-pair-input.json');
+  const data = { issue: 648, task: 'i648', branch: 'test', head, mainTip, mergeBase,
+    integrity: 'none', byType: [], notVerified: ['none'],
+    commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: skip };
+  const record = value => {
+    fs.writeFileSync(source, JSON.stringify(value));
+    return run('node', [evidence, 'record', source], wt);
+  };
+  for (const value of [data, { ...data, base: mergeBase, link: {
+    oldBase: mergeBase, oldHead: mergeBase, newBase: mergeBase, newHead: head } }]) {
+    const refused = record(value);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /App scope skip.*rules file/i);
+  }
+  const saved = f.record(wt, undefined, 'apptests=0');
+  for (const linked of [false, true]) {
+    const forged = JSON.parse(fs.readFileSync(saved.file, 'utf8'));
+    forged.gates = skip;
+    if (linked) forged.link = { oldBase: mergeBase, oldHead: mergeBase, newBase: mergeBase, newHead: head };
+    fs.writeFileSync(saved.file, JSON.stringify(forged));
+    const refused = f.check(wt, head);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /App scope skip.*rules file/i);
+  }
 });
 
 test('#1210 a pinned range survives unrelated main movement and rejects a hidden App prefix', t => {
@@ -177,6 +484,7 @@ test('#1210 linked reuse checks on a head with range support, but a forged link 
     fs.mkdirSync(path.dirname(path.join(wt, rel)), { recursive: true });
     fs.copyFileSync(path.join(verifyScripts, name), path.join(wt, rel));
   }
+  fs.copyFileSync(path.join(verifyScripts, 'app-facing-rules.mjs'), path.join(wt, '.agents/skills/mado-verify/scripts/app-facing-rules.mjs'));
   for (const name of ['rebase-verify.sh', 'rebase-verify-tree.py', 'scan-conflict-markers.py']) {
     const rel = `.agents/skills/mado-delegator/scripts/${name}`;
     fs.mkdirSync(path.dirname(path.join(wt, rel)), { recursive: true });

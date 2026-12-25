@@ -66,7 +66,17 @@ test('D06 policy at two commits: old, new, both and neither match the union', t 
     assert.equal(verdict.mustRun, mustRun, paths.join(','));
     assert.equal(verdict.cannotSkip, mustRun, paths.join(','));
   }
-  assert.equal(decide(f, [RULES_PATH]).mustRun, false, 'D07 owns rule-file changes');
+  assert.equal(decide(f, [RULES_PATH]).mustRun, true, 'D07 overrides either ordinary rule set');
+});
+
+test('D07 exact rules path forces a run even when both policies are empty or exclude themselves', t => {
+  const f = repo(t, rules(), '{\n  "version": 1,\n  "rules": []\n}\n');
+  const forced = decide(f, [RULES_PATH]);
+  assert.equal(forced.mustRun, true);
+  assert.equal(forced.cannotSkip, true);
+  assert.equal(decide(f, ['docs/readme.md']).mustRun, false);
+  assert.equal(decide(f, ['Packages/MadoKit/Sources/MadoCore/A.swift']).mustRun, false);
+  assert.equal(decide(f, [`${RULES_PATH}.bak`]).mustRun, false);
 });
 
 test('D06 policy at two commits: exact legacy declaration and renamed skill directory', t => {

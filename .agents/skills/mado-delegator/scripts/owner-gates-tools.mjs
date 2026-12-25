@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { skippable } from '../../../../scripts/ci/native-inputs.mjs';
 import { failingTestInDiff, nodeLaneRequired, parseNulPaths } from '../../mado-verify/scripts/gate-policy.mjs';
+import { RULES_PATH } from '../../mado-verify/scripts/app-facing-rules.mjs';
 
 // CI's classifier remains the one definition of native inputs. Optional Node suites
 // are skipped only for paths this reviewed set does not read.
@@ -530,6 +531,7 @@ async function main() {
     const files = parseNulPaths(fs.readFileSync(args[0], 'utf8'));
     const choice = selectSuites(files);
     for (const [key, value] of Object.entries(choice)) console.log(`${key}=${value ? 1 : 0}`);
+    console.log(`rules=${files.includes(RULES_PATH) ? 1 : 0}`);
   } else if (cmd === 'fact') {
     const [lane, code, log, diff] = args;
     console.log(failureFact(lane, Number(code), fs.readFileSync(log, 'utf8'), parseNulPaths(fs.readFileSync(diff, 'utf8'))));

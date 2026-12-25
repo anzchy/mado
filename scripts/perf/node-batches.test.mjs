@@ -323,6 +323,7 @@ function gitFixture() {
     '.agents/skills/mado-delegator/scripts/owner-gates-tools.mjs',
     '.agents/skills/mado-delegator/scripts/node-lane-exceptions.json',
     '.agents/skills/mado-verify/scripts/gate-policy.mjs',
+    '.agents/skills/mado-verify/scripts/app-facing-rules.mjs',
   ]) copy(file);
   for (const file of ['scripts/perf/node-timing.mjs', 'scripts/perf/node-timing-reporter.mjs'])
     if (existsSync(path.join(sourceRoot, file))) copy(file);

@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   root, immutableExecutable, fixture
 } from './owner-gates.helpers.mjs';
+import { RULES_PATH } from '../../mado-verify/scripts/app-facing-rules.mjs';
 
 test('owner node lane runs the name-check tests required by CI', t => {
   const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
@@ -24,6 +25,18 @@ test('#1210 full gate summary pins three full commit IDs before suite selection'
   assert.equal(f.result.status, 0, f.result.stderr);
   for (const key of ['main-tip', 'merge-base', 'head']) assert.match(f.summary, new RegExp(`^${key}=[0-9a-f]{40}$`, 'm'));
   assert.match(f.summary, /^base=[0-9a-f]{40}$/m);
+});
+
+test('D07 rules-only diff runs the retained App group through owner-gates selection', t => {
+  const forced = fixture(t, 'pass', 2, true, { diff: RULES_PATH });
+  assert.equal(forced.result.status, 0, forced.result.stderr);
+  assert.match(forced.summary, /^apptests-retained=0 2\/0$/m);
+  assert.doesNotMatch(forced.summary, /^apptests=skip /m);
+  for (const file of ['docs/x.md', 'Packages/MadoKit/Sources/MadoCore/A.swift']) {
+    const ordinary = fixture(t, 'pass', 2, true, { diff: file });
+    assert.equal(ordinary.result.status, 0, ordinary.result.stderr);
+    assert.match(ordinary.summary, /^apptests=skip \(no App-facing change\)$/m);
+  }
 });
 
 test('#1210 default origin/main resolves the same complete range as an explicit main snapshot', t => {

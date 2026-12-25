@@ -24,6 +24,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RULES_PATH } from '../../mado-verify/scripts/app-facing-rules.mjs';
 import { resolveVerificationRange, validateVerificationRange } from '../../mado-verify/scripts/verification-range.mjs';
 
 export const EXIT = Object.freeze({ green: 0, red: 1, usage: 2, notCounted: 3 });
@@ -264,8 +265,8 @@ export function main(argv = process.argv.slice(2), { stdout = t => process.stdou
         ? validateVerificationRange({ worktree: o.worktree, mainTip: o['main-tip'], mergeBase: o.base, head: o.head })
         : resolveVerificationRange({ worktree: o.worktree, head: o.head });
       if (range.mergeBase !== o.base) throw new Error(`merge-base(mainTip, head) is ${range.mergeBase}, not ${o.base}; pass the pinned --main-tip`);
-      const files = git(o.worktree, ['diff', '--name-only', '-z', range.mergeBase, range.head]).split('\0').filter(Boolean);
-      stdout(`app-facing=${isAppFacing(files) ? 'yes' : 'no'}\n`);
+      const files = git(o.worktree, ['diff', '--name-only', '-z', '--no-renames', range.mergeBase, range.head]).split('\0').filter(Boolean);
+      stdout(`app-facing=${files.includes(RULES_PATH) || isAppFacing(files) ? 'yes' : 'no'}\n`);
       return 0;
     }
     if (mode === 'evaluate') {
