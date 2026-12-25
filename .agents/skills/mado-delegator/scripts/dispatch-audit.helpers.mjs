@@ -209,8 +209,8 @@ export const refusedAfterRead = (t, opus, { env, bound, label, status = null, st
 // #1232: refusedNoContext on a run in which a screen read and the agent status finished (see refusedAfterRead).
 // Returns the run, the reason and the bound that reason names.
 export const refusedNoContextAfterRead = (t, opus, { env, bound, label, words = [] }) => {
-  const run = opusOnly(t, opus, env);
-  return { run, bound, reason: refusedNoContext(run, bound, label, ...words) };
+  const done = refusedAfterRead(t, opus, { env, bound, label, status: 'any' });
+  return { run: done.run, bound: done.bound, reason: refusedNoContext(done.run, done.bound, label, ...words) };
 };
 
 // #1020 (owner 2026-12-05 「批准建 --adopt 小票」): when the delegator sent an audit prompt by hand, `dispatch-audit.sh
