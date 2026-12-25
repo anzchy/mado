@@ -245,6 +245,18 @@ export function precheckNodeFiles(root, changedFiles, exceptions = readException
   if (!files.length) throw new Error('node lane matched no test files');
   for (const scan of SOURCE_SCANS) if (!files.includes(scan)) throw new Error(`missing source scan: ${scan}`);
   const changed = [...new Set(changedFiles)].sort();
+  const tracked = spawnSync('git', ['-C', root, 'ls-files', '-z'], {encoding:'utf8', maxBuffer:4 * 1024 * 1024});
+  const walk = dir => fs.readdirSync(path.join(root, dir), {withFileTypes:true}).flatMap(entry => {
+    const file = path.posix.join(dir, entry.name);
+    return entry.isDirectory() ? walk(file) : entry.isFile() ? [file] : [];
+  });
+  const paths = tracked.status === 0 ? tracked.stdout.split('\0').filter(Boolean) : walk('');
+  const basenameCounts = new Map();
+  for (const file of new Set([...paths, ...changed])) {
+    const name = path.posix.basename(file);
+    basenameCounts.set(name, (basenameCounts.get(name) ?? 0) + 1);
+  }
+  const component = (body, name) => new RegExp(`(?:^|[^A-Za-z0-9._-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^A-Za-z0-9._-])`).test(body);
   const source = new Map();
   const read = file => {
     if (!source.has(file)) source.set(file, fs.readFileSync(path.join(root, file), 'utf8'));
@@ -278,11 +290,38 @@ export function precheckNodeFiles(root, changedFiles, exceptions = readException
     };
     return visit(file);
   };
+  // A test may build a path from a directory constant and a separate basename.
+  // Shared basenames require the parent component too, avoiding broad SKILL.md/README.md matches.
+  const nameReferences = (file, target) => {
+    const name = path.posix.basename(target), parent = path.posix.basename(path.posix.dirname(target));
+    const seen = new Set();
+    const visit = current => {
+      if (seen.has(current)) return false;
+      seen.add(current);
+      let body;
+      try { body = read(current); } catch { throw new Error(`cannot read Node dependency: ${current}`); }
+      if (component(body, name) && ((basenameCounts.get(name) ?? 0) === 1 || (parent !== '.' && component(body, parent)))) return true;
+      const imports = /(?:\bimport\s*(?:[^'";\n]*?\s+from\s*)?|\bexport\s+[^'";\n]*?\s+from\s*|\brequire\s*\(\s*)['"](\.[^'"]+)['"]/g;
+      for (const match of body.matchAll(imports)) {
+        const relative = path.posix.normalize(path.posix.join(path.posix.dirname(current), match[1]));
+        if (relative.startsWith('../') || path.posix.isAbsolute(relative)) continue;
+        const candidates = path.posix.extname(relative) ? [relative] : [relative, `${relative}.mjs`, `${relative}.js`, `${relative}.cjs`, `${relative}/index.mjs`];
+        for (const dependency of candidates) {
+          if (fs.existsSync(path.join(root, dependency)) && visit(dependency)) return true;
+        }
+      }
+      return false;
+    };
+    return visit(file);
+  };
   const selected = [];
   for (const file of files.slice().sort()) {
     const reasons = [];
     if (changed.includes(file)) reasons.push('changed test');
-    for (const target of changed) if (references(file, target)) reasons.push(`references ${target}`);
+    for (const target of changed) {
+      if (references(file, target)) reasons.push(`references ${target}`);
+      else if (nameReferences(file, target)) reasons.push(`name match ${target}`);
+    }
     if (SOURCE_SCANS.includes(file)) reasons.push('repo-wide scan');
     if (reasons.length) selected.push({file, reasons});
   }

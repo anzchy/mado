@@ -170,6 +170,25 @@ test('1217 relative script text selects a test without an import statement', t =
     [`references ${changed}`]);
 });
 
+test('1217 fix1 basename components select split paths without matching unrelated names', t => {
+  const changed = '.agents/skills/mado-delegator/references/templates/brief-template.md';
+  const dir = nodeTree(t, {
+    'scripts/ci/for-where-ban.test.mjs': '',
+    'scripts/name-checks/module-name.test.mjs': '',
+    [changed]: '',
+    'docs/other/brief-template.md': '',
+    'scripts/agents/lifecycle-checklist-refs.test.mjs':
+      "const templates = '.agents/skills/mado-delegator/references/templates';\nconst briefTemplate = `${templates}/brief-template.md`;",
+    'scripts/agents/unrelated.test.mjs': "const name = 'brief-template.md'; const dir = 'docs/other';",
+    'scripts/agents/longer.test.mjs': "const name = 'extra-brief-template.md'; const dir = 'templates';",
+  });
+  const result = precheckNodeFiles(dir, [changed], []);
+  const selected = new Map(result.selected.map(item => [item.file, item.reasons]));
+  assert.deepEqual(selected.get('scripts/agents/lifecycle-checklist-refs.test.mjs'), [`name match ${changed}`]);
+  assert.equal(selected.has('scripts/agents/unrelated.test.mjs'), false);
+  assert.equal(selected.has('scripts/agents/longer.test.mjs'), false);
+});
+
 test('1217 Node-needed selection refuses an empty candidate set or missing repo scan', t => {
   const empty = nodeTree(t, {});
   assert.throws(() => precheckNodeFiles(empty, ['scripts/new.mjs'], []), /node lane matched no test files/);
