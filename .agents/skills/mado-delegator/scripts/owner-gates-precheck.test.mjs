@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { spawn, spawnSync } from 'node:child_process';
 import { root, fixture } from './owner-gates.helpers.mjs';
 
 const run = (t, mode = 'pass', covered = 2, options = {}) => {
@@ -11,6 +13,38 @@ const run = (t, mode = 'pass', covered = 2, options = {}) => {
   const summary = fs.existsSync(summaryPath) ? fs.readFileSync(summaryPath, 'utf8') : f.summary;
   return { ...f, summary };
 };
+
+test('1198 precheck refuses a foreign script with the full-run identity reason before lanes', t => {
+  const foreign = path.join(root, '.agents/skills/mado-delegator/scripts/owner-gates.sh');
+  const options = { env: { OWNER: foreign } };
+  const quick = run(t, 'pass', 2, options);
+  const full = fixture(t, 'pass', 2, true, options);
+  assert.equal(quick.result.status, 2, quick.result.stderr);
+  assert.equal(full.result.status, 2, full.result.stderr);
+  assert.equal(quick.summary, full.summary);
+  assert.match(quick.summary, /^refused: preflight: script is not the gated worktree copy$/m);
+  assert.deepEqual(fs.readdirSync(quick.out), ['run-precheck-summary.txt']);
+});
+
+test('1198 precheck refuses an orphaned lock with the full-run reason before lanes', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'precheck-orphan-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const lock = path.join(dir, 'heavy.lock');
+  const child = spawn('/usr/bin/python3', ['-c', 'import fcntl,sys,time; f=open(sys.argv[1],"w"); fcntl.flock(f,fcntl.LOCK_EX); print("READY",flush=True); time.sleep(10)', lock], {stdio:['ignore','pipe','pipe']});
+  t.after(() => child.kill());
+  await once(child.stdout, 'data');
+  const owner = fs.readFileSync(new URL('./fixtures/guardian.owner', import.meta.url), 'utf8')
+    .replace(/^pid=\d+$/m, `pid=${child.pid}`).replace(/^supervisor=\d+$/m, 'supervisor=999999');
+  fs.writeFileSync(`${lock}.guardian-orphan.owner`, owner);
+  const options = { env: { MADO_HEAVY_LOCK: lock } };
+  const quick = run(t, 'pass', 2, options);
+  const full = fixture(t, 'pass', 2, true, options);
+  assert.equal(quick.result.status, 2, quick.result.stderr);
+  assert.equal(full.result.status, 2, full.result.stderr);
+  assert.equal(quick.summary, full.summary);
+  assert.match(quick.summary, new RegExp(`^refused: preflight: heavy-lock holder=${child.pid} supervisor=dead$`, 'm'));
+  assert.deepEqual(fs.readdirSync(quick.out), ['run-precheck-summary.txt']);
+});
 
 test('pre-check runs the package and coverage lanes for a tooling-only diff, with no other lane artifacts', t => {
   const f = run(t, 'pass', 2, { diff: '.agents/skills/mado-delegator/scripts/owner-gates.sh' });

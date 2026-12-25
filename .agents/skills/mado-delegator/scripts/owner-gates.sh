@@ -156,15 +156,17 @@ role_env=${OWNER_GATES_ROLE:-}
 hl=$wt/scripts/heavy-lock.sh
 export MADO_HEAVY_LOCK_WAIT_SECS=${MADO_HEAVY_LOCK_WAIT_SECS:-3600}
 diff_file='' preflight=''
+preflight_args=()
+(( precheck )) && preflight_args=(--precheck)
+# Both modes refuse a foreign script and an orphaned holder before inspecting the range.
+preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0" "${preflight_args[@]}")
+if (( $? != 0 )); then
+  echo "refused: $preflight" >| "$s" || summary_error
+  exit 2
+fi
 if (( precheck )); then
   native=1
 else
-  # Preserve the preflight refusal for a script run from another checkout before inspecting its range.
-  preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0")
-  if (( $? != 0 )); then
-    echo "refused: $preflight" >| "$s" || summary_error
-    exit 2
-  fi
   head_sha=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || refuse 'cannot resolve head commit'
   main_tip=$(git rev-parse --verify "${base}^{commit}" 2>/dev/null) || refuse "cannot resolve main snapshot $base"
   [[ $head_sha =~ '^[0-9a-f]{40}$' && $main_tip =~ '^[0-9a-f]{40}$' ]] || refuse 'head and main snapshot must be full commit IDs'

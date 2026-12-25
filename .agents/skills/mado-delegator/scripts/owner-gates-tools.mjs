@@ -86,10 +86,10 @@ export function rerunPlan(output, diffFiles, root) {
   return {rerun: true, reason: null, files: [...new Set(tests.map(t => t.file))].sort(), tests};
 }
 
-export function preflight({ scriptsOwn, nodeModules, playwright, holder }) {
+export function preflight({ scriptsOwn, nodeModules, playwright, holder, requirePrereqs = true }) {
   if (!scriptsOwn) return 'script is not the gated worktree copy';
-  if (!nodeModules) return 'missing node_modules; run npm ci --ignore-scripts';
-  if (!playwright) return 'missing Playwright Chromium; run npx playwright install chromium';
+  if (requirePrereqs && !nodeModules) return 'missing node_modules; run npm ci --ignore-scripts';
+  if (requirePrereqs && !playwright) return 'missing Playwright Chromium; run npx playwright install chromium';
   if (holder?.orphaned) return `heavy-lock holder=${holder.pid ?? 'unknown'} supervisor=dead`;
   return null;
 }
@@ -543,7 +543,7 @@ async function main() {
     for (const file of plan.files) console.log(`file ${file}`);
     for (const t of plan.tests) console.log(`test ${t.file} :: ${t.name}`);
   } else if (cmd === 'preflight') {
-    const [wt, script] = args;
+    const [wt, script, mode] = args;
     let own = false;
     try { own = fs.realpathSync(script) === fs.realpathSync(path.join(wt, '.agents/skills/mado-delegator/scripts/owner-gates.sh')); }
     catch { own = false; }
@@ -557,7 +557,7 @@ async function main() {
     const lock = process.env.MADO_HEAVY_LOCK ?? path.join(process.env.HOME, '.mado/locks/heavy.lock');
     const inspected = inspectLock(lock);
     const reason = preflight({scriptsOwn:own, nodeModules:fs.existsSync(path.join(wt, 'node_modules')),
-      playwright, holder:inspected.holder});
+      playwright, holder:inspected.holder, requirePrereqs:mode !== '--precheck'});
     if (reason) { console.log(`preflight: ${reason}`); process.exitCode = 2; }
     else {
       if (inspected.staleRecords) console.log(`preflight: stale-owner-records=${inspected.staleRecords}`);
