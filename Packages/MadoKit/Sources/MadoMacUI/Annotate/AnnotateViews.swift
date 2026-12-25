@@ -144,29 +144,49 @@ public enum AnnotatePaint {
     /// Page 39's press: pressed while the pointer is inside, rest while it is dragged out, pressed again when it comes
     /// back; the action runs only on a release inside. Our own loop, so the highlight the strip paints is the one it
     /// tracks; the confirmation's buttons share it and keep AppKit's own highlight.
+    ///
+    /// #1220 fix1: the loop waits in slices of `trackingSlice`. The press ends without an action once it can no longer
+    /// hold (the button left the window it was pressed in, that window was ordered out, the button was disabled or
+    /// hidden), checked on every event including the release, or on an empty wait once the left button is physically
+    /// up (a lost mouse-up). A release already queued is pulled before that check, so it wins.
     override func mouseDown(with event: NSEvent) {
         guard isEnabled, let window else { return }
+        let shown = window.isVisible
         isHighlighted = true
-        while let next = nextTrackedEvent(window) {
+        defer {
+            isHighlighted = false
+            refreshHover()
+        }
+        while true {
+            guard let next = nextTrackedEvent(window) else {
+                guard pressHolds(in: window, shown: shown), leftButtonDown() else { return }
+                continue
+            }
             trackingObserver?(next)
+            guard pressHolds(in: window, shown: shown) else { return }
             let inside = isMousePoint(convert(next.locationInWindow, from: nil), in: bounds)
             if next.type == .leftMouseUp {
                 isHighlighted = false
                 if inside { sendAction(action, to: target) }
-                break
+                return
             }
             isHighlighted = inside
             // The exit AppKit queues stays behind the drag filter until the release, so hover follows the drag here.
             if paintsStates { hovered = inside }
         }
-        isHighlighted = false
-        refreshHover()
+    }
+
+    /// The press can still end in an action: the button is in the window it was pressed in, that window is still
+    /// ordered in (a window never ordered in, as in tests, is not judged on it), and the button is enabled and shown.
+    private func pressHolds(in pressed: NSWindow, shown: Bool) -> Bool {
+        window === pressed && (!shown || pressed.isVisible) && isEnabled && !isHiddenOrHasHiddenAncestor
     }
 
     private func nextTrackedEvent(_ window: NSWindow) -> NSEvent? {
         if let nextTrackingEvent { return nextTrackingEvent(window) }
-        return window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: trackingDeadline, inMode: trackingMode,
-                                dequeue: true)
+        return window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp],
+                                until: min(trackingDeadline, Date(timeIntervalSinceNow: trackingSlice)),
+                                inMode: trackingMode, dequeue: true)
     }
 
     func refreshTitle() {
