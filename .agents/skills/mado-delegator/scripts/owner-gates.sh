@@ -164,10 +164,7 @@ if (( $? != 0 )); then
   echo "refused: $preflight" >| "$s" || summary_error
   exit 2
 fi
-if (( precheck )); then
-  native=1
-else
-  head_sha=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || refuse 'cannot resolve head commit'
+head_sha=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || refuse 'cannot resolve head commit'
   main_tip=$(git rev-parse --verify "${base}^{commit}" 2>/dev/null) || refuse "cannot resolve main snapshot $base"
   [[ $head_sha =~ '^[0-9a-f]{40}$' && $main_tip =~ '^[0-9a-f]{40}$' ]] || refuse 'head and main snapshot must be full commit IDs'
   git merge-base --is-ancestor "$main_tip" refs/remotes/origin/main >/dev/null 2>&1 || refuse 'main snapshot is not traceable to origin/main'
@@ -187,7 +184,6 @@ else
   tdd=${${(M)${(f)selection}:#tdd=*}#tdd=}
   node_selected=${selection_lines[4]#node=}
   rules_changed=${selection_lines[5]#rules=}
-fi
 # #760: machine facts before any lane. Over a threshold (OWNER_GATES_MAX_LOAD, OWNER_GATES_MIN_MEM_FREE,
 # OWNER_GATES_MAX_PRESSURE; defaults in owner-gates-tools.mjs) the run is refused with exit 2: no evidence, not a red lane.
 # Facts that cannot be read are noted in the summary and never refuse.
@@ -234,12 +230,13 @@ node_version_lines() {
   return 0
 }
 echo "head=$(git rev-parse HEAD)" >| $s || summary_error
-if (( ! precheck )); then
-  print -r -- "main-tip=$main_tip" >> $s || summary_error
-  print -r -- "merge-base=$mb" >> $s || summary_error
-  print -r -- "base=$mb" >> $s || summary_error
+print -r -- "main-tip=$main_tip" >> $s || summary_error
+print -r -- "merge-base=$mb" >> $s || summary_error
+print -r -- "base=$mb" >> $s || summary_error
+if (( precheck )); then
+  echo 'mode=precheck' >> $s || summary_error
+  echo "precheck-selection=native=$native node=$node_selected (same select as full run; partial lanes only)" >> $s || summary_error
 fi
-if (( precheck )); then echo 'mode=precheck' >> $s || summary_error; fi
 echo "role=$role" >> $s || summary_error
 # #898 fix2 (opus L-new-1): the default stays delegator (#892); this line says whether --role was passed, so a run without
 # --role (anyone's) is visibly not a `--role delegator` run. Only the delegator's own run is binding.
@@ -279,7 +276,7 @@ awk '/^Uncovered locations:/{section=1;next} /^Large LLVM counters/{section=0} s
 echo >> $s || summary_error
 fi
 if (( precheck )); then
-  grep -E 'Test run with .* tests' "$o/$p-swift.log" | tail -1 >> "$s" || true
+  if (( native )); then grep -E 'Test run with .* tests' "$o/$p-swift.log" | tail -1 >> "$s" || true; fi
   echo PRECHECK_DONE >> "$s" || summary_error
   cat "$s" || summary_error
   exit $failed

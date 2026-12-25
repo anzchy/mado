@@ -8,7 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { root, fixture } from './owner-gates.helpers.mjs';
 
 const run = (t, mode = 'pass', covered = 2, options = {}) => {
-  const f = fixture(t, mode, covered, false, { ...options, args: ['--precheck'] });
+  const f = fixture(t, mode, covered, false, { ...options, args: ['--precheck', ...(options.args ?? [])] });
   const summaryPath = path.join(f.out, 'run-precheck-summary.txt');
   const summary = fs.existsSync(summaryPath) ? fs.readFileSync(summaryPath, 'utf8') : f.summary;
   return { ...f, summary };
@@ -46,20 +46,55 @@ test('1198 precheck refuses an orphaned lock with the full-run reason before lan
   assert.deepEqual(fs.readdirSync(quick.out), ['run-precheck-summary.txt']);
 });
 
-test('pre-check runs the package and coverage lanes for a tooling-only diff, with no other lane artifacts', t => {
+test('1217 precheck skips Swift and coverage for a tooling-only diff', t => {
   const f = run(t, 'pass', 2, { diff: '.agents/skills/mado-delegator/scripts/owner-gates.sh' });
   assert.equal(f.result.status, 0, f.result.stderr);
   assert.match(f.summary, /^mode=precheck$/m);
-  assert.match(f.summary, /^swift=0$/m);
-  assert.match(f.summary, /^lcov=0$/m);
-  assert.match(f.summary, /Package: lines 2\/2; functions 2\/2/);
-  assert.equal(fs.readFileSync(f.marker, 'utf8'), 'evaluate\n');
-  assert.deepEqual(fs.readdirSync(f.out).sort(), ['run-precheck-lcov.log', 'run-precheck-summary.txt', 'run-precheck-swift.log']);
+  assert.match(f.summary, /^swift=skipped \(no native inputs\)$/m);
+  assert.match(f.summary, /^lcov=skipped \(no native inputs\)$/m);
+  assert.equal(fs.existsSync(f.marker), false);
+  assert.equal(fs.existsSync(path.join(f.out, 'run-precheck-swift.log')), false);
+  assert.equal(fs.existsSync(path.join(f.out, 'run-precheck-lcov.log')), false);
   assert.equal(fs.existsSync(f.xcodegenMarker), false);
   assert.equal(fs.existsSync(f.xcodeMarker), false);
-  assert.equal(fs.existsSync(f.nodeRecords), false);
   assert.doesNotMatch(f.summary, /^DONE$/m);
   assert.match(f.summary, /^PRECHECK_DONE$/m);
+});
+
+test('1217 precheck and full implementer run agree on native and node decisions for the same ranges', t => {
+  for (const [diff, swift, node] of [
+    ['docs/notes.md', 'skipped', 'skipped'],
+    ['.agents/skills/mado-delegator/scripts/owner-gates.sh', 'skipped', 'run'],
+    ['Packages/MadoKit/Sources/MadoCore/Fake.swift', 'run', 'skipped'],
+  ]) {
+    const options = {diff, args: ['--role', 'implementer'], base: 'fixture-base'};
+    const quick = run(t, 'pass', 2, options);
+    const full = fixture(t, 'pass', 2, true, options);
+    assert.equal(quick.result.status, 0, `${diff}: ${quick.result.stderr}`);
+    assert.equal(full.result.status, 0, `${diff}: ${full.result.stderr}`);
+    assert.match(quick.summary, /^main-tip=[0-9a-f]{40}$/m);
+    assert.match(quick.summary, /^merge-base=[0-9a-f]{40}$/m);
+    assert.equal(quick.summary.match(/^main-tip=.+$/m)?.[0], full.summary.match(/^main-tip=.+$/m)?.[0]);
+    assert.equal(quick.summary.match(/^merge-base=.+$/m)?.[0], full.summary.match(/^merge-base=.+$/m)?.[0]);
+    assert.equal(/^swift=skipped/m.test(quick.summary) ? 'skipped' : 'run', swift);
+    assert.equal(/^swift=skipped/m.test(full.summary) ? 'skipped' : 'run', swift);
+    assert.equal(/^node=skipped/m.test(full.summary) ? 'skipped' : 'run', node);
+  }
+});
+
+test('1217 precheck refuses malformed and failed classification before lanes', t => {
+  for (const [env, reason] of [
+    [{SELECT_OUTPUT: 'native=0\nagents=1\ntdd=1\nnode=maybe\nrules=0'}, /invalid suite selection/],
+    [{SELECT_FAIL: '1'}, /cannot classify gated diff/],
+    [{BAD_MAIN_TIP: '1'}, /cannot resolve main snapshot/],
+  ]) {
+    const f = run(t, 'pass', 2, {diff: 'docs/notes.md', env});
+    assert.equal(f.result.status, 2, `${JSON.stringify(env)}: ${f.result.stderr}`);
+    assert.match(f.summary, reason);
+    assert.doesNotMatch(f.summary, /^PRECHECK_DONE$/m);
+    assert.equal(fs.existsSync(f.marker), false);
+    assert.equal(fs.existsSync(f.nodeRecords), false);
+  }
 });
 
 test('pre-check reports a failed Swift run and does not reuse old coverage', t => {
