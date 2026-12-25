@@ -42,6 +42,18 @@ private struct Issue1220Snapshot: Equatable {
     }
 }
 
+/// What a refused 完成 must leave untouched with the text editor open (fix1 F1).
+private struct Issue1220EditorSnapshot: Equatable {
+    let base: Issue1220Snapshot, editing: Bool, editorText: String?, editingMark: Int?
+    @MainActor init(_ context: Issue690Context) throws {
+        base = Issue1220Snapshot(context)
+        let overlay = try context.overlay()
+        editing = overlay.isEditingText
+        editorText = overlay.textEditor?.stringValue
+        editingMark = overlay.editingMark
+    }
+}
+
 extension Issue690Context {
     func done() throws { try strip().button(.done).performClick(nil) }
 }
@@ -227,5 +239,54 @@ extension Issue690Context {
         #expect(Issue1220Snapshot(context) == saving, "refused while a save is in flight: nothing changed")
         gate.open()
         #expect(await issue690Eventually { context.ui.saved.count == 1 })
+    }
+    /// F (fix1 F1): 完成 refused while a save is in flight, and while a leave prompt is open, with the text editor
+    /// holding typed text: document, undo, the editor and its text, and the pending crop all unchanged. With nothing
+    /// pending, 完成 commits the typed text and asks once.
+    @Test(.timeLimit(.minutes(3))) func issue1220Fix1DoneRefusedKeepsTheOpenTextEditor() async throws {
+        let context = try await Issue690Context(size: page39Size)
+        defer { context.close() }
+        let controller = try await context.open()
+        let window = try #require(controller.window)
+        controller.enterAnnotateMode()
+        context.ui.answer = nil
+        try context.key("r", code: 15)
+        try context.drag(from: CGPoint(x: 400, y: 500), to: CGPoint(x: 500, y: 600))
+        // While a save is in flight
+        let gate = Issue1220FlattenGate()
+        controller.annotateFlatten = gate.flatten
+        controller.saveAnnotatedCopy()
+        #expect(await issue690Eventually { gate.entered == 1 })
+        try context.key("t", code: 17)
+        try context.click(CGPoint(x: 600, y: 400))
+        try context.type("Hi")
+        // A pending crop needs the crop tool and typing the text tool (a tool change ends the other), so here the
+        // pending crop is none and must stay none; E (4.12) holds a pending crop through a refused click.
+        let saving = try Issue1220EditorSnapshot(context)
+        #expect(saving.editing && saving.editorText == "Hi" && saving.base.pendingCrop == nil, "set up: \(saving)")
+        try context.done()
+        #expect(try Issue1220EditorSnapshot(context) == saving, "refused while saving: nothing changed")
+        gate.open()
+        #expect(await issue690Eventually { context.ui.saved.count == 1 })
+        // While a leave prompt is open
+        #expect(!controller.windowShouldClose(window))
+        #expect(context.ui.asked.last == .closeWindow && context.ui.pending != nil, "the close prompt is open")
+        try context.key("t", code: 17)
+        try context.click(CGPoint(x: 300, y: 300))
+        try context.type("Yo")
+        let pending = try Issue1220EditorSnapshot(context)
+        #expect(pending.editing && pending.editorText == "Yo", "set up: \(pending)")
+        try context.done()
+        #expect(try Issue1220EditorSnapshot(context) == pending, "refused while a leave is pending: nothing changed")
+        context.ui.pending?(.cancel)
+        context.ui.pending = nil
+        // Nothing pending: committed, then one prompt
+        context.ui.answer = .cancel
+        let asked = context.ui.asked.count
+        let marks = context.marks().count
+        try context.done()
+        #expect(context.marks().contains { $0.text == "Yo" } && context.marks().count == marks + 1, "committed first")
+        #expect(try !context.overlay().isEditingText)
+        #expect(context.ui.asked.count == asked + 1 && context.ui.asked.last == .escape, "asked once")
     }
 }

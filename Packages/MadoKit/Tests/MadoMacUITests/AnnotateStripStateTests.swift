@@ -63,6 +63,7 @@ private let geometry: [AnnotateStripItem: CGRect] = {
         if inject {
             for item in AnnotateStripItem.allCases {
                 button(item).pointerLocation = { [pointer] in pointer.location }
+                button(item).windowNumberAtPoint = { [unowned window] _ in window.windowNumber }
             }
         }
         container.layoutSubtreeIfNeeded()
@@ -460,10 +461,15 @@ private let pressSamples: [AnnotateStripItem] = [.arrow, .rectangle, .copy, .sav
 }
 
 /// 2.10 (#502).
-@Test(.timeLimit(.minutes(2))) @MainActor func issue1220FocusRingKept() {
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1220FocusConfigurationUnchanged() {
     let host = Host()
     defer { host.close() }
-    for item in AnnotateStripItem.allCases { #expect(host.strip.button(item).focusRingType != .none, "\(item)") }
+    // Only the configuration: the strip buttons refused first responder before #1220 too, so no ring is drawn and
+    // the rendered ring is NOT VERIFIED.
+    for item in AnnotateStripItem.allCases {
+        #expect(host.strip.button(item).focusRingType == .default, "\(item)")
+        #expect(host.strip.button(item).refusesFirstResponder, "\(item)")
+    }
 }
 
 /// 2.11 (law c): no state or title change moves a frame, English and zh-Hans.
@@ -965,9 +971,148 @@ private let pressSamples: [AnnotateStripItem] = [.arrow, .rectangle, .copy, .sav
     #expect(revealed == 1 && closed == 1, "one action each, for the release inside only")
 }
 
+
+// MARK: - Fix round 1 (audit M1, M2)
+
+/// F1 M1: the button leaves its window, the window closes, the button is disabled or hidden mid-press; the release
+/// inside that follows runs nothing and leaves no pressed or hover look. A change seen on an empty wait ends the
+/// press there.
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1220Fix1PressEndsWhenTheButtonCannotBePressed() {
+    let cases: [(String, (Host, AnnotateButton) -> Void)] = [
+        ("detached", { host, _ in host.strip.removeFromSuperview() }),
+        ("window closed", { host, _ in host.window.close() }),
+        ("disabled", { _, b in b.isEnabled = false }),
+        ("hidden", { _, b in b.isHidden = true }),
+    ]
+    for (label, interrupt) in cases {
+        for item: AnnotateStripItem in [.arrow, .save] {
+            for onEmptyWait in [false, true] {
+                let host = Host()
+                defer { host.close() }
+                if label == "window closed" { host.window.orderBack(nil) }
+                let b = host.button(item)
+                host.hover(item)
+                let centre = host.centreInWindow(item)
+                let steps: [NSEvent?] = onEmptyWait ? [nil, host.mouse(.leftMouseUp, centre)]
+                    : [host.mouse(.leftMouseDragged, centre), host.mouse(.leftMouseUp, centre)]
+                let pulled = host.pressScripted(item, steps, before: { if $0 == (onEmptyWait ? 0 : 1) { interrupt(host, b) } })
+                let tag = "\(label) \(item) emptyWait=\(onEmptyWait)"
+                #expect(host.log.isEmpty, "\(tag): \(host.log)")
+                #expect(!b.isHighlighted, "\(tag): pressed look left")
+                if label != "window closed" { #expect(!b.hovered, "\(tag): hover left") }
+                if onEmptyWait { #expect(pulled == 1, "\(tag): ended on the empty wait, pulled \(pulled)") }
+            }
+        }
+    }
+}
+
+/// F1 M1: a lost mouse-up (the button is physically up, nothing queued) ends the press without an action, but only
+/// once the button is up: an empty wait while it is still down keeps the press.
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1220Fix1LostMouseUpEndsWithoutAction() {
+    let host = Host()
+    defer { host.close() }
+    for item: AnnotateStripItem in [.arrow, .save] {
+        let centre = host.centreInWindow(item)
+        let steps: [NSEvent?] = [host.mouse(.leftMouseDragged, centre), nil, nil, host.mouse(.leftMouseUp, centre)]
+        let pulled = host.pressScripted(item, steps, down: { $0 < 3 })
+        #expect(pulled == 3, "\(item): kept through the empty wait while down, ended once up; pulled \(pulled)")
+        #expect(host.log.isEmpty, "\(item): \(host.log)")
+        #expect(!host.button(item).isHighlighted)
+    }
+}
+
+/// F1 M1: a mouse-up already waiting wins over the physical-button check, and a slow press across several empty
+/// waits still gives exactly one action.
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1220Fix1QueuedMouseUpAndSlowPressGiveOneAction() {
+    let host = Host()
+    defer { host.close() }
+    for item: AnnotateStripItem in [.arrow, .save] {
+        let centre = host.centreInWindow(item), outside = host.windowPoint(item, dx: -20)
+        host.log = []
+        var pulled = host.pressScripted(item, [host.mouse(.leftMouseUp, centre)], down: { _ in false })
+        #expect(pulled == 1 && host.log.count == 1, "\(item): queued up while physically up: \(host.log)")
+        host.log = []
+        pulled = host.pressScripted(item, [nil, host.mouse(.leftMouseUp, centre)], down: { $0 < 2 })
+        #expect(pulled == 2 && host.log.count == 1, "\(item): up queued after an empty wait: pulled \(pulled), \(host.log)")
+        host.log = []
+        let slow: [NSEvent?] = [nil, nil, host.mouse(.leftMouseDragged, outside), nil, host.mouse(.leftMouseDragged, centre),
+                                nil, host.mouse(.leftMouseUp, centre)]
+        pulled = host.pressScripted(item, slow)
+        #expect(pulled == slow.count && host.log.count == 1, "\(item): slow press: pulled \(pulled), \(host.log)")
+        #expect(!host.button(item).isHighlighted)
+    }
+}
+
+/// F1 M2: another window on top at the pointer: no hover after a scroll, a re-enable or an enter; uncovered (even
+/// with our window inactive, as in this test) the button under the pointer hovers.
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1220Fix1CoveredWindowShowsNoHover() {
+    let host = Host(CGSize(width: 1280, height: 480))
+    defer { host.close() }
+    let ours = host.window.windowNumber
+    var top = ours + 1
+    for item in AnnotateStripItem.allCases { host.button(item).windowNumberAtPoint = { _ in top } }
+    // Re-enable
+    host.pointer.location = host.centreInWindow(.undo)
+    let undo = host.button(.undo)
+    undo.isEnabled = false
+    undo.isEnabled = true
+    #expect(!undo.hovered, "covered: no hover after a re-enable")
+    // Enter
+    let arrow = host.button(.arrow)
+    host.hover(.arrow)
+    #expect(!arrow.hovered, "covered: no hover on an enter")
+    // Scroll: the selected tool comes under the pointer
+    let clip = host.strip.scrollView.contentView
+    clip.scroll(to: NSPoint(x: 0, y: 34))
+    host.strip.scrollView.reflectScrolledClipView(clip)
+    #expect(AnnotateStripItem.allCases.allSatisfy { !host.button($0).hovered }, "covered: no hover after a scroll")
+    // Uncovered
+    top = ours
+    clip.scroll(to: NSPoint(x: 0, y: 0))
+    host.strip.scrollView.reflectScrolledClipView(clip)
+    #expect(arrow.hovered, "uncovered: the button under the pointer hovers after a scroll")
+    host.pointer.location = host.centreInWindow(.undo)
+    undo.isEnabled = false
+    undo.isEnabled = true
+    #expect(undo.hovered, "uncovered: hover after a re-enable")
+}
+
+/// F1 M2: the default topmost-window provider asks the window server.
+@Test(.timeLimit(.minutes(2))) @MainActor func issue1220Fix1DefaultTopWindowProviderAsksTheWindowServer() {
+    let host = Host(inject: false)
+    defer { host.close() }
+    for point in [NSPoint(x: -19990, y: -19990), NSPoint(x: 10, y: 10)] {
+        #expect(host.button(.arrow).windowNumberAtPoint(point)
+                == NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0), "\(point)")
+    }
+}
 }
 
 // MARK: - Support
+
+/// Drives the button's own loop over `steps` (nil is a wait that timed out empty). `before(i)` runs just before step
+/// i is handed over; `down(pulled)` is the physical left button after `pulled` steps (up once the script is spent).
+/// Returns how many steps the loop pulled.
+extension Host {
+    func pressScripted(_ item: AnnotateStripItem, _ steps: [NSEvent?], down: @escaping (Int) -> Bool = { _ in true },
+                       before: @escaping (Int) -> Void = { _ in }) -> Int {
+        let b = button(item)
+        var pulled = 0
+        b.leftButtonDown = { pulled < steps.count ? down(pulled) : false }
+        b.nextTrackingEvent = { _ in
+            guard pulled < steps.count else { return nil }
+            before(pulled)
+            defer { pulled += 1 }
+            return steps[pulled]
+        }
+        defer {
+            b.nextTrackingEvent = { _ in nil }
+            b.leftButtonDown = { false }
+        }
+        b.mouseDown(with: mouse(.leftMouseDown, centreInWindow(item)))
+        return pulled
+    }
+}
 
 extension Host {
     /// Clears every strip button's dirty flag, so a test sees what an op itself invalidates. No displayIfNeeded first:
