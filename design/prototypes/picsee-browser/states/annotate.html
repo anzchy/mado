@@ -20,15 +20,42 @@
   (#680 r1 decision Q8, r2). The redaction slider carries no numeric range or value: the minimum strength is
   measured by the #693 implementer on test assets and recorded in its acceptance (grilling 5.3). The drawn mosaic
   is illustrative only. In windows too short for the strip it scrolls inside itself (max-height). Buttons do nothing. Radii, shadows and colours use the design tokens.
-  ⌘S follows the #680 decision of 2026-11-13: stay in Annotate Mode on the original and confirm 「已存储为 <name>」 with
-  在访达中显示; the open Preview Set does not change.
+  ⌘S follows the #680 decision of 2026-11-13: stay in Annotate Mode on the original; the open Preview Set does not change.
+  #1219 (spec #1218 from #1204, variant C; owner 「我倾向于都居中，存储没有居中」, 「#1204 选择 C」): 拷贝 and 存储 confirm with
+  the Result HUD, centred in the image area (the window minus the strip's 64 px, 16 px margins), never over the strip.
+  The 已拷贝 HUD is 148×148 and takes no clicks; the 存储 HUD shows ✓, 已存储为, the file name actually written (middle
+  ellipsis when it does not fit; the full name stays in title and aria-label) and 在访达中显示, the HUD's only Tab stop; it is
+  at most 360 wide. Both use the strip's material (panel 72%, the tool blur), --radius-popover and --shadow-soft.
+  Timings (notes, not drawn): the 已拷贝 HUD stays 1.2 s, the 存储 HUD 3 s, counted from success; hover or focus on the
+  存储 HUD keeps it (a HUD appearing under a resting pointer does not). The spinner replaces the pressed button's label
+  after 0.3 s; until the result 拷贝, 存储, 完成, ⌘C, ⌘S and Esc are dropped (not queued, the buttons keep their look) and
+  drawing continues. The HUD fades in and out over --motion-duration-fast with no scale or shift under reduced motion.
+  A new result replaces the HUD; a mark change or leaving removes the 存储 HUD. Esc never goes to the HUD.
+  The old 「已存储为」 top bar (.save-confirmation, #save-confirmation) is no longer an Annotate state; its CSS and markup stay
+  here because the viewer's 导出… (Export) and ⌘S Save Copy confirmation still use it; it is never shown on this page.
   The bare URL is the pinned main case: the rectangle tool active with five marks (two rectangles, an arrow, step 1 and a text mark), light. Sub-cases, by query:
     ?tool=redact         the redaction tool active: options popover left of the strip with 马赛克/实色块, 强度 and the
                          permanent reversibility hint (5.4) with 改用实色块; a mosaic mark over the gate's plaque
     ?tool=redact&style=solid   实色块 chosen: 「纯黑色块，不可还原。」, the plaque covered by a solid box
-    ?saved=1             after ⌘S: 「已存储为 DSC_0342-annotated.jpg」 with 在访达中显示, centred over the image area
+    ?saved=1             after ⌘S: the 存储 HUD (same as ?hud=saved)
+    ?hud=copied          after 拷贝 / ⌘C: the 已拷贝 HUD (#result-hud[data-kind="copied"])
+    ?hud=saved           after 存储 / ⌘S: the 存储 HUD with DSC_0342-annotated.jpg (#result-hud[data-kind="saved"])
+    ?name=long           with ?hud=saved: a long file name, shortened in the middle
+    ?busy=copy           拷贝 busy past 0.3 s: spinner in [data-action="copy"], aria-busy, 「正在拷贝」
+    ?busy=save           存储 busy past 0.3 s: spinner in [data-action="save"], aria-busy, 「正在存储」
+    ?panel=1             存储 will open the save panel (e.g. a single file in a folder Mado cannot write): 「存储…」
+    ?state=hover         the hover fill on four samples: 箭头 (tool), 矩形 (selected tool), 拷贝 (text), 存储 (primary)
+    ?state=pressed       the pressed fill on the same four samples (.is-pressed; live :active uses the same rules)
+    ?state=focus         the focus ring on the same four samples (.is-focus; the app keeps the system ring, #502)
+    ?state=disabled      the disabled look on 撤销, 重做, 拷贝 and 存储 (a swatch: opacity .35)
+    ?window=small        a 440×360 window: the image refits left of the strip; the strip scrolls inside itself
+    ?lang=en             English text buttons (Copy, Save, Save…, Done) and HUD text (Copied, Saved as, Show in Finder)
+    ?motion=reduced      as under Reduce Motion: the spinner stands still (also @media prefers-reduced-motion)
+    ?transparency=reduced  as under Reduce Transparency: the HUD is opaque (also @media prefers-reduced-transparency)
+    ?contrast=more       as under Increase Contrast: opaque HUD with a 1 px border; hover and pressed get a 1 px inner
+                         ring (also @media prefers-contrast: more)
     ?sheet=unsaved       Esc with unsaved marks: the sheet 不存储 / 取消 / 存储
-    ?theme=dark          dark tokens (combines with the others)
+    ?theme=dark          dark tokens (combines with the others; the #1219 parameters combine with each other)
 -->
   <style data-stitch-inlined="_ds/picsee-ui-system/tokens/globals.css">:root{--color-bg: #ffffff;--color-surface: #f6f7fb;--color-panel: #ffffff;--color-text: #1a1a1a;--color-muted: #6b7280;--color-border: color-mix(in srgb, var(--color-text) 10%, transparent);--color-border-subtle: color-mix(in srgb, var(--color-text) 6%, transparent);--color-hover: color-mix(in srgb, var(--color-text) 5%, transparent);--shadow-soft: 0 0 0 0.5px color-mix(in srgb, var(--color-text) 12%, transparent), 0 8px 24px color-mix(in srgb, var(--color-text) 8%, transparent);--color-accent: #2563eb;--color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, transparent);--color-accent-text: color-mix(in srgb, var(--color-accent) 80%, var(--color-text));--color-accent-fill: var(--color-accent);--color-accent-fill-hover: color-mix(in srgb, var(--color-accent) 88%, var(--color-text));--color-tab-active-fill: color-mix(in srgb, var(--color-text) 16%, var(--color-surface));--color-tab-active-accent: var(--color-accent);--tab-active-close-opacity: 0.5;--color-focus-ring: var(--color-accent);--color-danger: #dc2626;--color-danger-soft: color-mix(in srgb, var(--color-danger) 12%, transparent);--color-error-text: #b91c1c;--color-highlight: rgba(255, 85, 130, 0.65);--color-control-border: color-mix(in srgb, var(--color-text) 50%, transparent);--color-editor-bg: #ffffff;--color-code-bg: color-mix(in srgb, var(--color-editor-bg) 94%, var(--color-text));--font-sans: "SF Pro Text", "Avenir Next", "Helvetica Neue", sans-serif;--font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;--title-bar-height: 38px;--traffic-lights-end: 0px;--traffic-lights-clearance: 0px;--traffic-lights-clearance-main: 0px;--sidebar-width: 220px;--sidebar-width-min: 180px;--main-min-width: 320px;--bottom-tabs-height: 36px;--editor-content-width: 780px;--content-padding: 40px;--editor-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;--editor-font-size: 16px;--editor-line-height: 1.6;--color-toggle-track-off: #cccccc;--color-running-fill: #dcfce7;--color-running-text: #16a34a;--color-banner-unsaved: #f59e0b;--color-group-bg: color-mix(in srgb, var(--color-surface) 80%, transparent);--color-input-bg: color-mix(in srgb, var(--color-panel) 90%, transparent);--color-text-secondary: #6b7280;--color-bg-secondary: #f6f7fb;--color-bg-tertiary: #eeeff3;--color-on-accent: #fff;--color-scrim: rgba(15, 23, 42, 0.35);--font-size-ui-sm: 12px;--font-size-ui: 13px;--font-size-ui-lg: 14px;--font-size-title: 16px;--radius-inner: 4px;--radius-control: 6px;--radius-popover: 10px;--motion-duration-fast: 150ms;} @media (prefers-reduced-motion: reduce){:root{--motion-duration-fast: 0ms;}} *{box-sizing: border-box;} html, body, #root{height: 100%;} body{margin: 0;font-family: var(--font-sans);background: var(--color-bg);color: var(--color-text);} body.tauri-macos{--traffic-lights-end: 78px;--traffic-lights-clearance: calc(var(--traffic-lights-end) - 16px);--traffic-lights-clearance-main: calc(var(--traffic-lights-end) + 2px);} a{color: inherit;text-decoration: none;}</style>
   <style data-stitch-inlined="_ds/picsee-ui-system/tokens/light.css">.theme-light{color-scheme: light;--color-bg: #ffffff;--color-surface: #f6f7fb;--color-panel: #ffffff;--color-text: #1a1a1a;--color-muted: #6b7280;--color-border: color-mix(in srgb, var(--color-text) 10%, transparent);--color-border-subtle: color-mix(in srgb, var(--color-text) 6%, transparent);--color-hover: color-mix(in srgb, var(--color-text) 5%, transparent);--shadow-soft: 0 0 0 0.5px color-mix(in srgb, var(--color-text) 12%, transparent), 0 8px 24px color-mix(in srgb, var(--color-text) 8%, transparent);--color-accent: #2563eb;--color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, transparent);--color-accent-text: color-mix(in srgb, var(--color-accent) 80%, var(--color-text));--color-accent-fill: var(--color-accent);--color-accent-fill-hover: color-mix(in srgb, var(--color-accent) 88%, var(--color-text));--color-tab-active-fill: color-mix(in srgb, var(--color-text) 16%, var(--color-surface));--color-tab-active-accent: var(--color-accent);--tab-active-close-opacity: 0.5;--color-danger: #dc2626;--color-danger-soft: color-mix(in srgb, var(--color-danger) 12%, transparent);--color-error-text: #b91c1c;--color-highlight: rgba(255, 85, 130, 0.65);--color-control-border: color-mix(in srgb, var(--color-text) 50%, transparent);--color-editor-bg: #ffffff;--color-code-bg: color-mix(in srgb, var(--color-editor-bg) 94%, var(--color-text));--color-toggle-track-off: #cccccc;--color-running-fill: #dcfce7;--color-running-text: #16a34a;--color-banner-unsaved: #f59e0b;--color-group-bg: color-mix(in srgb, var(--color-surface) 80%, transparent);--color-input-bg: color-mix(in srgb, var(--color-panel) 90%, transparent);--color-text-secondary: var(--color-muted);--color-bg-secondary: var(--color-surface);--color-bg-tertiary: #eeeff3;}</style>
@@ -82,6 +109,27 @@
   .tool:disabled { opacity: .35; }
   .text-button { flex: none; width: 40px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; font-size: var(--font-size-ui-sm); }
   .text-button.primary { background: var(--color-accent-fill); color: var(--color-on-accent); }
+  /* #1219 button states. Live :hover/:active/:focus-visible and the .is-hover/.is-pressed/.is-focus classes that
+     ?state= sets share each rule. Pressed is hover's next step: plain buttons 16% text, filled buttons 76% fill + 24% text (dark: + 24% #000). */
+  .text-button { white-space: nowrap; }
+  .text-button:disabled { opacity: .35; }
+  .tool:hover:not(:disabled):not([aria-pressed="true"]), .tool.is-hover:not(:disabled):not([aria-pressed="true"]),
+  .text-button:hover:not(:disabled):not(.primary), .text-button.is-hover:not(:disabled):not(.primary) { background: var(--color-hover); }
+  .tool[aria-pressed="true"]:hover:not(:disabled), .tool[aria-pressed="true"].is-hover:not(:disabled),
+  .text-button.primary:hover:not(:disabled), .text-button.primary.is-hover:not(:disabled) { background: var(--color-accent-fill-hover); }
+  .tool:active:not(:disabled):not([aria-pressed="true"]), .tool.is-pressed:not(:disabled):not([aria-pressed="true"]),
+  .text-button:active:not(:disabled):not(.primary), .text-button.is-pressed:not(:disabled):not(.primary) { background: color-mix(in srgb, var(--color-text) 16%, transparent); }
+  .tool[aria-pressed="true"]:active:not(:disabled), .tool[aria-pressed="true"].is-pressed:not(:disabled),
+  .text-button.primary:active:not(:disabled), .text-button.primary.is-pressed:not(:disabled) { background: color-mix(in srgb, var(--color-accent-fill) 76%, var(--color-text)); }
+  /* Dark: --color-accent-fill-hover mixes with #000, so pressed takes the same direction one step further; mixing dark's
+     light text would lighten the fill and drop white 12 px text to 4.38:1. */
+  .theme-dark .tool[aria-pressed="true"]:active:not(:disabled), .theme-dark .tool[aria-pressed="true"].is-pressed:not(:disabled),
+  .theme-dark .text-button.primary:active:not(:disabled), .theme-dark .text-button.primary.is-pressed:not(:disabled) { background: color-mix(in srgb, var(--color-accent-fill) 76%, #000); }
+  .tool:focus-visible, .tool.is-focus, .text-button:focus-visible, .text-button.is-focus { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
+  /* Busy past 0.3 s: the label gives way to a 12 px spinner in the button's own colour; the button keeps its size. */
+  .text-button.is-busy { display: grid; place-items: center; cursor: progress; }
+  .spinner { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: annotate-spin .7s linear infinite; }
+  @keyframes annotate-spin { to { transform: rotate(360deg); } }
   /* The tool options popover, left of the strip, its nub at the active tool. */
   .tool-options { position: absolute; z-index: 6; right: 72px; width: 236px; display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius-popover);
                   background: var(--color-panel); box-shadow: var(--shadow-soft); font-size: var(--font-size-ui-sm); }
@@ -95,13 +143,36 @@
   .reversible-hint { margin: 0; line-height: 1.4; color: color-mix(in srgb, var(--color-banner-unsaved) 75%, var(--color-text)); }
   .link { padding: 0; border: 0; background: none; color: var(--color-accent-text); font-size: var(--font-size-ui-sm); }
   .muted { margin: 0; line-height: 1.4; color: var(--color-muted); }
-  /* ⌘S confirmation, centred over the image area (the window minus the strip's 64 px). */
+  /* The viewer's 导出… / ⌘S Save Copy confirmation bar (native AnnotateSaveConfirmationView), centred over the image area
+     (the window minus the strip's 64 px). Not an Annotate state since #1219 (the Result HUD replaced it); kept for the viewer. */
   .save-confirmation { position: absolute; z-index: 8; left: calc((100% - 64px) / 2); top: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
                        padding: 6px 6px 6px 12px; border-radius: var(--radius-popover); background: var(--color-panel); box-shadow: var(--shadow-soft); font-size: var(--font-size-ui-sm); white-space: nowrap; }
   .save-confirmation .ok { display: inline-flex; color: var(--color-running-text); }
   .btn { height: 24px; padding: 0 12px; border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-bg); font-size: var(--font-size-ui-sm); white-space: nowrap; }
   .btn.primary { border: 0; background: var(--color-accent-fill); color: var(--color-on-accent); }
   .icon-only { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: var(--radius-control); background: none; }
+  /* #1219 Result HUD, centred in the image area: the window minus the strip's 64 px, with 16 px margins. */
+  .result-hud { position: absolute; z-index: 9; inset: 16px 80px 16px 16px; margin: auto; width: fit-content; height: fit-content; max-width: 360px;
+                display: grid; justify-items: center; align-content: center; gap: 8px; padding: 20px 24px 16px; border-radius: var(--radius-popover);
+                background: color-mix(in srgb, var(--color-panel) 72%, transparent); backdrop-filter: blur(var(--tool-background-blur)) saturate(var(--tool-background-saturation));
+                box-shadow: var(--shadow-soft); color: var(--color-text); font-size: var(--font-size-ui-lg); font-weight: 500; }
+  .result-hud[data-kind="copied"] { width: 148px; height: 148px; padding: 0; pointer-events: none; }
+  .result-hud .hud-check { width: 44px; height: 44px; }
+  .result-hud .hud-name { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; font-size: var(--font-size-ui-sm); font-weight: 400; }
+  .result-hud .hud-finder { margin-top: 4px; font-weight: 400; }
+  /* Reduce Motion, Reduce Transparency, Increase Contrast; the html[data-*] copies let ?motion= ?transparency= ?contrast= draw them. */
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+  html[data-motion="reduced"] .spinner { animation: none; }
+  @media (prefers-reduced-transparency: reduce) { .result-hud { background: var(--color-panel); backdrop-filter: none; } }
+  html[data-transparency="reduced"] .result-hud { background: var(--color-panel); backdrop-filter: none; }
+  @media (prefers-contrast: more) {
+    .result-hud { background: var(--color-panel); backdrop-filter: none; border: 1px solid var(--color-control-border); }
+    .tool:hover:not(:disabled), .tool:active:not(:disabled), .text-button:hover:not(:disabled), .text-button:active:not(:disabled) { box-shadow: inset 0 0 0 1px var(--color-control-border); }
+  }
+  html[data-contrast="more"] .result-hud { background: var(--color-panel); backdrop-filter: none; border: 1px solid var(--color-control-border); }
+  html[data-contrast="more"] .tool:hover:not(:disabled), html[data-contrast="more"] .tool:active:not(:disabled), html[data-contrast="more"] .tool.is-hover:not(:disabled),
+  html[data-contrast="more"] .tool.is-pressed:not(:disabled), html[data-contrast="more"] .text-button:hover:not(:disabled), html[data-contrast="more"] .text-button:active:not(:disabled),
+  html[data-contrast="more"] .text-button.is-hover:not(:disabled), html[data-contrast="more"] .text-button.is-pressed:not(:disabled) { box-shadow: inset 0 0 0 1px var(--color-control-border); }
   /* Esc with unsaved marks: a sheet from the top of the window. */
   .scrim { position: absolute; inset: 0; z-index: 20; background: var(--color-scrim); }
   .sheet { position: absolute; z-index: 21; left: 50%; top: 0; transform: translateX(-50%); width: 400px; display: grid; gap: 8px; padding: 18px 20px 16px;
@@ -142,13 +213,13 @@
   <button type="button" class="tool" data-tool="crop" aria-label="裁剪" title="裁剪 C" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v16h16M2 6h16v16"/></svg></button>
   <button type="button" class="tool" data-tool="step" aria-label="序号" title="序号 N" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M11 9l1.5-1v8"/></svg></button>
   <span class="hsep" aria-hidden="true"></span>
-  <button type="button" class="tool" aria-label="撤销" title="撤销 ⌘Z"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
-  <button type="button" class="tool" aria-label="重做" title="重做 ⇧⌘Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+  <button type="button" class="tool" data-action="undo" aria-label="撤销" title="撤销 ⌘Z"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+  <button type="button" class="tool" data-action="redo" aria-label="重做" title="重做 ⇧⌘Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
   <span class="hsep" aria-hidden="true"></span>
-  <button type="button" class="text-button" title="拷贝 ⌘C">拷贝</button>
-  <button type="button" class="text-button primary" title="存储 ⌘S">存储</button>
+  <button type="button" class="text-button" data-action="copy" title="拷贝 ⌘C">拷贝</button>
+  <button type="button" class="text-button primary" data-action="save" title="存储 ⌘S">存储</button>
   <span class="hsep" aria-hidden="true"></span>
-  <button type="button" class="text-button" title="完成 Esc">完成</button>
+  <button type="button" class="text-button" data-action="done" title="完成 Esc">完成</button>
 </div>
 
 <div class="tool-options" id="tool-options" role="dialog" aria-label="遮挡选项" hidden>
@@ -166,6 +237,13 @@
   <button type="button" class="icon-only" aria-label="关闭" title="关闭"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
 </div>
 
+<div class="result-hud" id="result-hud" role="status" data-kind="copied" aria-label="已拷贝" hidden>
+  <svg class="hud-check" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>
+  <span class="hud-title">已拷贝</span>
+  <span class="hud-name" hidden></span>
+  <button type="button" class="btn hud-finder" hidden>在访达中显示</button>
+</div>
+
 <div id="unsaved" hidden>
   <div class="scrim"></div>
   <div class="sheet" role="alertdialog" aria-labelledby="unsaved-title">
@@ -175,12 +253,13 @@
   </div>
 </div>
 <script>
-// Static state page. ?tool=redact, ?style=solid, ?saved=1, ?sheet=unsaved and ?theme=dark select a sub-case (see the header comment).
+// Static state page. ?tool=redact, ?style=solid, ?saved=1, ?sheet=unsaved, ?theme=dark and the #1219 parameters select a
+// sub-case (see the header comment).
 (() => {
   const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
   if (q.get('theme') === 'dark') document.documentElement.className = 'theme-dark';
-  if (q.get('saved') === '1') $('save-confirmation').hidden = false;
   if (q.get('sheet') === 'unsaved') $('unsaved').hidden = false;
+  feedback(q, $);
   if (q.get('tool') !== 'redact') return;
   // Redaction: the tool is pressed, the plaque mark becomes a redaction, the popover's nub points at the tool.
   for (const b of document.querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === 'redact'));
@@ -208,5 +287,65 @@
   const top = Math.max(12, Math.min(800 - ph - 12, Math.round(cy - ph / 2)));
   pop.style.top = top + 'px'; pop.style.setProperty('--nub', (cy - top) + 'px');
 })();
+
+// #1219: button states, busy states, Result HUD, 存储…, the small window and the accessibility display settings.
+function feedback(q, $) {
+  const root = document.documentElement, en = q.get('lang') === 'en';
+  const text = en ? { copy: 'Copy', save: 'Save', done: 'Done', copied: 'Copied', saved: 'Saved as', finder: 'Show in Finder', copying: 'Copying', saving: 'Saving' }
+                  : { copy: '拷贝', save: '存储', done: '完成', copied: '已拷贝', saved: '已存储为', finder: '在访达中显示', copying: '正在拷贝', saving: '正在存储' };
+  const button = (action) => document.querySelector(`[data-action="${action}"]`);
+  const keys = { copy: '⌘C', save: '⌘S', done: 'Esc' };
+  const saveLabel = text.save + (q.get('panel') === '1' ? '…' : '');
+  for (const action of ['copy', 'save', 'done']) {
+    const label = action === 'save' ? saveLabel : text[action];
+    button(action).textContent = label; button(action).title = `${label} ${keys[action]}`;
+  }
+  if (q.get('motion') === 'reduced') root.dataset.motion = 'reduced';
+  if (q.get('transparency') === 'reduced') root.dataset.transparency = 'reduced';
+  if (q.get('contrast') === 'more') root.dataset.contrast = 'more';
+  const state = q.get('state');
+  if (['hover', 'pressed', 'focus'].includes(state)) {
+    for (const b of document.querySelectorAll('[data-tool="arrow"], [data-tool="rect"], [data-action="copy"], [data-action="save"]')) b.classList.add(`is-${state}`);
+  }
+  if (state === 'disabled') for (const action of ['undo', 'redo', 'copy', 'save']) button(action).disabled = true;
+  const busy = { copy: text.copying, save: text.saving }[q.get('busy')];
+  if (busy) {
+    const b = button(q.get('busy'));
+    b.classList.add('is-busy'); b.setAttribute('aria-busy', 'true'); b.setAttribute('aria-label', busy);
+    b.replaceChildren(Object.assign(document.createElement('span'), { className: 'spinner' }));
+    b.firstChild.setAttribute('aria-hidden', 'true');
+  }
+  if (q.get('window') === 'small') {
+    // 440×360: refit the image left of the strip (16 px margins) and move the marks with it.
+    const W = 440, H = 360, img = $('annotate-image'), marks = document.querySelector('.marks');
+    for (const e of [root, document.body]) Object.assign(e.style, { width: W + 'px', height: H + 'px' });
+    const aw = W - 64 - 32, ah = H - 32, s = Math.min(aw / 1600, ah / 2400), w = 1600 * s, h = 2400 * s, x = 16 + (aw - w) / 2, y = 16 + (ah - h) / 2;
+    Object.assign(img.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+    const k = 0.32 / s;
+    marks.setAttribute('width', W); marks.setAttribute('height', H);
+    marks.setAttribute('viewBox', `${352 - x * k} ${16 - y * k} ${W * k} ${H * k}`);
+  }
+  const kind = q.get('hud') || (q.get('saved') === '1' ? 'saved' : null);
+  if (kind !== 'copied' && kind !== 'saved') return;
+  const hud = $('result-hud'), title = hud.querySelector('.hud-title'), name = hud.querySelector('.hud-name'), finder = hud.querySelector('.hud-finder');
+  const file = kind === 'saved' && q.get('name') === 'long' ? '2026-12-24 京都伏见稻荷大社 千本鸟居 清晨长曝光 第三组 DSC_0342-annotated.jpg' : 'DSC_0342-annotated.jpg';
+  hud.dataset.kind = kind;
+  title.textContent = kind === 'copied' ? text.copied : text.saved;
+  hud.setAttribute('aria-label', kind === 'copied' ? text.copied : `${text.saved} ${file}`);
+  hud.hidden = false;
+  if (kind === 'copied') return;
+  finder.textContent = text.finder; finder.hidden = false;
+  name.hidden = false; name.dataset.fullName = file; name.title = file; name.textContent = file;
+  if (name.scrollWidth <= name.clientWidth) return;
+  // Middle ellipsis: keep the most characters that fit, the end (the -annotated suffix and extension) at least as long as the start.
+  const chars = [...file], fit = (n) => {
+    const tail = Math.max(Math.ceil(n / 2), Math.min(n - 2, 16)), head = n - tail;
+    name.textContent = chars.slice(0, head).join('') + '…' + chars.slice(chars.length - tail).join('');
+    return name.scrollWidth <= name.clientWidth;
+  };
+  let lo = 2, hi = chars.length - 1;
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fit(mid)) lo = mid; else hi = mid - 1; }
+  fit(lo);
+}
 </script>
 </body></html>
