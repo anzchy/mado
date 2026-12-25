@@ -86,10 +86,10 @@ export function rerunPlan(output, diffFiles, root) {
   return {rerun: true, reason: null, files: [...new Set(tests.map(t => t.file))].sort(), tests};
 }
 
-export function preflight({ scriptsOwn, nodeModules, playwright, holder }) {
+export function preflight({ scriptsOwn, nodeModules, playwright, holder, requirePrereqs = true }) {
   if (!scriptsOwn) return 'script is not the gated worktree copy';
-  if (!nodeModules) return 'missing node_modules; run npm ci --ignore-scripts';
-  if (!playwright) return 'missing Playwright Chromium; run npx playwright install chromium';
+  if (requirePrereqs && !nodeModules) return 'missing node_modules; run npm ci --ignore-scripts';
+  if (requirePrereqs && !playwright) return 'missing Playwright Chromium; run npx playwright install chromium';
   if (holder?.orphaned) return `heavy-lock holder=${holder.pid ?? 'unknown'} supervisor=dead`;
   return null;
 }
@@ -238,6 +238,95 @@ export function nodeLaneFiles(root, _selection, exceptions) {
   const excepted = [...new Set(exceptions.flatMap(entry => expandPattern(root, entry.file)))].sort();
   const files = [...new Set(NODE_LANE.always.flatMap(pattern => expandPattern(root, pattern)))].filter(file => !excepted.includes(file));
   return {files, excepted};
+}
+
+export function precheckNodeFiles(root, changedFiles, exceptions = readExceptions(NODE_LANE_EXCEPTIONS)) {
+  const {files} = nodeLaneFiles(root, null, exceptions);
+  if (!files.length) throw new Error('node lane matched no test files');
+  for (const scan of SOURCE_SCANS) if (!files.includes(scan)) throw new Error(`missing source scan: ${scan}`);
+  const changed = [...new Set(changedFiles)].sort();
+  const tracked = spawnSync('git', ['-C', root, 'ls-files', '-z'], {encoding:'utf8', maxBuffer:4 * 1024 * 1024});
+  const walk = dir => fs.readdirSync(path.join(root, dir), {withFileTypes:true}).flatMap(entry => {
+    const file = path.posix.join(dir, entry.name);
+    return entry.isDirectory() ? walk(file) : entry.isFile() ? [file] : [];
+  });
+  const paths = tracked.status === 0 ? tracked.stdout.split('\0').filter(Boolean) : walk('');
+  const basenameCounts = new Map();
+  for (const file of new Set([...paths, ...changed])) {
+    const name = path.posix.basename(file);
+    basenameCounts.set(name, (basenameCounts.get(name) ?? 0) + 1);
+  }
+  const component = (body, name) => new RegExp(`(?:^|[^A-Za-z0-9._-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^A-Za-z0-9._-])`).test(body);
+  const source = new Map();
+  const read = file => {
+    if (!source.has(file)) source.set(file, fs.readFileSync(path.join(root, file), 'utf8'));
+    return source.get(file);
+  };
+  const references = (file, target) => {
+    const seen = new Set();
+    const visit = current => {
+      if (seen.has(current)) return false;
+      seen.add(current);
+      let body;
+      try { body = read(current); } catch { throw new Error(`cannot read Node dependency: ${current}`); }
+      if (body.includes(target)) return true;
+      const localName = path.posix.basename(target);
+      if (path.posix.dirname(current) === path.posix.dirname(target) &&
+          ["'", '"', '`'].some(quote => body.includes(`${quote}${localName}${quote}`))) return true;
+      for (const match of body.matchAll(/['"`]((?:\.\.?\/)[^'"`\n]+)['"`]/g)) {
+        if (path.posix.normalize(path.posix.join(path.posix.dirname(current), match[1])) === target) return true;
+      }
+      const imports = /(?:\bimport\s*(?:[^'";\n]*?\s+from\s*)?|\bexport\s+[^'";\n]*?\s+from\s*|\brequire\s*\(\s*)['"](\.[^'"]+)['"]/g;
+      for (const match of body.matchAll(imports)) {
+        const relative = path.posix.normalize(path.posix.join(path.posix.dirname(current), match[1]));
+        if (relative.startsWith('../') || path.posix.isAbsolute(relative)) continue;
+        if (relative === target) return true;
+        const candidates = path.posix.extname(relative) ? [relative] : [relative, `${relative}.mjs`, `${relative}.js`, `${relative}.cjs`, `${relative}/index.mjs`];
+        for (const dependency of candidates) {
+          if (fs.existsSync(path.join(root, dependency)) && visit(dependency)) return true;
+        }
+      }
+      return false;
+    };
+    return visit(file);
+  };
+  // A test may build a path from a directory constant and a separate basename.
+  // Shared basenames require the parent component too, avoiding broad SKILL.md/README.md matches.
+  const nameReferences = (file, target) => {
+    const name = path.posix.basename(target), parent = path.posix.basename(path.posix.dirname(target));
+    const seen = new Set();
+    const visit = current => {
+      if (seen.has(current)) return false;
+      seen.add(current);
+      let body;
+      try { body = read(current); } catch { throw new Error(`cannot read Node dependency: ${current}`); }
+      if (component(body, name) && ((basenameCounts.get(name) ?? 0) === 1 || (parent !== '.' && component(body, parent)))) return true;
+      const imports = /(?:\bimport\s*(?:[^'";\n]*?\s+from\s*)?|\bexport\s+[^'";\n]*?\s+from\s*|\brequire\s*\(\s*)['"](\.[^'"]+)['"]/g;
+      for (const match of body.matchAll(imports)) {
+        const relative = path.posix.normalize(path.posix.join(path.posix.dirname(current), match[1]));
+        if (relative.startsWith('../') || path.posix.isAbsolute(relative)) continue;
+        const candidates = path.posix.extname(relative) ? [relative] : [relative, `${relative}.mjs`, `${relative}.js`, `${relative}.cjs`, `${relative}/index.mjs`];
+        for (const dependency of candidates) {
+          if (fs.existsSync(path.join(root, dependency)) && visit(dependency)) return true;
+        }
+      }
+      return false;
+    };
+    return visit(file);
+  };
+  const selected = [];
+  for (const file of files.slice().sort()) {
+    const reasons = [];
+    if (changed.includes(file)) reasons.push('changed test');
+    for (const target of changed) {
+      if (references(file, target)) reasons.push(`references ${target}`);
+      else if (nameReferences(file, target)) reasons.push(`name match ${target}`);
+    }
+    if (SOURCE_SCANS.includes(file)) reasons.push('repo-wide scan');
+    if (reasons.length) selected.push({file, reasons});
+  }
+  if (!selected.length) throw new Error('node precheck selected no test files');
+  return {selected, total:files.length};
 }
 
 // Uncovered CI test files, then every problem: an unreadable command shape, a command with no path, or a path that
@@ -543,7 +632,7 @@ async function main() {
     for (const file of plan.files) console.log(`file ${file}`);
     for (const t of plan.tests) console.log(`test ${t.file} :: ${t.name}`);
   } else if (cmd === 'preflight') {
-    const [wt, script] = args;
+    const [wt, script, mode] = args;
     let own = false;
     try { own = fs.realpathSync(script) === fs.realpathSync(path.join(wt, '.agents/skills/mado-delegator/scripts/owner-gates.sh')); }
     catch { own = false; }
@@ -557,7 +646,7 @@ async function main() {
     const lock = process.env.MADO_HEAVY_LOCK ?? path.join(process.env.HOME, '.mado/locks/heavy.lock');
     const inspected = inspectLock(lock);
     const reason = preflight({scriptsOwn:own, nodeModules:fs.existsSync(path.join(wt, 'node_modules')),
-      playwright, holder:inspected.holder});
+      playwright, holder:inspected.holder, requirePrereqs:mode !== '--precheck'});
     if (reason) { console.log(`preflight: ${reason}`); process.exitCode = 2; }
     else {
       if (inspected.staleRecords) console.log(`preflight: stale-owner-records=${inspected.staleRecords}`);
@@ -569,6 +658,16 @@ async function main() {
     if (!files.length) throw new Error('node lane matched no test files');
     console.log(`excepted=${excepted.length} (${excepted.join(', ') || 'none'})`);
     for (const file of files) console.log(file);
+  } else if (cmd === 'precheck-node-suites') {
+    const [wt, diff] = args;
+    const changed = parseNulPaths(fs.readFileSync(diff, 'utf8'));
+    const {selected, total} = precheckNodeFiles(wt, changed);
+    console.log(`partial ${selected.length}/${total}`);
+    for (const {file, reasons} of selected) {
+      if (file.includes('\n') || reasons.some(reason => reason.includes('\n'))) throw new Error('newline in Node selection');
+      console.log(`file ${file}`);
+      console.log(`reason ${reasons.join('; ')}`);
+    }
   } else if (cmd === 'source-scans') {
     const [wt] = args;
     const missing = SOURCE_SCANS.filter(file => !fs.existsSync(path.join(wt, file)));
@@ -597,6 +696,6 @@ async function main() {
     const lines = prClassGaps(wt, texts, readExceptions(NODE_LANE_EXCEPTIONS), readPending(NODE_LANE_CI_PENDING));
     for (const line of lines) console.log(line);
     if (lines.length) process.exitCode = 1;
-  } else { console.error('usage: owner-gates-tools.mjs select|fact|rerun-plan|preflight|node-suites|source-scans|load-preflight|ci-gaps'); process.exitCode = 2; }
+  } else { console.error('usage: owner-gates-tools.mjs select|fact|rerun-plan|preflight|node-suites|precheck-node-suites|source-scans|load-preflight|ci-gaps'); process.exitCode = 2; }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

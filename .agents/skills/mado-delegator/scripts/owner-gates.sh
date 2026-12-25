@@ -26,6 +26,9 @@
 # #944 / #1119 D: <prefix> is a bare name (a '/' exits 2 before anything is written; the directory is MADO_GATES_OUT). One
 # prefix is one run: when <prefix>-summary.txt or any lane log of that prefix already exists, the run exits 2 and writes
 # nothing, so an earlier attempt's evidence is never overwritten; rerun with a new prefix such as <prefix>-a2.
+# --precheck classifies the pinned diff with the full suite selector: native=1 runs Swift and coverage, native=0 skips them;
+# node=1 runs a partial Node selection of affected tests under the heavy lock, node=0 skips it. It keeps the script-identity
+# and orphan-lock checks, writes mode=precheck and PRECHECK_DONE, and is never a PR Gates row.
 set -u
 here=${0:A:h}
 role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from='' have_rebase=0 node_experiment='' seen_experiment=0 precheck=0
@@ -48,7 +51,7 @@ while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from || $
   fi
   (( $# >= 2 )) && shift 2 || shift 1
 done
-(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --precheck runs package tests and coverage only; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
+(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --precheck selects from the diff (native=1 Swift and coverage; node=1 partial Node) and ends PRECHECK_DONE, not a PR Gates row; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
 (( precheck && seen_experiment )) && { echo 'owner-gates: --precheck and --node-experiment cannot be combined' >&2; exit 2; }
 # #1164 (#1145 step 2): one Node-lane concurrency for every node --test below. Unset or empty means 4 (measured on the
@@ -156,16 +159,15 @@ role_env=${OWNER_GATES_ROLE:-}
 hl=$wt/scripts/heavy-lock.sh
 export MADO_HEAVY_LOCK_WAIT_SECS=${MADO_HEAVY_LOCK_WAIT_SECS:-3600}
 diff_file='' preflight=''
-if (( precheck )); then
-  native=1
-else
-  # Preserve the preflight refusal for a script run from another checkout before inspecting its range.
-  preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0")
-  if (( $? != 0 )); then
-    echo "refused: $preflight" >| "$s" || summary_error
-    exit 2
-  fi
-  head_sha=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || refuse 'cannot resolve head commit'
+preflight_args=()
+(( precheck )) && preflight_args=(--precheck)
+# Both modes refuse a foreign script and an orphaned holder before inspecting the range.
+preflight=$(node "$here/owner-gates-tools.mjs" preflight "$wt" "$0" "${preflight_args[@]}")
+if (( $? != 0 )); then
+  echo "refused: $preflight" >| "$s" || summary_error
+  exit 2
+fi
+head_sha=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || refuse 'cannot resolve head commit'
   main_tip=$(git rev-parse --verify "${base}^{commit}" 2>/dev/null) || refuse "cannot resolve main snapshot $base"
   [[ $head_sha =~ '^[0-9a-f]{40}$' && $main_tip =~ '^[0-9a-f]{40}$' ]] || refuse 'head and main snapshot must be full commit IDs'
   git merge-base --is-ancestor "$main_tip" refs/remotes/origin/main >/dev/null 2>&1 || refuse 'main snapshot is not traceable to origin/main'
@@ -185,7 +187,6 @@ else
   tdd=${${(M)${(f)selection}:#tdd=*}#tdd=}
   node_selected=${selection_lines[4]#node=}
   rules_changed=${selection_lines[5]#rules=}
-fi
 # #760: machine facts before any lane. Over a threshold (OWNER_GATES_MAX_LOAD, OWNER_GATES_MIN_MEM_FREE,
 # OWNER_GATES_MAX_PRESSURE; defaults in owner-gates-tools.mjs) the run is refused with exit 2: no evidence, not a red lane.
 # Facts that cannot be read are noted in the summary and never refuse.
@@ -232,12 +233,13 @@ node_version_lines() {
   return 0
 }
 echo "head=$(git rev-parse HEAD)" >| $s || summary_error
-if (( ! precheck )); then
-  print -r -- "main-tip=$main_tip" >> $s || summary_error
-  print -r -- "merge-base=$mb" >> $s || summary_error
-  print -r -- "base=$mb" >> $s || summary_error
+print -r -- "main-tip=$main_tip" >> $s || summary_error
+print -r -- "merge-base=$mb" >> $s || summary_error
+print -r -- "base=$mb" >> $s || summary_error
+if (( precheck )); then
+  echo 'mode=precheck' >> $s || summary_error
+  echo "precheck-selection=native=$native node=$node_selected (same select as full run; partial lanes only)" >> $s || summary_error
 fi
-if (( precheck )); then echo 'mode=precheck' >> $s || summary_error; fi
 echo "role=$role" >> $s || summary_error
 # #898 fix2 (opus L-new-1): the default stays delegator (#892); this line says whether --role was passed, so a run without
 # --role (anyone's) is visibly not a `--role delegator` run. Only the delegator's own run is binding.
@@ -277,7 +279,54 @@ awk '/^Uncovered locations:/{section=1;next} /^Large LLVM counters/{section=0} s
 echo >> $s || summary_error
 fi
 if (( precheck )); then
-  grep -E 'Test run with .* tests' "$o/$p-swift.log" | tail -1 >> "$s" || true
+  precheck_node_result() {
+    local code=$1 detail=${2:-}
+    echo "node=$code${detail:+ $detail}" >> "$s" || summary_error
+    if (( code != 0 )); then
+      failed=1
+      node "$here/owner-gates-tools.mjs" fact node "$code" "$o/$p-node.log" "$diff_file" >> "$s" || true
+    fi
+  }
+  echo "node-concurrency=$node_concurrency" >> "$s" || summary_error
+  if (( node_selected )); then
+    node_plan=$(node "$here/owner-gates-tools.mjs" precheck-node-suites "$wt" "$diff_file" 2>&1)
+    node_setup_code=$?
+    if (( node_setup_code == 0 )); then
+      node_lines=("${(@f)node_plan}")
+      node_counts=${node_lines[1]#partial }
+      node_count=${node_counts%%/*} node_total=${node_counts#*/}
+      if [[ $node_lines[1] != 'partial '* || $node_count != <-> || $node_total != <-> ]] ||
+          (( node_count < 1 || node_count > node_total || ${#node_lines} != 1 + 2 * node_count )); then
+        node_setup_code=2
+        node_plan='invalid partial Node selection'
+      fi
+    fi
+    if (( node_setup_code == 0 )); then
+      node_files=() node_reasons=()
+      for (( i=2; i<=${#node_lines}; i+=2 )); do
+        [[ $node_lines[i] == 'file '* && $node_lines[i+1] == 'reason '* ]] || { node_setup_code=2; break; }
+        file=${node_lines[i]#file } reason=${node_lines[i+1]#reason }
+        [[ -n $file && $file != /* && $file != ../* && $file != */../* && -n $reason ]] || { node_setup_code=2; break; }
+        node_files+=("$file") node_reasons+=("$reason")
+      done
+      (( node_setup_code == 0 && ${#node_files} == node_count )) || node_plan='invalid partial Node selection'
+    fi
+    if (( node_setup_code == 0 )); then
+      echo "node-partial=$node_count/$node_total selected (partial selection)" >> "$s" || summary_error
+      for (( i=1; i<=${#node_files}; i++ )); do
+        print -r -- "node-selected=$node_files[i] reason=$node_reasons[i]" >> "$s" || summary_error
+      done
+      $hl env -u MADO_HEAVY_LOCK_HELD -u MADO_HEAVY_CONTROL_FD -u MADO_HEAVY_FLOCK_EXPECTED -u MDPRO_HEAVY_LOCK_HELD \
+        node --test --test-concurrency=$node_concurrency --test-reporter=spec "${node_files[@]}" > "$o/$p-node.log" 2>&1
+      precheck_node_result $?
+    else
+      print -r -- "$node_plan" > "$o/$p-node.log" || summary_error
+      precheck_node_result 70 'partial selection unavailable'
+    fi
+  else
+    echo 'node=skipped (no Node inputs)' >> "$s" || summary_error
+  fi
+  if (( native )); then grep -E 'Test run with .* tests' "$o/$p-swift.log" | tail -1 >> "$s" || true; fi
   echo PRECHECK_DONE >> "$s" || summary_error
   cat "$s" || summary_error
   exit $failed
