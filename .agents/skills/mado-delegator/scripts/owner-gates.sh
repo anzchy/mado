@@ -51,7 +51,7 @@ while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from || $
   fi
   (( $# >= 2 )) && shift 2 || shift 1
 done
-(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] [--precheck] <worktree> <sha> <prefix> [base]; --precheck selects from the diff (native=1 Swift and coverage; node=1 partial Node) and ends PRECHECK_DONE, not a PR Gates row; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
+(( $# >= 3 )) || { echo "usage: owner-gates.sh [--role implementer|delegator] <worktree> <sha> <prefix> [base]; --precheck selects from the diff (native=1 Swift and coverage; node=1 partial Node) and ends PRECHECK_DONE, not a PR Gates row; --branch <name> refuses another branch; --rebased-from <old-base>..<old-head> carries verified receipts"; exit 2; }
 wt=$1 sha=$2 p=$3 base=${4:-origin/main} o=${MADO_GATES_OUT:-$HOME/.mado/herdr/delegator}
 (( precheck && seen_experiment )) && { echo 'owner-gates: --precheck and --node-experiment cannot be combined' >&2; exit 2; }
 # #1164 (#1145 step 2): one Node-lane concurrency for every node --test below. Unset or empty means 4 (measured on the

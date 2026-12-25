@@ -193,6 +193,14 @@ test('1217 node=0 precheck skips Node and source scans', t => {
   assert.equal(fs.existsSync(path.join(f.out, 'run-precheck-source-scans.log')), false);
 });
 
+test('1217 usage keeps its positional prefix while describing diff-scoped precheck', () => {
+  const result = spawnSync('/bin/zsh', [path.join(root, '.agents/skills/mado-delegator/scripts/owner-gates.sh')],
+    {encoding:'utf8'});
+  assert.equal(result.status, 2);
+  assert.match(result.stdout, /^usage: owner-gates\.sh \[--role implementer\|delegator\] <worktree>/);
+  assert.match(result.stdout, /--precheck.*diff.*partial Node/);
+});
+
 test('pre-check reports a failed Swift run and does not reuse old coverage', t => {
   const f = run(t, 'fail');
   assert.equal(f.result.status, 1, f.result.stderr);
