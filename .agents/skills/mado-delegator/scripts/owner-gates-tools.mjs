@@ -240,6 +240,10 @@ export function nodeLaneFiles(root, _selection, exceptions) {
   return {files, excepted};
 }
 
+export function precheckNodeFiles(_root, _changedFiles, _exceptions) {
+  throw new Error('precheckNodeFiles is a stub');
+}
+
 // Uncovered CI test files, then every problem: an unreadable command shape, a command with no path, or a path that
 // matches no file (`no files: …`, also a directory given without a trailing slash). Empty means the lane covers CI.
 export function uncoveredWorkflowTests(root, texts, exceptions, selection = {agents: true, tdd: true}) {
