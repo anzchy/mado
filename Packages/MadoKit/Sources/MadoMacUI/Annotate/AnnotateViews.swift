@@ -89,6 +89,9 @@ public enum AnnotatePaint {
     var trackingSlice: TimeInterval = 0.05
     /// #1220 fix1: whether the left mouse button is physically down; a lost mouse-up ends the press. Tests inject it.
     var leftButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    /// #1220 fix1: the number of the topmost window at a screen point; hover needs our window on top there. Tests
+    /// inject it.
+    var windowNumberAtPoint: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
     /// #1220: the pointer is over the enabled, visible button (page 39 `.is-hover`).
     private(set) var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
     /// The strip's buttons take page 39's hover and pressed looks; the confirmation's buttons keep theirs.
