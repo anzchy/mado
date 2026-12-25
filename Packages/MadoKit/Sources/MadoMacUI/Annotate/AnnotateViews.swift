@@ -89,6 +89,8 @@ public enum AnnotatePaint {
     var trackingSlice: TimeInterval = 0.05
     /// #1220 fix1: whether the left mouse button is physically down; a lost mouse-up ends the press. Tests inject it.
     var leftButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    /// #1220 fix1b: how long the loop keeps waiting for a mouse-up after an empty wait finds the left button up.
+    var mouseUpGrace: TimeInterval = 0.25
     /// #1220 fix1: the number of the topmost window at a screen point; hover needs our window on top there. Tests
     /// inject it.
     var windowNumberAtPoint: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
