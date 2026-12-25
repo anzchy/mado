@@ -163,9 +163,9 @@ public enum AnnotatePaint {
             isHighlighted = false
             refreshHover()
         }
-        while true {
+        while pressHolds(in: window, shown: shown) {
             guard let next = nextTrackedEvent(window) else {
-                guard pressHolds(in: window, shown: shown), leftButtonDown() else { return }
+                guard leftButtonDown() else { return }
                 continue
             }
             trackingObserver?(next)
