@@ -241,6 +241,8 @@ public enum AnnotatePaint {
             let side = AnnotateSpinnerView.side
             let spinner = AnnotateSpinnerView(frame: NSRect(x: ((bounds.width - side) / 2).rounded(),
                                                             y: ((bounds.height - side) / 2).rounded(), width: side, height: side))
+            // fix2: stays centred when the button is laid out again.
+            spinner.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
             addSubview(spinner)
             spinnerView = spinner
         }
@@ -294,52 +296,80 @@ public enum AnnotatePaint {
 }
 
 /// #1221 annotate.html:142-144 `.spinner`: a 12 pt ring, 1.5 pt stroke, its right quarter open (border-right-color
-/// transparent), turning once per 0.7 s; still, but shown, under Reduce Motion.
+/// transparent), turning clockwise once per 0.7 s; still, but shown, under Reduce Motion. fix2: the ring is its own
+/// `CAShapeLayer`, centred in the view, and only it turns. AppKit owns the geometry of the view's backing layer and
+/// resets its anchor point and position on layout, so a turn set there ran about the layer's corner (device smoke
+/// i1221-smoke-1225c).
 @MainActor final class AnnotateSpinnerView: NSView {
     static let side: CGFloat = 12
     static let turn: CFTimeInterval = 0.7
-    var color: NSColor = DesignColor.textPrimary.nsColor { didSet { needsDisplay = true } }
+    static let spinKey = "annotate.spin"
+    static let lineWidth: CGFloat = 1.5
+    var color: NSColor = DesignColor.textPrimary.nsColor { didSet { refreshRingColour() } }
+    /// The ring that turns; tests measure it.
+    let ring = CAShapeLayer()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         setAccessibilityElement(false)
+        ring.fillColor = nil
+        ring.lineWidth = Self.lineWidth
+        ring.actions = ["position": NSNull(), "bounds": NSNull(), "path": NSNull(), "strokeColor": NSNull(),
+                        "contentsScale": NSNull(), "transform": NSNull()]
+        layer?.addSublayer(ring)
+        layoutRing()
+        refreshRingColour()
     }
     required init?(coder: NSCoder) { nil }
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        layoutRing()
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshRingColour()
+    }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        ring.contentsScale = window?.backingScaleFactor ?? 2
+    }
+
+    /// The ring fills the view and turns about its own centre: AppKit never lays out a sublayer.
+    private func layoutRing() {
+        ring.contentsScale = window?.backingScaleFactor ?? 2
+        ring.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        ring.bounds = CGRect(origin: .zero, size: bounds.size)
+        ring.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        let path = CGMutablePath()
+        // The right quarter (from -45° to 45°) is open; symmetric, so the view's flip does not move it.
+        path.addArc(center: CGPoint(x: bounds.width / 2, y: bounds.height / 2), radius: (bounds.width - Self.lineWidth) / 2,
+                    startAngle: .pi / 4, endAngle: 7 * .pi / 4, clockwise: false)
+        ring.path = path
+    }
+
+    private func refreshRingColour() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { ring.strokeColor = color.cgColor }
+    }
+
     func setTurning(_ turning: Bool) {
-        guard let layer else { return }
         guard turning else {
-            layer.removeAnimation(forKey: "annotate.spin")
+            ring.removeAnimation(forKey: Self.spinKey)
             return
         }
-        guard layer.animation(forKey: "annotate.spin") == nil else { return }
-        // Turn about the centre.
-        layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        layer.position = CGPoint(x: frame.midX, y: frame.midY)
+        guard ring.animation(forKey: Self.spinKey) == nil else { return }
         let spin = CABasicAnimation(keyPath: "transform.rotation.z")
         spin.fromValue = 0
-        spin.toValue = -2 * Double.pi
+        // The view is flipped (y down), so a positive angle turns clockwise on screen, as `rotate(360deg)`.
+        spin.toValue = 2 * Double.pi
         spin.duration = Self.turn
         spin.repeatCount = .infinity
         spin.timingFunction = CAMediaTimingFunction(name: .linear)
-        layer.add(spin, forKey: "annotate.spin")
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let width: CGFloat = 1.5
-            let centre = NSPoint(x: bounds.midX, y: bounds.midY)
-            let path = NSBezierPath()
-            // The right quarter (from -45° to 45°) is open.
-            path.appendArc(withCenter: centre, radius: (bounds.width - width) / 2, startAngle: 45, endAngle: 315)
-            path.lineWidth = width
-            color.setStroke()
-            path.stroke()
-        }
+        ring.add(spin, forKey: Self.spinKey)
     }
 }
 

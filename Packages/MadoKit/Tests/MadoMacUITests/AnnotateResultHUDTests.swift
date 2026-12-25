@@ -438,6 +438,32 @@ private struct HUDOracle {
         }
     }
 
+    /// B4 (fix2): the ring turns clockwise on screen, as the mockup's `rotate(360deg)`: a small step of the animation's
+    /// own direction moves the ring's rightmost point down in the window (window coordinates run up).
+    @Test(.timeLimit(.minutes(2))) func issue1221SpinnerTurnsClockwise() throws {
+        let host = StripHost()
+        defer { host.close() }
+        host.window.orderFrontRegardless()
+        host.strip.update(StripHost.state(busy: .copy))
+        host.container.layoutSubtreeIfNeeded()
+        host.window.display()
+        let spin = try #require(annotateSpin(host.copy.spinner) as? CABasicAnimation, "turning")
+        let ring = try #require((host.copy.spinner as? AnnotateSpinnerView)?.ring)
+        let content = try #require(host.window.contentView)
+        let root = try #require(content.layer)
+        // The content view's layer shares its view's coordinates; AppKit then takes them to the window's, which run up.
+        func inWindow(_ point: CGPoint) -> CGPoint { content.convert(root.convert(point, from: ring), to: nil) }
+        let toValue = try #require(spin.toValue as? Double)
+        let right = CGPoint(x: ring.bounds.maxX, y: ring.bounds.midY)
+        let before = inWindow(right)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        ring.transform = CATransform3DMakeRotation(toValue.sign == .minus ? -0.2 : 0.2, 0, 0, 1)
+        CATransaction.commit()
+        let after = inWindow(right)
+        ring.transform = CATransform3DIdentity
+        #expect(after.y < before.y, "clockwise: the right point moves down on screen (\(before) → \(after))")
+    }
+
     private func expectRingCentred(_ host: StripHost, _ what: String) throws {
         let button = try #require(host.copy.layer, "\(what): the button is layer-backed")
         let spinner = try #require(host.copy.spinner?.layer, "\(what): busy shows a spinner")
