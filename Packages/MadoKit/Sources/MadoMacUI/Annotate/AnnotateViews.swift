@@ -439,7 +439,8 @@ public enum AnnotatePaint {
             button.frame = text ? NSRect(x: 4, y: y, width: 40, height: 26) : NSRect(x: 8, y: y, width: 32, height: 32)
             y += button.frame.height + 2
             configure(button, item)
-            button.reduceMotion = { [weak self] in self?.displayOptions().reduceMotion ?? false }
+            // Only the strip asks (its updates and display-option changes), so it is alive.
+            button.reduceMotion = { [unowned self] in self.displayOptions().reduceMotion }
             buttons[item] = button
             document.addSubview(button)
             if [.select, .step, .redo, .save].contains(item) { separator() }

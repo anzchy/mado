@@ -188,7 +188,7 @@ public struct AnnotateDisplayOptions: Equatable, Sendable {
 
     // MARK: Pointer and focus
 
-    /// pointer-events: none.
+    /// pointer-events: none (the parts below are never asked, as the HUD answers for them).
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
     public override var acceptsFirstResponder: Bool { false }
     /// makeFirstResponder does not ask acceptsFirstResponder; the HUD refuses there too.
@@ -209,7 +209,6 @@ public struct AnnotateDisplayOptions: Equatable, Sendable {
         dock()
     }
     @objc private func superviewFrameChanged() { dock() }
-    public override func resize(withOldSuperviewSize oldSize: NSSize) { dock() }
 
     private func dock() {
         guard let superview else { return }
@@ -226,7 +225,6 @@ public struct AnnotateDisplayOptions: Equatable, Sendable {
         var alpha: CGFloat = 0.72
         var borderWidth: CGFloat = 0
         var ring: NSColor = .clear
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func draw(_ dirtyRect: NSRect) {
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 let shape = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
@@ -245,7 +243,6 @@ public struct AnnotateDisplayOptions: Equatable, Sendable {
     /// annotate.html:255: the ✓ path `m5 12 4.5 4.5L19 7` on a 24 grid, stroke 2, round caps and joins, in --color-text.
     private final class CheckView: NSView {
         override var isFlipped: Bool { true }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func draw(_ dirtyRect: NSRect) {
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 let s = bounds.width / 24
