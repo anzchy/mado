@@ -137,6 +137,56 @@ test('D07 linked evidence refuses a textual App scope skip before reuse review',
   assert.match(checked.stderr, /App scope skip.*rules file/i);
 });
 
+test('D07 fix1 refuses every App key-line skip spelling at record and check for ordinary and linked routes', t => {
+  ensureReuseToolchain(t);
+  const f = fixture(t), wt = f.worktree('648-rules-keylines');
+  fs.writeFileSync(path.join(wt, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
+  const target = path.join(wt, RULES_PATH);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, '{"version":1,"rules":[]}\n');
+  git(wt, 'add', 'sample.test.swift', RULES_PATH);
+  git(wt, 'commit', '-qm', 'rules-only pinned range');
+  const head = git(wt, 'rev-parse', 'HEAD'), base = git(wt, 'rev-parse', 'origin/main');
+  assert.deepEqual(git(wt, 'diff', '--name-only', '--no-renames', base, head).split('\n'), [RULES_PATH]);
+  const clean = names.map(name => ({ name, command: name, exitCode: 0,
+    ...(name === 'apptests' ? { keyLine: 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0' } : {}) }));
+  const source = path.join(f.root, 'rules-keylines-input.json');
+  const data = { issue: 648, task: 'i648', branch: 'test', head, mainTip: base, mergeBase: base,
+    integrity: 'none', byType: [], notVerified: ['none'],
+    commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: clean };
+  const link = { oldBase: base, oldHead: base, newBase: base, newHead: head };
+  const record = value => {
+    fs.writeFileSync(source, JSON.stringify(value));
+    return run('node', [evidence, 'record', source], wt);
+  };
+  assert.equal(record(data).status, 0, 'an executed App result is valid on a rules-only range');
+  const saved = path.join(wt, '.build/mado-verify', `${head}.json`);
+  const cleanRecord = JSON.parse(fs.readFileSync(saved, 'utf8'));
+  assert.equal(f.check(wt, head).status, 0, 'the executed App result checks');
+
+  const claims = [
+    { keyLine: 'apptests=skip(no App-facing change)' },
+    { keyLine: 'APPTESTS=SKIP (NO APP-FACING CHANGE)' },
+    { keyLine: 'apptests=skip (no App-facing change); extra trailing text' },
+    { keyLine: 'apptests=skip (anything)' },
+    { keyLine: 'apptests=pending (not run)' },
+    { command: 'owner-gates.sh apptests=skip (anything)' },
+  ];
+  for (const claim of claims) for (const linked of [false, true]) {
+    const gates = clean.map(g => g.name === 'apptests' ? { ...g, ...claim } : g);
+    const input = linked ? { ...data, base, link, gates } : { ...data, gates };
+    const refused = record(input);
+    assert.notEqual(refused.status, 0, `record ${JSON.stringify(claim)} linked=${linked}`);
+    assert.match(refused.stderr, /App scope skip.*rules file/i);
+
+    const forged = { ...cleanRecord, gates, ...(linked ? { link } : {}) };
+    fs.writeFileSync(saved, JSON.stringify(forged));
+    const checked = f.check(wt, head);
+    assert.notEqual(checked.status, 0, `check ${JSON.stringify(claim)} linked=${linked}`);
+    assert.match(checked.stderr, /App scope skip.*rules file/i);
+  }
+});
+
 test('D07 unchanged rules still allow ordinary docs and MadoCore scope skips', t => {
   ensureReuseToolchain(t);
   const f = fixture(t);

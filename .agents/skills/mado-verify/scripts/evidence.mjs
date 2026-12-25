@@ -29,12 +29,18 @@ function permissionSkipProblem(gates) {
   }
   return null;
 }
+function appSkipClaim(app, lanes) {
+  if (!app) return false;
+  // The gate summary uses apptests=skip for a scope skip and apptests=0 for an executed pass.
+  // Treat every other apptests= key line as a skip claim so alternate wording cannot bypass D07.
+  const keyLine = String(app.keyLine ?? '').trim();
+  return app.scopeSkip !== undefined || lanes?.apptests?.status === 'scope-skip' ||
+    /\bapptests\s*=/i.test(String(app.command ?? '')) ||
+    (/\bapptests\s*=/i.test(keyLine) && !/^apptests=0$/i.test(keyLine));
+}
 function rejectRulesFileAppSkip(worktree, base, head, gates, lanes) {
   const app = gates?.find(g => g?.name === 'apptests');
-  const claimed = app && (app.scopeSkip !== undefined ||
-    /apptests=skip \(no App-facing change\)/.test(`${app.keyLine ?? ''} ${app.command ?? ''}`) ||
-    lanes?.apptests?.status === 'scope-skip');
-  if (!claimed || !base) return;
+  if (!appSkipClaim(app, lanes) || !base) return;
   const files = listDiffPaths(worktree, base, head);
   if (files === null) throw new Error('App scope skip: cannot list the pinned diff');
   if (files.includes(RULES_PATH)) throw new Error('App scope skip refused: pinned diff changes the rules file');
