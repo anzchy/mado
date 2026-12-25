@@ -816,6 +816,15 @@
       "timeoutMs": 120000
     },
     {
+      "name": "annotate-feedback-states-node",
+      "description": "Manual #1219 RED receipts: page 39 draws the Annotate strip button states, busy states, Result HUD and 存储… (i1219-annotate-feedback-states.test.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs scripts/design/i1219-annotate-feedback-states.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 180000
+    },
+    {
       "name": "owner-gates-precheck-node",
       "description": "#1192 pre-check mode and documentation RED receipts with fake heavy tools.",
       "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/owner-gates-precheck.test.mjs .agents/skills/mado-delegator/scripts/owner-gates-skill.test.mjs",
