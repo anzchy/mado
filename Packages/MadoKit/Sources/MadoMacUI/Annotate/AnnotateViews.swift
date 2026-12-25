@@ -36,11 +36,32 @@ public enum AnnotatePaint {
         }
     }
 
-    /// #1220 stub (Stub-For: i1220-WI-1): page 39's pressed fill for plain strip buttons.
-    public static var stripPressedPlain: NSColor { .clear }
+    /// #1220 page 39 (annotate.html:132) `.is-pressed` on a plain strip button: color-mix(in srgb, --color-text 16%,
+    /// transparent). Built from the registry's text colour; there is no pressed token.
+    public static var stripPressedPlain: NSColor {
+        NSColor(name: nil) { appearance in
+            let text = DesignColor.textPrimary.components(theme(appearance))
+            return NSColor(srgbRed: text[0], green: text[1], blue: text[2], alpha: 0.16)
+        }
+    }
 
-    /// #1220 stub (Stub-For: i1220-WI-1): page 39's pressed fill for the selected tool and 存储.
-    public static var stripPressedFilled: NSColor { .clear }
+    /// #1220 page 39 `.is-pressed` on the selected tool and 存储 (annotate.html:134, :138). This is the states README's
+    /// 按下填充例外 (states/README.md:68-70): the accent fill has no pressed token, so the page darkens it with a mix,
+    /// 76% --color-accent-fill with 24% --color-text in light (#2251b9) and with 24% #000 in dark (#163ba4), because
+    /// dark's text colour is light and would wash the fill out. The only place these two mixes live.
+    public static var stripPressedFilled: NSColor {
+        NSColor(name: nil) { appearance in
+            let dark = theme(appearance) == .dark
+            let fill: [Double] = DesignColor.primaryFill.components(dark ? .dark : .light)
+            let partner: [Double] = dark ? [0, 0, 0] : DesignColor.textPrimary.components(.light)
+            func mix(_ i: Int) -> CGFloat { CGFloat(fill[i] * 0.76 + partner[i] * 0.24) }
+            return NSColor(srgbRed: mix(0), green: mix(1), blue: mix(2), alpha: 1)
+        }
+    }
+
+    private static func theme(_ appearance: NSAppearance) -> DesignTheme {
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
+    }
 }
 
 // MARK: - Shared drawing
@@ -51,12 +72,17 @@ public enum AnnotatePaint {
     let style: Style
     /// Tool buttons and 存储 are accent-filled while pressed or primary.
     var filled = false { didSet { if filled != oldValue { refreshTitle(); needsDisplay = true } } }
-    /// #1220 stub (Stub-For: i1220-WI-1): the pointer in window coordinates, for re-checking hover; tests inject it.
+    /// #1220: the pointer in window coordinates, read when hover is re-checked; nil off-window. Tests inject it.
     var pointerLocation: () -> NSPoint? = { nil }
-    /// #1220 stub (Stub-For: i1220-WI-1): called with each event the press-tracking loop pulls, before it is handled; tests observe the loop through it.
+    /// #1220: called with each event the press-tracking loop pulls, before it is handled; tests observe the loop.
     var trackingObserver: ((NSEvent) -> Void)?
-    /// #1220 stub (Stub-For: i1220-WI-1): where the press-tracking loop will pull its drags and release from; tests script it.
-    var nextTrackingEvent: (NSWindow) -> NSEvent? = { _ in nil }
+    /// #1220: where the press-tracking loop pulls its drags and release from. Tests script it: pulling from the
+    /// real queue in event-tracking mode stops the test process's main run loop, which ends the run.
+    var nextTrackingEvent: (NSWindow) -> NSEvent? = { $0.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) }
+    /// #1220: the pointer is over the enabled, visible button (page 39 `.is-hover`).
+    private(set) var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
+    /// The strip's buttons take page 39's hover and pressed looks; the confirmation's buttons keep theirs.
+    private var paintsStates: Bool { style == .tool || style == .text || style == .primary }
 
     init(style: Style) {
         self.style = style
@@ -67,11 +93,61 @@ public enum AnnotatePaint {
         imagePosition = .imageOnly
         filled = style == .primary
         setButtonType(.momentaryChange)
+        guard paintsStates else { return }
+        // draw() paints the pressed look; AppKit's own highlight would darken the glyph and title.
+        (cell as? NSButtonCell)?.highlightsBy = []
+        (cell as? NSButtonCell)?.showsStateBy = []
+        pointerLocation = { [weak self] in self?.window?.mouseLocationOutsideOfEventStream }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self))
     }
     required init?(coder: NSCoder) { nil }
 
     override var title: String { didSet { refreshTitle() } }
-    override var isEnabled: Bool { didSet { refreshTitle(); needsDisplay = true } }
+    override var isEnabled: Bool { didSet { refreshTitle(); needsDisplay = true; refreshHover() } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { needsDisplay = true } } }
+
+    // MARK: Hover
+
+    override func mouseEntered(with event: NSEvent) { refreshHover() }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func viewDidHide() { super.viewDidHide(); refreshHover() }
+    override func viewDidUnhide() { super.viewDidUnhide(); refreshHover() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refreshHover() }
+
+    /// Re-reads hover from the pointer: after a disable, scroll, hide or window change no enter/exit arrives, so a
+    /// hover would stick, or a button newly under the pointer would miss it (OQ-1).
+    func refreshHover() {
+        guard paintsStates else { return }
+        hovered = isEnabled && window != nil && !isHiddenOrHasHiddenAncestor && {
+            guard let point = pointerLocation() else { return false }
+            // visibleRect is not limited to the button's bounds: views don't clip to bounds from macOS 14.
+            let visible = convert(visibleRect.intersection(bounds), to: nil)
+            return !visible.isEmpty && visible.contains(point)
+        }()
+    }
+
+    // MARK: Press
+
+    /// Page 39's press: pressed while the pointer is inside, rest while it is dragged out, pressed again when it comes
+    /// back; the action runs only on a release inside. The strip's own loop, so the highlight it paints is the one
+    /// it tracks.
+    override func mouseDown(with event: NSEvent) {
+        guard paintsStates else { super.mouseDown(with: event); return }
+        guard isEnabled, let window else { return }
+        isHighlighted = true
+        while let next = nextTrackingEvent(window) {
+            trackingObserver?(next)
+            let inside = isMousePoint(convert(next.locationInWindow, from: nil), in: bounds)
+            if next.type == .leftMouseUp {
+                isHighlighted = false
+                if inside { sendAction(action, to: target) }
+                break
+            }
+            isHighlighted = inside
+        }
+        refreshHover()
+    }
 
     func refreshTitle() {
         guard style != .tool, style != .icon, !title.isEmpty else {
@@ -90,8 +166,17 @@ public enum AnnotatePaint {
     override func draw(_ dirtyRect: NSRect) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let shape = NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6)
+            // Disabled: .35 and no hover or pressed fill. Pressed wins over hover.
+            let pressed = paintsStates && isEnabled && isHighlighted, hover = paintsStates && isEnabled && hovered
             if filled {
-                DesignColor.primaryFill.nsColor.withAlphaComponent(isEnabled ? 1 : 0.35).setFill()
+                let fill: NSColor = if !isEnabled { DesignColor.primaryFill.nsColor.withAlphaComponent(0.35) }
+                    else if pressed { AnnotatePaint.stripPressedFilled }
+                    else if hover { DesignColor.primaryFillHover.nsColor }
+                    else { DesignColor.primaryFill.nsColor }
+                fill.setFill()
+                shape.fill()
+            } else if pressed || hover {
+                (pressed ? AnnotatePaint.stripPressedPlain : DesignColor.hoverBackground.nsColor).setFill()
                 shape.fill()
             } else if style == .bordered {
                 DesignColor.canvasBackground.nsColor.setFill()
@@ -176,6 +261,10 @@ public enum AnnotatePaint {
         scrollView.contentInsets = NSEdgeInsetsZero
         scrollView.contentView.drawsBackground = false
         scrollView.documentView = document
+        // #1220: a scroll moves buttons under a still pointer without enter/exit events.
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification,
+                                               object: scrollView.contentView)
         scrollView.autoresizingMask = [.width, .height]
         scrollView.frame = bounds
         addSubview(scrollView)
@@ -204,6 +293,10 @@ public enum AnnotatePaint {
     required init?(coder: NSCoder) { nil }
 
     public func button(_ item: AnnotateStripItem) -> NSButton { buttons[item]! }
+
+    @objc private func clipScrolled(_ note: Notification) {
+        for button in buttons.values { button.refreshHover() }
+    }
 
     /// #693: the vertical centre of `item` in the strip's own top-left points, after scrolling.
     public func centreY(of item: AnnotateStripItem) -> CGFloat {

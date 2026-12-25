@@ -6,8 +6,8 @@ import MadoApplication
 
 // #693 slice B (P7-11) WI-3: 遮挡 and 裁剪 on the strip, the redaction options popover and the overlay's redactions
 // and crop (tests-20261114-i693b.md U1–U10). Oracle: page 39, design/prototypes/picsee-browser/states/annotate.html
-// (sha256 ab9e5e63…) — :15 and :141–142 the strip titles, :86–97 the `.tool-options` CSS, :155–160 its markup,
-// :207–209 its placement — and README rows 79–80 (`?tool=redact` [972, 311, 236, 139.6], `&style=solid`
+// (sha256 9b2c8e84… since #1219) — :16 and :308–309 the strip titles, :144–156 the `.tool-options` CSS, :239–245 its
+// markup, :299–302 its placement — and README rows 91–92 (`?tool=redact` [972, 311, 236, 139.6], `&style=solid`
 // [972, 332, 236, 97.8]). Frames are top-left points in a 1280×800 window; CSS px = pt.
 
 @MainActor private final class Container: NSView {

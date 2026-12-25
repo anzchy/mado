@@ -4,7 +4,8 @@ import MadoCore
 import MadoApplication
 @testable import MadoMacUI
 
-// #690 (P7-11) WI-5: page 39 (annotate.html, sha256 ab9e5e63…) — the vertical tool strip, rows B2–B6 and B8.
+// #690 (P7-11) WI-5: page 39 (annotate.html, sha256 9b2c8e84… since #1219) — the vertical tool strip (CSS :108–118),
+// rows B2–B6 and B8. #1220's button states are in AnnotateStripStateTests.swift.
 // Frames are top-left points in the window's content; CSS px = pt.
 
 @MainActor private final class FlippedContainer: NSView {
