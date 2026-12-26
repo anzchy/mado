@@ -47,6 +47,8 @@ struct AnnotateWindowViews {
     var heldCopyFailure: AnnotatedCopyError?
     /// #1222: the save HUD's life (its file, placement, 3 s and watches), also while it waits for the next image.
     var savedLife: AnnotateSavedHUDLife?
+    /// #1223: the access 存储's title last read for this mode's file; nil until read, or when it cannot be read.
+    var saveAccess: AnnotatedCopyAccess?
 }
 
 /// The window's surfaces: the shared departure alert on this window (#1065) and the viewer's 「已存储为」 top bar for
