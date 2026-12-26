@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { gitEnv } from './gate-policy.mjs';
 
 // D06: The local gate, Hosted preaudit and evidence review call this same interface with
 // their D05-pinned commits and complete Git path list. It never reads live policy files.
@@ -16,7 +17,8 @@ const LEGACY_RULES = Object.freeze([
 ]);
 
 function git(worktree, args) {
-  const result = spawnSync('git', args, { cwd: worktree, encoding: 'utf8', maxBuffer: 1024 * 1024 });
+  // #1206 fix1: no inherited GIT_* variables and no replace refs decide which commits and rules are read.
+  const result = spawnSync('git', ['--no-replace-objects', ...args], { cwd: worktree, env: gitEnv(), encoding: 'utf8', maxBuffer: 1024 * 1024 });
   if (result.error || result.status !== 0) throw new Error(`Git could not read ${args[0]}`);
   return result.stdout;
 }

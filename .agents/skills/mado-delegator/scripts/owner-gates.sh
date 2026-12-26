@@ -29,8 +29,15 @@
 # --precheck classifies the pinned diff with the full suite selector: native=1 runs Swift and coverage, native=0 skips them;
 # node=1 runs a partial Node selection of affected tests under the heavy lock, node=0 skips it. It keeps the script-identity
 # and orphan-lock checks, writes mode=precheck and PRECHECK_DONE, and is never a PR Gates row.
+# #1206 (#1205 D01): the full run's App tests follow the selector's app-facing=<0|1> line, the shared decision
+# (appFacingAtCommits: committed rules at merge-base and head, a rules-file change forces it, Uncertain runs them) that
+# hosted-preaudit.mjs app-facing also prints; the summary keeps its app-facing-reason= line.
 set -u
 here=${0:A:h}
+# #1206 fix2: no Git call in this run reads replace refs or grafts; they move the merge-base (gate-policy.mjs
+# NO_HISTORY_REWRITES). The caller's other GIT_* variables stay here; the selector lists the range again without them and
+# refuses a difference.
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/no-grafts
 role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from='' have_rebase=0 node_experiment='' seen_experiment=0 precheck=0
 # #930: --branch <name> (before <worktree>, with or after --role) refuses a worktree that is not on that branch.
 while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from || ${1:-} == --node-experiment || ${1:-} == --precheck ]]; do
@@ -78,7 +85,7 @@ fi
 # #1119 D: one prefix is one run. An earlier run's summary or log under this prefix is evidence (a refusal or a run that
 # died included), so the run is refused before anything is written; use a new prefix (i1119 -> i1119-a2) for another attempt.
 for artifact in summary.txt diff.nul tdd-separation.json \
-    {swift,lcov,xcodegen,xcodebuild,apptests-retained,apptests-hosted,source-scans,node,node-rerun,tdd-separation,design}.log; do
+    {select,swift,lcov,xcodegen,xcodebuild,apptests-retained,apptests-hosted,source-scans,node,node-rerun,tdd-separation,design}.log; do
   if [[ -e $o/$p-$artifact || -L $o/$p-$artifact ]]; then
     print -r -- "owner-gates: refused: $o/$p-$artifact exists from an earlier run; nothing was overwritten. Rerun with a new prefix (e.g. $p-a2)" >&2
     exit 2
@@ -93,7 +100,7 @@ fi
 check_claimed_prefix() {
   local artifact
   for artifact in summary.txt diff.nul tdd-separation.json \
-      {swift,lcov,xcodegen,xcodebuild,apptests-retained,apptests-hosted,source-scans,node,node-rerun,tdd-separation,design}.log attempt; do
+      {select,swift,lcov,xcodegen,xcodebuild,apptests-retained,apptests-hosted,source-scans,node,node-rerun,tdd-separation,design}.log attempt; do
     if [[ -e $o/$p-$artifact || -L $o/$p-$artifact ]]; then
       print -r -- "owner-gates: refused: $o/$p-$artifact appeared before claim; nothing was overwritten" >&2
       return 2
@@ -175,18 +182,25 @@ head_sha=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || refuse 'cannot
   [[ $mb =~ '^[0-9a-f]{40}$' ]] || refuse 'merge-base must be a full commit ID'
   # #892 fix1: NUL-delimited raw paths (gate-policy.mjs DIFF_NAME_ARGS); Git's display form quotes non-ASCII paths.
   diff_file=$o/$p-diff.nul
-  git diff --name-only -z --no-renames "$mb" HEAD > "$diff_file" || refuse "cannot list gated diff"
-  selection=$(node "$here/owner-gates-tools.mjs" select "$diff_file") || refuse "cannot classify gated diff"
+  # #1206 fix1: gitlinks are always listed and replace refs never apply; the selector lists the range again without the
+  # caller's GIT_* variables and refuses when the two lists differ, so such a variable can refuse the run but never skip.
+  git --no-replace-objects diff --name-only -z --no-renames --ignore-submodules=none "$mb" HEAD > "$diff_file" || refuse "cannot list gated diff"
+  # #1206 (#1205 D01): the selector also makes the App-facing decision (appFacingAtCommits on $mb and HEAD with this
+  # diff.nul, the same call as hosted-preaudit.mjs app-facing); this script no longer matches paths itself. Its reason
+  # (app-facing-reason=…, Uncertain when the policy cannot be read) is kept in <prefix>-select.log and the summary.
+  selection=$(node "$here/owner-gates-tools.mjs" select "$diff_file" "$PWD" "$mb" "$head_sha" 2> "$o/$p-select.log") ||
+    refuse "cannot classify gated diff: $(head -n 1 "$o/$p-select.log" 2>/dev/null)"
   selection_lines=("${(@f)selection}")
   (( ${#selection_lines} == 5 )) && [[ $selection_lines[1] == native=[01] ]] &&
     [[ $selection_lines[2] == agents=[01] ]] && [[ $selection_lines[3] == tdd=[01] ]] &&
-    [[ $selection_lines[4] == node=[01] ]] && [[ $selection_lines[5] == rules=[01] ]] ||
-    refuse "invalid suite selection; expected native/agents/tdd/node/rules each exactly 0 or 1"
-  native=${${(M)${(f)selection}:#native=*}#native=}
-  agents=${${(M)${(f)selection}:#agents=*}#agents=}
-  tdd=${${(M)${(f)selection}:#tdd=*}#tdd=}
+    [[ $selection_lines[4] == node=[01] ]] && [[ $selection_lines[5] == app-facing=[01] ]] ||
+    refuse "invalid suite selection; expected native/agents/tdd/node/app-facing each exactly 0 or 1"
+  native=${selection_lines[1]#native=}
+  agents=${selection_lines[2]#agents=}
+  tdd=${selection_lines[3]#tdd=}
   node_selected=${selection_lines[4]#node=}
-  rules_changed=${selection_lines[5]#rules=}
+  app_facing=${selection_lines[5]#app-facing=}
+  app_facing_reason=$(grep -m 1 '^app-facing-reason=' "$o/$p-select.log" 2>/dev/null) || app_facing_reason='app-facing-reason=unknown'
 # #760: machine facts before any lane. Over a threshold (OWNER_GATES_MAX_LOAD, OWNER_GATES_MIN_MEM_FREE,
 # OWNER_GATES_MAX_PRESSURE; defaults in owner-gates-tools.mjs) the run is refused with exit 2: no evidence, not a red lane.
 # Facts that cannot be read are noted in the summary and never refuse.
@@ -236,6 +250,7 @@ echo "head=$(git rev-parse HEAD)" >| $s || summary_error
 print -r -- "main-tip=$main_tip" >> $s || summary_error
 print -r -- "merge-base=$mb" >> $s || summary_error
 print -r -- "base=$mb" >> $s || summary_error
+print -r -- "$app_facing_reason" >> $s || summary_error
 if (( precheck )); then
   echo 'mode=precheck' >> $s || summary_error
   echo "precheck-selection=native=$native node=$node_selected (same select as full run; partial lanes only)" >> $s || summary_error
@@ -332,9 +347,7 @@ if (( precheck )); then
   exit $failed
 fi
 $hl xcodegen generate > $o/$p-xcodegen.log 2>&1; lane_result xcodegen $?
-app_facing='^(App/|AppTests/|project\.yml$|Packages/MadoKit/Sources/MadoMacUI/)'
-# One path per line for grep: a newline inside a name can only add a match, never hide a path that starts with App/.
-if (( rules_changed )) || tr '\0' '\n' < "$diff_file" | grep -Eq "$app_facing"; then
+if (( app_facing )); then
   $hl xcodebuild build-for-testing -scheme Mado -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO \
     -derivedDataPath .build/dd-ci > "$o/$p-xcodebuild.log" 2>&1
   build_code=$?

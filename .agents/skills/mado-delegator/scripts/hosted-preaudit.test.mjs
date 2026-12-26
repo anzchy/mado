@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { EXIT, appFacingPattern, dispatchAndEvaluate, evaluateFiles, evaluateRun, isAppFacing, main, parseCounts } from './hosted-preaudit.mjs';
+import { EXIT, dispatchAndEvaluate, evaluateFiles, evaluateRun, main, parseCounts } from './hosted-preaudit.mjs';
 import { RULES_PATH } from '../../mado-verify/scripts/app-facing-rules.mjs';
 
 // #912: the delegator's hosted App run before audit. Exports are shaped like `gh run view --json …`.
@@ -144,22 +144,15 @@ test('parseCounts reads the last combined Tests run line', () => {
   assert.equal(parseCounts(null), null);
 });
 
-test('app-facing uses owner-gates.sh\'s own pattern', () => {
-  const pattern = appFacingPattern();
-  const declared = /^app_facing='([^']+)'$/m.exec(read('.agents/skills/mado-delegator/scripts/owner-gates.sh'))[1];
-  assert.equal(pattern.source, new RegExp(declared).source);
-  assert.equal(isAppFacing(['AppTests/Issue218LayoutFixTests.swift'], pattern), true);
-  assert.equal(isAppFacing(['App/UI/SettingsPanelWindow.swift'], pattern), true);
-  assert.equal(isAppFacing(['project.yml'], pattern), true);
-  assert.equal(isAppFacing(['docs/x.md', 'scripts/ci/a.mjs', 'Packages/MadoKit/Sources/MadoCore/A.swift'], pattern), false);
-  assert.throws(() => appFacingPattern('no pattern'), /app_facing/);
-});
-
 function repo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-preaudit-'));
   const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
   git('init', '-q', '-b', 'main');
-  git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base');
+  // #1206: the decision reads the committed rules at both ends, so the base holds the real rules file.
+  fs.mkdirSync(path.dirname(path.join(dir, RULES_PATH)), { recursive: true });
+  fs.copyFileSync(new URL(`../../../../${RULES_PATH}`, import.meta.url), path.join(dir, RULES_PATH));
+  git('add', RULES_PATH);
+  git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'base');
   const base = git('rev-parse', 'HEAD').stdout.trim();
   fs.mkdirSync(path.join(dir, 'AppTests'));
   fs.writeFileSync(path.join(dir, 'AppTests/A.swift'), 'x');

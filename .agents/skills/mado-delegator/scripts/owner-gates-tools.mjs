@@ -4,8 +4,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { skippable } from '../../../../scripts/ci/native-inputs.mjs';
-import { failingTestInDiff, nodeLaneRequired, parseNulPaths } from '../../mado-verify/scripts/gate-policy.mjs';
-import { RULES_PATH } from '../../mado-verify/scripts/app-facing-rules.mjs';
+import { failingTestInDiff, listDiffPaths, nodeLaneRequired, parseNulPaths } from '../../mado-verify/scripts/gate-policy.mjs';
+import { appFacingAtCommits } from '../../mado-verify/scripts/app-facing-rules.mjs';
 
 // CI's classifier remains the one definition of native inputs. Optional Node suites
 // are skipped only for paths this reviewed set does not read.
@@ -20,6 +20,29 @@ export function selectSuites(files) {
     // #892: whether an implementer run needs the node lane (owner-gates.sh --role implementer); the delegator's always runs it.
     node: nodeLaneRequired(files),
   };
+}
+
+// #1206 (#1205 D01): `select <diff.nul> <worktree> <mergeBase> <head>`. owner-gates.sh writes diff.nul with
+// `git diff --name-only -z --no-renames` (#892 fix1: NUL-delimited raw paths); it must be exactly the pinned range's list,
+// which is read again here. The App-facing line is the one decision Hosted pre-audit also uses (appFacingAtCommits:
+// committed rules at both ends, D07 rules-file trigger, Uncertain -> must run). Any unreadable input throws: a refusal.
+export function selectRange(...args) {
+  if (args.length !== 4 || args.some(arg => typeof arg !== 'string' || arg === ''))
+    throw new Error('usage: select <diff.nul> <worktree> <mergeBase> <head>');
+  const [diffFile, worktree, mergeBase, head] = args;
+  // Full IDs only: a value such as --output=<file> must never reach git as an option.
+  if (![mergeBase, head].every(id => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)))
+    throw new Error('mergeBase and head must be full commit IDs');
+  let text;
+  try { text = fs.readFileSync(diffFile, 'utf8'); } catch (error) { throw new Error(`cannot read the diff list (${error.code ?? 'read failed'})`); }
+  if (text !== '' && (!text.endsWith('\0') || text.startsWith('\0') || text.includes('\0\0')))
+    throw new Error('the diff list is not NUL-terminated git -z output');
+  const files = parseNulPaths(text);
+  const listed = listDiffPaths(worktree, mergeBase, head);
+  if (listed === null) throw new Error(`git cannot list the range ${mergeBase}..${head}`);
+  if (listed.length !== files.length || listed.some((file, i) => file !== files[i]))
+    throw new Error('the diff list is not the pinned range');
+  return { files, decision: appFacingAtCommits({ worktree, mergeBase, head, paths: files }) };
 }
 
 const safe = value => value.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80);
@@ -616,11 +639,15 @@ export function readCompetingHeavyProcesses(ps = process.env.OWNER_GATES_PS || '
 async function main() {
   const [cmd, ...args] = process.argv.slice(2);
   if (cmd === 'select') {
-    // #892 fix1: owner-gates.sh writes the diff NUL-delimited (`git diff --name-only -z`).
-    const files = parseNulPaths(fs.readFileSync(args[0], 'utf8'));
-    const choice = selectSuites(files);
-    for (const [key, value] of Object.entries(choice)) console.log(`${key}=${value ? 1 : 0}`);
-    console.log(`rules=${files.includes(RULES_PATH) ? 1 : 0}`);
+    let files, decision;
+    try { ({ files, decision } = selectRange(...args)); } catch (error) {
+      console.error(`owner-gates-tools select: ${error.message}`);
+      process.exitCode = 2;
+      return;
+    }
+    for (const [key, value] of Object.entries(selectSuites(files))) console.log(`${key}=${value ? 1 : 0}`);
+    console.log(`app-facing=${decision.mustRun ? 1 : 0}`);
+    console.error(`app-facing-reason=${decision.reason.replace(/[\r\n]+/g, ' ')}`);
   } else if (cmd === 'fact') {
     const [lane, code, log, diff] = args;
     console.log(failureFact(lane, Number(code), fs.readFileSync(log, 'utf8'), parseNulPaths(fs.readFileSync(diff, 'utf8'))));
@@ -698,4 +725,7 @@ async function main() {
     if (lines.length) process.exitCode = 1;
   } else { console.error('usage: owner-gates-tools.mjs select|fact|rerun-plan|preflight|node-suites|precheck-node-suites|source-scans|load-preflight|ci-gaps'); process.exitCode = 2; }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+// #1206 fix1 M1: real paths on both sides (the hosted-preaudit.mjs check), so a symlinked path runs the CLI with or
+// without --preserve-symlinks-main instead of exiting 0 with no output.
+const realPath = file => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+if (process.argv[1] && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url))) await main();

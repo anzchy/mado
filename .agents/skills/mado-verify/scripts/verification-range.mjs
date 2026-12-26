@@ -2,11 +2,14 @@
 // One verification round binds a trusted main snapshot, its common ancestor with head, and head itself.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
 import path from 'node:path';
+import { gitEnv } from './gate-policy.mjs';
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
 function git(worktree, ...args) {
-  const result = spawnSync('git', ['-C', worktree, ...args], { encoding: 'utf8' });
+  // #1206 fix2: no inherited GIT_* variable, replace ref or graft decides the range (gate-policy.mjs gitEnv).
+  const result = spawnSync('git', ['--no-replace-objects', '-C', worktree, ...args], { encoding: 'utf8', env: gitEnv() });
   if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr.trim().split('\n')[0] || 'unresolvable commit or relation'}`);
   return result.stdout.trim();
 }
@@ -52,6 +55,9 @@ function cli(argv) {
     : resolveVerificationRange({ worktree, head, mainTip: options['--main-tip'] });
   process.stdout.write(`${JSON.stringify(range)}\n`);
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// #1206 fix2: real paths on both sides (as owner-gates-tools.mjs and hosted-preaudit.mjs), so a symlinked path runs the
+// CLI with or without --preserve-symlinks-main instead of exiting 0 with no output.
+const realPath = file => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+if (process.argv[1] && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url))) {
   try { cli(process.argv.slice(2)); } catch (error) { console.error(`verification-range: ${error.message}`); process.exitCode = 2; }
 }

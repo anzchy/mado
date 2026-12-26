@@ -4,7 +4,9 @@
 // The result is diagnostic: PR merge evidence stays the regular PR CI (gates-rows.mjs, which never accepts a dispatch).
 //
 //   hosted-preaudit.mjs app-facing --worktree <wt> --base <sha> --head <sha>
-//       prints `app-facing=yes|no` from owner-gates.sh's own `app_facing=` pattern (one source for both).
+//       prints `app-facing=yes|no`: appFacingAtCommits on the pinned merge-base and head with the range's
+//       `git diff --name-only -z --no-renames` list, the decision owner-gates' selector also prints (#1206 D01).
+//       An Uncertain policy prints yes with its reason on stderr; a range or list it cannot read prints no line.
 //   hosted-preaudit.mjs dispatch --worktree <wt> --ref <branch> --head <sha> [--filter <re>] [--repeat <n>] [--out <dir>]
 //       refuses unless origin/<branch> is exactly <head>; lists the dispatch runs, runs `gh workflow run ci.yml`
 //       (app_tests=true), takes the one run that is new since that list, waits, exports run.json, downloads
@@ -24,11 +26,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RULES_PATH } from '../../mado-verify/scripts/app-facing-rules.mjs';
+import { appFacingAtCommits } from '../../mado-verify/scripts/app-facing-rules.mjs';
+import { listDiffPaths } from '../../mado-verify/scripts/gate-policy.mjs';
 import { resolveVerificationRange, validateVerificationRange } from '../../mado-verify/scripts/verification-range.mjs';
 
 export const EXIT = Object.freeze({ green: 0, red: 1, usage: 2, notCounted: 3 });
-const here = path.dirname(fileURLToPath(import.meta.url));
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const REPEAT_STEPS = ['Record repeat job start', 'Upload App repeat logs'];
 
@@ -112,14 +114,6 @@ export function evaluateRun(run, head, { log = null, result = null, filter = '' 
   const exit = verdict === 'GREEN' ? EXIT.green : verdict === 'RED' ? EXIT.red : EXIT.notCounted;
   return { verdict, line, exit, fields };
 }
-
-/** owner-gates.sh's `app_facing='…'` pattern, so the dispatch rule and the local App lane select the same diffs. */
-export function appFacingPattern(script = fs.readFileSync(path.join(here, 'owner-gates.sh'), 'utf8')) {
-  const found = /^app_facing='([^']+)'$/m.exec(script);
-  if (!found) throw new Error('owner-gates.sh has no app_facing pattern');
-  return new RegExp(found[1]);
-}
-export const isAppFacing = (files, pattern = appFacingPattern()) => files.some(file => pattern.test(file));
 
 function git(worktree, args) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
@@ -265,8 +259,11 @@ export function main(argv = process.argv.slice(2), { stdout = t => process.stdou
         ? validateVerificationRange({ worktree: o.worktree, mainTip: o['main-tip'], mergeBase: o.base, head: o.head })
         : resolveVerificationRange({ worktree: o.worktree, head: o.head });
       if (range.mergeBase !== o.base) throw new Error(`merge-base(mainTip, head) is ${range.mergeBase}, not ${o.base}; pass the pinned --main-tip`);
-      const files = git(o.worktree, ['diff', '--name-only', '-z', '--no-renames', range.mergeBase, range.head]).split('\0').filter(Boolean);
-      stdout(`app-facing=${files.includes(RULES_PATH) || isAppFacing(files) ? 'yes' : 'no'}\n`);
+      const files = listDiffPaths(o.worktree, range.mergeBase, range.head);
+      if (files === null) throw new Error(`git cannot list the range ${range.mergeBase}..${range.head}`);
+      const decision = appFacingAtCommits({ worktree: o.worktree, mergeBase: range.mergeBase, head: range.head, paths: files });
+      if (decision.reason.startsWith('Uncertain')) stderr(`hosted-preaudit: ${decision.reason}; the App tests must run\n`);
+      stdout(`app-facing=${decision.mustRun ? 'yes' : 'no'}\n`);
       return 0;
     }
     if (mode === 'evaluate') {
@@ -292,4 +289,9 @@ export function main(argv = process.argv.slice(2), { stdout = t => process.stdou
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+// The module URL is the resolved path; a script reached through a symlinked directory (macOS /var -> /private/var) must
+// still run, never exit 0 with no output.
+// #1206 fix1 M1: real paths on both sides, so a symlinked path (macOS /var, a linked checkout) runs the CLI with or
+// without --preserve-symlinks-main instead of exiting 0 with no output.
+const realPath = file => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+if (process.argv[1] && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url))) process.exitCode = main();
