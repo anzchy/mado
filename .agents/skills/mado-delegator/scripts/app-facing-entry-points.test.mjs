@@ -49,23 +49,24 @@ function pair(t, { base = {}, rules = realRules, change = () => {}, renames } = 
   change({ write, remove: rel => git('rm', '-q', '--', rel), move: (from, to) => {
     fs.mkdirSync(path.dirname(path.join(dir, to)), { recursive: true });
     git('mv', '--', from, to);
-  } });
+  }, git, mergeBase, gitlink: (rel, id) => git('update-index', '--add', '--cacheinfo', `160000,${id},${rel}`) });
   git('commit', '-q', '--allow-empty', '-m', 'head');
   return { dir, mergeBase, head: git('rev-parse', 'HEAD') };
 }
 
 /** The selector exactly as owner-gates.sh calls it: diff.nul from `git diff --name-only -z --no-renames`, then
  *  `select <diff.nul> <worktree> <mergeBase> <head>`. `diff` replaces the file's bytes; null leaves no file. */
-function select(t, { dir, mergeBase, head }, { diff, args } = {}) {
+function select(t, { dir, mergeBase, head }, { diff, args, env = gitEnv, cwd = dir } = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'app-facing-select-'));
   t.after(() => fs.rmSync(out, { recursive: true, force: true }));
   const file = path.join(out, 'diff.nul');
   if (diff === undefined) {
-    const listed = spawnSync('git', ['-C', dir, ...DIFF_NAME_ARGS, mergeBase, head], { env: gitEnv });
+    // #1206 fix1: listed like owner-gates.sh lists it: from the worktree it was given, with the caller's environment.
+    const listed = spawnSync('git', ['-C', cwd, ...DIFF_NAME_ARGS, mergeBase, head], { env });
     assert.equal(listed.status, 0);
     fs.writeFileSync(file, listed.stdout);
   } else if (diff !== null) fs.writeFileSync(file, diff);
-  const r = spawnSync(process.execPath, [tools, 'select', ...(args ?? [file, dir, mergeBase, head])], { encoding: 'utf8', env: gitEnv });
+  const r = spawnSync(process.execPath, [tools, 'select', ...(args ?? [file, cwd, mergeBase, head])], { encoding: 'utf8', env });
   const shaped = SHAPE.exec(r.stdout);
   r.stdout = mask(r.stdout); r.stderr = mask(r.stderr);
   return { ...r, appFacing: r.status === 0 && shaped ? shaped[1] : null };
@@ -231,9 +232,9 @@ test('i1206 WI-1 owner-gates --precheck stays Package only on an App-facing diff
 
 // WI-2: hosted-preaudit.mjs app-facing calls the same decision. Both CLIs run on the same commit pairs.
 const preauditScript = fileURLToPath(new URL('./hosted-preaudit.mjs', import.meta.url));
-function preaudit({ dir, mergeBase, head }, script = preauditScript) {
-  const r = spawnSync(process.execPath, [script, 'app-facing', '--worktree', dir, '--base', mergeBase, '--main-tip', mergeBase, '--head', head],
-    { encoding: 'utf8', env: gitEnv });
+function preaudit({ dir, mergeBase, head }, script = preauditScript, { env = gitEnv, cwd = dir } = {}) {
+  const r = spawnSync(process.execPath, [script, 'app-facing', '--worktree', cwd, '--base', mergeBase, '--main-tip', mergeBase, '--head', head],
+    { encoding: 'utf8', env });
   const line = /^app-facing=(yes|no)\n$/.exec(r.stdout);
   return { status: r.status, stdout: mask(r.stdout), stderr: mask(r.stderr), appFacing: r.status === 0 && line ? line[1] : null };
 }
@@ -306,4 +307,114 @@ test('i1206 WI-2 pre-audit decides without owner-gates.sh beside it (no shell-so
     assert.equal(r.status, 0, `${file}: ${r.stderr}`);
     assert.equal(r.appFacing, expected, file);
   }
+});
+
+// #1206 fix1 F1: a Git setting the caller, the repository or a committed .gitmodules brings along must not hide a path.
+// These cases pass the variables through to the child processes (not stripped), as a real caller's shell would.
+const PLUGIN = '1'.repeat(40), PLUGIN2 = '2'.repeat(40);
+const ignoreAllEnv = { ...gitEnv, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'all' };
+const gitmodules = '[submodule "plugin"]\n\tpath = App/Plugin\n\turl = ./plugin\n\tignore = all\n';
+const SETTINGS = [
+  ['GIT_CONFIG_* diff.ignoreSubmodules=all', ignoreAllEnv, () => {}],
+  ['repository config diff.ignoreSubmodules=all', gitEnv, ({ git }) => git('config', 'diff.ignoreSubmodules', 'all')],
+  ['committed .gitmodules ignore=all', gitEnv, ({ write: w }) => w('.gitmodules', gitmodules)],
+];
+const both = (t, p, opts = {}) => [select(t, p, opts), preaudit(p, preauditScript, opts)];
+
+test('i1206 fix1 WI-1 a gitlink under App/ with a docs change: no Git ignore setting hides it at either entry point', t => {
+  for (const [label, env, setting] of SETTINGS) {
+    const p = pair(t, { change: ops => { setting(ops); ops.gitlink('App/Plugin', PLUGIN); ops.write('docs/x.md'); } });
+    const [local, hosted] = both(t, p, { env });
+    assert.equal(local.status, 0, `${label} select: ${local.stderr}`);
+    assert.equal(local.appFacing, '1', `${label}: the selector must run the App tests`);
+    assert.equal(hosted.appFacing, 'yes', `${label}: the pre-audit must say yes (${hosted.stderr})`);
+  }
+});
+
+test('i1206 fix1 WI-1 a gitlink-only change (added or moved) is an App path, not an empty or uncertain range', t => {
+  for (const [label, env, setting] of [['no setting', gitEnv, () => {}], ...SETTINGS]) {
+    for (const [kind, base, id] of [['added', null, PLUGIN], ['updated', PLUGIN, PLUGIN2]]) {
+      const p = pair(t, { change: ops => {
+        if (base) { ops.gitlink('App/Plugin', base); ops.git('commit', '-q', '-m', 'gitlink base'); ops.git('update-ref', 'refs/remotes/origin/main', 'HEAD'); }
+        setting(ops); ops.gitlink('App/Plugin', id);
+      } });
+      if (base) p.mergeBase = spawnSync('git', ['-C', p.dir, 'rev-parse', 'refs/remotes/origin/main'], { encoding: 'utf8', env: gitEnv }).stdout.trim();
+      const [local, hosted] = both(t, p, { env });
+      assert.equal(local.appFacing, '1', `${label} ${kind}: ${local.stderr}`);
+      assert.match(local.stderr, /^app-facing-reason=App-facing path matched/m, `${label} ${kind}: decided on the gitlink path`);
+      assert.equal(hosted.appFacing, 'yes', `${label} ${kind}`);
+      assert.doesNotMatch(hosted.stderr, /Uncertain/, `${label} ${kind}: decided on the gitlink path`);
+    }
+  }
+});
+
+test('i1206 fix1 WI-1 replace refs cannot swap the head tree or the committed rules', t => {
+  // A replacement for the head commit whose tree has only the docs change.
+  const head = pair(t, { change: ({ write: w }) => { w('App/x.swift'); w('docs/x.md'); } });
+  const g = (...args) => spawnSync('git', ['-C', head.dir, ...args], { encoding: 'utf8', env: gitEnv }).stdout.trim();
+  g('read-tree', head.mergeBase); g('update-index', '--add', '--cacheinfo', `100644,${g('rev-parse', `${head.head}:docs/x.md`)},docs/x.md`);
+  const docsOnly = g('commit-tree', g('write-tree'), '-p', head.mergeBase, '-m', 'docs only');
+  g('read-tree', head.head);
+  g('replace', head.head, docsOnly);
+  const [local, hosted] = both(t, head);
+  assert.equal(local.appFacing, '1', `replaced head: ${local.stderr}`);
+  assert.equal(hosted.appFacing, 'yes', `replaced head: ${hosted.stderr}`);
+  // A replacement for the rules blob that narrows the rules to project.yml.
+  const rules = pair(t, { change: ({ write: w }) => w('App/x.swift') });
+  const r = (...args) => spawnSync('git', ['-C', rules.dir, ...args], { encoding: 'utf8', env: gitEnv, input: narrowedRules }).stdout.trim();
+  r('replace', r('rev-parse', `${rules.mergeBase}:${RULES_PATH}`), r('hash-object', '-w', '--stdin'));
+  const [l2, h2] = both(t, rules);
+  assert.equal(l2.appFacing, '1', `replaced rules: ${l2.stderr}`);
+  assert.equal(h2.appFacing, 'yes', `replaced rules: ${h2.stderr}`);
+});
+
+// diff.relative only shortens the list from a subdirectory. owner-gates refuses a path that is not a worktree root
+// (worktree-preconditions.sh); called directly from a subdirectory, the committed rules are not found there either, so the
+// decision is Uncertain and the App tests run. This passed before fix1 too: it guards the "harmless" row of the sweep.
+test('i1206 fix1 WI-1 diff.relative from a subdirectory worktree path does not drop App paths', t => {
+  const p = pair(t, { change: ({ git, write: w }) => { git('config', 'diff.relative', 'true'); w('App/x.swift'); w('docs/x.md'); } });
+  const cwd = path.join(p.dir, 'docs');
+  const [local, hosted] = both(t, p, { cwd });
+  assert.equal(local.appFacing, '1', `select: ${local.stderr}`);
+  assert.match(local.stderr, /^app-facing-reason=Uncertain App-facing policy: /m);
+  assert.equal(hosted.appFacing, 'yes', `pre-audit: ${hosted.stderr}`);
+});
+
+test('i1206 fix1 WI-1 a caller GIT_DIR does not change which repository the selector and the decision read', t => {
+  const p = pair(t, { change: write('docs/x.md') });
+  const listed = spawnSync('git', ['-C', p.dir, ...DIFF_NAME_ARGS, p.mergeBase, p.head], { env: gitEnv }).stdout;
+  const env = { ...gitEnv, GIT_DIR: path.join(p.dir, 'no-such-git-dir') };
+  const local = select(t, p, { diff: listed, env });
+  assert.equal(local.status, 0, local.stderr);
+  assert.equal(local.appFacing, '0');
+  assert.match(local.stderr, /^app-facing-reason=No App-facing path matched$/m);
+});
+
+test('i1206 fix1 WI-1 owner-gates: a hidden gitlink under App/ never takes the skip branch', t => {
+  const head = ({ git }) => git('update-index', '--add', '--cacheinfo', `160000,${PLUGIN},App/Plugin`);
+  for (const [label, options] of [
+    ['GIT_CONFIG_* ignore all', { env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'all' } }],
+    ['repository config', { head: ops => { ops.git('config', 'diff.ignoreSubmodules', 'all'); head(ops); } }],
+    ['committed .gitmodules', { head: ops => { ops.place('.gitmodules', gitmodules); ops.git('add', '--', '.gitmodules'); head(ops); } }],
+  ]) for (const diff of ['docs/x.md', '']) {
+    const f = fixture(t, 'pass', 2, true, { realDiff: true, diff, head, ...options });
+    const name = `${label} diff=${JSON.stringify(diff)}`;
+    assert.equal(f.result.status, 0, `${name}: ${mask(f.result.stderr + f.summary)}`);
+    assert.equal(appTestsRan(f), true, `${name}: ${mask(f.summary)}`);
+    assert.doesNotMatch(f.summary, /^apptests=skip/m, name);
+    assert.match(f.summary, /^app-facing-reason=App-facing path matched/m, name);
+  }
+});
+
+test('i1206 fix1 WI-1 owner-gates: a caller Git variable that changes the shell list is a refusal, not a skip', t => {
+  const order = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'app-facing-order-')), 'order');
+  fs.writeFileSync(order, 'docs/*\n');
+  t.after(() => fs.rmSync(path.dirname(order), { recursive: true, force: true }));
+  const f = fixture(t, 'pass', 2, true, { realDiff: true, diff: 'docs/x.md',
+    head: ({ place, git }) => { place('App/x.swift', 'x\n'); git('add', '--', 'App/x.swift'); },
+    env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.orderFile', GIT_CONFIG_VALUE_0: order } });
+  assert.equal(f.result.status, 2, mask(f.result.stderr + f.summary));
+  assert.match(f.summary, /^owner-gates: refused: cannot classify gated diff: .*the diff list is not the pinned range/m);
+  assert.doesNotMatch(f.summary, /^apptests=skip/m);
+  assert.doesNotMatch(f.summary, /^DONE$/m);
 });

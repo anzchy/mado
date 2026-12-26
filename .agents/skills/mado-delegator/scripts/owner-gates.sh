@@ -178,7 +178,9 @@ head_sha=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || refuse 'cannot
   [[ $mb =~ '^[0-9a-f]{40}$' ]] || refuse 'merge-base must be a full commit ID'
   # #892 fix1: NUL-delimited raw paths (gate-policy.mjs DIFF_NAME_ARGS); Git's display form quotes non-ASCII paths.
   diff_file=$o/$p-diff.nul
-  git diff --name-only -z --no-renames "$mb" HEAD > "$diff_file" || refuse "cannot list gated diff"
+  # #1206 fix1: gitlinks are always listed and replace refs never apply; the selector lists the range again without the
+  # caller's GIT_* variables and refuses when the two lists differ, so such a variable can refuse the run but never skip.
+  git --no-replace-objects diff --name-only -z --no-renames --ignore-submodules=none "$mb" HEAD > "$diff_file" || refuse "cannot list gated diff"
   # #1206 (#1205 D01): the selector also makes the App-facing decision (appFacingAtCommits on $mb and HEAD with this
   # diff.nul, the same call as hosted-preaudit.mjs app-facing); this script no longer matches paths itself. Its reason
   # (app-facing-reason=…, Uncertain when the policy cannot be read) is kept in <prefix>-select.log and the summary.

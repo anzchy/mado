@@ -88,13 +88,18 @@ export function nodeLaneRequired(files) {
 // #892 fix1 (gpt F1 / opus M1): diff paths are read from `git diff --name-only -z`. Git's display form quotes non-ASCII
 // and control characters ("scripts/\346\265\213…"), which matched no prefix. owner-gates.sh runs `git <DIFF_NAME_ARGS>` (a
 // test checks the text); evidence.mjs check uses listDiffPaths. --no-renames lists a rename as its old and new path.
-export const DIFF_NAME_ARGS = Object.freeze(['diff', '--name-only', '-z', '--no-renames']);
+// #1206 fix1 (gpt F1): settings that can hide a changed path are pinned here. --ignore-submodules=none overrides
+// diff.ignoreSubmodules and submodule.<name>.ignore (config, GIT_CONFIG_*, a committed .gitmodules), so a gitlink stays
+// listed; --no-replace-objects stops refs/replace/* from swapping the commits or trees read. listDiffPaths and the
+// App-facing decision also drop inherited GIT_* variables (gitEnv), as tdd-separation.mjs does.
+export const DIFF_NAME_ARGS = Object.freeze(['--no-replace-objects', 'diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none']);
+export const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 export function parseNulPaths(text) {
   return text.split('\0').filter(file => file !== '');
 }
 // null when Git cannot list the diff (bad base, not a repository): the caller fails closed.
 export function listDiffPaths(cwd, base, head) {
-  const r = spawnSync('git', [...DIFF_NAME_ARGS, base, head], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync('git', [...DIFF_NAME_ARGS, base, head], { cwd, env: gitEnv(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   return r.status === 0 ? parseNulPaths(r.stdout) : null;
 }
 

@@ -282,7 +282,7 @@ const put = (dir, rel, text = 'x\n', mode = 0o644) => { fs.mkdirSync(path.dirnam
 test('892 fix1 WI-1 the NUL parser keeps every byte of a path and drops only the separators', () => {
   assert.deepEqual(parseNulPaths(''), []);
   assert.deepEqual(parseNulPaths('a\0 b c \0scripts/new\nline.mjs\0\0"q"\0'), ['a', ' b c ', 'scripts/new\nline.mjs', '"q"']);
-  assert.deepEqual(DIFF_NAME_ARGS, ['diff', '--name-only', '-z', '--no-renames']);
+  assert.deepEqual(DIFF_NAME_ARGS, ['--no-replace-objects', 'diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none']);
 });
 
 test('892 fix1 WI-1 diff paths: non-ASCII, spaces, a newline, a rename (both paths), a deletion, a mode change and a symlink', t => {
