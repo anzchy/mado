@@ -249,6 +249,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
+    /// #1222: runs one Annotated Copy save; nil plans, writes and asks as usual. Tests suspend or fail it (stub).
+    var annotateSaveRun: (@MainActor (AnnotateSaveRequest) async -> AnnotateSaveResult)?
     /// 在访达中显示 on page 39's confirmation; tests record it instead of driving Finder.
     var annotateRevealInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
@@ -2464,6 +2466,8 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
         stateHost.refresh()
     }
     private func consumePanelKey(_ event: NSEvent) -> Bool {
+        // #1222: Tab, Esc, Space and Return around the save Result HUD's one button.
+        if let handled = consumeAnnotateResultHUDKey(event) { return handled }
         if let handled = consumeAnnotateKey(event) { return handled }
         if waitingAccessPosition != nil, window?.attachedSheet == nil, !menuTracking(), event.keyCode == 53 { return true }
         // #114: an open Display panel gets first refusal of Esc and Tab, ahead of the Inspector and grid rules.

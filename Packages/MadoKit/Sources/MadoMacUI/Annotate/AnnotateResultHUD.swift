@@ -25,13 +25,31 @@ public struct AnnotateDisplayOptions: Equatable, Sendable {
 @MainActor public final class AnnotateResultHUD: NSView {
     public enum Kind: Equatable, Sendable {
         case copied
+        /// #1222: 「✓ 已存储为」, the written name and 在访达中显示 (stub; Stub-For: i1222-WI-1).
+        case saved
         /// Header note of annotate.html: the 已拷贝 HUD stays 1.2 s from the successful write.
         public var lifetime: TimeInterval {
             switch self {
             case .copied: 1.2
+            case .saved: 0
             }
         }
     }
+
+    /// #1222: where the HUD is centred (stub; Stub-For: i1222-WI-1).
+    public enum Placement: Equatable, Sendable {
+        case annotate, viewer
+    }
+    public var placement: Placement = .annotate
+    public let fileName: String?
+    public var onReveal: (() -> Void)?
+    public var onHoldChange: ((Bool) -> Void)?
+    public private(set) var isHeld = false
+    public var nameField: NSTextField? { nil }
+    public var finderButton: NSButton? { nil }
+    public static let maxWidth: CGFloat = 360
+    public static func frame(in size: CGSize, content: CGSize, placement: Placement) -> CGRect { .zero }
+    public static func middleTruncated(_ name: String, font: NSFont, width: CGFloat) -> String { name }
 
     /// `.result-hud[data-kind="copied"]` width and height.
     public static let side: CGFloat = 148
@@ -59,8 +77,13 @@ public struct AnnotateDisplayOptions: Equatable, Sendable {
     private let label: NSTextField
     private var announced = false
 
-    public init(kind: Kind, title: String? = nil) {
+    /// The saved kind's button title (「在访达中显示」); the App passes its catalog's.
+    public let finderTitle: String
+
+    public init(kind: Kind, title: String? = nil, fileName: String? = nil, finderTitle: String? = nil) {
         self.kind = kind
+        self.fileName = fileName
+        self.finderTitle = finderTitle ?? String(localized: "Show in Finder")
         self.title = title ?? String(localized: "Copied")
         label = NSTextField(labelWithString: self.title)
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))

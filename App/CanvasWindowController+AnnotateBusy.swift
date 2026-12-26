@@ -170,6 +170,12 @@ extension CanvasWindowController {
         removeAnnotateResultHUD()
     }
 
+    /// #1222 (stub; Stub-For: i1222-WI-2): a system panel the save waits on (OQ-1).
+    func annotateAwaitingPanel<T>(_ body: () async -> T) async -> T { await body() }
+
+    /// #1222 (stub; Stub-For: i1222-WI-2): keys around the save HUD's button.
+    func consumeAnnotateResultHUDKey(_ event: NSEvent) -> Bool? { nil }
+
     /// The strip's busy look: the action, once past 0.3 s.
     var annotateStripBusy: AnnotateBusyAction? {
         guard let busy = annotateViews.busy, busy.showsSpinner else { return nil }

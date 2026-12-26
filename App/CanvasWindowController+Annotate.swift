@@ -39,9 +39,16 @@ enum FolderRegrantPurpose {
     /// A save panel prefilled with the original's folder and the planned name; nil when cancelled.
     func chooseSaveLocation(folder: URL, name: String, type: UTType, window: NSWindow?) async -> URL?
     func showSaved(_ url: URL, window: NSWindow?)
+    /// #1222: an Annotated Copy was written (stub; Stub-For: i1222-WI-2).
+    func annotatedCopySaved(_ url: URL, window: NSWindow?)
     func showSaveFailure(_ error: AnnotatedCopyError, window: NSWindow?)
     /// ADR-006: the system open panel on a root whose stored bookmark refused a write; nil when cancelled.
     func regrantFolder(_ folder: URL, purpose: FolderRegrantPurpose, window: NSWindow?) async -> URL?
+}
+
+extension AnnotateNativeUI {
+    /// #1222 (stub): surfaces without their own say record it as any save.
+    func annotatedCopySaved(_ url: URL, window: NSWindow?) { showSaved(url, window: window) }
 }
 
 /// What to do once a leave that asked 存储/不存储/取消 has been answered (and any save has finished).
@@ -604,7 +611,8 @@ extension CanvasWindowController: AnnotateSaveHost {
     func performAnnotatedCopySave(_ request: AnnotateSaveRequest) {
         annotateSaveTask = Task { [weak self] in
             guard let self else { return }
-            let result = await self.runAnnotatedCopySave(request)
+            let result: AnnotateSaveResult
+            if let run = self.annotateSaveRun { result = await run(request) } else { result = await self.runAnnotatedCopySave(request) }
             self.annotateSaveTask = nil
             self.annotateSaveEnded(result)
         }

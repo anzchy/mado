@@ -14,6 +14,8 @@ public enum AnnotateStripAction: Equatable, Sendable {
 /// #1221: the window's one running action that shows a busy look (copy; #1222 adds save).
 public enum AnnotateBusyAction: Equatable, Sendable {
     case copy
+    /// #1222 (stub; Stub-For: i1222-WI-1).
+    case save
 }
 
 public struct AnnotateStripState: Equatable, Sendable {
@@ -597,14 +599,14 @@ public enum AnnotatePaint {
     private static func busyItem(_ action: AnnotateBusyAction?) -> AnnotateStripItem? {
         switch action {
         case .copy: .copy
-        case nil: nil
+        case .save, nil: nil
         }
     }
 
     private static func busyName(_ action: AnnotateBusyAction?) -> String? {
         switch action {
         case .copy: String(localized: "Copying")
-        case nil: nil
+        case .save, nil: nil
         }
     }
 
