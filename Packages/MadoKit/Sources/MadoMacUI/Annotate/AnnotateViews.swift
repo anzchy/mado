@@ -425,6 +425,8 @@ public enum AnnotatePaint {
     public private(set) var separators: [NSView] = []
     private var buttons: [AnnotateStripItem: AnnotateButton] = [:]
     private var state = AnnotateStripState(tool: nil, canUndo: false, canRedo: false, canSave: false, canCopy: false)
+    /// #1223: the save title shown (存储 or 存储…); changed only by `applySaveTitle`.
+    var shownSaveOpensPanel = false
 
     static let width: CGFloat = 48
     static let contentHeight: CGFloat = 508
@@ -596,6 +598,8 @@ public enum AnnotatePaint {
             // #1221: the busy action's button shows the spinner; the others keep their look (OQ-3).
             button.busyLabel = Self.busyItem(state.busy) == item ? Self.busyName(state.busy) : nil
         }
+        // #1223: after the busy label is restored, so the restored name is the current title.
+        applySaveTitle(state.saveOpensPanel)
     }
 
     private static func busyItem(_ action: AnnotateBusyAction?) -> AnnotateStripItem? {
