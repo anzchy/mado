@@ -228,13 +228,20 @@ private struct SaveOracle {
         }
     }
 
-    /// H4: `name=short`: 148 wide, not narrower.
+    /// H4: `name=short`: 148 wide, not narrower. The design's 148 holds 「在访达中显示」 (72 pt + the button's 24); the
+    /// package's English “Show in Finder” is wider, so there the button and the 24 pt sides set the width, as in CSS.
     @Test(.timeLimit(.minutes(2))) func issue1222SaveHUDShortNameKeepsMinWidth() throws {
         let host = SaveHUDHost()
         defer { host.close() }
         let hud = host.hud(shortName)
-        #expect(host.frame(hud).width == 148, "\(host.frame(hud))")
+        let english = try Parts(hud).button.frame.width
+        #expect(host.frame(hud).width == max(148, english + 48), "\(host.frame(hud))")
         #expect(try Parts(hud).name.stringValue == shortName)
+        let chinese = AnnotateResultHUD(kind: .saved, title: "已存储为", fileName: shortName, finderTitle: "在访达中显示")
+        host.container.addSubview(chinese)
+        chinese.present(animated: false)
+        #expect(host.frame(chinese).width == 148, "the design's case: \(host.frame(chinese))")
+        chinese.removeFromSuperview()
     }
 
     /// H5: `name=long`: at most 360 wide; the middle is left out, the end (-annotated and the extension) at least as
