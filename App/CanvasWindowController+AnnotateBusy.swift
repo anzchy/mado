@@ -303,6 +303,8 @@ extension CanvasWindowController {
             self.removeAnnotateResultHUD()
         }
         life.revision = session.annotateMode?.document.revision
+        // r1b (M1): on the viewer it centres in the image area, the canvas beside the sidebar and the Inspector.
+        if life.placement == .viewer { hud.imageArea = viewerImageArea(in: content) }
         // Above the overlay and the strip; showing it never moves the focus.
         content.addSubview(hud)
         annotateViews.resultHUD = hud
@@ -349,6 +351,16 @@ extension CanvasWindowController {
             return self.session.imageLoader.fileURL != file || self.session.imageLoader.generation != generation
                 || self.session.imageStatus != .showing || self.session.mode != .viewing || self.session.annotateMode != nil
         }
+        // r1b (M1): the sidebar, the Inspector or a resize moves the canvas; the HUD follows it.
+        canvas.postsFrameChangedNotifications = true
+        life.observers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification,
+                                                                     object: canvas, queue: nil) { [weak self, weak life] _ in
+            MainActor.assumeIsolated {
+                guard let self, let life, self.annotateViews.savedLife === life, let hud = self.annotateViews.resultHUD,
+                      let content = hud.superview else { return }
+                hud.imageArea = self.viewerImageArea(in: content)
+            }
+        })
         guard let window else { return }
         life.observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                                      object: window, queue: nil) { [weak self, weak life] _ in
@@ -372,6 +384,11 @@ extension CanvasWindowController {
                 if stale() { self.removeAnnotateResultHUD() } else { self.observeViewerSavedHUD(life, stale: stale) }
             }
         }
+    }
+
+    /// The area the viewer shows the image in: the canvas, in `content`'s coordinates.
+    private func viewerImageArea(in content: NSView) -> CGRect {
+        content.convert(canvas.frame, from: canvas.superview)
     }
 
     private func endAnnotateSavedLife() {
