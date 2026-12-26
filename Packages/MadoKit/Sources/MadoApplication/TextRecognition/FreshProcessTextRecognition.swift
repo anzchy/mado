@@ -39,25 +39,161 @@ public protocol FreshProcessTextRecognising: Sendable {
 
 /// The public log lines of On-device Recognition (#1107): never text, image data, size, path or file name.
 public enum OnDeviceRecognitionLog {
-    public static func inProcessFailed(domain: String, code: Int) -> String { "" }
-    public static var retrySucceeded: String { "" }
-    public static var retryCancelled: String { "" }
-    public static func retryFailed(_ failure: FreshProcessFailure) -> String { "" }
+    public static func inProcessFailed(domain: String, code: Int) -> String {
+        "onDevice inProcess=failed domain=\(safe(domain)) code=\(code)"
+    }
+    public static var retrySucceeded: String { "onDevice retry=ok" }
+    public static var retryCancelled: String { "onDevice retry=cancelled" }
+    public static func retryFailed(_ failure: FreshProcessFailure) -> String {
+        "onDevice retry=failed stage=\(failure.stage.rawValue) reason=\(name(failure.reason))"
+    }
+
+    private static func name(_ reason: FreshProcessReason) -> String {
+        switch reason {
+        case .unavailable: "unavailable"
+        case .rejected: "rejected"
+        case .interrupted: "interrupted"
+        case .cancelled: "cancelled"
+        case .invalidImage: "invalidImage"
+        case .recognitionFailed(let domain, let code): "recognitionFailed domain=\(safe(domain)) code=\(code)"
+        case .undecodable: "undecodable"
+        case .timedOut: "timedOut"
+        }
+    }
+
+    /// An error domain is an identifier; anything else (a path, text, a newline) is logged as "other".
+    private static func safe(_ domain: String) -> String {
+        let allowed = domain.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || ".-_".unicodeScalars.contains(scalar))
+        }
+        return allowed && (1...64).contains(domain.unicodeScalars.count) ? domain : "other"
+    }
 }
 
 /// On-device Recognition that, when the running process's recogniser fails, recognises the same image once in a fresh
-/// process (#1107). The in-process path runs first and is unchanged.
+/// process (#1107, ADR-0024). The in-process path runs first and is unchanged. Only `.recognitionFailed` is retried; a
+/// failed, timed-out or crashed retry reports the original error, and a cancelled run reports `.cancelled`.
 public struct FreshProcessRetryingTextRecognition: OnDeviceTextRecognitionProviding {
+    private let inProcess: any OnDeviceTextRecognitionProviding
+    private let freshProcess: any FreshProcessTextRecognising
+    private let timeout: Duration
+    private let sleep: @Sendable (Duration) async throws -> Void
+    private let log: @Sendable (String) -> Void
+
     public init(inProcess: any OnDeviceTextRecognitionProviding, freshProcess: any FreshProcessTextRecognising,
                 timeout: Duration = .seconds(30),
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-                log: @escaping @Sendable (String) -> Void) {}
+                log: @escaping @Sendable (String) -> Void) {
+        self.inProcess = inProcess; self.freshProcess = freshProcess
+        self.timeout = timeout; self.sleep = sleep; self.log = log
+    }
 
     public func recognise(_ image: Data) async throws(TextRecognitionError) -> String {
-        throw .recognitionFailed(domain: "stub", code: -1)
+        do {
+            return try await inProcess.recognise(image)
+        } catch {
+            return try await retry(image, after: error).map(\.text).joined(separator: "\n")
+        }
     }
 
     public func recogniseLines(_ image: Data) async throws(TextRecognitionError) -> [TextRecognitionLine] {
-        throw .recognitionFailed(domain: "stub", code: -1)
+        do {
+            return try await inProcess.recogniseLines(image)
+        } catch {
+            return try await retry(image, after: error)
+        }
+    }
+
+    private func retry(_ image: Data, after error: TextRecognitionError) async throws(TextRecognitionError)
+        -> [TextRecognitionLine] {
+        guard case .recognitionFailed(let domain, let code) = error, !Task.isCancelled else { throw error }
+        log(OnDeviceRecognitionLog.inProcessFailed(domain: domain, code: code))
+        let outcome = await race(image)
+        if Task.isCancelled {
+            log(OnDeviceRecognitionLog.retryCancelled)
+            throw .cancelled
+        }
+        switch outcome {
+        case .lines(let lines):
+            log(OnDeviceRecognitionLog.retrySucceeded)
+            return lines
+        case .failed(let failure):
+            log(OnDeviceRecognitionLog.retryFailed(failure))
+            throw error
+        }
+    }
+
+    /// The retry against its time limit; whichever ends first decides, and the other is cancelled. Neither is awaited,
+    /// so a port that ignores cancellation cannot hold the run.
+    private func race(_ image: Data) async -> RetryOutcome {
+        let once = OnceOutcome()
+        let fresh = freshProcess, sleep = sleep, timeout = timeout
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<RetryOutcome, Never>) in
+                once.attach(done)
+                let worker = Task {
+                    do throws(FreshProcessFailure) {
+                        once.resume(.lines(try await fresh.recogniseLines(image)))
+                    } catch {
+                        once.resume(.failed(error))
+                    }
+                }
+                let timer = Task {
+                    do {
+                        try await sleep(timeout)
+                        once.resume(.failed(FreshProcessFailure(stage: .timeout, reason: .timedOut)))
+                    } catch {}
+                }
+                once.onEnd { worker.cancel(); timer.cancel() }
+            }
+        } onCancel: {
+            once.resume(.failed(FreshProcessFailure(stage: .recognise, reason: .cancelled)))
+        }
+    }
+}
+
+private enum RetryOutcome: Sendable {
+    case lines([TextRecognitionLine])
+    case failed(FreshProcessFailure)
+}
+
+/// Delivers the first outcome once, whichever of the retry, the time limit or cancellation comes first.
+private final class OnceOutcome: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<RetryOutcome, Never>?
+    private var outcome: RetryOutcome?
+    private var delivered = false
+    private var ended: (() -> Void)?
+
+    func attach(_ continuation: CheckedContinuation<RetryOutcome, Never>) {
+        lock.lock()
+        if let outcome, !delivered {
+            delivered = true
+            lock.unlock()
+            continuation.resume(returning: outcome)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func resume(_ value: RetryOutcome) {
+        lock.lock()
+        guard outcome == nil else { lock.unlock(); return }
+        outcome = value
+        let waiting = continuation, end = ended
+        continuation = nil; ended = nil
+        if waiting != nil { delivered = true }
+        lock.unlock()
+        end?()
+        waiting?.resume(returning: value)
+    }
+
+    /// Runs `action` when the outcome is known, at once if it already is.
+    func onEnd(_ action: @escaping () -> Void) {
+        lock.lock()
+        if outcome != nil { lock.unlock(); action(); return }
+        ended = action
+        lock.unlock()
     }
 }
