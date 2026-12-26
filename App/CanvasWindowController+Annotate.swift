@@ -613,7 +613,8 @@ extension CanvasWindowController {
         guard case .saved(let url) = result else { return }
         // The views follow the Session first, so a save that left shows its HUD after the mode's views are gone.
         syncAnnotateUI()
-        showAnnotateSavedResult(url, left: leaving, generation: generation)
+        // fix1 F1: the request the leave let go on (its `retry` has begun it by now) owns a held-back HUD.
+        showAnnotateSavedResult(url, left: leaving, generation: generation, request: annotateInputRequest)
     }
 
     /// ⌘C's image: the original decoded under its lease and flattened with the click's marks and crop; nothing is

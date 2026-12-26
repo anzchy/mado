@@ -48,14 +48,20 @@ import MadoMacUI
 }
 
 /// #1222: one save HUD's life: the file it names, where it shows, its 3 s counted from the write, and what removes it.
-/// A save that left Annotate Mode for another image holds the HUD back (`awaitingImage`) until that image shows.
+/// A save that left Annotate Mode for another image holds the HUD back (`awaitingImage`) for the one open request the
+/// leave let go on (`request`), until that request's image shows (fix1 F1).
 @MainActor final class AnnotateSavedHUDLife {
     let url: URL
     let placement: AnnotateResultHUD.Placement
     /// The 3 s from the write have passed; a hold released now removes the HUD at once (OQ-2).
     var expired = false
-    /// The image generation the save left; the held-back HUD shows on the next one (OQ-4).
+    /// The image generation the save left; the held-back HUD waits for the request's own load (OQ-4).
     var awaitingImage: UUID?
+    /// fix1 F1: the window's input request when the leave went on; another open request ends it, and the HUD with it.
+    var request: AccessOperation?
+    /// fix1 F1: the first load generation started under `request`: the image the HUD belongs to. Another load after it
+    /// (the request superseded, the same file opened again, the window cleared) drops the HUD.
+    var claimed: UUID?
     /// The document the HUD reported; any change to it removes the HUD (Annotate Mode only).
     var revision: Int?
     var observers: [NSObjectProtocol] = []
@@ -257,7 +263,8 @@ extension CanvasWindowController {
     /// A written Annotated Copy: the HUD in Annotate Mode (also after a leave the Session refused); on the viewer after a
     /// save that left by Esc or 完成; held back for the next image after one that left for another image (OQ-4); none
     /// for a close or a quit. Its 3 s count from the write.
-    func showAnnotateSavedResult(_ url: URL, left reason: AnnotateLeaveReason?, generation: UUID) {
+    func showAnnotateSavedResult(_ url: URL, left reason: AnnotateLeaveReason?, generation: UUID,
+                                 request: AccessOperation? = nil) {
         let placement: AnnotateResultHUD.Placement
         var awaiting: UUID?
         if session.isAnnotating {
@@ -274,6 +281,7 @@ extension CanvasWindowController {
         removeAnnotateResultHUD()
         let life = AnnotateSavedHUDLife(url: url, placement: placement)
         life.awaitingImage = awaiting
+        if awaiting != nil { life.request = request }
         annotateViews.savedLife = life
         annotateViews.resultHUDTimer = annotateFeedbackClock.after(AnnotateResultHUD.Kind.saved.lifetime) {
             [weak self, weak life] in
@@ -319,9 +327,14 @@ extension CanvasWindowController {
         removeAnnotateResultHUD()
     }
 
-    /// OQ-4: shows the held-back HUD once the next image is there (another generation, showing, in the viewer).
+    /// OQ-4, fix1 F1: shows the held-back HUD once the request's own image is there; drops it for good when that
+    /// request is superseded, its load fails or is replaced, or the window leaves the viewer (the Grid, ⌘E).
     private func watchAnnotateSavedImage(_ life: AnnotateSavedHUDLife) {
-        if annotateSavedImageReady(life) { return presentAnnotateSavedHUD(life) }
+        switch annotateHeldBackState(life) {
+        case .show: return presentAnnotateSavedHUD(life)
+        case .drop: return removeAnnotateResultHUD()
+        case .wait: break
+        }
         withObservationTracking {
             _ = session.imageLoader.generation
             _ = session.imageLoader.fileURL
@@ -337,10 +350,23 @@ extension CanvasWindowController {
         }
     }
 
-    private func annotateSavedImageReady(_ life: AnnotateSavedHUDLife) -> Bool {
-        guard let awaited = life.awaitingImage else { return true }
-        return session.imageLoader.generation != awaited && session.imageLoader.fileURL != nil
-            && session.imageStatus == .showing && session.mode == .viewing && session.annotateMode == nil
+    private enum AnnotateHeldBackState { case wait, show, drop }
+
+    private func annotateHeldBackState(_ life: AnnotateSavedHUDLife) -> AnnotateHeldBackState {
+        guard let left = life.awaitingImage else { return .show }
+        guard session.mode == .viewing, session.annotateMode == nil else { return .drop }
+        let generation = session.imageLoader.generation
+        // Nothing has loaded since the leave: nothing to show yet (an open still in its probe, or none at all).
+        if life.claimed == nil, generation == left { return .wait }
+        // A load after the leave belongs to the request only while no other open request has begun.
+        guard life.request?.isCurrent != false else { return .drop }
+        if life.claimed == nil { life.claimed = generation }
+        guard generation == life.claimed else { return .drop }
+        switch session.imageStatus {
+        case .showing: return session.imageLoader.fileURL != nil ? .show : .wait
+        case .loading, .readingFolder, .detailLimited: return .wait
+        default: return .drop
+        }
     }
 
     /// S22, S23: the viewer HUD goes with its image (another file or load), the Grid, Annotate Mode and the window.

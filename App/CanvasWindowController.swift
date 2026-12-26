@@ -68,6 +68,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     private var generation: UUID { session.imageLoader.generation }
     private let accessIntent = AccessIntent()
     private let inputIntent = AccessIntent()
+    /// #1222 fix1: the window's current input open request; a save HUD held back for the next image belongs to it.
+    var annotateInputRequest: AccessOperation { inputIntent.current }
     private let rootScanAdmission = RootScanAdmission()
 
     /// Internal so Annotate Mode can step the viewer chrome aside (#690).
