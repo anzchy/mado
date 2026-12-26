@@ -725,4 +725,7 @@ async function main() {
     if (lines.length) process.exitCode = 1;
   } else { console.error('usage: owner-gates-tools.mjs select|fact|rerun-plan|preflight|node-suites|precheck-node-suites|source-scans|load-preflight|ci-gaps'); process.exitCode = 2; }
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+// #1206 fix1 M1: real paths on both sides (the hosted-preaudit.mjs check), so a symlinked path runs the CLI with or
+// without --preserve-symlinks-main instead of exiting 0 with no output.
+const realPath = file => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+if (process.argv[1] && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url))) await main();

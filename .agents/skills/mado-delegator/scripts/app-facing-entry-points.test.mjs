@@ -56,7 +56,7 @@ function pair(t, { base = {}, rules = realRules, change = () => {}, renames } = 
 
 /** The selector exactly as owner-gates.sh calls it: diff.nul from `git diff --name-only -z --no-renames`, then
  *  `select <diff.nul> <worktree> <mergeBase> <head>`. `diff` replaces the file's bytes; null leaves no file. */
-function select(t, { dir, mergeBase, head }, { diff, args, env = gitEnv, cwd = dir } = {}) {
+function select(t, { dir, mergeBase, head }, { diff, args, env = gitEnv, cwd = dir, tool = tools } = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'app-facing-select-'));
   t.after(() => fs.rmSync(out, { recursive: true, force: true }));
   const file = path.join(out, 'diff.nul');
@@ -66,7 +66,7 @@ function select(t, { dir, mergeBase, head }, { diff, args, env = gitEnv, cwd = d
     assert.equal(listed.status, 0);
     fs.writeFileSync(file, listed.stdout);
   } else if (diff !== null) fs.writeFileSync(file, diff);
-  const r = spawnSync(process.execPath, [tools, 'select', ...(args ?? [file, cwd, mergeBase, head])], { encoding: 'utf8', env });
+  const r = spawnSync(process.execPath, [tool, 'select', ...(args ?? [file, cwd, mergeBase, head])], { encoding: 'utf8', env });
   const shaped = SHAPE.exec(r.stdout);
   r.stdout = mask(r.stdout); r.stderr = mask(r.stderr);
   return { ...r, appFacing: r.status === 0 && shaped ? shaped[1] : null };
@@ -417,4 +417,30 @@ test('i1206 fix1 WI-1 owner-gates: a caller Git variable that changes the shell 
   assert.match(f.summary, /^owner-gates: refused: cannot classify gated diff: .*the diff list is not the pinned range/m);
   assert.doesNotMatch(f.summary, /^apptests=skip/m);
   assert.doesNotMatch(f.summary, /^DONE$/m);
+});
+
+// #1206 fix1 M1: a CLI started through a symlinked path must run, not exit 0 with no output. The linked tree keeps the
+// relative imports (../../mado-verify/…) valid when Node keeps the link as the main path (--preserve-symlinks-main).
+test('i1206 fix1 WI-2 both CLIs run through a symlinked directory, with and without --preserve-symlinks-main', t => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'app-facing-link-'));
+  t.after(() => fs.rmSync(tree, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(tree, '.agents/skills/mado-delegator'), { recursive: true });
+  fs.symlinkSync(path.join(root, '.agents/skills/mado-delegator/scripts'), path.join(tree, '.agents/skills/mado-delegator/scripts'));
+  fs.symlinkSync(path.join(root, '.agents/skills/mado-verify'), path.join(tree, '.agents/skills/mado-verify'));
+  fs.symlinkSync(path.join(root, 'scripts'), path.join(tree, 'scripts'));
+  const linked = name => path.join(tree, '.agents/skills/mado-delegator/scripts', name);
+  for (const [file, bit, word] of [['docs/x.md', '0', 'no'], ['App/x.swift', '1', 'yes']]) {
+    const p = pair(t, { change: write(file) });
+    for (const nodeOptions of ['', '--preserve-symlinks-main']) {
+      const env = { ...gitEnv, NODE_OPTIONS: nodeOptions };
+      const label = `${file} NODE_OPTIONS=${JSON.stringify(nodeOptions)}`;
+      const local = select(t, p, { env, tool: linked('owner-gates-tools.mjs') });
+      assert.equal(local.status, 0, `${label} select: ${local.stderr}`);
+      assert.match(local.stdout, SHAPE, `${label}: select printed its selection`);
+      assert.equal(local.appFacing, bit, label);
+      const hosted = preaudit(p, linked('hosted-preaudit.mjs'), { env });
+      assert.equal(hosted.status, 0, `${label} pre-audit: ${hosted.stderr}`);
+      assert.equal(hosted.appFacing, word, `${label}: the pre-audit printed its line (${JSON.stringify(hosted.stdout)})`);
+    }
+  }
 });

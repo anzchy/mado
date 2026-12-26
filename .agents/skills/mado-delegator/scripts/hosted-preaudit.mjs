@@ -291,5 +291,7 @@ export function main(argv = process.argv.slice(2), { stdout = t => process.stdou
 
 // The module URL is the resolved path; a script reached through a symlinked directory (macOS /var -> /private/var) must
 // still run, never exit 0 with no output.
-const invokedAs = file => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
-if (process.argv[1] && invokedAs(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+// #1206 fix1 M1: real paths on both sides, so a symlinked path (macOS /var, a linked checkout) runs the CLI with or
+// without --preserve-symlinks-main instead of exiting 0 with no output.
+const realPath = file => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+if (process.argv[1] && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url))) process.exitCode = main();
