@@ -3,10 +3,12 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { gitEnv } from './gate-policy.mjs';
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
 function git(worktree, ...args) {
-  const result = spawnSync('git', ['-C', worktree, ...args], { encoding: 'utf8' });
+  // #1206 fix2: no inherited GIT_* variable, replace ref or graft decides the range (gate-policy.mjs gitEnv).
+  const result = spawnSync('git', ['--no-replace-objects', '-C', worktree, ...args], { encoding: 'utf8', env: gitEnv() });
   if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr.trim().split('\n')[0] || 'unresolvable commit or relation'}`);
   return result.stdout.trim();
 }

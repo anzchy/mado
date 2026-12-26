@@ -34,6 +34,10 @@
 # hosted-preaudit.mjs app-facing also prints; the summary keeps its app-facing-reason= line.
 set -u
 here=${0:A:h}
+# #1206 fix2: no Git call in this run reads replace refs or grafts; they move the merge-base (gate-policy.mjs
+# NO_HISTORY_REWRITES). The caller's other GIT_* variables stay here; the selector lists the range again without them and
+# refuses a difference.
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/no-grafts
 role=delegator role_source='default (not passed)' expected_branch='' have_branch=0 rebased_from='' have_rebase=0 node_experiment='' seen_experiment=0 precheck=0
 # #930: --branch <name> (before <worktree>, with or after --role) refuses a worktree that is not on that branch.
 while [[ ${1:-} == --role || ${1:-} == --branch || ${1:-} == --rebased-from || ${1:-} == --node-experiment || ${1:-} == --precheck ]]; do

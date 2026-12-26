@@ -444,3 +444,74 @@ test('i1206 fix1 WI-2 both CLIs run through a symlinked directory, with and with
     }
   }
 });
+
+// #1206 fix2 F1: the range itself. A is origin/main, B adds App/x.swift, C adds docs/x.md. A replace ref (A → a synthetic
+// commit whose parent is B) or a graft (A's parent is B) moves merge-base(A, C) to B, past the App commit.
+const rangeCli = path.join(root, '.agents/skills/mado-verify/scripts/verification-range.mjs');
+const RANGE_MOVES = {
+  'replace ref': ({ git, a, b }) => git('replace', a, git('commit-tree', git('rev-parse', `${a}^{tree}`), '-p', b, '-m', 'synthetic A')),
+  'graft': ({ graft, a, b }) => graft(`${a} ${b}\n`),
+};
+function movedRange(t, kind) {
+  let b;
+  const p = pair(t, { change: ({ git, write: w }) => { w('App/x.swift'); git('commit', '-q', '-m', 'B: App'); b = git('rev-parse', 'HEAD'); w('docs/x.md'); } });
+  const git = (...args) => spawnSync('git', ['-C', p.dir, ...args], { encoding: 'utf8', env: gitEnv }).stdout.trim();
+  const graft = text => { fs.mkdirSync(path.join(p.dir, '.git/info'), { recursive: true }); fs.writeFileSync(path.join(p.dir, '.git/info/grafts'), text); };
+  RANGE_MOVES[kind]({ git, graft, a: p.mergeBase, b });
+  return { ...p, b };
+}
+const range = (args, env = gitEnv, cli = rangeCli) => {
+  const r = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env });
+  return { status: r.status, stdout: r.stdout, stderr: mask(r.stderr) };
+};
+
+test('i1206 fix2 WI-1 verification-range resolves and validates the real merge-base under a replace ref or a graft', t => {
+  for (const kind of Object.keys(RANGE_MOVES)) {
+    const p = movedRange(t, kind);
+    const resolved = range(['resolve', '--worktree', p.dir, '--head', p.head]);
+    assert.equal(resolved.status, 0, `${kind}: ${resolved.stderr}`);
+    assert.equal(JSON.parse(resolved.stdout).mergeBase, p.mergeBase, `${kind}: merge-base is A, not B`);
+    const moved = range(['validate', '--worktree', p.dir, '--head', p.head, '--main-tip', p.mergeBase, '--merge-base', p.b]);
+    assert.notEqual(moved.status, 0, `${kind}: B is not merge-base(A, C)`);
+  }
+});
+
+test('i1206 fix2 WI-1 pre-audit never prints app-facing=no when A..C has an App commit, whatever base it is given', t => {
+  for (const kind of Object.keys(RANGE_MOVES)) {
+    const p = movedRange(t, kind);
+    for (const base of [p.mergeBase, p.b]) for (const mainTip of [null, p.mergeBase]) {
+      const label = `${kind} base=${base === p.b ? 'B' : 'A'} main-tip=${mainTip ? 'A' : 'none'}`;
+      const r = spawnSync(process.execPath, [preauditScript, 'app-facing', '--worktree', p.dir, '--base', base, '--head', p.head,
+        ...(mainTip ? ['--main-tip', mainTip] : [])], { encoding: 'utf8', env: gitEnv });
+      assert.doesNotMatch(r.stdout, /app-facing=no/, label);
+      if (base === p.mergeBase) assert.equal(r.stdout, 'app-facing=yes\n', `${label}: ${mask(r.stderr)}`);
+    }
+  }
+});
+
+test('i1206 fix2 WI-1 owner-gates: a replace ref or a graft on the main snapshot never takes the skip branch', t => {
+  for (const kind of Object.keys(RANGE_MOVES)) {
+    const f = fixture(t, 'pass', 2, true, { realRange: true, realDiff: true, diff: '', head: ({ git, place }) => {
+      place('App/x.swift', 'x\n'); git('add', '--', 'App/x.swift'); git('commit', '-q', '-m', 'B: App');
+      const a = git('rev-parse', 'refs/remotes/origin/main'), b = git('rev-parse', 'HEAD');
+      RANGE_MOVES[kind]({ git, graft: text => place('.git/info/grafts', text), a, b });
+      place('docs/x.md', 'x\n'); git('add', '--', 'docs/x.md');
+    } });
+    assert.equal(f.result.status, 0, `${kind}: ${mask(f.result.stderr + f.summary)}`);
+    assert.equal(appTestsRan(f), true, `${kind}: ${mask(f.summary)}`);
+    assert.doesNotMatch(f.summary, /^apptests=skip/m, kind);
+    assert.match(f.summary, /^app-facing-reason=App-facing path matched/m, kind);
+  }
+});
+
+test('i1206 fix2 WI-1 an inherited GIT_DIR for another repository does not change the resolved range', t => {
+  const p = pair(t, { change: write('App/x.swift') });
+  const other = pair(t, { change: write('docs/y.md') });
+  const clean = range(['resolve', '--worktree', p.dir, '--head', p.head]);
+  assert.equal(clean.status, 0, clean.stderr);
+  const env = { ...gitEnv, GIT_DIR: path.join(other.dir, '.git') };
+  const inherited = range(['resolve', '--worktree', p.dir, '--head', p.head], env);
+  assert.equal(inherited.status, 0, inherited.stderr);
+  assert.equal(inherited.stdout, clean.stdout);
+  assert.equal(preaudit(p, preauditScript, { env }).appFacing, 'yes');
+});

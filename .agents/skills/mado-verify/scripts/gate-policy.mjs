@@ -93,7 +93,10 @@ export function nodeLaneRequired(files) {
 // listed; --no-replace-objects stops refs/replace/* from swapping the commits or trees read. listDiffPaths and the
 // App-facing decision also drop inherited GIT_* variables (gitEnv), as tdd-separation.mjs does.
 export const DIFF_NAME_ARGS = Object.freeze(['--no-replace-objects', 'diff', '--name-only', '-z', '--no-renames', '--ignore-submodules=none']);
-export const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+// #1206 fix2: replace refs and grafts also change ancestry (a replaced or grafted main tip moves the merge-base past an App
+// commit), so gitEnv turns both off: GIT_GRAFT_FILE names a path that cannot exist, which also hides .git/info/grafts.
+export const NO_HISTORY_REWRITES = Object.freeze({ GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null/no-grafts' });
+export const gitEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))), ...NO_HISTORY_REWRITES });
 export function parseNulPaths(text) {
   return text.split('\0').filter(file => file !== '');
 }
