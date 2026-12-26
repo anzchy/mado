@@ -123,6 +123,9 @@ test('owner normal pass keeps full-suite evidence and applies the strict shared 
     assert.match(f.summary, new RegExp(`^lcov=${covered === 2 ? 0 : 1}$`, 'm'));
     assert.match(f.summary, new RegExp(`lines ${covered}/2; functions ${covered}/2`));
     assert.match(f.summary, /Test run with 7 tests/); assert.match(f.summary, /^DONE$/m);
+    // #1258: the full Package run is two parts; the summary keeps both part lines, not only the last Test run line.
+    assert.match(f.summary, /^unit-lane: part non-ui exit=0: ✔ Test run with 7 tests/m);
+    assert.match(f.summary, /^unit-lane: part macui exit=0: ✔ Test run with 7 tests/m);
     assert.equal(fs.readFileSync(f.marker, 'utf8'), 'evaluate\n');
   }
   const [high, low] = fixtures;
