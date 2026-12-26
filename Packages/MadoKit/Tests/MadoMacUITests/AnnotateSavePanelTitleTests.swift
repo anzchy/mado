@@ -149,9 +149,9 @@ private func near(_ a: [Double], _ b: [Double], _ tolerance: Double = 3) -> Bool
             defer { host.close() }
             let frame = host.save.frame
             #expect(frame.width == width && frame.height == height, "dark=\(dark): \(frame)")
-            #expect(frame.minX == padding.left + margin.left, "dark=\(dark): \(frame)")
+            #expect(frame.minX == CGFloat(padding.left + margin.left), "dark=\(dark): \(frame)")
             #expect(frame.midX == host.strip.bounds.midX, "centred: \(frame.midX) vs \(host.strip.bounds.midX)")
-            #expect(host.strip.frame.width == stripWidth)
+            #expect(host.strip.frame.width == CGFloat(stripWidth))
             #expect(host.save.title == "Save…" && host.save.toolTip == "Save… ⌘S" && host.save.accessibilityLabel() == "Save…")
         }
     }
