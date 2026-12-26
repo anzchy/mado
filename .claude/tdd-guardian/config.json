@@ -832,6 +832,15 @@
       "gateOn": ["manual"],
       "coverage": "none",
       "timeoutMs": 180000
+    },
+    {
+      "name": "app-facing-entry-node",
+      "description": "Manual #1206 (#1205 D01) receipts: owner-gates select, owner-gates.sh and hosted-preaudit app-facing share appFacingAtCommits on the pinned range (app-facing-entry-points.test.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs .agents/skills/mado-delegator/scripts/app-facing-entry-points.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 300000
     }
   ],
   "coverageThresholds": {
