@@ -96,21 +96,20 @@ import MadoMacUI
         #expect(w.hud == nil)
     }
 
-    /// Risk 1, OQ-4: a save that left for another image; the refresh comes before the new image is there and another
-    /// one after the HUD shows on it: the HUD shows once, names the copy, and goes 3 s after the write.
+    /// Risk 1, OQ-4: a save that left for another image; the refresh comes while the save is still held, before the
+    /// new image is there, and another one after the HUD shows on it: the HUD shows once, names the copy, and goes 3 s
+    /// after the write. fix1 F1: the open request itself asks to leave and goes on (the HUD belongs to that request).
     @Test(.timeLimit(.minutes(3))) func issue1222R1BRefreshAroundAnImageChange() async throws {
         let w = try await Issue1222Window()
         defer { w.close() }
         w.context.mark()
         w.ui.answer = .save
-        var retried = false
-        #expect(!w.controller.annotateAllowsImageChange { retried = true })
-        try await w.waitForSave()
-        try await w.finish(.saved(w.context.file("a-annotated.png")))
-        try #require(retried && !w.annotating && w.savedHUD == nil)
-        _ = try await w.addToFolder("a-annotated.png")
-        #expect(w.savedHUD == nil, "still waiting for the new image")
         w.controller.openInput([w.context.second])
+        try await w.waitForSave()
+        let url = try await w.addToFolder("a-annotated.png")
+        try #require(w.annotating && w.savedHUD == nil, "the refresh came while the save is held")
+        try await w.finish(.saved(url))
+        #expect(!w.annotating && w.savedHUD == nil, "still waiting for the new image")
         try await issue1222Wait("b.png shown") {
             w.controller.session.imageStatus == .showing && w.controller.session.imageLoader.fileURL == w.context.second
         }

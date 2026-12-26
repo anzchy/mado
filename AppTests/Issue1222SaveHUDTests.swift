@@ -728,14 +728,13 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
             defer { w.close() }
             w.context.mark()
             w.ui.answer = .save
-            var retried = false
-            #expect(!w.controller.annotateAllowsImageChange { retried = true })
+            // fix1 F1: the open request itself asks to leave and goes on once the copy is written.
+            w.controller.openInput([w.context.second])
             try await w.waitForSave()
             try await w.finish(.saved(try w.written("a-annotated.png")))
-            #expect(retried && !w.annotating, "late=\(late): the request goes on")
+            #expect(!w.annotating, "late=\(late): the request goes on")
             #expect(w.savedHUD == nil, "late=\(late): not before the new image is there")
             w.clock.advance(late ? 3.5 : 1)
-            w.controller.openInput([w.context.second])
             try await issue1222Wait("b.png shown") {
                 w.controller.session.imageStatus == .showing && w.controller.session.imageLoader.fileURL == w.context.second
             }
