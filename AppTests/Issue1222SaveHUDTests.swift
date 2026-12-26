@@ -76,7 +76,7 @@ import MadoMacUI
         let content = controller?.window?.contentView
         hudAtFailure.append(issue1221Views(AnnotateResultHUD.self, in: content).contains { $0.superview != nil })
         spinnerAtFailure.append((issue1221Views(AnnotateStripView.self, in: content).first?.button(.save) as? NSButton)
-            .map { $0.accessibilityLabel() != String(localized: "Save") } ?? false)
+            .map { $0.accessibilityLabel() == String(localized: "Saving") } ?? false)
     }
     func regrantFolder(_ folder: URL, purpose: FolderRegrantPurpose, window: NSWindow?) async -> URL? {
         regrantRequests += 1
@@ -129,7 +129,7 @@ import MadoMacUI
     var savedHUD: AnnotateResultHUD? { hud.flatMap { $0.kind == .saved ? $0 : nil } }
     var shownHUDs: [AnnotateResultHUD] { context.views(AnnotateResultHUD.self).filter { $0.superview != nil } }
     var busy: Bool { controller.annotateViews.busy != nil }
-    var spinner: Bool { get throws { try saveButton.accessibilityLabel() != String(localized: "Save") } }
+    var spinner: Bool { get throws { try saveButton.accessibilityLabel() == String(localized: "Saving") } }
     var annotating: Bool { controller.session.isAnnotating }
     func sentence(_ name: String) -> String { String(format: String(localized: "Saved as %@"), name) }
 
