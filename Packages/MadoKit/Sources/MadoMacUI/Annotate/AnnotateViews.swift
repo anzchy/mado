@@ -11,9 +11,11 @@ public enum AnnotateStripAction: Equatable, Sendable {
     case tool(AnnotateTool), undo, redo, copy, save, done
 }
 
-/// #1221: the window's one running action that shows a busy look (copy; #1222 adds save).
+/// #1221: the window's one running action that shows a busy look (copy; #1222: save).
 public enum AnnotateBusyAction: Equatable, Sendable {
     case copy
+    /// #1222: 存储, its spinner named 「正在存储」.
+    case save
 }
 
 public struct AnnotateStripState: Equatable, Sendable {
@@ -597,6 +599,7 @@ public enum AnnotatePaint {
     private static func busyItem(_ action: AnnotateBusyAction?) -> AnnotateStripItem? {
         switch action {
         case .copy: .copy
+        case .save: .save
         case nil: nil
         }
     }
@@ -604,6 +607,7 @@ public enum AnnotatePaint {
     private static func busyName(_ action: AnnotateBusyAction?) -> String? {
         switch action {
         case .copy: String(localized: "Copying")
+        case .save: String(localized: "Saving")
         case nil: nil
         }
     }

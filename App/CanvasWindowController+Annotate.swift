@@ -39,13 +39,22 @@ enum FolderRegrantPurpose {
     /// A save panel prefilled with the original's folder and the planned name; nil when cancelled.
     func chooseSaveLocation(folder: URL, name: String, type: UTType, window: NSWindow?) async -> URL?
     func showSaved(_ url: URL, window: NSWindow?)
+    /// #1222: an Annotated Copy was written; the window shows the save Result HUD for it.
+    func annotatedCopySaved(_ url: URL, window: NSWindow?)
     func showSaveFailure(_ error: AnnotatedCopyError, window: NSWindow?)
     /// ADR-006: the system open panel on a root whose stored bookmark refused a write; nil when cancelled.
     func regrantFolder(_ folder: URL, purpose: FolderRegrantPurpose, window: NSWindow?) async -> URL?
 }
 
+extension AnnotateNativeUI {
+    /// #1222: a surface without its own say (the native one) announces it as any save.
+    func annotatedCopySaved(_ url: URL, window: NSWindow?) { showSaved(url, window: window) }
+}
+
 /// What to do once a leave that asked 存储/不存储/取消 has been answered (and any save has finished).
 struct AnnotatePendingLeave {
+    /// #1222: where the save goes on to decides where its Result HUD shows.
+    let reason: AnnotateLeaveReason
     let proceed: @MainActor () -> Void
     let refused: @MainActor () -> Void
 }
@@ -56,7 +65,7 @@ struct AnnotatePendingLeave {
     var value: Bool?
 }
 
-/// The native surfaces: the departure alert, a standard NSSavePanel and failure alert. Page 39's confirmation
+/// The native surfaces: the departure alert, a standard NSSavePanel and failure alert. The viewer's top bar
 /// (`InWindowAnnotateUI`) falls back to the announcement when the window has no content.
 @MainActor final class AlertAnnotateUI: AnnotateNativeUI {
     /// The shared departure alert (#1065), run on its own when no window controller asks.
@@ -158,8 +167,10 @@ extension CanvasWindowController {
         // moves focus to the canvas before the Session checks again, so admission is judged from the canvas.
         return AnnotateModeState.canEnter(mode: session.mode, hasImage: hasImage, status: session.imageStatus, focus: .canvas)
     }
+    /// #1222: while a copy or a save runs the item stays enabled, so ⌘S is used up silently (no beep) and dropped.
     var canSaveAnnotatedCopyFromMenu: Bool {
-        (session.canSaveAnnotatedCopy || annotatePendingText) && window?.attachedSheet == nil && !departureAlertShown
+        (session.canSaveAnnotatedCopy || annotatePendingText || annotateBusy) && window?.attachedSheet == nil
+            && !departureAlertShown
     }
 
     /// #692: text being typed that ⌘S would commit first, so the first text mark can be saved straight away.
@@ -190,7 +201,7 @@ extension CanvasWindowController {
 
     /// ⌘S: stays in Annotate Mode.
     func saveAnnotatedCopy() {
-        // #1221: dropped while a copy runs, before typed text is committed.
+        // #1221/#1222: dropped while a copy or a save runs, before typed text is committed.
         guard !annotateBusy, canSaveAnnotatedCopyFromMenu else { return }
         commitAnnotateText()
         guard session.canSaveAnnotatedCopy else { syncAnnotateUI(); return }
@@ -344,7 +355,7 @@ extension CanvasWindowController {
         case .requestLeave:
             // Esc first returns focus from a panel or tool to the canvas, as outside Annotate Mode.
             guard focus == .canvas else { return nil }
-            // #1221: dropped while a copy runs: no crop dropped, no prompt.
+            // #1221/#1222: dropped while a copy or a save runs: no crop dropped, no prompt.
             if annotateBusy { return true }
             // #693: Esc first drops a pending crop.
             if !session.cancelPendingCrop() { leaveAnnotateMode(.escape, proceed: {}) }
@@ -356,6 +367,10 @@ extension CanvasWindowController {
     /// The menu's bare Esc reaches `route` before the window sees the key.
     func routeAnnotateEscape() -> Bool {
         guard session.isAnnotating else { return false }
+        // #1222: Esc on the save HUD's button returns the focus to the canvas, then acts as it would there.
+        if let button = annotateViews.resultHUD?.finderButton, window?.firstResponder === button {
+            refocusCanvasFromResultHUD()
+        }
         // The departure alert answers its own Esc; nothing behind it sees one.
         if departureAlertShown { return true }
         // #692 fix r1: a composing field keeps the Esc; it is used up here so browsing never sees it.
@@ -368,7 +383,7 @@ extension CanvasWindowController {
             return true
         }
         guard session.inspectorFocus.focus == .canvas else { return false }
-        // #1221: dropped while a copy runs: no crop dropped, no prompt.
+        // #1221/#1222: dropped while a copy or a save runs: no crop dropped, no prompt.
         if annotateBusy { return true }
         // #693: Esc first drops a pending crop.
         if session.cancelPendingCrop() {
@@ -404,7 +419,7 @@ extension CanvasWindowController {
         switch session.requestLeaveAnnotateMode(reason) {
         case .proceed: proceed()
         case .ask:
-            annotatePendingLeave = AnnotatePendingLeave(proceed: proceed, refused: refused)
+            annotatePendingLeave = AnnotatePendingLeave(reason: reason, proceed: proceed, refused: refused)
             annotateUI.askToLeave(EditDeparturePrompt(fileName: session.imageLoader.fileURL?.lastPathComponent ?? "",
                                                       reason: reason), window: window) { [weak self] choice in
                 guard let self else { return refused() }
@@ -554,7 +569,10 @@ extension CanvasWindowController {
     /// or when the selection cannot be granted.
     private func annotateRegrant(_ root: AccessRootID, source: URL, services: AccessServices) async -> AccessRequest? {
         guard let folder = await services.files.rootURL(root),
-              let chosen = await annotateUI.regrantFolder(folder, purpose: .annotatedCopy, window: window),
+              // #1222 OQ-1: no spinner while the panel waits.
+              let chosen = await annotateAwaitingPanel({
+                  await annotateUI.regrantFolder(folder, purpose: .annotatedCopy, window: window)
+              }),
               let result = try? await services.reselect(root, folder: chosen, reference: nil), result.restored,
               let covering = await services.files.rootCovering(source) else { return nil }
         return .root(covering, file: source)
@@ -563,8 +581,10 @@ extension CanvasWindowController {
     private func annotatePanelSave(_ flat: AnnotateSource, planned: AnnotatedCopyName, folder: URL, source: URL,
                                    access: AccessRequest, writer: AnnotatedCopyWriter,
                                    afterRefusal: Bool) async throws(AnnotatedCopyError) -> AnnotateSaveResult {
-        guard let chosen = await annotateUI.chooseSaveLocation(folder: folder, name: planned.name, type: planned.type,
-                                                               window: window) else {
+        // #1222 OQ-1: no spinner while the panel waits.
+        guard let chosen = await annotateAwaitingPanel({
+            await annotateUI.chooseSaveLocation(folder: folder, name: planned.name, type: planned.type, window: window)
+        }) else {
             // Cancelling the panel that replaced a refused direct write still reports the refusal.
             return afterRefusal ? .failed(.permissionDenied) : .panelCancelled
         }
@@ -572,16 +592,29 @@ extension CanvasWindowController {
                                              target: .replace(chosen, type: planned.type), source: source, request: access))
     }
 
-    private func annotateSaveEnded(_ result: AnnotateSaveResult) {
+    /// #1222: 存储 is restored first; a failure removes any HUD before the existing alert; a written copy shows the save
+    /// Result HUD once the leave it was for has gone on (in the mode, on the viewer, or for the next image).
+    private func annotateSaveEnded(_ operation: AnnotateBusyOperation, _ result: AnnotateSaveResult) {
         if case .saved(let url) = result { annotateRecordSaved(url) }
+        let leaving = annotatePendingLeave?.reason
+        let generation = session.imageLoader.generation
+        endAnnotateSave(operation)
         let outcome = session.annotateSaveFinished(result)
         defer { syncAnnotateUI() }
         switch result {
-        case .saved(let url): annotateUI.showSaved(url, window: window)
-        case .failed(let error): annotateUI.showSaveFailure(error, window: window)
+        case .saved(let url): annotateUI.annotatedCopySaved(url, window: window)
+        case .failed(let error):
+            removeAnnotateResultHUD()
+            syncAnnotateUI()
+            annotateUI.showSaveFailure(error, window: window)
         case .panelCancelled: break
         }
         if let outcome { finishAnnotateLeave(outcome) }
+        guard case .saved(let url) = result else { return }
+        // The views follow the Session first, so a save that left shows its HUD after the mode's views are gone.
+        syncAnnotateUI()
+        // fix1 F1: the request the leave let go on (its `retry` has begun it by now) owns a held-back HUD.
+        showAnnotateSavedResult(url, left: leaving, generation: generation, request: annotateInputRequest)
     }
 
     /// ⌘C's image: the original decoded under its lease and flattened with the click's marks and crop; nothing is
@@ -602,11 +635,14 @@ extension CanvasWindowController {
 
 extension CanvasWindowController: AnnotateSaveHost {
     func performAnnotatedCopySave(_ request: AnnotateSaveRequest) {
+        // #1222: busy from the click; the spinner in 存储 past 0.3 s.
+        let operation = beginAnnotateSave()
         annotateSaveTask = Task { [weak self] in
             guard let self else { return }
-            let result = await self.runAnnotatedCopySave(request)
+            let result: AnnotateSaveResult
+            if let run = self.annotateSaveRun { result = await run(request) } else { result = await self.runAnnotatedCopySave(request) }
             self.annotateSaveTask = nil
-            self.annotateSaveEnded(result)
+            self.annotateSaveEnded(operation, result)
         }
     }
 }

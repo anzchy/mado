@@ -68,6 +68,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     private var generation: UUID { session.imageLoader.generation }
     private let accessIntent = AccessIntent()
     private let inputIntent = AccessIntent()
+    /// #1222 fix1: the window's current input open request; a save HUD held back for the next image belongs to it.
+    var annotateInputRequest: AccessOperation { inputIntent.current }
     private let rootScanAdmission = RootScanAdmission()
 
     /// Internal so Annotate Mode can step the viewer chrome aside (#690).
@@ -114,6 +116,9 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     var sidebarBrowserOverride: SidebarFolderBrowser?
     /// Tests swap the folder lister; the controller still builds and observes its own coordinators.
     var folderScanningOverride: (any FolderScanning)?
+    /// #1222 fix1b (tests only; nil in production): awaited inside an input open's probe, after the open noted the
+    /// navigation and the load it started from, so a test can browse while the probe is still out.
+    var inputProbeHold: (@Sendable (URL) async -> Void)?
     /// #600: tests watch each folder-open task start, scan, finish or get rejected. Nil in production; never logged.
     var folderOpenLifecycleObserver: (@MainActor (FolderOpenLifecycleEvent) -> Void)?
     private var folderOpenTaskCount = 0
@@ -249,6 +254,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
+    /// #1222: runs one Annotated Copy save; nil plans, writes and asks as usual. Tests suspend or fail it.
+    var annotateSaveRun: (@MainActor (AnnotateSaveRequest) async -> AnnotateSaveResult)?
     /// 在访达中显示 on page 39's confirmation; tests record it instead of driving Finder.
     var annotateRevealInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
@@ -2287,6 +2294,8 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
         if let window { GridWindowIdentity.showFolder(folder, in: window, realFolder: gridProjection.snapshot?.version.folder) }
     }
     func showGrid(reading: Bool = false) {
+        // #1222: a viewer save HUD goes with the viewer.
+        removeAnnotateResultHUD()
         if waitingAccessPosition != nil { showWaitingAccessState(); return }
         presentation.showGrid(reading: reading)
         inspectorHost.isHidden = reading || !inspectorVisible
@@ -2464,6 +2473,8 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
         stateHost.refresh()
     }
     private func consumePanelKey(_ event: NSEvent) -> Bool {
+        // #1222: Tab, Esc, Space and Return around the save Result HUD's one button.
+        if let handled = consumeAnnotateResultHUDKey(event) { return handled }
         if let handled = consumeAnnotateKey(event) { return handled }
         if waitingAccessPosition != nil, window?.attachedSheet == nil, !menuTracking(), event.keyCode == 53 { return true }
         // #114: an open Display panel gets first refusal of Esc and Tab, ahead of the Inspector and grid rules.
@@ -2731,8 +2742,12 @@ extension CanvasWindowController: ViewerInputHost {
                 }
                 let scale = window?.backingScaleFactor ?? 1
                 let maximum = max(1, Int(ceil(max(canvas.bounds.width, canvas.bounds.height) * scale)))
+                let hold = inputProbeHold
                 let admission = ViewerInputAdmission(access: services.files, pipeline: pipeline,
-                    maximumPixelSize: maximum, rootCovering: { await services.files.rootCovering($0) })
+                    maximumPixelSize: maximum, rootCovering: { url in
+                        await hold?(url)
+                        return await services.files.rootCovering(url)
+                    })
                 await session.openInput(input, operation: operation, admission: admission, host: self)
                 if operation.isCurrent { annotateOnShowInputEnded() }
             } catch { if operation.isCurrent { showAccessError(error); annotateOnShowInputEnded() } }
@@ -2740,7 +2755,9 @@ extension CanvasWindowController: ViewerInputHost {
     }
     private func endInput() { inputIntent.invalidate(); session.endFilePreviewSet() }
     func openInputImage(_ url: URL, accessRequest: AccessRequest?) {
-        open(url, accessRequest: accessRequest)
+        // #1222 fix1b: a save HUD held back for the request the leave let go on claims this load only if it is that
+        // request's own open.
+        annotateInputImageOpens { open(url, accessRequest: accessRequest) }
     }
     func showInputNotice(_ notice: ViewerInputNotice) { showInputMessage(notice) }
     func promptForInputFolder(_ folder: URL) { promptForFolder(folder, currentImage: nil, direction: .next) }
