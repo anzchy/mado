@@ -37,7 +37,16 @@ These were tried in process and did not help: other languages, request revision 
 ## Consequences
 
 - **Size.** Each Release copy of the service is about 6.9 MB. The two copies add about 13.4 MB, about +48 % on the Release Mado.app measured on 2026-12-26.
+  - Almost all of it is machine code, once per architecture: `__TEXT` is about 2.9 MB for arm64 and 3.1 MB for x86_64. The service links the whole MadoApplication, MadoInfrastructure and MadoCore products, and Swift keeps code that type metadata reaches.
+  - Build settings on the service target do not help. Dead-code stripping saved 16 bytes. Stripping symbols left `__TEXT` unchanged: an XPC service is not stripped by default, because it is not an installed product, but its symbol table is small.
+  - A smaller service would need a smaller module to link (only the recogniser, host and wire), which is a code change and not part of #1107.
 - **Time.** On the macOS 26.4 test Mac, with the Debug service: cold about 0.26 s, warm about 0.05 s. The attempt after a failure waits about 10 s for launchd's relaunch limit; the first launch of a new copy sometimes does too.
-- **Sandbox container per signer.** The service's container (`~/Library/Containers/io.github.anzchy.mado.text-recognition`) remembers the signer that first ran it. On a Mac where a Development-signed copy ran first, a differently signed copy was refused at start. The client then stayed within its limits and reported the original error. Users of one signed release are not affected; test Macs are.
+- **Sandbox container per signer.** The service keeps one bundle ID in Debug and Release, and so one container (`~/Library/Containers/io.github.anzchy.mado.text-recognition`).
+  - As with Mado's own container, Development and Developer ID copies from the same team can share it.
+  - An **ad-hoc signed copy cannot run where a signed copy ran first**: secinitd refuses it at start. Seen on the test Mac with an ad-hoc Release copy, after the Development-signed Debug copy had run. The client stayed within its limits and reported the original error.
+  - Users of a signed release are not affected. On test Macs, run ad-hoc builds only where no signed copy has run, or with a test-only service ID.
 - **Logging.** Category `text-recognition` logs the in-process failure (domain, code) and the retry outcome. It never logs text, image data, size, path or file name.
-- The macOS 27 device check is pending; the ledger rows say so.
+- **macOS 27.** On 2026-12-26, the delegator ran the command-line harness on a macOS 27.0.1 Mac. It used a copy with a test-only, ad-hoc signed and sandboxed service ID, so no Mado container was created there.
+  - It passed. Purging the harness's own cache reproduced the in-process failure (`CRImageReaderError` code 1), and the service recovered the text.
+  - Times: cold 13.3 s, warm 0.04 s, after a failure 10.3 s.
+  - The signed App's device check on macOS 27 is still pending.

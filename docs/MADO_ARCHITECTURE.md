@@ -37,7 +37,7 @@ Mado 是面向 macOS 的本地图片浏览工具，优先解决 Finder 打开图
 | 首发硬件 | Apple Silicon；Intel 暂不承诺 | 核心模块不故意绑定 ARM，但 Intel 需另建验证矩阵 |
 | 构建 | 原生 Xcode App target + 本地 Swift Package；Swift 6 语言模式 | Xcode 版本以 P0 本机可运行且匹配 SDK 的稳定工具链为准，锁定到 CI |
 | 分发 | 首发按启用 App Sandbox 的 Developer ID 应用设计，签名、公证后直接下载 | 提前验证目录授权；首发经 GitHub Releases 分发并用 Sparkle 2 自动更新（[ADR-006](./adr/0006-sandbox-from-p0-direct-distribution.md)）；Mac App Store 另作发布决策 |
-| 应用结构 | 单进程、模块化；按需预留解码服务边界 | 首版不自建 XPC 服务（Sparkle 自带的安装器与下载 XPC 是例外，见 ADR-006），不引入 Rust、Web 前端或云服务 |
+| 应用结构 | 单进程、模块化；按需预留解码服务边界 | 首版不自建通用 XPC 服务；例外是 Sparkle 自带的安装器与下载 XPC（见 ADR-006），以及进程内本机识别失败后重试用的文字识别 XPC 服务（见 [ADR-024](./adr/0024-on-device-recognition-retries-in-a-bundled-xpc-service.md)）；不引入 Rust、Web 前端或云服务 |
 | 数据 | 图片原地访问，编辑默认另存；缓存可删除重建 | 不建立必须先导入的图片资产库 |
 | 语言 | 简体中文、英文；String Catalog 从首个界面建立 | 不在业务层硬编码显示文案 |
 | 网络与统计 | 首版核心功能离线；本地 Logger/signpost | 无账号、云同步和默认遥测依赖 |
