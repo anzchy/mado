@@ -515,3 +515,19 @@ test('i1206 fix2 WI-1 an inherited GIT_DIR for another repository does not chang
   assert.equal(inherited.stdout, clean.stdout);
   assert.equal(preaudit(p, preauditScript, { env }).appFacing, 'yes');
 });
+
+// #1206 fix2 item 4: verification-range.mjs has the same entry check as the other two CLIs.
+test('i1206 fix2 WI-2 verification-range prints its range through a symlinked directory, with and without --preserve-symlinks-main', t => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'app-facing-range-link-'));
+  t.after(() => fs.rmSync(tree, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(tree, '.agents/skills'), { recursive: true });
+  fs.symlinkSync(path.join(root, '.agents/skills/mado-verify'), path.join(tree, '.agents/skills/mado-verify'));
+  const linked = path.join(tree, '.agents/skills/mado-verify/scripts/verification-range.mjs');
+  const p = pair(t, { change: write('docs/x.md') });
+  for (const nodeOptions of ['', '--preserve-symlinks-main']) {
+    const r = range(['resolve', '--worktree', p.dir, '--head', p.head], { ...gitEnv, NODE_OPTIONS: nodeOptions }, linked);
+    assert.equal(r.status, 0, `NODE_OPTIONS=${JSON.stringify(nodeOptions)}: ${r.stderr}`);
+    assert.deepEqual(JSON.parse(r.stdout || 'null'), { mainTip: p.mergeBase, mergeBase: p.mergeBase, head: p.head, base: p.mergeBase },
+      `NODE_OPTIONS=${JSON.stringify(nodeOptions)}: the range is printed`);
+  }
+});
