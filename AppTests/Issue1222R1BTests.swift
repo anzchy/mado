@@ -129,11 +129,25 @@ import MadoMacUI
     /// the canvas beside it, never over it, and follows when the sidebar hides and when the Inspector opens; neither
     /// removes it.
     @Test(.timeLimit(.minutes(3))) func issue1222R1BViewerHUDCentresInTheImageArea() async throws {
-        let w = try await Issue1222Window(seam: false)
+        let w = try await Issue1222Window()
         defer { w.close() }
         let content = w.context.content
         try w.context.escape()
         try await issue1222Wait("left with nothing to save") { !w.annotating }
+        // The viewer sidebar belongs to a viewing entered from the folder's grid (#444).
+        w.controller.openGrantedFolder(w.context.folder)
+        try await issue1222Wait("the grid") {
+            w.controller.gridSearchAvailable && (issue1221Views(GridBrowserView.self, in: content).first?.displayedItemIDs.count ?? 0) > 0
+        }
+        let grid = try #require(issue1221Views(GridBrowserView.self, in: content).first)
+        w.controller.session.select(try #require(grid.displayedItemIDs.first))
+        grid.synchronizeSelection(w.controller.session.selection)
+        _ = w.controller.route(.enter, from: .key)
+        try await issue1222Wait("a.png in the viewer") {
+            w.controller.session.mode == .viewing && w.controller.session.previewSet != nil
+                && w.controller.session.imageLoader.phase == .settled && w.controller.hasImage
+        }
+        try #require(w.controller.session.imageLoader.fileURL?.lastPathComponent == "a.png")
         try #require(w.controller.session.canToggleViewerSidebar, "the folder's image has a viewer sidebar")
         w.controller.session.perform(intent: .toggleSidebar)
         try await issue1222Wait("the sidebar takes room") {
@@ -141,8 +155,12 @@ import MadoMacUI
             return w.controller.session.isViewerSidebarShown && w.imageArea.minX > 0
         }
         w.controller.enterAnnotateMode()
+        try #require(w.annotating)
+        w.window.makeFirstResponder(w.controller.canvas)
         w.context.mark()
         try w.leaveWithSave()
+        try await w.waitForSave()
+        try await w.finish(.saved(try w.written("a-annotated.png")))
         try await issue1222Wait("saved and left") { !w.annotating && w.savedHUD != nil }
         let hud = try #require(w.savedHUD)
         try await issue1222Wait("the sidebar is back") {
