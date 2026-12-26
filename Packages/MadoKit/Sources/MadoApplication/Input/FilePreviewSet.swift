@@ -2,6 +2,8 @@ import Foundation
 
 /// Members are a frozen input snapshot; later file revisions do not change the path list.
 public struct FilePreviewSet: Sendable {
+    /// One per input request: a step keeps it; opening the same files again makes another set.
+    public let id = UUID()
     public let members: [URL]
     public private(set) var index = 0
     public init(files: [URL]) { members = files }

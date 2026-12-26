@@ -374,11 +374,12 @@ extension CanvasWindowController {
 
     /// fix1b: an input open starts its image's load here (synchronously, through `open`). A held-back HUD claims that
     /// load only for the request's own open: the request still current, nothing else loaded since the leave, and not
-    /// a step in the File Preview Set shown then. Any other input load first drops the HUD.
+    /// a step in the File Preview Set shown then (the same set by its id; a new request's set, even with the same
+    /// files, is another one: fix2). Any other input load first drops the HUD.
     func annotateInputImageOpens(_ open: () -> Void) {
         guard let life = annotateViews.savedLife, let left = life.awaitingImage, life.claimed == nil else { return open() }
         let stepped = session.filePreviewSet.map { set in
-            set.members == life.setAtLeave?.members && set.index != life.setAtLeave?.index
+            set.id == life.setAtLeave?.id && set.index != life.setAtLeave?.index
         } ?? false
         let own = life.request?.isCurrent != false && session.imageLoader.generation == left && !stepped
         open()
