@@ -341,7 +341,8 @@ if (( precheck )); then
   else
     echo 'node=skipped (no Node inputs)' >> "$s" || summary_error
   fi
-  if (( native )); then grep -E 'Test run with .* tests' "$o/$p-swift.log" | tail -1 >> "$s" || true; fi
+  # #1258: the full Package run prints one line per part; keep them all, else the last Test run line (filtered lanes).
+  if (( native )); then grep -E '^unit-lane: part ' "$o/$p-swift.log" >> "$s" || grep -E 'Test run with .* tests' "$o/$p-swift.log" | tail -1 >> "$s" || true; fi
   echo PRECHECK_DONE >> "$s" || summary_error
   cat "$s" || summary_error
   exit $failed
@@ -537,7 +538,8 @@ if [[ ! -d node_modules ]]; then
 else
   $hl npm run design:check > $o/$p-design.log 2>&1; lane_result design $?
 fi
-if (( native )); then grep -E 'Test run with .* tests' $o/$p-swift.log | tail -1 >> $s || true; fi
+# #1258: both part lines of the full Package run; the last Test run line when there are none.
+if (( native )); then grep -E '^unit-lane: part ' $o/$p-swift.log >> $s || grep -E 'Test run with .* tests' $o/$p-swift.log | tail -1 >> $s || true; fi
 echo DONE >> $s || summary_error
 cat "$s" || summary_error
 exit $failed
