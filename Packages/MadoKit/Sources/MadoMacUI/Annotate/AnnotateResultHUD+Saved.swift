@@ -115,9 +115,16 @@ extension AnnotateResultHUD {
 }
 
 /// The name's cell draws the text in its whole bounds, so a field as wide as the measured text shows all of it.
+/// fix2: the string is drawn straight at the frame's origin. The stock drawing lays it out in a text container with
+/// 2 pt line padding on each side, which shifted it 2 pt right of centre and cut its last 2 pt (device smoke 1225a).
 final class AnnotateHUDNameCell: NSTextFieldCell {
     override func titleRect(forBounds rect: NSRect) -> NSRect { rect }
     override func drawingRect(forBounds rect: NSRect) -> NSRect { rect }
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        let text = attributedStringValue
+        let y = controlView.isFlipped ? cellFrame.minY : cellFrame.maxY - text.size().height
+        text.draw(at: NSPoint(x: cellFrame.minX, y: y))
+    }
 }
 
 /// 在访达中显示: page 39's `.btn` (24 high, padding 0 12, 1 px --color-border inside the width, radius 6, --color-bg,
