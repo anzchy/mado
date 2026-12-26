@@ -25,6 +25,7 @@ targets:
         excludes:
           - Resources/Mado.entitlements
           - CaptureHelper
+          - TextRecognitionService
     dependencies:
       - package: MadoKit
         product: MadoCore
@@ -87,8 +88,10 @@ targets:
           - Info.plist
           - Resources
           - CaptureHelper
+          - TextRecognitionService
       - path: AppTests
         excludes:
+          - Issue1107HostedFreshServiceTests.swift
           - HostedAppProofTests.swift
           - Issue1060HostedMinimumFeedbackTests.swift
           - Issue521CanvasToolFocusTests.swift
@@ -159,6 +162,7 @@ targets:
     sources:
       - path: AppTests/HostedAppProofTests.swift
       - path: AppTests/Issue1060HostedMinimumFeedbackTests.swift
+      - path: AppTests/Issue1107HostedFreshServiceTests.swift
       - path: AppTests/Issue521CanvasToolFocusTests.swift
       - path: AppTests/Issue527CanvasFocusTests.swift
       - path: AppTests/Issue527InspectorFocusTests.swift
