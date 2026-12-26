@@ -1,18 +1,18 @@
 import Foundation
 import MadoApplication
 
-/// The bundled XPC service that recognises one image in a fresh process (#1107, ADR-0024).
+/// The bundled XPC service that recognises an image outside the App's process (#1107, ADR-0024).
 public enum TextRecognitionServiceName {
     /// The service's bundle identifier; Mado.app and MadoCaptureHelper.app each embed a copy.
     public static let bundled = "io.github.anzchy.mado.text-recognition"
 }
 
-/// The service's XPC interface. A client calls `begin` once; only an accepted `begin` may send `recognise`. `finish`
-/// ends the service process.
+/// The service's XPC interface. `begin` asks the process to take one request and answers with its process ID and a
+/// token; token 0 means it takes no more (its recogniser failed, or it is ending), so the client goes to a new process.
+/// `recognise` sends the image under a taken token, once.
 @objc public protocol TextRecognitionServiceXPC {
-    func begin(reply: @escaping @Sendable (Int32, Bool) -> Void)
-    func recognise(_ image: Data, reply: @escaping @Sendable (Data) -> Void)
-    func finish()
+    func begin(reply: @escaping @Sendable (Int32, UInt64) -> Void)
+    func recognise(_ token: UInt64, image: Data, reply: @escaping @Sendable (Data) -> Void)
 }
 
 public enum TextRecognitionServiceInterface {
@@ -23,7 +23,7 @@ public enum TextRecognitionServiceInterface {
 public enum TextRecognitionServiceReply: Sendable {
     case lines([TextRecognitionLine])
     case failed(TextRecognitionError)
-    /// The process has already taken a request, or this connection's `begin` was not accepted.
+    /// The token is unknown, belongs to another connection, or was already used.
     case rejected
 
     public func encoded() -> Data {
