@@ -65,7 +65,8 @@ public struct OnDeviceTextRecognitionProvider: OnDeviceTextRecognitionProviding 
         try await recogniseLines(image, priority: .utility)
     }
 
-    private func recogniseLines(_ image: Data, priority: TaskPriority) async throws(TextRecognitionError) -> [TextRecognitionLine] {
+    /// The text recognition service (#1107) asks at `.userInitiated`.
+    func recogniseLines(_ image: Data, priority: TaskPriority) async throws(TextRecognitionError) -> [TextRecognitionLine] {
         let worker = Task.detached(priority: priority) { () throws -> [TextRecognitionLine] in
             try Task.checkCancellation()
             let (cgImage, orientation) = try Self.preparedImage(image)

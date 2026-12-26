@@ -26,6 +26,100 @@ public enum TextRecognitionServiceReply: Sendable {
     /// The process has already taken a request, or this connection's `begin` was not accepted.
     case rejected
 
-    public func encoded() -> Data { Data() }
-    public static func decode(_ data: Data) -> TextRecognitionServiceReply? { nil }
+    public func encoded() -> Data {
+        let wire: WireReply = switch self {
+        case .lines(let lines): WireReply(kind: "lines", lines: lines.map(WireLine.init), error: nil)
+        case .failed(let error): WireReply(kind: "failed", lines: nil, error: WireError(error))
+        case .rejected: WireReply(kind: "rejected", lines: nil, error: nil)
+        }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        return (try? encoder.encode(wire)) ?? Data()
+    }
+
+    /// Nil when the bytes are not a reply.
+    public static func decode(_ data: Data) -> TextRecognitionServiceReply? {
+        guard let wire = try? PropertyListDecoder().decode(WireReply.self, from: data) else { return nil }
+        switch wire.kind {
+        case "lines":
+            guard let lines = wire.lines else { return nil }
+            var decoded: [TextRecognitionLine] = []
+            for line in lines {
+                guard let line = line.line else { return nil }
+                decoded.append(line)
+            }
+            return .lines(decoded)
+        case "failed": return wire.error?.error.map(TextRecognitionServiceReply.failed)
+        case "rejected": return .rejected
+        default: return nil
+        }
+    }
+}
+
+private struct WireReply: Codable {
+    var kind: String
+    var lines: [WireLine]?
+    var error: WireError?
+}
+
+/// A rectangle is four doubles (x, y, width, height), each sent as its bit pattern so every value, -0.0 included,
+/// arrives unchanged (a property list writes an integral double as an integer).
+private struct WireLine: Codable {
+    var text: String
+    var box: [UInt64]
+    var characterBoxes: [UInt64]
+
+    init(_ line: TextRecognitionLine) {
+        text = line.text
+        box = Self.flat(line.box)
+        characterBoxes = line.characterBoxes.flatMap(Self.flat)
+    }
+
+    var line: TextRecognitionLine? {
+        guard box.count == 4, characterBoxes.count % 4 == 0 else { return nil }
+        let characters = stride(from: 0, to: characterBoxes.count, by: 4).map { Self.rect(characterBoxes[$0..<($0 + 4)]) }
+        return TextRecognitionLine(text: text, box: Self.rect(box[0..<4]), characterBoxes: characters)
+    }
+
+    private static func flat(_ rect: CGRect) -> [UInt64] {
+        [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height].map { Double($0).bitPattern }
+    }
+
+    private static func rect(_ bits: ArraySlice<UInt64>) -> CGRect {
+        let value = bits.map(Double.init(bitPattern:))
+        return CGRect(x: value[0], y: value[1], width: value[2], height: value[3])
+    }
+}
+
+private struct WireError: Codable {
+    var kind: String
+    var domain: String?
+    var code: Int?
+
+    init(_ error: TextRecognitionError) {
+        switch error {
+        case .invalidImage: kind = "invalidImage"
+        case .cancelled: kind = "cancelled"
+        case .recognitionFailed(let domain, let code): kind = "recognitionFailed"; self.domain = domain; self.code = code
+        case .cloudAuth: kind = "cloudAuth"
+        case .cloudQuota: kind = "cloudQuota"
+        case .cloudOffline: kind = "cloudOffline"
+        case .cloudFailure: kind = "cloudFailure"
+        case .cloudImageTooLarge: kind = "cloudImageTooLarge"
+        }
+    }
+
+    var error: TextRecognitionError? {
+        switch kind {
+        case "invalidImage": .invalidImage
+        case "cancelled": .cancelled
+        case "recognitionFailed": domain.flatMap { domain in code.map { .recognitionFailed(domain: domain, code: $0) } }
+        case "cloudAuth": .cloudAuth
+        case "cloudQuota": .cloudQuota
+        case "cloudOffline": .cloudOffline
+        case "cloudFailure": .cloudFailure
+        case "cloudImageTooLarge": .cloudImageTooLarge
+        default: nil
+        }
+    }
 }
