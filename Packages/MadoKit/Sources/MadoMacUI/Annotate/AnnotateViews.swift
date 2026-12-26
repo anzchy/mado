@@ -23,10 +23,12 @@ public struct AnnotateStripState: Equatable, Sendable {
     public var canUndo: Bool, canRedo: Bool, canSave: Bool, canCopy: Bool
     /// #1221: the action whose button shows the spinner (only once the action has run past 0.3 s).
     public var busy: AnnotateBusyAction?
+    /// #1223: the next save opens the save panel: 存储 reads 「存储…」 at 44 wide (annotate.html `.text-button.opens-panel`).
+    public var saveOpensPanel: Bool
     public init(tool: AnnotateTool?, canUndo: Bool, canRedo: Bool, canSave: Bool, canCopy: Bool,
-                busy: AnnotateBusyAction? = nil) {
+                busy: AnnotateBusyAction? = nil, saveOpensPanel: Bool = false) {
         self.tool = tool; self.canUndo = canUndo; self.canRedo = canRedo; self.canSave = canSave; self.canCopy = canCopy
-        self.busy = busy
+        self.busy = busy; self.saveOpensPanel = saveOpensPanel
     }
 }
 
