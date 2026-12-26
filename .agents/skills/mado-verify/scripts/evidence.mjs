@@ -136,7 +136,11 @@ function check(args) {
   if (paneHome && !legacyWorktree)
     throw new Error(`${paneHome}; task evidence belongs to the task worktree picsee-wt/${record.issue}-<slug>. A task dispatched before #901 that still runs in its pane home: pass --legacy-worktree`);
   if (paneHome) worktreeWarnings.push(`WARNING worktree ${paneHome}; accepted with --legacy-worktree for a task dispatched before #901`);
-  appEvidenceDecision(top, record.base, named, record.gates, record.lanes, !record.mainTip && !record.mergeBase && !record.link && !headHasRangeModule(top, named));
+  const decideApp = () => appEvidenceDecision(top, record.base, named, record.gates, record.lanes,
+    !record.mainTip && !record.mergeBase && !record.link && !headHasRangeModule(top, named));
+  const nodeClaim = record.gates?.find(g => g?.name === 'node');
+  const deferAppDecision = Boolean(nodeClaim?.scopeSkip || nodeClaim?.disposition);
+  if (!deferAppDecision) decideApp();
   if (record.link) verifyLinkedRecord(top, record);
   else if (record.gates?.some(g => g.reusedFrom !== undefined) ||
            Object.values(record.lanes || {}).some(lane => lane.status === 'reused') || record.ciBinding)
@@ -177,6 +181,7 @@ function check(args) {
         throw new Error(`node flake disposition reviewRef ${ref} has no line "${marker}"`);
     }
   }
+  if (deferAppDecision) decideApp();
   // #898: recompute the tdd-separation lane on the record's range (via the old range for a linked record) and compare.
   const sepFiles = diffFiles;
   const sepRequired = sepFiles === null ? true : tddSeparationRequired(sepFiles);
