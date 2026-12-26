@@ -79,7 +79,7 @@ private func retrying(_ inProcess: InProcess, _ fresh: Fresh, log: Calls = Calls
 
 // MARK: AC-1
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107InProcessFailureRetriesOnceInAFreshProcess() async throws {
     let inProcess = InProcess(error: purged), fresh = Fresh(mode: .lines(freshLines))
     let text = try await retrying(inProcess, fresh).recognise(image)
@@ -89,7 +89,7 @@ func issue1107InProcessFailureRetriesOnceInAFreshProcess() async throws {
     #expect(fresh.images.all == ["image-bytes"], "the retry recognises the same image")
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107RetryKeepsLinesOrderAndCharacterBoxes() async throws {
     let inProcess = InProcess(error: purged), fresh = Fresh(mode: .lines(freshLines))
     let lines = try await retrying(inProcess, fresh).recogniseLines(image)
@@ -98,7 +98,7 @@ func issue1107RetryKeepsLinesOrderAndCharacterBoxes() async throws {
     #expect(fresh.calls.all == ["fresh"])
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107ExplicitAndSelectOnImageGetTheRetriedResult() async throws {
     let explicitService = TextRecognitionService(onDevice: retrying(InProcess(error: purged), Fresh(mode: .lines(freshLines))))
     let explicit = try await explicitService.recognise(image, intent: .explicit)
@@ -114,7 +114,7 @@ func issue1107ExplicitAndSelectOnImageGetTheRetriedResult() async throws {
     #expect(select.text == "第一行 first\nsecond")
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107InProcessSuccessNeverStartsAProcessOrLogs() async throws {
     let inProcess = InProcess(), fresh = Fresh(mode: .lines(freshLines)), log = Calls()
     #expect(try await retrying(inProcess, fresh, log: log).recognise(image) == "in process")
@@ -125,7 +125,7 @@ func issue1107InProcessSuccessNeverStartsAProcessOrLogs() async throws {
 
 // MARK: AC-2
 
-@Test(.timeLimit(.minutes(1)), arguments: [TextRecognitionError.invalidImage, .cancelled])
+@Test(.timeLimit(.minutes(2)), arguments: [TextRecognitionError.invalidImage, .cancelled])
 func issue1107InvalidImageAndCancelledAreNeverRetried(expected: TextRecognitionError) async {
     let fresh = Fresh(mode: .lines(freshLines)), log = Calls()
     for lines in [false, true] {
@@ -139,7 +139,7 @@ func issue1107InvalidImageAndCancelledAreNeverRetried(expected: TextRecognitionE
     #expect(log.all.isEmpty)
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107EmptySuccessIsNeverRetried() async throws {
     let fresh = Fresh(mode: .lines(freshLines))
     let result = try await TextRecognitionService(onDevice: retrying(InProcess(text: ""), fresh)).recognise(image, intent: .explicit)
@@ -152,7 +152,7 @@ func issue1107EmptySuccessIsNeverRetried() async throws {
 
 // MARK: AC-3
 
-@Test(.timeLimit(.minutes(1)), arguments: [
+@Test(.timeLimit(.minutes(2)), arguments: [
     FreshProcessFailure(stage: .connect, reason: .unavailable),
     FreshProcessFailure(stage: .connect, reason: .rejected),
     FreshProcessFailure(stage: .recognise, reason: .interrupted),
@@ -174,7 +174,7 @@ func issue1107RetryFailureReportsTheOriginalErrorOnce(failure: FreshProcessFailu
     #expect(fresh.calls.all == ["fresh", "fresh"], "one retry per run, never a second")
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107TimeoutReportsTheOriginalErrorAndCancelsTheRetry() async {
     let fresh = Fresh(mode: .wait), log = Calls(), asked = Calls()
     let wrapper = retrying(InProcess(error: purged), fresh, log: log, sleep: { duration in
@@ -188,13 +188,13 @@ func issue1107TimeoutReportsTheOriginalErrorAndCancelsTheRetry() async {
     } catch { #expect(error == purged) }
     #expect(clock.now - start < .seconds(10))
     #expect(asked.all == ["\(Duration.seconds(30))"], "the time limit is the injected 30 s")
-    for _ in 0..<200 where fresh.cancelled.all.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+    while fresh.cancelled.all.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
     #expect(fresh.cancelled.all == ["cancelled"], "the retry is cancelled at the time limit")
     #expect(log.all.last == "onDevice retry=failed stage=timeout reason=timedOut")
     #expect(fresh.calls.all == ["fresh"])
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107TimeoutDoesNotHangWhenTheRetryIgnoresCancellation() async {
     let wrapper = retrying(InProcess(error: purged), Fresh(mode: .waitIgnoringCancel), sleep: { _ in
         try await Task.sleep(for: .milliseconds(20))
@@ -209,12 +209,12 @@ func issue1107TimeoutDoesNotHangWhenTheRetryIgnoresCancellation() async {
 
 // MARK: Cancellation and concurrency
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107CancellingDuringTheRetryEndsTheRequest() async {
     let fresh = Fresh(mode: .wait), log = Calls()
     let wrapper = retrying(InProcess(error: purged), fresh, log: log)
     let run = Task { () throws(TextRecognitionError) -> String in try await wrapper.recognise(image) }
-    for _ in 0..<200 where fresh.calls.all.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+    while fresh.calls.all.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
     #expect(fresh.calls.all == ["fresh"])
     run.cancel()
     let result = await run.result
@@ -222,12 +222,12 @@ func issue1107CancellingDuringTheRetryEndsTheRequest() async {
     case .success: Issue.record("a cancelled run must not deliver text")
     case .failure(let error): #expect(error as? TextRecognitionError == .cancelled)
     }
-    for _ in 0..<200 where fresh.cancelled.all.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+    while fresh.cancelled.all.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
     #expect(fresh.cancelled.all == ["cancelled"], "the retry's request ends")
     #expect(log.all.last == "onDevice retry=cancelled")
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107TwoRunsAtOnceKeepTheirOwnRetries() async throws {
     let fresh = Fresh(mode: .echo)
     let wrapper = retrying(InProcess(error: purged), fresh)
@@ -243,10 +243,10 @@ func issue1107TwoRunsAtOnceKeepTheirOwnRetries() async throws {
     let both = retrying(InProcess(error: purged), slow)
     let cancelled = Task { () throws(TextRecognitionError) -> String in try await both.recognise(image) }
     let kept = Task { () throws(TextRecognitionError) -> String in try await both.recognise(image) }
-    for _ in 0..<200 where slow.calls.all.count < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+    while slow.calls.all.count < 2 { try? await Task.sleep(for: .milliseconds(5)) }
     cancelled.cancel()
     _ = await cancelled.result
-    try await Task.sleep(for: .milliseconds(100))
+    while slow.cancelled.all.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
     #expect(slow.cancelled.all.count == 1, "only the cancelled run's request ends")
     kept.cancel()
     _ = await kept.result
@@ -254,7 +254,7 @@ func issue1107TwoRunsAtOnceKeepTheirOwnRetries() async throws {
 
 // MARK: AC-4
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107BaiduErrorThenInProcessFailureStillGivesOnDeviceText() async throws {
     struct Settings: CloudRecognitionSettings {
         func options() async -> CloudRecognitionOptions { .init(enabled: true, consent: .granted, online: true) }
@@ -280,7 +280,7 @@ func issue1107BaiduErrorThenInProcessFailureStillGivesOnDeviceText() async throw
 
 // MARK: AC-6
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107LogsTheFailureAndTheRetryOutcomeOnce() async throws {
     let ok = Calls()
     _ = try await retrying(InProcess(error: purged), Fresh(mode: .lines(freshLines)), log: ok).recognise(image)

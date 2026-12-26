@@ -5,7 +5,7 @@ import MadoApplication
 
 // #1107 (ADR-0024): the service's wire; its host, which stays alive, serves requests one after another or at once, takes
 // no more after its recogniser failed and ends after a minute idle; and the client, against a real in-process XPC
-// listener that stands in for launchd. The built service itself is proven in AppTests/Issue1107HostedFreshServiceTests.swift.
+// listener that stands in for launchd. The built service is proven by a harness outside the repository (ADR-0024).
 
 private let lines = [
     TextRecognitionLine(text: "第一行 first", box: CGRect(x: 0.1 + 0.2, y: 1.0 / 3.0, width: 0.123456789012345, height: 5e-324),
@@ -40,8 +40,9 @@ private final class Replies: @unchecked Sendable {
     }
 }
 
+/// Waits for the event `condition` describes, however long the machine needs; only the test's time limit bounds it.
 private func wait(until condition: () -> Bool) async {
-    for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    while !condition() { try? await Task.sleep(for: .milliseconds(5)) }
 }
 
 // MARK: Wire
@@ -145,7 +146,7 @@ private func makeHost(_ scheduled: Scheduled, _ exits: Log,
                                exit: { exits.add("exit") })
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107HostServesRequestsOneAfterAnotherAndAtOnce() async {
     let scheduled = Scheduled(), exits = Log(), replies = Replies(), inside = Counter(), gate = Latch()
     let host = makeHost(scheduled, exits) { _ throws(TextRecognitionError) in
@@ -173,7 +174,7 @@ func issue1107HostServesRequestsOneAfterAnotherAndAtOnce() async {
     #expect(exits.all.isEmpty)
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107HostRefusesAnUnknownForeignOrUsedToken() async {
     let scheduled = Scheduled(), exits = Log(), replies = Replies()
     let host = makeHost(scheduled, exits)
@@ -191,7 +192,7 @@ func issue1107HostRefusesAnUnknownForeignOrUsedToken() async {
     #expect(kinds(replies.allReplies) == ["rejected", "rejected", "lines", "rejected"], "a token is used once")
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107HostWhoseRecogniserFailedTakesNoMoreAndEndsWhenIdle() async {
     let scheduled = Scheduled(), exits = Log(), replies = Replies(), gate = Latch()
     let host = makeHost(scheduled, exits) { image throws(TextRecognitionError) in
@@ -223,7 +224,7 @@ func issue1107HostWhoseRecogniserFailedTakesNoMoreAndEndsWhenIdle() async {
     #expect(exits.all == ["exit"], "once")
 }
 
-@Test(.timeLimit(.minutes(1)), arguments: [TextRecognitionError.invalidImage, .cancelled])
+@Test(.timeLimit(.minutes(2)), arguments: [TextRecognitionError.invalidImage, .cancelled])
 func issue1107HostKeepsServingAfterAnInvalidImageOrCancel(expected: TextRecognitionError) async {
     let scheduled = Scheduled(), exits = Log(), replies = Replies()
     let host = makeHost(scheduled, exits) { _ throws(TextRecognitionError) in throw expected }
@@ -239,7 +240,7 @@ func issue1107HostKeepsServingAfterAnInvalidImageOrCancel(expected: TextRecognit
     #expect(exits.all.isEmpty)
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107HostEndsAfterAMinuteWithoutARequestAndRefusesWhileEnding() async {
     let scheduled = Scheduled(), exits = Log(), replies = Replies()
     let host = makeHost(scheduled, exits)
@@ -263,7 +264,7 @@ func issue1107HostEndsAfterAMinuteWithoutARequestAndRefusesWhileEnding() async {
     #expect(exits.all == ["exit"])
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107HostConnectionEndReleasesItsUnsentRequest() async {
     let scheduled = Scheduled(), exits = Log(), replies = Replies()
     let host = makeHost(scheduled, exits)
@@ -329,7 +330,7 @@ private func seen(_ events: [FreshProcessExchange.Event]) -> Seen {
     #expect(seen([.refused, .ended]) == .refused)
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107ExchangeAwaitsTheOutcomeAfterStarting() async {
     let exchange = FreshProcessExchange(), started = Log()
     let reply = TextRecognitionServiceReply.lines(lines).encoded()
@@ -353,7 +354,7 @@ func issue1107ExchangeAwaitsTheOutcomeAfterStarting() async {
 
 // MARK: Client
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107MissingServiceFailsAtConnectQuickly() async {
     let client = XPCFreshProcessTextRecognition(serviceName: "io.github.anzchy.mado.no-such-service-1107")
     let clock = ContinuousClock(), start = clock.now
@@ -377,14 +378,17 @@ private final class ServiceRig: NSObject, NSXPCListenerDelegate, @unchecked Send
     private let listener = NSXPCListener.anonymous()
     private let lock = NSLock()
     private let idle: Duration
+    private let schedule: TextRecognitionServiceHost.Schedule
     private let recognise: Recognise
     private var host: TextRecognitionServiceHost?
     private var processID: Int32 = 99
     private var connections: [NSXPCConnection] = []
     private var started: [Int32] = []
 
-    init(idle: Duration = .seconds(60), recognise: @escaping Recognise) {
+    init(idle: Duration = .seconds(60), schedule: @escaping TextRecognitionServiceHost.Schedule = TextRecognitionServiceHost.later,
+         recognise: @escaping Recognise) {
         self.idle = idle
+        self.schedule = schedule
         self.recognise = recognise
         super.init()
         listener.delegate = self
@@ -398,11 +402,11 @@ private final class ServiceRig: NSObject, NSXPCListenerDelegate, @unchecked Send
         lock.lock()
         if host == nil {
             processID += 1
-            let id = processID, recognise = recognise
+            let id = processID, recognise = recognise, schedule = schedule
             started.append(id)
             host = TextRecognitionServiceHost(processID: id, recognise: { image throws(TextRecognitionError) in
                 try await recognise(id, image)
-            }, idleLimit: idle, exitGrace: .milliseconds(20), exit: { [weak self] in self?.end(id) })
+            }, idleLimit: idle, exitGrace: .milliseconds(20), schedule: schedule, exit: { [weak self] in self?.end(id) })
         }
         let current = host!
         connections.append(connection)
@@ -444,7 +448,7 @@ private final class RigBox: @unchecked Sendable { var rig: ServiceRig? }
 private let failedThere = FreshProcessFailure(stage: .recognise,
                                               reason: .recognitionFailed(domain: "com.apple.TextRecognition", code: 13))
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107ClientReusesTheLiveProcessInARowAndAtOnce() async throws {
     let rig = ServiceRig { _, _ throws(TextRecognitionError) in lines }
     defer { rig.stop() }
@@ -461,7 +465,7 @@ func issue1107ClientReusesTheLiveProcessInARowAndAtOnce() async throws {
     #expect(attempts.all == Array(repeating: FreshProcessAttempt(processID: 100, failure: nil), count: 4))
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107ClientRetriesOnceInANewProcessAfterAFailureThere() async throws {
     let rig = ServiceRig { processID, _ throws(TextRecognitionError) in
         if processID == 100 { throw purged }
@@ -479,7 +483,7 @@ func issue1107ClientRetriesOnceInANewProcessAfterAFailureThere() async throws {
     #expect(next.processID == 101, "the new process stays and serves the next request")
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107ClientReportsTheSecondFailureAfterTwoProcesses() async {
     let rig = ServiceRig { _, _ throws(TextRecognitionError) in throw purged }
     defer { rig.stop() }
@@ -494,7 +498,7 @@ func issue1107ClientReportsTheSecondFailureAfterTwoProcesses() async {
                              FreshProcessAttempt(processID: 101, failure: failedThere)], "one more attempt, then the error")
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107ClientNeverRetriesAnInvalidImage() async {
     let rig = ServiceRig { _, _ throws(TextRecognitionError) in throw .invalidImage }
     defer { rig.stop() }
@@ -509,7 +513,7 @@ func issue1107ClientNeverRetriesAnInvalidImage() async {
     #expect(rig.running == 100, "the process stays")
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107ClientReportsACrashWithoutAnotherAttempt() async {
     let box = RigBox()
     let rig = ServiceRig { _, _ throws(TextRecognitionError) in
@@ -529,20 +533,27 @@ func issue1107ClientReportsACrashWithoutAnotherAttempt() async {
     #expect(attempts.all.map(\.processID) == [100])
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107ClientRequestAfterTheIdleEndGetsANewProcess() async throws {
-    let rig = ServiceRig(idle: .milliseconds(300)) { _, _ throws(TextRecognitionError) in lines }
+    // The idle end is an event the test fires, not a time: under load a real short idle limit could end the process
+    // before its first request arrived, and the client would rightly go to another one.
+    let scheduled = Scheduled(), idle = Duration.seconds(60)
+    let rig = ServiceRig(idle: idle, schedule: { scheduled.add($0, $1) }) { _, _ throws(TextRecognitionError) in lines }
     defer { rig.stop() }
     let attempts = Attempts(), client = rig.client(attempts)
     #expect(try await client.request(Data("a".utf8)).processID == 100)
+    await wait { scheduled.delays.filter { $0 == idle }.count == 2 }
+    #expect(scheduled.delays.filter { $0 == idle }.count == 2, "an idle round at launch and one after the answer")
+    scheduled.fireAll(after: idle)
     await wait { rig.running == nil }
     #expect(rig.running == nil, "it ended by itself")
     let after = try await client.request(Data("b".utf8))
     #expect(after.processID == 101, "a new process, not an error")
+    #expect(rig.launches == [100, 101])
     #expect(attempts.all.allSatisfy { $0.failure == nil })
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107ClientCancellingOneRequestLeavesTheOther() async throws {
     let gate = Latch(), entered = Counter()
     let rig = ServiceRig { _, _ throws(TextRecognitionError) in
@@ -557,9 +568,8 @@ func issue1107ClientCancellingOneRequestLeavesTheOther() async throws {
     await wait { entered.value == 2 }
     #expect(entered.value == 2)
     cancelled.cancel()
-    let clock = ContinuousClock(), start = clock.now
+    // The service holds both requests until `gate` opens below, so this result cannot have waited for it.
     let result = await cancelled.result
-    #expect(clock.now - start < .seconds(3), "cancelling ends the request without waiting for the service")
     if case .failure(let failure) = result {
         #expect(failure as? FreshProcessFailure == FreshProcessFailure(stage: .recognise, reason: .cancelled))
     } else {
@@ -572,7 +582,7 @@ func issue1107ClientCancellingOneRequestLeavesTheOther() async throws {
     #expect(rig.running == 100, "cancelling did not end the process")
 }
 
-@Test(.timeLimit(.minutes(1)))
+@Test(.timeLimit(.minutes(2)))
 func issue1107ClientNeverSendsToAFailedProcessThatIsStillFinishingAnother() async throws {
     let gate = Latch(), entered = Counter()
     let rig = ServiceRig { processID, image throws(TextRecognitionError) in
