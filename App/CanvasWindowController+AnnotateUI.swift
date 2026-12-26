@@ -38,6 +38,15 @@ struct AnnotateWindowViews {
     var chromeWasHidden: Bool?
     /// Names this window saved in the folder; the scan may not have seen them yet.
     var savedNames: [String] = []
+    /// #1221: the running copy; ends with the mode.
+    var busy: AnnotateBusyOperation?
+    /// #1221: the Result HUD over the image area and the timer that removes it.
+    var resultHUD: AnnotateResultHUD?
+    var resultHUDTimer: AnnotateFeedbackTimer?
+    /// #1221 fix1 M1: an expired HUD during its 0.15 s fade-out; a new HUD, a failure or leaving removes it at once.
+    weak var fadingResultHUD: AnnotateResultHUD?
+    /// #1221 fix1 F1: a copy failure waiting for an open leave prompt's answer.
+    var heldCopyFailure: AnnotatedCopyError?
 }
 
 /// The window's surfaces: the shared departure alert on this window (#1065) and page 39's 「已存储为」
@@ -107,8 +116,10 @@ extension CanvasWindowController {
         }
         if state.document.marks.contains(where: { $0.kind == .redaction }) { loadAnnotateRedactionSource() }
         annotateViews.strip?.update(AnnotateStripState(tool: state.tool, canUndo: state.document.canUndo,
-            canRedo: state.document.canRedo, canSave: session.canSaveAnnotatedCopy || annotatePendingText, canCopy: state.fileURL != nil))
+            canRedo: state.document.canRedo, canSave: session.canSaveAnnotatedCopy || annotatePendingText, canCopy: state.fileURL != nil,
+            busy: annotateStripBusy))
         if let confirmed = annotateViews.confirmedMarks, confirmed != state.document.marks { dismissAnnotateConfirmation() }
+        showHeldAnnotateCopyFailure()
     }
 
     private func installAnnotateUI(in content: NSView) {
@@ -175,6 +186,8 @@ extension CanvasWindowController {
 
     private func tearDownAnnotateUI() {
         guard annotateViews.strip != nil || annotateViews.overlay != nil || annotateViews.confirmation != nil else { return }
+        // #1221: the copy's busy state and its HUD end with the mode.
+        endAnnotateFeedback()
         for view: NSView? in [annotateViews.overlay, annotateViews.strip, annotateViews.redactionOptions,
                               annotateViews.confirmation] {
             view?.removeFromSuperview()
@@ -193,6 +206,11 @@ extension CanvasWindowController {
     }
 
     private func performAnnotateStripAction(_ action: AnnotateStripAction) {
+        // #1221: while a copy runs, 拷贝, 存储 and 完成 are dropped before anything changes (no typed text committed).
+        switch action {
+        case .copy, .save, .done: if annotateBusy { return }
+        case .tool, .undo, .redo: break
+        }
         // #1220 fix1: 完成 commits typed text only past leaveAnnotateMode's busy/pending guard, so a refused click
         // changes nothing; the other actions keep committing first.
         if action != .done { commitAnnotateText() }

@@ -190,7 +190,8 @@ extension CanvasWindowController {
 
     /// ⌘S: stays in Annotate Mode.
     func saveAnnotatedCopy() {
-        guard canSaveAnnotatedCopyFromMenu else { return }
+        // #1221: dropped while a copy runs, before typed text is committed.
+        guard !annotateBusy, canSaveAnnotatedCopyFromMenu else { return }
         commitAnnotateText()
         guard session.canSaveAnnotatedCopy else { syncAnnotateUI(); return }
         session.saveAnnotatedCopy()
@@ -343,6 +344,8 @@ extension CanvasWindowController {
         case .requestLeave:
             // Esc first returns focus from a panel or tool to the canvas, as outside Annotate Mode.
             guard focus == .canvas else { return nil }
+            // #1221: dropped while a copy runs: no crop dropped, no prompt.
+            if annotateBusy { return true }
             // #693: Esc first drops a pending crop.
             if !session.cancelPendingCrop() { leaveAnnotateMode(.escape, proceed: {}) }
         }
@@ -365,6 +368,8 @@ extension CanvasWindowController {
             return true
         }
         guard session.inspectorFocus.focus == .canvas else { return false }
+        // #1221: dropped while a copy runs: no crop dropped, no prompt.
+        if annotateBusy { return true }
         // #693: Esc first drops a pending crop.
         if session.cancelPendingCrop() {
             syncAnnotateUI()
@@ -404,6 +409,8 @@ extension CanvasWindowController {
                                                       reason: reason), window: window) { [weak self] choice in
                 guard let self else { return refused() }
                 let choice = intercept?(choice) == true ? .cancel : choice
+                // #1221 fix1 F1: 存储 and 不存储 end a running copy at once; 取消 lets it finish.
+                if choice != .cancel { self.endAnnotateCopy() }
                 self.finishAnnotateLeave(self.session.resolveAnnotatePrompt(choice))
             }
         case .saving, .refused: refused()
@@ -440,12 +447,14 @@ extension CanvasWindowController {
     private func annotateFlattened(_ source: URL, marks: [AnnotationMark], crop: CGRect?, services: AccessServices,
                                    access: AccessRequest) async throws(AnnotatedCopyError) -> AnnotateSource {
         let original = try await annotateOriginal(source, services: services, access: access)
+        // #1221 fix1 M2: a cancelled copy stops between decode and flatten (a save is never cancelled).
+        guard !Task.isCancelled else { throw .accessLost }
         // Full-size flattening runs off the main actor (gpt M3); only the result comes back to the window.
         let flatten = annotateFlatten
         let task = Task.detached(priority: .userInitiated) {
             AnnotateSource(image: try flatten(original.image, original.orientation, marks, crop), orientation: 1)
         }
-        do { return try await task.value }
+        do { return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() } }
         catch { throw .encodeFailed }
     }
 
@@ -575,25 +584,18 @@ extension CanvasWindowController {
         if let outcome { finishAnnotateLeave(outcome) }
     }
 
-    /// ⌘C: the flattened full image; nothing is written and the marks stay unsaved.
-    private func copyAnnotatedImage() {
-        // #693: a pending crop is applied first, so the copy is the crop the window shows.
-        if session.applyPendingCrop() { syncAnnotateUI() }
-        guard let state = session.annotateMode, let source = state.fileURL else { return }
-        let marks = state.document.marks, crop = state.document.crop
-        let pasteboard = annotatePasteboard
-        Task { [weak self] in
-            guard let self else { return }
-            do throws(AnnotatedCopyError) {
-                let (services, access, _) = try await self.annotateAccess(source)
-                let flat = try await self.annotateFlattened(source, marks: marks, crop: crop, services: services,
-                                                            access: access)
-                let image = NSImage(cgImage: flat.image, size: NSSize(width: flat.image.width, height: flat.image.height))
-                pasteboard.clearContents()
-                pasteboard.writeObjects([image])
-            } catch {
-                self.annotateUI.showSaveFailure(error, window: self.window)
-            }
+    /// ⌘C's image: the original decoded under its lease and flattened with the click's marks and crop; nothing is
+    /// written and the marks stay unsaved (#1221: `copyAnnotatedImage` tracks it).
+    func renderAnnotatedCopy(_ source: URL, marks: [AnnotationMark],
+                             crop: CGRect?) async -> Result<CGImage, AnnotatedCopyError> {
+        do throws(AnnotatedCopyError) {
+            let (services, access, _) = try await annotateAccess(source)
+            // #1221 fix1 M2: a copy that ended early takes no lease and decodes nothing.
+            guard !Task.isCancelled else { return .failure(.accessLost) }
+            let flat = try await annotateFlattened(source, marks: marks, crop: crop, services: services, access: access)
+            return .success(flat.image)
+        } catch {
+            return .failure(error)
         }
     }
 }
