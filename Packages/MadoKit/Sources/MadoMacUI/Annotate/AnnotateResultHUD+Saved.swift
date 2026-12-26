@@ -9,6 +9,8 @@ extension AnnotateResultHUD {
     /// `.result-hud` padding 20px 24px 16px; `.hud-finder` margin-top 4px; `.btn` height 24px, padding 0 12px.
     static let savedTop: CGFloat = 20, savedSide: CGFloat = 24, savedBottom: CGFloat = 16
     static let finderExtraTop: CGFloat = 4, buttonHeight: CGFloat = 24, buttonPadding: CGFloat = 12
+    /// `.btn` border: 1px; its width is auto, so the border adds to the text and padding (r1b Q3).
+    static let buttonBorder: CGFloat = 1
 
     /// A frame of `content`'s size in a top-left container of `size`: centred in the image area with 16 pt margins; in
     /// Annotate Mode the area leaves out the strip's 64 pt and the HUD never goes into it; on the viewer there is no strip.
@@ -70,7 +72,7 @@ extension AnnotateResultHUD {
         guard let name, let button else { return bounds.size }
         let titleSize = label.intrinsicContentSize
         let titleWidth = ceil(titleSize.width), titleHeight = ceil(titleSize.height)
-        let buttonWidth = Self.measure(button.title, Self.buttonFont) + 2 * Self.buttonPadding
+        let buttonWidth = Self.measure(button.title, Self.buttonFont) + 2 * Self.buttonPadding + 2 * Self.buttonBorder
         let lower = max(Self.side, max(Self.checkSide, titleWidth, buttonWidth) + 2 * Self.savedSide)
         let available = container.width - Self.margin - (placement == .annotate ? Self.trailing : Self.margin)
         let upper = max(lower, min(Self.maxWidth, available))
@@ -118,9 +120,9 @@ final class AnnotateHUDNameCell: NSTextFieldCell {
     override func drawingRect(forBounds rect: NSRect) -> NSRect { rect }
 }
 
-/// 在访达中显示: page 39's `.btn` (24 high, padding 0 12, 1 px --color-border, radius 6, --color-bg, ui-sm 400), the border
-/// --color-control-border under Increase Contrast. The strip's AnnotateButton refuses the focus unless Full Keyboard
-/// Access is on; this one is always the HUD's Tab stop.
+/// 在访达中显示: page 39's `.btn` (24 high, padding 0 12, 1 px --color-border inside the width, radius 6, --color-bg,
+/// ui-sm 400), the border --color-control-border under Increase Contrast. The strip's AnnotateButton refuses the focus
+/// unless Full Keyboard Access is on; this one is always the HUD's Tab stop.
 @MainActor final class AnnotateHUDButton: NSButton {
     var increaseContrast = false { didSet { if increaseContrast != oldValue { needsDisplay = true } } }
 

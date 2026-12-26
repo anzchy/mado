@@ -41,8 +41,9 @@ public struct AnnotateDisplayOptions: Equatable, Sendable {
         case annotate, viewer
     }
     public var placement: Placement = .annotate { didSet { if placement != oldValue { dock() } } }
-    /// #1222 r1b: the area the image is shown in, in the superview's coordinates (stub; Stub-For: i1222-R1B-WI-1).
-    public var imageArea: CGRect?
+    /// #1222 r1b: the area the image is shown in (the viewer's canvas beside its sidebar and the Inspector), in the
+    /// superview's coordinates. The HUD centres and fits in it instead of the whole superview; nil is the whole superview.
+    public var imageArea: CGRect? { didSet { if imageArea != oldValue { dock() } } }
     /// #1222: the name written (the saved kind).
     public let fileName: String?
     /// #1222: 在访达中显示, by click or key.
@@ -300,8 +301,14 @@ public struct AnnotateDisplayOptions: Equatable, Sendable {
     func dock() {
         guard let superview else { return }
         if kind == .saved {
-            let size = layoutSaved(container: superview.bounds.size)
-            var placed = Self.frame(in: superview.bounds.size, content: size, placement: placement)
+            let container = imageArea?.size ?? superview.bounds.size
+            let size = layoutSaved(container: container)
+            var placed = Self.frame(in: container, content: size, placement: placement)
+            if let area = imageArea {
+                // The area's top-left corner in the superview's top-left points.
+                placed.origin.x += area.minX
+                placed.origin.y += superview.isFlipped ? area.minY : superview.bounds.height - area.maxY
+            }
             if !superview.isFlipped { placed.origin.y = superview.bounds.height - placed.maxY }
             if frame != placed { frame = placed }
             blur.frame = bounds
