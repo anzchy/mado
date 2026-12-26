@@ -49,16 +49,16 @@ import MadoMacUI
 
 @MainActor @Suite(.serialized) struct Issue1222Fix1Tests {
 
-    /// 1. The leave went on to B; B fails to load; C shows within the 3 s: no HUD over C, no announcement, now or later.
+    /// 1. The leave went on to B; B fails to load (a truncated PNG: admitted, then its decode fails); C shows within the
+    /// 3 s: no HUD over the failure or over C, no announcement, now or later.
     @Test(.timeLimit(.minutes(3))) func issue1222Fix1FailedRequestThenAnotherImage() async throws {
         let w = try await Issue1222Window()
         defer { w.close() }
-        // A real PNG nobody may read: admitted (not an unsupported format), then its load fails.
-        let broken = try w.realPNG("broken.png")
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: broken.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: broken.path) }
+        let broken = w.context.file("broken.png")
+        let data = try Data(contentsOf: w.context.first)
+        try data.prefix(data.count / 3).write(to: broken)
         try await w.leaveWithSave(for: { w.controller.openInput([broken]) })
-        try await issue1222Wait("broken.png ended") {
+        try await issue1222Wait("broken.png failed") {
             if case .failed = w.controller.session.imageStatus { return w.controller.session.imageLoader.fileURL == broken }
             return false
         }
@@ -66,6 +66,24 @@ import MadoMacUI
         w.controller.openInput([w.context.second])
         try await w.waitShowing(w.context.second)
         w.expectNoHUDEver("C after the failed B")
+    }
+
+    /// 1b. The leave went on to B; B ends without an image (nobody may read it: no load starts, a.png stays); C shows
+    /// within the 3 s: no HUD over a.png or over C.
+    @Test(.timeLimit(.minutes(3))) func issue1222Fix1RequestEndsWithoutAnImage() async throws {
+        let w = try await Issue1222Window()
+        defer { w.close() }
+        let shut = try w.realPNG("shut.png")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: shut.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: shut.path) }
+        let left = w.controller.session.imageLoader.generation
+        try await w.leaveWithSave(for: { w.controller.openInput([shut]) })
+        try await w.context.settle()
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(w.controller.session.imageLoader.generation == left && w.savedHUD == nil, "a.png stays, no HUD")
+        w.controller.openInput([w.context.second])
+        try await w.waitShowing(w.context.second)
+        w.expectNoHUDEver("C after B ended without an image")
     }
 
     /// 2. The leave went on to B; C supersedes B before B shows: no HUD over C.
