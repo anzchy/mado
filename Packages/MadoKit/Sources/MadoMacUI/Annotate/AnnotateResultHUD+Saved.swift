@@ -56,7 +56,7 @@ extension AnnotateResultHUD {
         cell.usesSingleLineMode = true
         cell.lineBreakMode = .byClipping
         field.cell = cell
-        field.font = NSFont.systemFont(ofSize: 12)
+        field.font = nameFont
         field.textColor = DesignColor.textPrimary.nsColor
         field.maximumNumberOfLines = 1
         field.refusesFirstResponder = true
@@ -74,7 +74,7 @@ extension AnnotateResultHUD {
         let lower = max(Self.side, max(Self.checkSide, titleWidth, buttonWidth) + 2 * Self.savedSide)
         let available = container.width - Self.margin - (placement == .annotate ? Self.trailing : Self.margin)
         let upper = max(lower, min(Self.maxWidth, available))
-        let font = name.font ?? NSFont.systemFont(ofSize: 12)
+        let font = Self.nameFont
         let full = fileName ?? ""
         let width = min(upper, max(lower, Self.measure(full, font) + 2 * Self.savedSide))
         let room = width - 2 * Self.savedSide
@@ -94,6 +94,8 @@ extension AnnotateResultHUD {
     }
 
     static var buttonFont: NSFont { NSFont.systemFont(ofSize: 12) }
+    /// `--font-size-ui-sm` 400.
+    static var nameFont: NSFont { NSFont.systemFont(ofSize: 12) }
 
     @objc func revealClicked() { onReveal?() }
 

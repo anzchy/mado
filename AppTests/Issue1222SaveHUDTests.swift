@@ -778,6 +778,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         try await c.finish(.saved(try c.written("a-annotated.png")))
         #expect(!c.window.isVisible && c.savedHUD == nil && c.announcements.isEmpty, "closed, no HUD")
         c.clock.advance(5)
+        #expect(c.shownHUDs.isEmpty && c.announcements.isEmpty, "nothing fired after the close")
 
         let v = try await Issue1222Window(seam: false)
         defer { v.close() }
@@ -788,6 +789,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         v.window.close()
         #expect(hud.superview == nil && v.hud == nil, "the HUD goes with the window")
         v.clock.advance(5)
+        #expect(v.shownHUDs.isEmpty && v.announcements.count == 1, "no timer fired after the window closed")
     }
 
     /// S23: the viewer HUD goes on ⌘E, another image, or the Grid.

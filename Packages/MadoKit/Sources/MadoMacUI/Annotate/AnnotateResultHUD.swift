@@ -255,16 +255,14 @@ public struct AnnotateDisplayOptions: Equatable, Sendable {
     public override func rightMouseDown(with event: NSEvent) {}
     public override func otherMouseDown(with event: NSEvent) {}
 
-    /// Only a real pointer move inside holds it; a HUD shown under a resting pointer gets an enter, not a move.
+    /// Only a real pointer move inside holds it; a HUD shown under a resting pointer gets an enter, not a move. Only the
+    /// saved kind has the tracking area that sends these.
     public override func mouseMoved(with event: NSEvent) {
-        guard kind == .saved else { return super.mouseMoved(with: event) }
+        guard kind == .saved else { return }
         pointerInside = bounds.contains(convert(event.locationInWindow, from: nil))
     }
-    public override func mouseEntered(with event: NSEvent) {
-        if kind != .saved { super.mouseEntered(with: event) }
-    }
     public override func mouseExited(with event: NSEvent) {
-        guard kind == .saved else { return super.mouseExited(with: event) }
+        guard kind == .saved else { return }
         pointerInside = false
     }
 

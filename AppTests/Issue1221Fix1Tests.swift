@@ -62,7 +62,7 @@ private enum Issue1221Leave: CaseIterable { case close, changeImage }
                 try await w.startCopy()
                 try w.startLeave(leave)
                 try w.answer(.save)
-                #expect(w.controller.annotateViews.busy?.action != .copy, "\(what): 存储 ended the copy at once (#1222: the save is busy now)")
+                #expect(w.controller.annotateViews.busy?.action == .save, "\(what): 存储 ended the copy at once (#1222: the save is busy now)")
                 #expect(try !w.spinner, "\(what): the button is at rest")
                 try await issue1221Bounded("\(what): render cancelled") { w.render.cancelled == 1 }
                 try await issue1221Bounded("\(what): save panel open") { w.ui.panelWaiting != nil }
@@ -234,7 +234,7 @@ private enum Issue1221Leave: CaseIterable { case close, changeImage }
                 try w.answer(.save)
             }
             try await issue1221Bounded("\(end): render cancelled") { w.render.cancelled == 1 }
-            #expect(w.controller.annotateViews.busy?.action != .copy, "\(end): the copy ended (#1222: a save it led to is busy)")
+            #expect((end == "save" ? w.controller.annotateViews.busy?.action != .copy : !w.busy), "\(end): the copy ended (#1222: a save it led to is busy)")
             try await w.succeed()
             #expect(w.writes == 0 && w.ui.failures.isEmpty && w.hud == nil, "\(end): a cancelled render shows nothing")
         }
