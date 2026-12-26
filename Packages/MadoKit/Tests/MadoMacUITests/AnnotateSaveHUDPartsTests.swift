@@ -99,6 +99,18 @@ import Testing
         #expect(!copied.isHeld)
     }
 
+    /// r1b (M1): an image area given in an unflipped superview's coordinates (y up) centres the HUD in it, as drawn.
+    @Test(.timeLimit(.minutes(2))) func issue1222ImageAreaInAnUnflippedContainer() throws {
+        let host = PartsHost()
+        defer { host.window.close() }
+        let hud = host.add(AnnotateResultHUD(kind: .saved, fileName: "a-annotated.png"))
+        hud.placement = .viewer
+        let area = CGRect(x: 100, y: 50, width: 600, height: 500)
+        hud.imageArea = area
+        #expect(abs(hud.frame.midX - area.midX) <= 0.5 && abs(hud.frame.midY - area.midY) <= 0.5, "\(hud.frame)")
+        #expect(area.insetBy(dx: 16, dy: 16).contains(hud.frame), "\(hud.frame)")
+    }
+
     /// The shortest names: three characters or fewer are never shortened; four or more keep a start, “…” and an end at
     /// least as long.
     @Test(.timeLimit(.minutes(2))) func issue1222ShortestNamesInTheMiddleRule() {

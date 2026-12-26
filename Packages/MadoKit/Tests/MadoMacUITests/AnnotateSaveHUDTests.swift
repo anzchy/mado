@@ -116,6 +116,16 @@ private func designSplit(_ name: String, _ n: Int) -> String {
     let tail = max(Int((Double(n) / 2).rounded(.up)), min(n - 2, 16)), head = n - tail
     return String(chars.prefix(head)) + "…" + String(chars.suffix(tail))
 }
+/// r1b Q3: page 39's `.btn` width for `text`: the text, `padding: 0 12px` both sides and `border: 1px` both sides (its
+/// width is auto, so box-sizing does not change it), read from the pinned CSS.
+private func cssButtonWidth(_ text: String) throws -> CGFloat {
+    let page = try PinnedDesign.page("annotate")
+    let padding = try #require(Double(try page.exactDeclaration(".btn", "padding").split(separator: " ").last?
+        .replacingOccurrences(of: "px", with: "") ?? ""))
+    let border = try #require(Double(try page.exactDeclaration(".btn", "border").split(separator: " ").first?
+        .replacingOccurrences(of: "px", with: "") ?? ""))
+    return textWidth(text, .systemFont(ofSize: 12)) + 2 * CGFloat(padding) + 2 * CGFloat(border)
+}
 private func weight(_ font: NSFont?) -> CGFloat? {
     (font?.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat
 }
@@ -160,6 +170,7 @@ private struct SaveOracle {
         #expect(try page.exactDeclaration(".result-hud .hud-finder", "font-weight") == "400")
         #expect(try page.exactDeclaration(".btn", "height") == "24px")
         #expect(try page.exactDeclaration(".btn", "padding") == "0 12px")
+        #expect(try page.exactDeclaration(".btn", "border") == "1px solid var(--color-border)")
         #expect(try page.exactDeclaration(".btn", "font-size") == "var(--font-size-ui-sm)")
         #expect(try page.exactDeclaration("html[data-contrast=\"more\"] .btn:not(.primary)", "border-color")
                 == "var(--color-control-border)")
@@ -211,6 +222,8 @@ private struct SaveOracle {
             let buttonFont = try #require(parts.button.attributedTitle.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
             #expect(buttonFont.pointSize == 12 && weight(buttonFont) == NSFont.Weight.regular.rawValue)
             #expect(button.width >= textWidth("Show in Finder", buttonFont) + 24, "padding 0 12: \(button.width)")
+            // r1b Q3: as wide as the page's .btn with its 1 px border.
+            #expect(abs(button.width - (try cssButtonWidth("Show in Finder"))) <= 0.5, "padding + border: \(button.width)")
             // Rendered in --color-text: the ✓ corner and the title colour.
             var resolved: [Double] = []
             hud.effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -228,18 +241,20 @@ private struct SaveOracle {
         }
     }
 
-    /// H4: `name=short`: 148 wide, not narrower. The design's 148 holds 「在访达中显示」 (72 pt + the button's 24); the
-    /// package's English “Show in Finder” is wider, so there the button and the 24 pt sides set the width, as in CSS.
+    /// H4: `name=short`: 148 wide, not narrower. The design's 148 holds 「在访达中显示」 (72 pt + the button's 24 + its
+    /// 2 border); the package's English “Show in Finder” is wider, so there the button and the 24 pt sides set the width,
+    /// as in CSS. Both widths come from the pinned CSS (r1b Q3), not from the rendered button.
     @Test(.timeLimit(.minutes(2))) func issue1222SaveHUDShortNameKeepsMinWidth() throws {
         let host = SaveHUDHost()
         defer { host.close() }
         let hud = host.hud(shortName)
-        let english = try Parts(hud).button.frame.width
-        #expect(host.frame(hud).width == max(148, english + 48), "\(host.frame(hud))")
+        let english = try cssButtonWidth("Show in Finder")
+        #expect(abs(host.frame(hud).width - max(148, english + 48)) <= 0.5, "\(host.frame(hud)) vs \(english)")
         #expect(try Parts(hud).name.stringValue == shortName)
         let chinese = AnnotateResultHUD(kind: .saved, title: "已存储为", fileName: shortName, finderTitle: "在访达中显示")
         host.container.addSubview(chinese)
         chinese.present(animated: false)
+        #expect(try max(148, cssButtonWidth("在访达中显示") + 48) == 148, "the design's 148 holds the Chinese button")
         #expect(host.frame(chinese).width == 148, "the design's case: \(host.frame(chinese))")
         chinese.removeFromSuperview()
     }
@@ -332,6 +347,33 @@ private struct SaveOracle {
         host.window.setContentSize(NSSize(width: 1000, height: 600))
         host.container.layoutSubtreeIfNeeded()
         #expect(abs(host.frame(hud).midX - 468) <= 0.5 && abs(host.frame(hud).midY - 300) <= 0.5, "\(host.frame(hud))")
+    }
+
+    /// H17 (r1b, M1): on the viewer the HUD centres in the area the image is shown in (beside the sidebar and the
+    /// Inspector), with 16 pt margins inside it, fits that area's width, and docks again when the area changes.
+    @Test(.timeLimit(.minutes(2))) func issue1222SaveHUDCentresInTheImageArea() throws {
+        let host = SaveHUDHost()
+        defer { host.close() }
+        let hud = host.hud(longName, placement: .viewer)
+        let wide = CGRect(x: 220, y: 0, width: 760, height: 800)
+        hud.imageArea = wide
+        var frame = host.frame(hud)
+        #expect(abs(frame.midX - wide.midX) <= 0.5 && abs(frame.midY - wide.midY) <= 0.5, "beside a sidebar: \(frame)")
+        #expect(frame.width == 360, "the long name still reaches max-width: \(frame)")
+        let narrow = CGRect(x: 220, y: 40, width: 300, height: 600)
+        hud.imageArea = narrow
+        frame = host.frame(hud)
+        #expect(abs(frame.midX - narrow.midX) <= 0.5 && abs(frame.midY - narrow.midY) <= 0.5, "\(frame)")
+        #expect(frame.minX >= narrow.minX + 16 - 0.5 && frame.maxX <= narrow.maxX - 16 + 0.5, "inside with margins: \(frame)")
+        #expect(host.frame(try Parts(hud).button).width >= (try cssButtonWidth("Show in Finder")) - 0.5, "the button whole")
+        hud.imageArea = nil
+        frame = host.frame(hud)
+        #expect(abs(frame.midX - 640) <= 0.5 && abs(frame.midY - 400) <= 0.5, "no area: the whole window: \(frame)")
+        // The window's resize keeps the area the App gave.
+        hud.imageArea = wide
+        host.window.setContentSize(NSSize(width: 1200, height: 800))
+        host.container.layoutSubtreeIfNeeded()
+        #expect(abs(host.frame(hud).midX - wide.midX) <= 0.5, "\(host.frame(hud))")
     }
 
     /// H10, S28: reduced transparency and increased contrast as for the copied HUD; under contrast the button's border is
