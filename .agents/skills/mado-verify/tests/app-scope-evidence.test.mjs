@@ -142,3 +142,30 @@ test('i1207 historical empty range needs execution proof even without an explici
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /App result refused.*empty range/);
 });
+
+test('i1207 docs range accepts each scope form and an executed App result', t => {
+  const f = fixture(t, 'docs/notes.md');
+  for (const patch of [
+    { scopeSkip: 'no App-facing change' },
+    { command: 'apptests=skip (no App-facing change)' },
+    { keyLine: 'apptests=skip (no App-facing change)' },
+    { keyLine: 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0' }
+  ]) {
+    f.data.gates = names.map(name => ({ name, command: name, exitCode: 0, ...(name === 'apptests' ? patch : {}) }));
+    assert.equal(f.call('record').status, 0, JSON.stringify(patch));
+    assert.equal(f.check().status, 0, JSON.stringify(patch));
+  }
+});
+
+test('i1207 Git diff failure refuses a forged skip record', t => {
+  const f = fixture(t);
+  app(f, { keyLine: 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0' });
+  assert.equal(f.call('record').status, 0);
+  const forged = JSON.parse(fs.readFileSync(f.saved, 'utf8'));
+  forged.base = '0'.repeat(40);
+  forged.gates.find(g => g.name === 'apptests').keyLine = 'apptests=skip (no App-facing change)';
+  fs.writeFileSync(f.saved, JSON.stringify(forged));
+  const refused = f.check();
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /App scope skip refused.*cannot list/i);
+});
