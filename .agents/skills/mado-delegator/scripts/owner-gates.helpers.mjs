@@ -154,12 +154,16 @@ console.log('SF:/fixture.swift\\nFN:1,a\\nFN:2,b\\nFNDA:1,a\\nFNDA:${covered ===
     else if (!fs.existsSync(path.join(dir, changed))) place(changed, 'fixture change\n');
     realGit('add', '--', changed);
   }
+  // #1206 fix1: options.head({ git, place }) edits the head commit further (a gitlink, .gitmodules, repository config).
+  options.head?.({ git: realGit, place });
   realGit('commit', '-q', '--allow-empty', '-m', 'fixture head');
   const fakeHead = realGit('rev-parse', 'HEAD');
   const shell = path.join(dir, 'invoke.zsh');
-  fs.writeFileSync(shell, `git() { if [[ "$1" == rev-parse ]]; then if [[ $BAD_MAIN_TIP == 1 && "$*" == *'fixture-base^{commit}'* ]]; then return 1; fi; if [[ "$*" == *'${fakeBase}^{commit}'* ]]; then print fixture-base; elif [[ "$*" == *'${fakeHead}^{commit}'* ]]; then print fixture-sha; elif [[ "$*" == *origin/main* || "$*" == *fixture-base* || "$*" == *${fakeBase}* ]]; then print ${fakeBase}; else print ${fakeHead}; fi; elif [[ "$1" == merge-base ]]; then if [[ "$2" == --is-ancestor ]]; then return 0; fi; if [[ $INJECT_AT == merge-base ]]; then print -r -- 'external evidence' > "$INJECT_PATH"; fi; print ${fakeBase}; elif [[ "$1" == diff && "$2" == --name-only ]]; then
+  fs.writeFileSync(shell, `git() { if [[ "$1" == rev-parse ]]; then if [[ $BAD_MAIN_TIP == 1 && "$*" == *'fixture-base^{commit}'* ]]; then return 1; fi; if [[ "$*" == *'${fakeBase}^{commit}'* ]]; then print fixture-base; elif [[ "$*" == *'${fakeHead}^{commit}'* ]]; then print fixture-sha; elif [[ "$*" == *origin/main* || "$*" == *fixture-base* || "$*" == *${fakeBase}* ]]; then print ${fakeBase}; else print ${fakeHead}; fi; elif [[ "$1" == merge-base ]]; then if [[ "$2" == --is-ancestor ]]; then return 0; fi; if [[ $INJECT_AT == merge-base ]]; then print -r -- 'external evidence' > "$INJECT_PATH"; fi; print ${fakeBase}; elif [[ " $* " == *" diff --name-only "* ]]; then
   # #892 fix1: like git, -z prints raw NUL-terminated paths; without it, a path with non-ASCII bytes is quoted.
-  if [[ " $* " == *" -z "* ]]; then if [[ -n $DIFF_PATH ]]; then print -rn -- "$DIFF_PATH"$'\\0'; fi
+  # #1206 fix1: REAL_DIFF=1 (options.realDiff) runs the shell's own -z diff, with its arguments and environment, on the
+  # fixture repository (a gitlink or a Git setting must reach the shell's list as it would in a real run).
+  if [[ " $* " == *" -z "* ]]; then if [[ -n $REAL_DIFF ]]; then command git "$@"; elif [[ -n $DIFF_PATH ]]; then print -rn -- "$DIFF_PATH"$'\\0'; fi
   elif [[ -n \${DIFF_PATH//[ -~]/} ]]; then print -r -- "\\"$DIFF_PATH\\""; else print -r -- $DIFF_PATH; fi
 fi;  }
 node() { export PATH="$FIXTURE_BIN:$PATH"; "$FIXTURE_BIN/node" "$@"; }
@@ -174,7 +178,7 @@ source "$OWNER" \${=OWNER_ARGS} "$FIXTURE_DIR" ${fakeHead} run ${options.base ??
   // #891: start from fixtureEnv so the caller's heavy-lock handoff and timing overrides never reach the
   // fixture's own top-level lock, then apply this fixture's private values.
   const env = fixtureEnv({ PATH: `${bin}:${process.env.PATH}`, FIXTURE_BIN: bin, FIXTURE_DIR: dir, OWNER: path.join(dir, '.agents/skills/mado-delegator/scripts/owner-gates.sh'),
-    REAL_NODE_TEST: options.realScans ? '1' : '', MODE: mode, BUILD: build, DIFF_PATH: changed, SELECT_OUTPUT:options.selectOutput ?? '', BAD_MAIN_TIP: '', OWNER_GATES_HOSTED: options.hosted ? '1' : '0', XCODE_MARKER: path.join(dir, 'xcode-args'), XCODEGEN_MARKER: path.join(dir, 'xcodegen-args'), HOME: dir, EXPORT_MARKER: path.join(dir, 'exports'), NODE_MARKER: path.join(dir, 'node-args'), NODE_RECORDS: path.join(dir, 'node-records'), MADO_GATES_OUT: out,
+    REAL_NODE_TEST: options.realScans ? '1' : '', MODE: mode, BUILD: build, DIFF_PATH: changed, REAL_DIFF: options.realDiff ? '1' : '', SELECT_OUTPUT:options.selectOutput ?? '', BAD_MAIN_TIP: '', OWNER_GATES_HOSTED: options.hosted ? '1' : '0', XCODE_MARKER: path.join(dir, 'xcode-args'), XCODEGEN_MARKER: path.join(dir, 'xcodegen-args'), HOME: dir, EXPORT_MARKER: path.join(dir, 'exports'), NODE_MARKER: path.join(dir, 'node-args'), NODE_RECORDS: path.join(dir, 'node-records'), MADO_GATES_OUT: out,
     COMPETITOR_LOCK: path.join(dir, 'scripts/heavy-lock.sh'), COMPETITOR_SCRIPT: path.join(dir, 'competitor.test.mjs'), COMPETITOR_MARKER: path.join(dir, 'competitor-ran'),
     MADO_HEAVY_LOCK: path.join(dir, 'heavy.lock'), MADO_MDPRO_LOCK: path.join(dir, 'shared.lock'),
     OWNER_GATES_MAX_LOAD: '', OWNER_GATES_MIN_MEM_FREE: '', OWNER_GATES_MAX_PRESSURE: '', MADO_GATES_PREFLIGHT: '',
