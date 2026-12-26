@@ -78,6 +78,7 @@ flowchart TD
 | `MadoCore` | 值类型、命令、错误、标识、服务协议；Foundation/CoreGraphics 范围内 | 不引用 SwiftUI、AppKit 控件、数据库或具体解码器 |
 | `MadoApplication` | 窗口 Session、应用用例、状态协调；依赖 Core | 不创建 NSWindow，不执行阻塞文件 I/O |
 | `MadoInfrastructure` | ImageIO、FileAccess、FolderBrowser、CacheStore、事件监听、持久化；依赖 Core | 不知道窗口、cell 或 SwiftUI Binding |
+| `MadoTextRecognitionService` | 内嵌在 Mado.app 与 MadoCaptureHelper.app 中的 XPC 服务（#1107，[ADR-024](./adr/0024-on-device-recognition-retries-in-a-bundled-xpc-service.md)）：进程内本机识别失败后，在另一个进程里再识别一次；依赖 Application 与 Infrastructure；仅 sandbox，无其他 entitlement | 不联网、不读写文件、不加入 App Group，不显示界面 |
 
 P0-03 首个实验切片（#7）的画布偏离已在 P1-03（#37）结束：可复用绘制与输入在 `Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift`，Session 持有缩放模式，纯坐标规则在 MadoCore。画布通过离屏 AppKit 绘制与公开输入入口测试，纳入 package 的 100% 行/函数覆盖率门槛；`App/CanvasInputBridge.swift` 仅提取无法可靠合成的捏合事件字段。窗口与全屏交接仍在 `App/CanvasWindowController.swift`，原生接线不由 package 覆盖率证明。P0-09（#10/#11）纯值命令目录在 Core，Application 的 CommandRouter 现以每窗口 ViewerSession 为目标，由 Session 决定命令启用、选择/预览、chrome 与 Inspector/焦点状态，App 仅实现宿主效果；规则与测试见[开发计划 §1.4 状态表](./MADO_DEVELOPMENT_PLAN.md#viewersession-状态表p0-0911)。画布已在 P1-03 迁入 MadoMacUI，缩放模式由 Session 持有。P0-05/06（#9）已用共享准入 actor 和一条有界 OperationQueue 替换串行执行器；窗口取消自己的订阅，运行中的 File Grant 保留到解码真实返回。P1-04/P1-05（#41）的渐进加载编排由 MadoApplication 的 `ViewerImageLoader` 持有并经 Session 测试：初始 ≤512px 预览之后请求首个非预览视口档（即使边长相同），放大时才请求更高细节；App 仅提供源获取与原生呈现接线，原生接线仍不由 package 单元测试证明。
 
