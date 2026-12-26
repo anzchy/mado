@@ -31,6 +31,8 @@ CI 的 `.agents` 技能脚本测试（#1149）：`Agent skill tests`（ubuntu，
 
 Trash 集成 lane（#672）：真实 `FileManager.trashItem` 测试只在 `#if MADO_TRASH_INTEGRATION` 内编译，默认包 lane 不运行，名单在 `scripts/tdd/trash-integration.json`。`node scripts/tdd/trash-lane.mjs` 自行取锁：先单独编译（`.build/trash-integration`），再在一次锁内逐个场景运行，每个场景 120 秒，随后 TERM、10 秒、KILL、5 秒；整条命令预算 10 分钟（不含编译）。首个超时或存活进程即停止，不重试；缺前置条件（Swift、`~/.Trash`）或场景被跳过时退出 70 且不输出计数。`node scripts/tdd/trash-lane.mjs --discover` 双向证明默认 lane 不含这些场景、集成 lane 恰好多出它们。不要用外层 `scripts/heavy-lock.sh` 包它。
 
+完整包 lane（`node scripts/tdd/unit-lane.mjs`，#1258）和 CI 一样分两段，在同一次 heavy-lock 准入内依次运行：先 non-UI（`--skip 'MadoMacUITests\.'`，并行），再 MacUI（`--no-parallel --skip '(MadoCoreTests|MadoApplicationTests|MadoInfrastructureTests)\.'`）。两段的 skip 模式只在 `scripts/tdd/unit-locked.mjs` 的 `UNIT_PARTS` 里定义一次，`unit-lane.test.mjs` 把它们和 ci.yml 的两个 Package job 比较，并证明 `Package.swift` 的每个 test target 恰好在一段里运行；新增 test target 时要把它加进其中一段。每段各有 600 秒 watchdog，日志在 `<run>/non-ui/` 和 `<run>/macui/`，输出各一行 `unit-lane: part <shard> exit=<n>: <Test run 行>`，owner-gates 的 summary 收录这两行。一段的测试失败不影响另一段运行，lane 取第一个失败状态；超时（124）、清理失效（70）或信号会停止后续一段（`part macui not run`）。开覆盖率时每段前清空 profile，每段通过后导出自己的 shard，最后合并评估；测试全部通过而导出或评估失败时仍是 65。过滤 lane（`swift-lane.mjs`）不变，仍是一个进程。
+
 ## 包测试不要长时间占用协作线程池（#774）
 
 CI runner 只有 3 个协作线程。2026-11-18 的两次包运行中，几百个测试在启动后几十秒内一个都没完成，每个测试报 45–80 秒。原因是两类测试长时间占住协作线程或磁盘：
@@ -43,4 +45,4 @@ CI runner 只有 3 个协作线程。2026-11-18 的两次包运行中，几百�
 1. 运行超过约 1 秒的同步 CPU 计算或阻塞等待（`DispatchSemaphore`、`wait(timeout:)`、`Thread.sleep`、大量文件系统操作）不要放在协作线程上。把测试改成 `async`，用 `offCooperativePool { … }` 包住同步部分；需要等待外部线程释放时，用 #770 的 `cancelAndRelease` 写法，在独立线程上等待和释放。
 2. 规模参数可注入时（上限、批量、截止时间），测试注入小值，并另加一个断言，证明这个小值确实被超过；不要为了拿到默认值去创建大量真实文件。默认值单独断言。
 3. 不要靠加长时间限制或减少属性测试的样本来缩短时间。也不要用 `.serialized` 处理 CPU 密集的测试套件：串行后各测试的耗时相加，会全部落在关键路径上。
-4. 合并前在本机完整跑一次包测试（`--skip 'MadoMacUITests\.'`），看最慢的十个测试。新出现的 5 秒以上测试要能说明它占的是 CPU、协作线程，还是在挂起等待。
+4. 合并前在本机完整跑一次包测试的 non-UI 段（`--skip 'MadoMacUITests\.'`，即完整 lane 的第一段），看最慢的十个测试。新出现的 5 秒以上测试要能说明它占的是 CPU、协作线程，还是在挂起等待。

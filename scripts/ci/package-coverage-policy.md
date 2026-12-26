@@ -75,10 +75,13 @@ and eligible functions 3269/3269. `COVERAGE_ENFORCE` remains `false`. The predec
 cold runs and one cache-restored hosted validation, including measured
 overhead, remain open; no failed run may be discarded or retried to green.
 
-CI feeds the evaluator two independently exported shards. The local #632 unit
-lane feeds it its one fresh full-suite artifact with `--shards non-ui` and
-`--formal false`; owner-gates re-evaluates that retained artifact. Both layouts
-use the same parser, inventory checks, exception manifest and exact gate. The
+CI feeds the evaluator two independently exported shards. Since #1258 the
+local #632 unit lane does the same: it runs the non-UI part, exports its
+shard, clears the profile, runs the MacUI part serially and exports its shard,
+all of one run (same commit, run ID and attempt), and evaluates both with
+`shards: ['non-ui', 'macui']` and `--formal false`; owner-gates re-evaluates
+that retained pair with `--reuse`. Both use the same parser, inventory checks,
+exception manifest and exact gate. The
 guardian's `coverage/package-eligible.lcov` is generated from the strict
 evaluator's validated mappings, so its 100% threshold uses the same numerator
 and denominator. LLVM's original summary LCOV may still be exported for
