@@ -46,6 +46,8 @@ function fixture(t, mainPath = 'docs/note.md', options = {}) {
     write(dir, `.agents/skills/mado-verify/scripts/${name}`, fs.readFileSync(path.join(skill, 'scripts', name)));
   for (const name of ['rebase-verify.sh', 'rebase-verify-tree.py', 'scan-conflict-markers.py'])
     write(dir, `.agents/skills/mado-delegator/scripts/${name}`, fs.readFileSync(path.join(verifierScripts, name)));
+  write(dir, '.agents/skills/mado-verify/scripts/app-facing-rules.json', JSON.stringify({ version: 1,
+    rules: [{ type: 'prefix', path: 'App/' }, { type: 'prefix', path: 'AppTests/' }, { type: 'exact', path: 'project.yml' }] }));
   write(dir, 'App/Feature.swift', 'base\n');
   if (options.baseExtra) write(dir, options.baseExtra, 'base extra\n');
   git(dir, 'add', '.'); git(dir, 'commit', '-qm', 'base');
@@ -65,6 +67,7 @@ function fixture(t, mainPath = 'docs/note.md', options = {}) {
   const input = path.join(dir, 'input.json');
   write(dir, 'input.json', JSON.stringify({ issue: 772, task: 'fixture', branch: 'topic', head: oldHead,
     gates: gateNames.map(name => ({ name, command: name, exitCode: 0,
+      ...(name === 'apptests' ? { keyLine: 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0' } : {}),
       ...(options.oldScopeSkip?.includes(name) ? { scopeSkip: 'not run' } : {}),
       ...(options.oldKeyLine && (name === 'swift' || name === 'lcov') ? { keyLine: `old ${name} measured` } : {}) })),
     integrity: 'none', byType: [], notVerified: [],

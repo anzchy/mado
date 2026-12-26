@@ -4,22 +4,46 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { failingTestInDiff, flakyGates, gateVerdict, listDiffPaths, nodeLaneRequired, notVerifiedGates, reviewRefKind, sourceScansRequired,
+import { failingTestInDiff, flakyGates, gateVerdict, listDiffPaths, MANDATORY_GATES, nodeLaneRequired, notVerifiedGates, reviewRefKind, sourceScansRequired,
   TDD_SEPARATION_MODE, tddSeparationFindings, tddSeparationRequired } from './gate-policy.mjs';
 import { evaluateSeparation, summaryLine } from './tdd-separation.mjs';
 import { directFingerprints, evaluateReuse, linkedLanes, verifyLinkedRecord } from './reuse-policy.mjs';
 import { paneHomeReason } from './task-worktree.mjs';
-import { RULES_PATH } from './app-facing-rules.mjs';
+import { appFacingAtCommits } from './app-facing-rules.mjs';
+import { gitEnv } from './gate-policy.mjs';
 // A pre-#1210 archived repository can carry this script without the range module. Its unpinned records retain
 // the historical path; a head that contains the new module must supply the pinned tuple.
 const rangeModule = path.join(path.dirname(fileURLToPath(import.meta.url)), 'verification-range.mjs');
-const headHasRangeModule = (worktree, sha) =>
-  spawnSync('git', ['cat-file', '-e', `${sha}:.agents/skills/mado-verify/scripts/verification-range.mjs`], { cwd: worktree }).status === 0;
+const headHasRangeModule = (worktree, sha) => {
+  const git = (...args) => spawnSync('git', ['--no-replace-objects', ...args], { cwd: worktree, env: gitEnv(), encoding: 'utf8' });
+  const marker = '.agents/skills/mado-verify/scripts/verification-range.mjs';
+  if (git('cat-file', '-e', `${sha}:${marker}`).status === 0) return true;
+  const main = git('merge-base', sha, 'origin/main');
+  if (main.status !== 0) return true;
+  if (git('cat-file', '-e', `${main.stdout.trim()}:${marker}`).status === 0) return true;
+  const shallow = git('rev-parse', '--is-shallow-repository');
+  if (shallow.status !== 0 || shallow.stdout.trim() === 'true') return true;
+  const log = git('log', '--full-history', '-1', '--format=%H', sha, '--', marker);
+  return log.status !== 0 || Boolean(log.stdout.trim());
+};
 const validateVerificationRange = fs.existsSync(rangeModule)
   ? (await import('./verification-range.mjs')).validateVerificationRange
   : () => { throw new Error('pinned range module is missing'); };
 
 const [mode, input] = process.argv.slice(2);
+function validateGateList(gates) {
+  if (!Array.isArray(gates)) throw new Error('invalid gate list');
+  const seen = new Set();
+  for (const [index, gate] of gates.entries()) {
+    const validName = typeof gate?.name === 'string' && gate.name.length > 0;
+    const name = validName ? gate.name : `(entry ${index + 1})`;
+    if (!validName || name.trim() !== name || (MANDATORY_GATES.some(required => required.toLowerCase() === name.toLowerCase()) && !MANDATORY_GATES.includes(name)))
+      throw new Error(`invalid gate name ${JSON.stringify(name)}: use the exact name`);
+    if (seen.has(name.toLowerCase())) throw new Error(`duplicate gate ${name}`);
+    seen.add(name.toLowerCase());
+    if (!Number.isInteger(gate?.exitCode)) throw new Error(`invalid gate ${name}: exitCode must be an integer number`);
+  }
+}
 function permissionSkipProblem(gates) {
   for (const gate of gates ?? []) {
     if (gate?.skippedPermission === undefined && !gate?.keyLine?.includes('skipped-permission=')) continue;
@@ -31,29 +55,29 @@ function permissionSkipProblem(gates) {
 }
 function executedAppResult(app, lanes) {
   if (!app || app.exitCode !== 0 || app.scopeSkip !== undefined || app.notVerified !== undefined ||
-      lanes?.apptests?.status === 'scope-skip' || /\bapptests\s*=/i.test(String(app.command ?? ''))) return false;
-  const keyLine = String(app.keyLine ?? '').trim();
-  return keyLine === 'apptests=0' ||
-    /^Tests run: [1-9]\d*, Failures: 0, Errors: 0, Skipped: \d+(?:; skipped-permission=2; hosted CI binding)?$/.test(keyLine);
+      lanes?.apptests?.status === 'scope-skip' || appSkipText(app.command) || appSkipText(app.keyLine)) return false;
+  const keyLine = String(app.keyLine ?? '');
+  const result = /^Tests run: ([1-9][0-9]*), Failures: 0, Errors: 0, Skipped: ([0-9]+)(; skipped-permission=2; hosted CI binding| \(Screen Recording not granted, issue683\); hosted group skipped \(OWNER_GATES_HOSTED=0; hosted CI binding\))?$/.exec(keyLine);
+  return Boolean(result && BigInt(result[1]) > BigInt(result[2]));
 }
-function priorAppSkipClaim(app, lanes) {
-  if (!app) return false;
-  const keyLine = String(app.keyLine ?? '').trim();
-  return app.scopeSkip !== undefined || lanes?.apptests?.status === 'scope-skip' ||
-    /\bapptests\s*=/i.test(String(app.command ?? '')) ||
-    (/\bapptests\s*=/i.test(keyLine) && !/^apptests=0$/i.test(keyLine));
-}
-function rejectRulesFileAppSkip(worktree, base, head, gates, lanes) {
-  const app = gates?.find(g => g?.name === 'apptests');
-  if (!base || executedAppResult(app, lanes)) return;
-  const files = listDiffPaths(worktree, base, head);
-  // Preserve the earlier diagnostic order for an unlistable range. Only a known App skip claim
-  // owns that error; other gate/range validation still reports its own failure.
-  if (files === null) {
-    if (priorAppSkipClaim(app, lanes)) throw new Error('App scope skip: cannot list the pinned diff');
-    return;
-  }
-  if (files.includes(RULES_PATH)) throw new Error('App scope skip refused: pinned diff changes the rules file; executed App result required');
+const appSkipText = value => /\bapptests\s*[=:]\s*(?:skip(?:ped)?|pending|not run|n\/a)\b|\bApp(?:Tests| tests| lane)\s+(?:(?:was|were)\s+)?(?:(?:not\s+)?run|skip(?:ped)?)\b|\bskip(?:ped)?\s*\(\s*no App-facing change/i.test(String(value ?? ''));
+function appEvidenceDecision(worktree, base, head, gates, lanes, historical = false) {
+  const app = gates?.filter(g => g?.name === 'apptests');
+  if (app?.length > 1) throw new Error('duplicate gate apptests');
+  const [appGate] = app ?? [];
+  if (!appGate) return; // The mandatory-gate verdict reports the missing entry.
+  const files = base && head ? listDiffPaths(worktree, base, head) : null;
+  const decision = files?.length ? appFacingAtCommits({ worktree, mergeBase: base, head, paths: files }) :
+    { mustRun: true, reason: files === null ? 'cannot list the pinned diff' : 'empty range' };
+  if (!decision.mustRun) return;
+  const range = `${base || '(missing base)'}..${head || '(missing head)'}`;
+  const reason = decision.reason;
+  if (appGate.scopeSkip !== undefined || lanes?.apptests?.status === 'scope-skip' || appSkipText(appGate.command) || appSkipText(appGate.keyLine))
+    throw new Error(`App scope skip refused: apptests ${range}: ${reason}; executed App result required`);
+  if (appGate.exitCode !== 0) return; // The mandatory-gate verdict handles failures and exit 70.
+  if (historical && files?.length && appGate.exitCode === 0) return;
+  if (!executedAppResult(appGate, lanes))
+    throw new Error(`App result refused: apptests ${range}: ${reason}; positive test count with zero failures and errors required`);
 }
 function privacyHits(body) {
   return [
@@ -104,16 +128,15 @@ function check(args) {
   if (!named) throw new Error(`--head ${want} is not a commit in ${worktree}`);
   // At the head, the record must describe this exact tree. After a rebase (or a reused pane worktree) HEAD has moved on;
   // the audited head's record is still checked, and rebase-verify.sh `CODE same` links it to the PR head.
-  if (named === current) {
-    if (git('status', '--porcelain', '--untracked-files=no')) throw new Error('worktree has tracked changes; the record covers a commit, not a dirty tree');
-    console.log(`case=at-head worktree HEAD is ${named}; clean-tree check applied`);
-  } else {
-    console.log(`case=head-moved worktree HEAD ${current} is not ${named}; record checked for ${named}, clean-tree check not applied (link the PR head with rebase-verify.sh CODE same)`);
-  }
+  if (named === current && git('status', '--porcelain', '--untracked-files=no'))
+    throw new Error('worktree has tracked changes; the record covers a commit, not a dirty tree');
   const top = git('rev-parse', '--show-toplevel');
   const file = path.join(top, '.build/mado-verify', `${named}.json`);
   let record;
   try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error(`no mado-verify record for ${named} (expected .build/mado-verify/${named}.json)`); }
+  validateGateList(record.gates);
+  if (named === current) console.log(`case=at-head worktree HEAD is ${named}; clean-tree check applied`);
+  else console.log(`case=head-moved worktree HEAD ${current} is not ${named}; record checked for ${named}, clean-tree check not applied (link the PR head with rebase-verify.sh CODE same)`);
   if (record.head !== named) throw new Error(`record head ${record.head} differs from ${named}`);
   if (!Number.isSafeInteger(record.issue) || record.issue < 1) throw new Error('record has no valid issue');
   if (record.issue !== Number(issue)) throw new Error(`record is for issue #${record.issue}, not #${issue}`);
@@ -128,7 +151,11 @@ function check(args) {
   if (paneHome && !legacyWorktree)
     throw new Error(`${paneHome}; task evidence belongs to the task worktree picsee-wt/${record.issue}-<slug>. A task dispatched before #901 that still runs in its pane home: pass --legacy-worktree`);
   if (paneHome) worktreeWarnings.push(`WARNING worktree ${paneHome}; accepted with --legacy-worktree for a task dispatched before #901`);
-  rejectRulesFileAppSkip(top, record.base, named, record.gates, record.lanes);
+  const decideApp = () => appEvidenceDecision(top, record.base, named, record.gates, record.lanes,
+    !record.mainTip && !record.mergeBase && !record.link && !headHasRangeModule(top, named));
+  const nodeClaim = record.gates?.find(g => g?.name === 'node');
+  const deferAppDecision = Boolean(nodeClaim?.scopeSkip || nodeClaim?.disposition);
+  if (!deferAppDecision) decideApp();
   if (record.link) verifyLinkedRecord(top, record);
   else if (record.gates?.some(g => g.reusedFrom !== undefined) ||
            Object.values(record.lanes || {}).some(lane => lane.status === 'reused') || record.ciBinding)
@@ -169,6 +196,7 @@ function check(args) {
         throw new Error(`node flake disposition reviewRef ${ref} has no line "${marker}"`);
     }
   }
+  if (deferAppDecision) decideApp();
   // #898: recompute the tdd-separation lane on the record's range (via the old range for a linked record) and compare.
   const sepFiles = diffFiles;
   const sepRequired = sepFiles === null ? true : tddSeparationRequired(sepFiles);
@@ -199,20 +227,22 @@ try {
   if (!['render', 'post', 'record'].includes(mode) || !input) throw new Error('usage: evidence.mjs render|post|record input.json | check --head <sha> --issue <n> [--worktree <wt>]');
   const d = JSON.parse(fs.readFileSync(input, 'utf8'));
   if (!/^[0-9a-f]{40}$/.test(d.head) || !Number.isSafeInteger(d.issue) || d.issue < 1 || !Array.isArray(d.gates) || !Array.isArray(d.byType) || !Array.isArray(d.notVerified)) throw new Error('invalid evidence fields');
+  validateGateList(d.gates);
   if (d.head !== head()) throw new Error('evidence head does not match current HEAD');
   // #892 fix1 WI-4: the owner-gates role from the summary's role= line.
   if (d.tddSeparation !== undefined && (d.tddSeparation === null || typeof d.tddSeparation !== 'object' || d.tddSeparation.lane !== 'tdd-separation')) throw new Error('tddSeparation must be the tdd-separation lane JSON (owner-gates <prefix>-tdd-separation.json)');
   if (d.role !== undefined && d.role !== 'implementer' && d.role !== 'delegator') throw new Error(`evidence role must be implementer or delegator (the summary's role= line), got ${JSON.stringify(d.role)}`);
-  if (mode !== 'record') {
-    const skipProblem = permissionSkipProblem(d.gates);
-    if (skipProblem) throw new Error(skipProblem);
-    if (d.mainTip !== undefined || d.mergeBase !== undefined) {
-      if (!d.mainTip || !d.mergeBase || (d.base !== undefined && d.base !== d.mergeBase)) throw new Error('incomplete pinned verification range');
-      validateVerificationRange({ worktree: process.cwd(), mainTip: d.mainTip, mergeBase: d.mergeBase, head: d.head });
-    }
+  const skipProblem = permissionSkipProblem(d.gates);
+  if (skipProblem) throw new Error(skipProblem);
+  if (d.mainTip !== undefined || d.mergeBase !== undefined) {
+    if (!d.mainTip || !d.mergeBase || (d.base !== undefined && d.base !== d.mergeBase)) throw new Error('incomplete pinned verification range');
+    validateVerificationRange({ worktree: process.cwd(), mainTip: d.mainTip, mergeBase: d.mergeBase, head: d.head });
   }
-  if (mode === 'record')
-    rejectRulesFileAppSkip(process.cwd(), d.link ? d.link.newBase : d.mergeBase, d.head, d.gates);
+  const historical = !d.link && !d.mainTip && !d.mergeBase && !headHasRangeModule(process.cwd(), d.head);
+  if (!d.link && !d.mainTip && !d.mergeBase && !historical)
+    throw new Error('ordinary record requires pinned mainTip and mergeBase from this verification round');
+  const appBase = d.link ? d.link.newBase : d.mergeBase || (historical ? spawnSync('git', ['merge-base', 'origin/main', d.head], { cwd: process.cwd(), env: gitEnv(), encoding: 'utf8' }).stdout?.trim() : undefined);
+  appEvidenceDecision(process.cwd(), appBase, d.head, d.gates, undefined, historical);
   if (d.link) {
     if (d.head !== d.link.newHead || d.base !== d.link.newBase) throw new Error('linked record head/base mismatch');
     const decision = evaluateReuse(process.cwd(), d.link.oldBase, d.link.newBase, d.link.oldHead, d.link.newHead);
@@ -233,6 +263,12 @@ try {
     if (!commentPattern(d.issue).test(d.commentUrl || '')) throw new Error(`record requires an evidence comment URL https://github.com/${COMMENT_REPO}/issues/${d.issue}#issuecomment-<id>`);
     const verdict = gateVerdict(d.gates);
     const target = path.join(process.cwd(), '.build/mado-verify', `${d.head}.json`);
+    if (!verdict.complete && fs.existsSync(target)) {
+      let prior;
+      try { prior = JSON.parse(fs.readFileSync(target, 'utf8')); } catch { /* An unreadable prior record cannot claim completion. */ }
+      if (prior?.head === d.head && prior.complete === true)
+        throw new Error(`incomplete gates cannot replace existing complete record: ${target}`);
+    }
     fs.mkdirSync(path.dirname(target), { recursive: true });
     const cwd = process.cwd();
     let base, fingerprints, link, lanes;

@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 const skill = fileURLToPath(new URL('../', import.meta.url));
 const script = name => path.join(skill, 'scripts', name);
 const mandatoryNames = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design', 'source-scans'];
-const gates = (overrides = {}) => mandatoryNames.map(name => ({ name, command: name, exitCode: overrides[name] ?? 0 }));
+const gates = (overrides = {}) => mandatoryNames.map(name => ({ name, command: name, exitCode: overrides[name] ?? 0,
+  ...(name === 'apptests' ? { keyLine: 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0' } : {}) }));
 function run(cmd, args, cwd, input) {
   return spawnSync(cmd, args, { cwd, encoding: 'utf8', input });
 }
@@ -18,7 +19,10 @@ function fixture(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const args of [['init', '-q'], ['config', 'user.email', 'fixture@example.invalid'], ['config', 'user.name', 'Fixture']]) assert.equal(run('git', args, dir).status, 0);
   fs.writeFileSync(path.join(dir, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
-  run('git', ['add', 'sample.test.swift'], dir); run('git', ['commit', '-qm', 'base'], dir);
+  const rules = path.join(dir, '.agents/skills/mado-verify/scripts/app-facing-rules.json');
+  fs.mkdirSync(path.dirname(rules), { recursive: true });
+  fs.writeFileSync(rules, JSON.stringify({ version: 1, rules: [{ type: 'prefix', path: 'AppTests/' }, { type: 'exact', path: 'project.yml' }] }));
+  run('git', ['add', 'sample.test.swift', '.agents'], dir); run('git', ['commit', '-qm', 'base'], dir);
   const base = run('git', ['rev-parse', 'HEAD'], dir).stdout.trim();
   run('git', ['update-ref', 'refs/remotes/origin/main', base], dir);
   return { dir, base, head: () => run('git', ['rev-parse', 'HEAD'], dir).stdout.trim(), commit: () => { run('git', ['add', 'sample.test.swift'], dir); run('git', ['commit', '-qm', 'change'], dir); } };
@@ -116,11 +120,15 @@ test('evidence renderer scans privacy and record writer requires a real comment 
 function check(f, head, extra = ['--issue', '648']) {
   return run('node', [script('evidence.mjs'), 'check', '--head', head, ...extra], f.dir);
 }
-function recordFor(f, data) {
+function recordAttempt(f, data) {
   const source = path.join(f.dir, '.build/input.json');
   fs.mkdirSync(path.dirname(source), { recursive: true });
   fs.writeFileSync(source, JSON.stringify({ issue: 648, task: 'i648', branch: 'test', head: f.head(), mainTip: f.base, mergeBase: f.base, integrity: 'none', byType: [], notVerified: ['none'], commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: gates(), ...data }));
   const r = run('node', [script('evidence.mjs'), 'record', source], f.dir);
+  return r;
+}
+function recordFor(f, data) {
+  const r = recordAttempt(f, data);
   assert.equal(r.status, 0, r.stderr);
 }
 
@@ -199,7 +207,7 @@ test('1043 product-only evidence binds source-scans while tooling evidence may s
   assert.equal(check(f, f.head()).status, 0);
 
   assert.equal(run('git', ['update-ref', 'refs/remotes/origin/main', f.head()], f.dir).status, 0);
-  fs.mkdirSync(path.join(f.dir, '.agents'));
+  fs.mkdirSync(path.join(f.dir, '.agents'), { recursive: true });
   fs.writeFileSync(path.join(f.dir, '.agents/tool.mjs'), 'export const tool = true;\n');
   assert.equal(run('git', ['add', '.agents/tool.mjs'], f.dir).status, 0);
   assert.equal(run('git', ['commit', '-qm', 'tooling change'], f.dir).status, 0);
@@ -233,7 +241,7 @@ test('1043 fix1 checks source-scans from the diff, execution evidence, and role'
   assert.equal(nonImplementer.status, 1);
   assert.match(nonImplementer.stderr, /node scope skip refused/);
   assert.equal(run('git', ['update-ref', 'refs/remotes/origin/main', f.head()], f.dir).status, 0);
-  fs.mkdirSync(path.join(f.dir, '.agents'));
+  fs.mkdirSync(path.join(f.dir, '.agents'), { recursive: true });
   fs.writeFileSync(path.join(f.dir, '.agents/tool.mjs'), 'export const tool = true;\n');
   assert.equal(run('git', ['add', '.agents/tool.mjs'], f.dir).status, 0);
   assert.equal(run('git', ['commit', '-qm', 'tooling change'], f.dir).status, 0);
@@ -328,6 +336,9 @@ test('manual check requires the apptests gate; a recorded skip is exit 0 with th
   const f = fixture(t);
   recordFor(f, { gates: gates().filter(g => g.name !== 'apptests') });
   assert.match(check(f, f.head()).stderr, /missing apptests/);
+  fs.mkdirSync(path.join(f.dir, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(f.dir, 'docs/note.md'), 'scope-only change\n');
+  run('git', ['add', 'docs/note.md'], f.dir); run('git', ['commit', '-qm', 'docs'], f.dir);
   recordFor(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, keyLine: 'apptests=skip (no App-facing change)' } : g) });
   assert.equal(check(f, f.head()).status, 0);
 });
@@ -342,9 +353,10 @@ test('1044 evidence records and renders retained permission skips with hosted CI
   const input = path.join(f.dir,'.build/input.json');
   const rendered = run('node',[script('evidence.mjs'),'render',input],f.dir);
   assert.match(rendered.stdout,/skipped-permission=2; hosted CI binding/);
+  const saved = fs.readFileSync(path.join(f.dir,'.build/mado-verify',`${f.head()}.json`),'utf8');
   for(const broken of [{...app,exitCode:70},{...app,skippedPermission:3},{...app,keyLine:'Tests run: 1023, Failures: 0, Errors: 0, Skipped: 0'}]) {
-    recordFor(f,{gates:gates().map(g => g.name === 'apptests' ? broken : g)});
-    assert.notEqual(check(f,f.head()).status,0);
+    assert.notEqual(recordAttempt(f,{gates:gates().map(g => g.name === 'apptests' ? broken : g)}).status,0);
+    assert.equal(fs.readFileSync(path.join(f.dir,'.build/mado-verify',`${f.head()}.json`),'utf8'),saved);
   }
 });
 
@@ -364,17 +376,15 @@ test('a Codex apptests NOT VERIFIED entry passes the check with a warning; other
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /apptests NOT VERIFIED: Codex sandbox/);
   assert.match(ok.stdout, /owner-gates/);
-  recordFor(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, exitCode: 70, notVerified: '' } : g) });
-  assert.match(check(f, f.head()).stderr, /failed apptests: 70/);
+  const saved = fs.readFileSync(path.join(f.dir, '.build/mado-verify', `${f.head()}.json`), 'utf8');
+  assert.match(recordAttempt(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, exitCode: 70, notVerified: '' } : g) }).stderr, /incomplete gates cannot replace existing complete record/);
   for (const exitCode of [1, 2, 65]) {
-    recordFor(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, exitCode, notVerified: reason } : g) });
-    const failed = check(f, f.head());
+    const failed = recordAttempt(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, exitCode, notVerified: reason } : g) });
     assert.equal(failed.status, 1, `exit ${exitCode}`);
-    assert.match(failed.stderr, new RegExp(`failed apptests: ${exitCode}`));
-    assert.doesNotMatch(failed.stdout, /NOT VERIFIED/);
+    assert.match(failed.stderr, /incomplete gates cannot replace existing complete record/);
   }
-  recordFor(f, { gates: gates().map(g => g.name === 'swift' ? { ...g, exitCode: 1, notVerified: reason } : g) });
-  assert.match(check(f, f.head()).stderr, /failed swift: 1/);
+  assert.match(recordAttempt(f, { gates: gates().map(g => g.name === 'swift' ? { ...g, exitCode: 1, notVerified: reason } : g) }).stderr, /incomplete gates cannot replace existing complete record/);
+  assert.equal(fs.readFileSync(path.join(f.dir, '.build/mado-verify', `${f.head()}.json`), 'utf8'), saved);
 });
 
 test('direct NOT VERIFIED App lane is recorded as not-verified provenance', t => {

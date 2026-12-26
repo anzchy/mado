@@ -12,6 +12,11 @@ import { DIFF_NAME_ARGS } from '../../mado-verify/scripts/gate-policy.mjs';
 import { RULES_PATH } from '../../mado-verify/scripts/app-facing-rules.mjs';
 import { root, fixture } from './owner-gates.helpers.mjs';
 
+test('i1207 delegator guide describes App evidence refusal at every entry', () => {
+  const guide = fs.readFileSync(fileURLToPath(new URL('../references/guide.md', import.meta.url)), 'utf8');
+  assert.match(guide, /#1207 D02:.*render, post, record and check/);
+  assert.match(guide, /apptests=0.*process exit/);
+});
 const tools = fileURLToPath(new URL('./owner-gates-tools.mjs', import.meta.url));
 const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 const realRules = fs.readFileSync(path.join(root, RULES_PATH), 'utf8');
