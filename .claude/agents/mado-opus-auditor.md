@@ -84,7 +84,7 @@ delegator merges the two verdicts and lands. For a Low item from gpt-imple-3 (no
 the tier above Low, the item returns to two auditors.
 
 <example>
-Context: gpt-imple-1 hands off p0/p0-03-canvas at 558a87d on base de79a31; gpt-auditor gets the
+Context: gpt-imple-2 hands off p0/p0-03-canvas at 558a87d on base de79a31; gpt-auditor gets the
 same range.
 assistant: "I'll clear the opus-auditor pane and prompt it with the `audit` request: range
 de79a31..558a87d, tier Medium, the brief and handoff; it writes its report file and ends with the verdict."

@@ -53,20 +53,19 @@ is green.
 | Pane | Name | Agent / model | Worktree | Role |
 |---|---|---|---|---|
 | w1:p1 | mado-delegator | Claude Code, Opus (or you) | main checkout | delegator |
-| w1:p2 | gpt-imple-1 | Target Codex `gpt-6-sol`, effort `medium`, after its current work/fix rounds end | `picsee-wt/gpt-imple-1` | Medium/High implementer |
-| w1:p3 | gpt-imple-2 | Codex `gpt-6-sol`, effort `medium` (transition applied) | `picsee-wt/gpt-imple-2` | Medium/High implementer |
-| w1:p4 | gpt-imple-3 | Codex `gpt-5.6-sol` | `picsee-wt/gpt-imple-3` | **retired** (do not dispatch); was Low-only implementer |
+| w1:pA | gpt-imple-2 | Codex `gpt-6-sol`, effort `medium` | `picsee-wt/gpt-imple-2` | Medium/High implementer |
 | w1:p5 | gpt-auditor | Codex `gpt-6-astra`, reasoning high (paused the morning of 2026-10-25, restored the same afternoon) | `picsee-wt/gpt-auditor` (detached) | blind auditor (with opus-auditor) |
 | w1:p6 | opus-auditor | Claude Code, `--agent mado-opus-auditor --model opus` | `picsee-wt/opus-auditor` (detached) | blind auditor (with gpt-auditor) |
-| w1:p7 | kimi-imple-1 | Kimi Code CLI, **K3.1 Pro, thinking effort high** (user rule) | `picsee-wt/kimi-imple-1` | **retired 2026-11-01** (do not dispatch); was Medium/High implementer |
-| w1:p9 | opus-imple-1 | Claude Code, Opus | `picsee-wt/opus-imple-1` | implementer |
-| w1:pB | opus-imple-2 | Claude Code, Opus | `picsee-wt/opus-imple-2` | implementer |
+| w1:p9 | opus-imple-1 | Claude Code, Opus | `picsee-wt/opus-imple-1` | Medium/High implementer |
+| w1:pF | agy-auditor | agy (Antigravity CLI), model `gemini-4-neon-medium`, effort medium | `picsee-wt/agy-auditor` | auditor (stage 2) |
 
-**Slots:** at most two Medium/High implementation items in flight at once. When this rule was written, gpt-imple-1/2
-and kimi-imple-1 shared them and a third slot was for gpt-imple-3's Low items only; kimi-imple-1 and gpt-imple-3 are
-now retired, and the active implementers are gpt-imple-1, gpt-imple-2, opus-imple-1 and opus-imple-2.
+Each agent has its own tab. **Closed, do not dispatch:** gpt-imple-1, gpt-imple-3, gpt-perf-review and opus-imple-2
+(owner, 2026-12-26, #1242; their worktrees and transcripts are kept), and kimi-imple-1 (2026-11-01).
 
-**Panes that are too small.** p3 and p5 are often 2–3 rows tall, which leaves `herdr pane read` empty and makes
+**Slots:** at most two Medium/High implementation items in flight at once. The active implementers are gpt-imple-2 and
+opus-imple-1.
+
+**Panes that are too small.** A pane split down to 2–3 rows leaves `herdr pane read` empty and makes
 `reset.sh` report `FAIL … no context line after 30s` (or the configured timeout) even if the reset worked. Run `herdr pane zoom <pane>` to resize, then read again.
 
 ---
@@ -75,13 +74,13 @@ now retired, and the active implementers are gpt-imple-1, gpt-imple-2, opus-impl
 
 ```sh
 herdr pane list                               # all panes, agent kind, status, cwd
-herdr pane read w1:p3 | tail -30              # visible screen
-herdr pane zoom w1:p3                         # toggle zoom (fixes tiny panes)
+herdr pane read w1:pA | tail -30              # visible screen
+herdr pane zoom w1:pA                         # toggle zoom (fixes tiny panes)
 herdr pane send-text w1:p6 '/clear'           # type text…
 herdr pane send-keys w1:p6 Enter              # …and submit it (send-text alone does not submit)
-herdr pane send-keys w1:p3 Escape             # interrupt a Codex turn (context is kept)
-herdr pane send-keys w1:p3 shift+left         # open a pending Codex sub-agent question ("? 1 question ⇧← to answer")
-herdr pane split w1:p4 --direction down       # new pane; returns its pane_id
+herdr pane send-keys w1:pA Escape             # interrupt a Codex turn (context is kept)
+herdr pane send-keys w1:pA shift+left         # open a pending Codex sub-agent question ("? 1 question ⇧← to answer")
+herdr pane split w1:pA --direction down       # new pane; returns its pane_id
 herdr agent start <name> --kind <codex|claude|kimi> --pane <id> -- <agent args>
 herdr agent prompt <name> '<text>'            # send a whole prompt to a named agent
 herdr agent get <name>                        # JSON incl. agent_status
@@ -248,8 +247,8 @@ python3 .agents/skills/mado-delegator/scripts/listen-notify.py start \
   --task 'issue90-implementation-r1' \
   --route codex-thread \
   --thread '<exact-delegator-thread-uuid>' \
-  --agent 'gpt-imple-3' \
-  --handoff "$HOME/.mado/herdr/gpt-imple-3/issue90-handoff.md" \
+  --agent 'gpt-imple-2' \
+  --handoff "$HOME/.mado/herdr/gpt-imple-2/issue90-handoff.md" \
   --handoff-marker 'issue90-implementation-r1' \
   --poll report \
   --interval 30 \
@@ -449,7 +448,7 @@ included, and refuses tracked changes). Rebase, owner-gates, mado-verify and the
 cleanup job removes it after merge.
 
 Dispatch a fresh Codex session with a one-line prompt that points at the file, for example
-`$SK/scripts/start-fresh-codex.sh w1:p3 gpt-imple-2 --cwd ~/Documents/mac-app/picsee-wt/gpt-imple-2 --task-worktree ~/Documents/mac-app/picsee-wt/<issue>-<slug> --prompt 'New task: … Worktree: ~/Documents/mac-app/picsee-wt/<issue>-<slug> … Read and follow ~/.mado/herdr/gpt-imple-2/<brief>.md … Do not push.'`.
+`$SK/scripts/start-fresh-codex.sh w1:pA gpt-imple-2 --cwd ~/Documents/mac-app/picsee-wt/gpt-imple-2 --task-worktree ~/Documents/mac-app/picsee-wt/<issue>-<slug> --prompt 'New task: … Worktree: ~/Documents/mac-app/picsee-wt/<issue>-<slug> … Read and follow ~/.mado/herdr/gpt-imple-2/<brief>.md … Do not push.'`.
 After it confirms `working`, start a fresh listener event as described
 in [Durable listener notification](#durable-listener-notification).
 

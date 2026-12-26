@@ -41,15 +41,15 @@ a successful guarded dry-run before a remote write (see `scripts/codex-rules/REA
 
 | Pane | Name | Agent | Reset before a new item |
 |---|---|---|---|
-| w1:p2 | gpt-imple-1 | Codex `gpt-6-sol`, effort `medium` | `$SK/scripts/start-fresh-codex.sh <pane> <name> --cwd <pane-home> --task-worktree <task-worktree> --prompt '<task>'` (the line `new-task-worktree.sh --codex` prints) |
-| w1:p3 | gpt-imple-2 | Codex `gpt-6-sol`, effort `medium` | `$SK/scripts/start-fresh-codex.sh <pane> <name> --cwd <pane-home> --task-worktree <task-worktree> --prompt '<task>'` (the line `new-task-worktree.sh --codex` prints) |
+| w1:pA | gpt-imple-2 | Codex `gpt-6-sol`, effort `medium` | `$SK/scripts/start-fresh-codex.sh <pane> <name> --cwd <pane-home> --task-worktree <task-worktree> --prompt '<task>'` (the line `new-task-worktree.sh --codex` prints) |
 | w1:p5 | gpt-auditor | Codex `gpt-6-sol`, effort `medium`; for a device run only, restart it with `-s danger-full-access` (its sandbox cannot run `pgrep`) and restart without it afterwards | `$SK/scripts/start-fresh-codex.sh <pane> <name> --cwd <worktree> --prompt '<audit request>'` |
 | w1:p6 | opus-auditor | Claude `--agent mado-opus-auditor --model opus` | send `/clear` + Enter, confirm `Context 0%` |
 | w1:pF | agy-auditor | agy (Antigravity CLI), a persistent interactive pane like the Claude and Codex auditors (owner, 2026-12-03), model `gemini-4-neon-medium`, effort medium, home worktree `picsee-wt/agy-auditor`. Start it at the pane's shell prompt with `$SK/scripts/start-agy-auditor.sh w1:pF`, which writes `~/.mado/herdr/agy-auditor/agy-auditor-settings.json` (real path) from `$SK/references/agy-auditor-permissions.json` and runs `herdr agent start agy-auditor --kind agy --pane w1:pF --timeout 120000 -- --model gemini-4-neon-medium --effort medium --settings <that file>`. The session list: `"agentMode": ""`, `"toolPermission": "request-review"`, allow `read_file` on `rounds/` and `write_file` on `reports/`; deny every command, URL, download and MCP call and writes to `rounds/`, the pane workspace, the `picsee-wt` parent, the main checkout, `~/.mado/herdr/delegator` and the settings file. agy asks on anything else and waits (its highlighted answer is Yes, so Enter or a typed 1 approves it): never press Enter on such a card | `dispatch-agy-audit.sh` types `/clear`, presses a guarded Enter and checks the conversation is empty |
 | w1:p9 | opus-imple-1 | Claude Opus implementer (added 2026-10-25) | `/clear` + Enter |
 
-Any implementer pane may take Medium/High work (user 2026-10-25: "now codex usage is sufficient, fire up all gpt-imple-*
-if needed."); keep each pane on one item at a time. Never touch mdpro or its tmux `dtrack`.
+These five are the whole roster since 2026-12-26 (owner, #1242). gpt-imple-1, gpt-imple-3, gpt-perf-review and
+opus-imple-2 are closed: never dispatch to them; their worktrees and transcripts are kept. Either implementer may take
+Medium/High work; keep each pane on one item at a time. Never touch mdpro or its tmux `dtrack`.
 
 ## The loop (guide §5)
 
