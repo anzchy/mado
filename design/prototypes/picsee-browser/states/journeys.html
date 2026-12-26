@@ -339,6 +339,7 @@ const JOURNEYS = [
           { id: 'J5-redact', loop: true, p: 'annotate', q: 'tool=redact', title: '39 遮挡', t: '遮挡 [M]：马赛克或实色块', outs: [
               { k: '选别的工具，回到 39', to: 'annotate' }],
             variants: [['tool=redact&style=solid', '实色块']] },
+          { id: 'J5-copy', t: '拷贝 [⌘C]', to: '剪贴板写入后，39 页居中显示「已拷贝」，1.2 秒后消失；写入失败显示错误提示。超过 0.3 秒时按钮显示等待圈，期间不接受拷贝、存储、完成和 [Esc]，仍可标注（#1221）' },
         ] },
     ],
     end: { p: 'annotate', q: 'saved=1', t: '[⌘S] 存储标注副本', note: '查看器中为「保存副本」；标注模式中为「存储标注副本」，另存为 DSC_0342-annotated.jpg，原图不变；留在标注模式，打开的预览集不变（#680）',
