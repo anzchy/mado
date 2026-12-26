@@ -41,6 +41,8 @@ public struct AnnotateDisplayOptions: Equatable, Sendable {
         case annotate, viewer
     }
     public var placement: Placement = .annotate { didSet { if placement != oldValue { dock() } } }
+    /// #1222 r1b: the area the image is shown in, in the superview's coordinates (stub; Stub-For: i1222-R1B-WI-1).
+    public var imageArea: CGRect?
     /// #1222: the name written (the saved kind).
     public let fileName: String?
     /// #1222: 在访达中显示, by click or key.
