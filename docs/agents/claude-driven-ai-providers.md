@@ -101,14 +101,14 @@ exec env CLAI_CLAUDE_BIN=<真实 claude 绝对路径> CLCD_EFFORT=xhigh CLCD_PRO
 ## 4. 启动 roster
 
 ```sh
-sh scripts/start-roster.sh w1:p2      # 参数是用来 split 的已有 pane
+sh scripts/start-roster.sh w1:pA      # 参数是用来 split 的已有 pane
 ```
 脚本对每个角色：建 detached worktree（若不存在）→ `herdr pane split` → `cd` 到 worktree →
 （非 Anthropic 角色）把 shim 目录放到 PATH 最前 → `herdr agent start <pane> --kind claude -- --agent <agent>`。
 
 单独启动某个角色（手动等价命令）：
 ```sh
-herdr pane split w1:p2 --direction down                       # 记下新 pane id
+herdr pane split w1:pA --direction down                       # 记下新 pane id
 herdr pane send-text <id> 'cd ~/Documents/mac-app/picsee-wt/gpt-planner'; herdr pane send-keys <id> enter
 herdr pane send-text <id> 'export PATH=$HOME/.mado/shims/gpt-planner:$PATH; hash -r'; herdr pane send-keys <id> enter
 herdr agent start gpt-planner --kind claude --pane <id> -- --agent planner
@@ -251,4 +251,4 @@ P1 失败的备用方案：不用 `herdr agent start`，直接
 ## 12. 回退
 
 停掉新 pane，删除 `~/.mado/shims/<pane>/` 与对应 `~/.claude-codex-*` profile 即可；agent 文件入库后不被调用就没有影响。
-现有 roster（gpt-imple-*、gpt-auditor、opus-auditor、opus-imple-1、opus-imple-2）全程不改；`kimi-imple-1`（2026-11-01 退役）和 `gpt-imple-3` 已退役。
+现有 roster（gpt-imple-2、opus-imple-1、gpt-auditor、opus-auditor、agy-auditor）全程不改；`gpt-imple-1`、`gpt-imple-3`、`opus-imple-2`、`gpt-perf-review`（2026-12-26 关闭，#1242）和 `kimi-imple-1`（2026-11-01 退役）不再派活。
