@@ -251,7 +251,7 @@
       },
       "kind": "static-mockup",
       "origin": "local-C-adaptation",
-      "sha256": "1699bbe88c0e3c4b9d9173d47ea4aa700300858ef8a423a112bf06f9d52923e4"
+      "sha256": "0a12315702bca4aad0c7d3708147f5f8cde1f3cab86b03ad4ee8f512a506b080"
     },
     {
       "name": "shortcuts",
@@ -287,7 +287,7 @@
       },
       "kind": "static-mockup",
       "origin": "local-C-adaptation",
-      "sha256": "2aefd044698a942311b0ab9d7a952901a3d3c0a319726dda97e2bed35e6581f0"
+      "sha256": "cbd39f7d5583ae4ab371ba59a5ab3ee60e8186eb661d620c76d2f24674c859ac"
     },
     {
       "name": "annotate",

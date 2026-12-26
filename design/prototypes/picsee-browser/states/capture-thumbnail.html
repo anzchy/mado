@@ -24,6 +24,12 @@
     ?kind=text&engine=cloud   the same notice after Cloud Recognition: the engine tag reads 百度云识别, so the result
                          always names the engine that ran (grilling 3.2; combines with panel=1)
     ?kind=notext         no text found: 「未找到文字 · 剪贴板没有改变」 (EXT-05)
+    ?kind=working        after about 0.5 s, progress and Cancel in the notice position; Capture's total limit is 10 s
+    ?kind=text&reason=quota|key|offline|timeout|failed  on-device fallback with a short reason; combines with panel=1
+    ?kind=text&copied=0  recognised text did not overwrite the clipboard; combines with engine, reason and panel
+    ?kind=ask            one-time consent before a previous viewer-only consent can upload a Capture selection
+    &lang=en             English copy for the OCR states (combines with theme=dark)
+  The viewer uses the same result notice and panel component/selectors; its notice sits 8 pt above the zoom group.
     ?theme=dark          dark tokens (combines with the others)
 -->
   <style data-stitch-inlined="_ds/picsee-ui-system/tokens/globals.css">:root{--color-bg: #ffffff;--color-surface: #f6f7fb;--color-panel: #ffffff;--color-text: #1a1a1a;--color-muted: #6b7280;--color-border: color-mix(in srgb, var(--color-text) 10%, transparent);--color-border-subtle: color-mix(in srgb, var(--color-text) 6%, transparent);--color-hover: color-mix(in srgb, var(--color-text) 5%, transparent);--shadow-soft: 0 0 0 0.5px color-mix(in srgb, var(--color-text) 12%, transparent), 0 8px 24px color-mix(in srgb, var(--color-text) 8%, transparent);--color-accent: #2563eb;--color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, transparent);--color-accent-text: color-mix(in srgb, var(--color-accent) 80%, var(--color-text));--color-accent-fill: var(--color-accent);--color-accent-fill-hover: color-mix(in srgb, var(--color-accent) 88%, var(--color-text));--color-tab-active-fill: color-mix(in srgb, var(--color-text) 16%, var(--color-surface));--color-tab-active-accent: var(--color-accent);--tab-active-close-opacity: 0.5;--color-focus-ring: var(--color-accent);--color-danger: #dc2626;--color-danger-soft: color-mix(in srgb, var(--color-danger) 12%, transparent);--color-error-text: #b91c1c;--color-highlight: rgba(255, 85, 130, 0.65);--color-control-border: color-mix(in srgb, var(--color-text) 50%, transparent);--color-editor-bg: #ffffff;--color-code-bg: color-mix(in srgb, var(--color-editor-bg) 94%, var(--color-text));--font-sans: "SF Pro Text", "Avenir Next", "Helvetica Neue", sans-serif;--font-mono: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;--title-bar-height: 38px;--traffic-lights-end: 0px;--traffic-lights-clearance: 0px;--traffic-lights-clearance-main: 0px;--sidebar-width: 220px;--sidebar-width-min: 180px;--main-min-width: 320px;--bottom-tabs-height: 36px;--editor-content-width: 780px;--content-padding: 40px;--editor-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;--editor-font-size: 16px;--editor-line-height: 1.6;--color-toggle-track-off: #cccccc;--color-running-fill: #dcfce7;--color-running-text: #16a34a;--color-banner-unsaved: #f59e0b;--color-group-bg: color-mix(in srgb, var(--color-surface) 80%, transparent);--color-input-bg: color-mix(in srgb, var(--color-panel) 90%, transparent);--color-text-secondary: #6b7280;--color-bg-secondary: #f6f7fb;--color-bg-tertiary: #eeeff3;--color-on-accent: #fff;--color-scrim: rgba(15, 23, 42, 0.35);--font-size-ui-sm: 12px;--font-size-ui: 13px;--font-size-ui-lg: 14px;--font-size-title: 16px;--radius-inner: 4px;--radius-control: 6px;--radius-popover: 10px;--motion-duration-fast: 150ms;} @media (prefers-reduced-motion: reduce){:root{--motion-duration-fast: 0ms;}} *{box-sizing: border-box;} html, body, #root{height: 100%;} body{margin: 0;font-family: var(--font-sans);background: var(--color-bg);color: var(--color-text);} body.tauri-macos{--traffic-lights-end: 78px;--traffic-lights-clearance: calc(var(--traffic-lights-end) - 16px);--traffic-lights-clearance-main: calc(var(--traffic-lights-end) + 2px);} a{color: inherit;text-decoration: none;}</style>
@@ -91,17 +97,37 @@
   .mono { font-family: var(--font-mono); font-size: var(--font-size-ui-sm); }
   .engine { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 999px; background: var(--color-hover); font-size: var(--font-size-ui-sm); font-weight: 400; }
   .notice { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border: 0; border-radius: 999px; font-size: var(--font-size-ui-sm); }
+  .notice { white-space: nowrap; width: max-content; max-width: calc(100vw - 40px); }
+  .notice.cloud-state, .panel.cloud-state { background: var(--color-panel); }
+  .notice button { border: 0; border-radius: var(--radius-control); background: var(--color-hover); padding: 3px 9px; font-size: inherit; }
+  .notice [data-reason], .panel [data-reason] { white-space: nowrap; color: var(--color-text); }
+  .notice .engine, .panel .engine { flex: none; color: var(--color-text); }
   .notice .ok { color: var(--color-running-text); }
   .notice .warn { color: var(--color-muted); }
   .panel { position: absolute; z-index: 26; right: 20px; bottom: 20px; width: 380px; display: grid; gap: 8px; padding: 12px; border-radius: var(--radius-popover); }
   .panel .head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .panel .head .icon-only { margin-left: auto; }
+  .panel .head [data-reason] { font-size: var(--font-size-ui-sm); font-weight: 400; }
+  .panel .head:has([data-reason]:not([hidden])) { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr) 26px; row-gap: 4px; }
+  .panel .head:has([data-reason]:not([hidden])) #panel-title { grid-column: 1 / 4; grid-row: 1; }
+  .panel .head:has([data-reason]:not([hidden])) .engine { grid-column: 1; grid-row: 2; }
+  .panel .head:has([data-reason]:not([hidden])) [data-reason] { grid-column: 2 / 5; grid-row: 2; }
+  .panel .head:has([data-reason]:not([hidden])) .icon-only { grid-column: 4; grid-row: 1; }
   .icon-only { width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border: 0; border-radius: var(--radius-control); background: none; color: inherit; }
   .panel textarea { width: 100%; height: 150px; resize: none; padding: 8px; border: 1px solid var(--color-border); border-radius: var(--radius-control);
                     background: var(--color-input-bg); color: var(--color-text); font: inherit; line-height: 1.5; }
   .panel .foot { display: flex; align-items: center; gap: 8px; font-size: var(--font-size-ui-sm); color: var(--color-muted); }
+  .panel.en .foot { flex-wrap: wrap; }
+  .panel.en #panel-hint { flex-basis: 100%; }
   .btn { height: 26px; padding: 0 12px; border-radius: var(--radius-control); border: 1px solid var(--color-border); background: var(--color-bg); font-size: var(--font-size-ui-sm); white-space: nowrap; }
   .btn.primary { margin-left: auto; border: 0; background: var(--color-accent-fill); color: var(--color-on-accent); }
+  button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+  .consent-scrim { position: absolute; z-index: 28; inset: 0; display: grid; place-items: center; background: var(--color-scrim); }
+  .consent-dialog { width: 460px; padding: 20px 24px; border-radius: var(--radius-popover); background: var(--color-panel); color: var(--color-text); box-shadow: var(--shadow-soft); }
+  .consent-dialog h2 { margin: 0 0 12px; font-size: var(--font-size-title); }
+  .consent-dialog p { margin: 0; font-size: var(--font-size-ui); line-height: 1.55; }
+  .consent-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+  .consent-actions .btn.primary { margin-left: 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -133,31 +159,61 @@
   <div class="status" id="status">已存到 <span class="mono">~/Downloads</span> · 已拷贝</div>
 </div>
 
-<button type="button" class="notice" id="notice-text" hidden><svg class="ok" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span>已拷贝 <span id="char-count">0</span> 个字符</span><span class="engine">本机识别</span></button>
-<div class="notice" id="notice-notext" role="status" hidden><svg class="warn" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/></svg>未找到文字 · 剪贴板没有改变</div>
+<button type="button" class="notice" id="notice-text" hidden><svg class="ok" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg><span id="notice-result">已拷贝 <span id="char-count">0</span> 个字符</span><span class="engine">本机识别</span><span data-reason hidden></span></button>
+<div class="notice" id="notice-working" role="status" hidden><span id="working-label">正在识别文字…</span><button type="button" id="working-cancel">取消</button></div>
+<div class="notice" id="notice-notext" role="status" hidden><svg class="warn" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/></svg><span id="notext-label">未找到文字 · 剪贴板没有改变</span></div>
 
 <div class="panel" id="panel" role="dialog" aria-label="识别出的文字" hidden>
-  <div class="head">识别出的文字 <span class="engine">本机识别</span><button type="button" class="icon-only" aria-label="关闭" title="关闭"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="head"><span id="panel-title">识别出的文字</span><span class="engine">本机识别</span><span data-reason hidden></span><button type="button" class="icon-only" aria-label="关闭" title="关闭"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   <textarea id="recognised" aria-label="可编辑的识别文字">会议纪要 2026-11-13
 Mado 截图工具条 Capture Bar
 联系电话 021-5555 0123
 https://example.com/agenda</textarea>
-  <div class="foot">可以修改后再拷贝<button type="button" class="btn">按表格重新识别</button><button type="button" class="btn primary">拷贝</button></div>
+  <div class="foot"><span id="panel-hint">可以修改后再拷贝</span><button type="button" class="btn" id="panel-table">按表格重新识别</button><button type="button" class="btn primary" id="panel-copy">拷贝</button></div>
 </div>
+<div class="consent-scrim" id="capture-consent-scrim" hidden><div class="consent-dialog" id="capture-consent" role="alertdialog" aria-labelledby="capture-consent-title" aria-describedby="capture-consent-copy">
+  <h2 id="capture-consent-title">截图也用百度识别文字？</h2><p id="capture-consent-copy">同意后，你在截图工具条用『识别文字』框选的区域会发送给百度，和查看器里一样。不同意时，截图只用本机识别。以后可以在设置里更改。</p>
+  <div class="consent-actions"><button type="button" class="btn" id="capture-local-only">只用本机识别</button><button type="button" class="btn primary" id="capture-agree" data-default="true">同意并上传</button></div>
+</div></div>
 <script>
 // Static state page. ?hover=1, ?save=off, ?kind=text|notext, ?engine=cloud, ?panel=1 and ?theme=dark select a sub-case (see the header comment).
 (() => {
   const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
   if (q.get('theme') === 'dark') document.documentElement.className = 'theme-dark';
-  const kind = q.get('kind'), saveOff = q.get('save') === 'off';
+  const kind = q.get('kind'), saveOff = q.get('save') === 'off', en = q.get('lang') === 'en';
   $('char-count').textContent = $('recognised').value.replace(/\s/g, '').length;
-  if (q.get('engine') === 'cloud') for (const e of document.querySelectorAll('.engine')) e.textContent = '百度云识别';
-  if (kind === 'text' || kind === 'notext') {
-    const corner = $('corner'), notice = $(kind === 'text' ? 'notice-text' : 'notice-notext');
+  const reasons = {
+    quota: ['百度额度已用完', 'Baidu quota used up'], key: ['百度密钥无效', 'Baidu keys not valid'],
+    offline: ['没有网络', 'No network'], timeout: ['百度响应超时', 'Baidu timed out'],
+    failed: ['百度识别失败', 'Baidu failed']
+  };
+  const reason = reasons[q.get('reason')], engine = q.get('engine') === 'cloud';
+  if (reason || q.get('copied') === '0') { $('notice-text').classList.add('cloud-state'); $('panel').classList.add('cloud-state'); }
+  $('notice-working').classList.add('cloud-state');
+  for (const e of document.querySelectorAll('.engine')) e.textContent = engine ? (en ? 'Baidu Cloud Recognition' : '百度云识别') : (en ? 'On-device Recognition' : '本机识别');
+  if (reason && !engine) for (const e of document.querySelectorAll('[data-reason]')) { e.hidden = false; e.textContent = '· ' + reason[en ? 1 : 0]; }
+  if (q.get('copied') === '0') $('notice-result').textContent = en ? `Recognised ${$('char-count').textContent} characters · Not copied` : `已识别 ${$('char-count').textContent} 个字符 · 未拷贝`;
+  else if (en) $('notice-result').textContent = `Copied ${$('char-count').textContent} characters`;
+  if (en) {
+    $('panel').classList.add('en');
+    $('working-label').textContent = 'Recognising text…'; $('working-cancel').textContent = 'Cancel';
+    $('panel-title').textContent = 'Recognised Text';
+    $('panel').setAttribute('aria-label', 'Recognised Text');
+    $('panel').querySelector('.icon-only').setAttribute('aria-label', 'Close');
+    $('panel').querySelector('.icon-only').title = 'Close';
+    $('panel-hint').textContent = 'You can edit before copying'; $('panel-table').textContent = 'Recognise as Table Again'; $('panel-copy').textContent = 'Copy';
+    $('notext-label').textContent = 'No text found · Clipboard unchanged';
+    $('capture-consent-title').textContent = 'Use Baidu for Captures too?';
+    $('capture-consent-copy').textContent = 'If you agree, the area you select with Recognise Text in the Capture Bar is sent to Baidu, as in the viewer. If you don’t, Captures use on-device recognition only. You can change this later in Settings.';
+    $('capture-agree').textContent = 'Agree and Upload'; $('capture-local-only').textContent = 'On-device Only';
+  }
+  if (kind === 'text' || kind === 'notext' || kind === 'working') {
+    const corner = $('corner'), notice = $(kind === 'text' ? 'notice-text' : kind === 'working' ? 'notice-working' : 'notice-notext');
     corner.dataset.kind = kind; corner.replaceChildren(notice); notice.hidden = false;
     if (kind === 'text' && q.get('panel') === '1') { corner.hidden = true; $('panel').hidden = false; }
     return;
   }
+  if (kind === 'ask') { $('corner').hidden = true; $('capture-consent-scrim').hidden = false; return; }
   if (saveOff) {
     $('status').textContent = '只在剪贴板里 · 没有存储';
     for (const e of document.querySelectorAll('[data-save-on]')) e.remove();

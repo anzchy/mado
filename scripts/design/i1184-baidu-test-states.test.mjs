@@ -4,6 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { chromium } from 'playwright';
+import http from 'node:http';
+import path from 'node:path';
 
 const page = readFileSync(new URL('../../design/prototypes/picsee-browser/states/settings.html', import.meta.url), 'utf8');
 const block = page.match(/\/\/ ocr-test:start\n([\s\S]*?)\/\/ ocr-test:end/)?.[1] ?? '';
@@ -114,4 +117,154 @@ test('issue 1184 has no consent case and the page lists the new cases', () => {
   assert.ok(row.includes('scroll=ocr&case='), 'README 35 row lacks scroll=ocr&case=');
   for (const name of CASES) assert.match(rowPart, new RegExp(`\\b${name}\\b`), `README 35 row lacks ${name}`);
   assert.match(rowPart, /lang=en/);
+});
+
+test('issue 1250 Capture cloud states have stable selectors, copy and fit in both themes and languages', async () => {
+  const root = path.resolve('design/prototypes/picsee-browser/states');
+  const server = http.createServer((request, response) => {
+    const file = path.resolve(root, '.' + new URL(request.url, 'http://localhost').pathname);
+    if (!file.startsWith(root + path.sep)) { response.writeHead(404).end(); return; }
+    try { response.end(readFileSync(file)); } catch { response.writeHead(404).end(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const browser = await chromium.launch();
+  const view = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const cases = [
+    ['?kind=working', '#notice-working', '正在识别文字…', 'Recognising text…'],
+    ['?kind=text&reason=quota', '#notice-text', '百度额度已用完', 'Baidu quota used up'],
+    ['?kind=text&reason=key', '#notice-text', '百度密钥无效', 'Baidu keys not valid'],
+    ['?kind=text&reason=offline', '#notice-text', '没有网络', 'No network'],
+    ['?kind=text&reason=timeout', '#notice-text', '百度响应超时', 'Baidu timed out'],
+    ['?kind=text&reason=failed', '#notice-text', '百度识别失败', 'Baidu failed'],
+    ['?kind=text&copied=0&engine=cloud', '#notice-text', '未拷贝', 'Not copied'],
+    ['?kind=ask', '#capture-consent', '截图也用百度识别文字？', 'Use Baidu for Captures too?'],
+  ];
+  try {
+    for (const theme of ['', '&theme=dark']) for (const lang of ['', '&lang=en']) {
+      for (const [query, selector, zh, en] of cases) {
+        await view.goto(`${origin}/capture-thumbnail.html${query}${theme}${lang}`);
+        const state = await view.evaluate(selector => {
+          const e = document.querySelector(selector);
+          if (!e) return null;
+          const r = e.getBoundingClientRect();
+          return { text: e.textContent, visible: e.checkVisibility(), right: innerWidth - r.right,
+            bottom: innerHeight - r.bottom, width: r.width, scroll: e.scrollWidth };
+        }, selector);
+        assert.ok(state?.visible, `${query}${theme}${lang}: ${selector} missing`);
+        assert.ok(state.text.includes(lang ? en : zh), `${query}${theme}${lang}: copy`);
+        assert.ok(state.scroll <= state.width + 1, `${query}${theme}${lang}: clipped`);
+        if (selector.startsWith('#notice')) {
+          assert.equal(state.right, 20, `${query}${theme}${lang}: right`);
+          assert.equal(state.bottom, 20, `${query}${theme}${lang}: bottom`);
+        }
+      }
+      await view.goto(`${origin}/capture-thumbnail.html?kind=text&reason=quota&copied=0&panel=1${theme}${lang}`);
+      assert.equal(await view.locator('#panel').isVisible(), true);
+      assert.equal(await view.locator('#panel .engine').isVisible(), true);
+      assert.equal(await view.locator('#panel [data-reason]').isVisible(), true);
+      assert.equal(await view.locator('#panel .icon-only').isVisible(), true);
+      await view.goto(`${origin}/settings.html?section=capture&scroll=ocr&capture=local${theme}${lang}`);
+      assert.equal(await view.locator('[data-capture-local]').isVisible(), true);
+      assert.ok((await view.locator('[data-capture-local]').textContent()).includes(lang ? 'Allow Upload…' : '允许上传…'));
+      await view.goto(`${origin}/settings.html?section=capture&scroll=ocr&case=consent${theme}${lang}`);
+      assert.equal(await view.locator('#cloud-consent').isVisible(), true);
+      assert.ok((await view.locator('#cloud-consent').textContent()).includes(lang ? 'Captures' : '截图'));
+      assert.equal(await view.locator('#cloud-consent [data-default]').count(), 1);
+    }
+  } finally {
+    await view.close(); await browser.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('issue 1250 longest labels, dialog copy, focus rings and contrast fit their real frames', async () => {
+  const root = path.resolve('design/prototypes/picsee-browser/states');
+  const server = http.createServer((request, response) => {
+    try { response.end(readFileSync(path.join(root, new URL(request.url, 'http://localhost').pathname))); }
+    catch { response.writeHead(404).end(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const browser = await chromium.launch();
+  const view = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const metrics = selectors => view.evaluate(selectors => selectors.map(selector => {
+    const e = document.querySelector(selector), r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    return { selector, x: r.x, y: r.y, right: r.right, bottom: r.bottom, width: r.width,
+      height: r.height, scrollWidth: e.scrollWidth, scrollHeight: e.scrollHeight,
+      fontSize: s.fontSize, color: s.color, background: s.backgroundColor, text: e.textContent.trim() };
+  }), selectors);
+  const rgb = value => [...value.matchAll(/[\d.]+/g)].slice(0, 3).map(m => Number(m[0]) / 255);
+  const luminance = value => rgb(value).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+  const ratio = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+  try {
+    for (const theme of ['light', 'dark']) for (const lang of ['zh', 'en']) {
+      await view.goto(`${origin}/capture-thumbnail.html?kind=text&reason=quota&copied=0&theme=${theme}&lang=${lang}`);
+      const [notice, result, engine, reason] = await metrics(['#notice-text', '#notice-result', '#notice-text .engine', '#notice-text [data-reason]']);
+      assert.ok(notice.width <= 1240 && notice.right === 1260 && notice.bottom === 780);
+      assert.ok(result.right < engine.x && engine.right < reason.x, `${theme}/${lang}: reason pushes engine`);
+      assert.ok(reason.right < notice.right && result.scrollWidth <= result.width + 1, `${theme}/${lang}: notice clips`);
+      assert.ok(ratio(notice.color, notice.background) >= 4.5, `${theme}/${lang}: notice contrast`);
+      assert.equal(notice.fontSize, '12px');
+      await view.goto(`${origin}/capture-thumbnail.html?kind=text&reason=quota&panel=1&theme=${theme}&lang=${lang}`);
+      const [panel, panelEngine, panelReason, close] = await metrics(['#panel', '#panel .engine', '#panel [data-reason]', '#panel .icon-only']);
+      assert.ok(panelEngine.right <= panel.right && panelReason.right <= panel.right && close.right <= panel.right);
+      assert.ok(close.bottom <= panel.bottom && panelReason.bottom <= panel.bottom);
+      assert.ok(ratio(panel.color, panel.background) >= 4.5, `${theme}/${lang}: panel contrast`);
+      await view.goto(`${origin}/capture-thumbnail.html?kind=ask&theme=${theme}&lang=${lang}`);
+      const [dialog, copy, agree, local] = await metrics(['#capture-consent', '#capture-consent-copy', '#capture-agree', '#capture-local-only']);
+      assert.ok(copy.scrollHeight <= copy.height + 1 && copy.right <= dialog.right && agree.right <= dialog.right && local.right < agree.x);
+      assert.equal(copy.fontSize, '13px');
+      assert.ok(ratio(copy.color, dialog.background) >= 4.5, `${theme}/${lang}: ask contrast`);
+      await view.locator('#capture-agree').focus();
+      assert.equal(await view.locator('#capture-agree').evaluate(e => getComputedStyle(e).outlineWidth), '2px');
+      await view.goto(`${origin}/settings.html?section=capture&scroll=ocr&capture=local&theme=${theme}&lang=${lang}`);
+      const [row, label, button] = await metrics(['[data-capture-local]', '[data-capture-local] > span', '[data-capture-local] .btn']);
+      assert.ok(label.width <= row.width && label.right <= row.right && button.right <= row.right && button.bottom <= row.bottom);
+      assert.ok(button.y >= label.bottom || button.x >= label.right + 7, `${theme}/${lang}: row overlaps`);
+      assert.equal(label.scrollWidth <= label.width + 1, true, `${theme}/${lang}: row label clips`);
+      assert.equal(label.fontSize, '13px');
+      await view.locator('[data-capture-local] .btn').focus();
+      assert.equal(await view.locator('[data-capture-local] .btn').evaluate(e => getComputedStyle(e).outlineWidth), '2px');
+      await view.goto(`${origin}/settings.html?section=capture&scroll=ocr&case=consent&theme=${theme}&lang=${lang}`);
+      const [settingsDialog, settingsCopy] = await metrics(['#cloud-consent', '#cloud-consent-copy']);
+      assert.ok(settingsCopy.scrollHeight <= settingsCopy.height + 1 && settingsCopy.right <= settingsDialog.right);
+      assert.equal(settingsCopy.fontSize, '13px');
+      assert.ok(ratio(settingsCopy.color, settingsDialog.background) >= 4.5, `${theme}/${lang}: settings consent contrast`);
+      await view.locator('#cloud-consent-agree').focus();
+      assert.equal(await view.locator('#cloud-consent-agree').evaluate(e => getComputedStyle(e).outlineWidth), '2px');
+    }
+  } finally {
+    await view.close(); await browser.close(); await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('issue 1250 English panel actions and no-text notice remain readable', async () => {
+  const root = path.resolve('design/prototypes/picsee-browser/states');
+  const server = http.createServer((request, response) => {
+    try { response.end(readFileSync(path.join(root, new URL(request.url, 'http://localhost').pathname))); }
+    catch { response.writeHead(404).end(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const browser = await chromium.launch();
+  const view = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  try {
+    for (const theme of ['light', 'dark']) {
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      await view.goto(`${origin}/capture-thumbnail.html?kind=notext&theme=${theme}&lang=en`);
+      assert.equal(await view.locator('#notext-label').textContent(), 'No text found · Clipboard unchanged');
+      await view.goto(`${origin}/capture-thumbnail.html?kind=text&reason=quota&panel=1&theme=${theme}&lang=en`);
+      const foot = await view.evaluate(() => {
+        const parent = document.querySelector('#panel .foot').getBoundingClientRect();
+        return [...document.querySelector('#panel .foot').children].map(e => {
+          const r = e.getBoundingClientRect(); return { x: r.x, right: r.right, bottom: r.bottom, parentRight: parent.right, parentBottom: parent.bottom };
+        });
+      });
+      assert.ok(foot.every(r => r.right <= r.parentRight && r.bottom <= r.parentBottom), `${theme}: English panel action clipped`);
+      assert.equal(await view.locator('#panel-copy').textContent(), 'Copy');
+    }
+  } finally {
+    await view.close(); await browser.close(); await new Promise(resolve => server.close(resolve));
+  }
 });

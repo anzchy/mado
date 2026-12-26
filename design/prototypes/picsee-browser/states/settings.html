@@ -26,6 +26,8 @@
     ?section=capture&bar=off                              截图 with the Capture Bar off: bar-dependent settings greyed (5.2); 文字识别 editable
     ?section=capture&scroll=cloud                         截图 scrolled to 云识别 (first-level group: the one switch for 识别文字 and 识别表格)
     ?section=capture&scroll=ocr                           截图 scrolled to 文字识别 (Baidu OCR, no keys saved: 测试 disabled with its hint)
+    ?section=capture&scroll=ocr&capture=local             after refusing Capture upload, show the local-only row below the keys
+    ?section=capture&scroll=ocr&case=consent              first global Cloud Recognition consent, now naming Captures
   Baidu OCR Test (#1184, spec #1183; owner 「先补状态稿」): Test sits on the saved-keys row left of 移除访问密钥, the result
   line below the keys row; ✓/⚠ come from the status rendering. No case shows a consent dialog (owner 「去掉，没同意就不发送」).
     ?section=capture&scroll=ocr&case=saved              keys saved, not tested
@@ -121,6 +123,17 @@
   .tbl-status.ocr-result { align-items: flex-start; line-height: 1.5; } .tbl-status.ocr-result > * { flex: none; } .tbl-status.ocr-result > .msg { flex: 1 1 auto; }
   .tbl-status.ocr-result > .spin { align-self: center; }
   #ocr-form .btn:disabled { opacity: .45; cursor: default; }
+  #ocr-form [data-capture-local] { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 8px; min-width: 0; }
+  #ocr-form [data-capture-local] > span { white-space: nowrap; }
+  #ocr-form [data-capture-local] .btn { flex: none; white-space: nowrap; }
+  button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+  .cloud-consent-scrim { position: absolute; z-index: 10; inset: 0; display: grid; place-items: center; background: var(--color-scrim); }
+  .cloud-consent { width: 480px; padding: 20px 24px; border-radius: var(--radius-popover); background: var(--color-panel); box-shadow: var(--shadow-soft); }
+  .cloud-consent h2 { margin: 0 0 12px; font-size: var(--font-size-title); }
+  .cloud-consent p { margin: 0; font-size: var(--font-size-ui); line-height: 1.55; }
+  .cloud-consent .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+  .cloud-consent .btn.primary { color: var(--color-on-accent); background: var(--color-accent-fill); border-color: transparent; }
+  [hidden] { display: none !important; }
   .adv { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; color: var(--color-accent-text); font-size: var(--font-size-ui-sm); }
   .field.wide { width: 260px; }
   .field.req { border-color: var(--color-danger); }
@@ -231,6 +244,11 @@
     </section>
   </div>
 </div>
+<div class="cloud-consent-scrim" id="cloud-consent-scrim" hidden><div class="cloud-consent" id="cloud-consent" role="alertdialog" aria-labelledby="cloud-consent-title" aria-describedby="cloud-consent-copy">
+  <h2 id="cloud-consent-title">将图片发送给百度识别文字？</h2>
+  <p id="cloud-consent-copy">同意后，在查看器里使用「识别文字」的图片，以及在截图工具条用「识别文字」框选的区域都会发送给百度。图片会离开你的 Mac，由百度处理。你可以随时在设置里关闭云识别。</p>
+  <div class="actions"><button type="button" class="btn" id="cloud-consent-local">只用本机识别</button><button type="button" class="btn primary" id="cloud-consent-agree" data-default="true">同意并上传</button></div>
+</div></div>
 <script>
 // Static state page. ?section= selects a sidebar section, ?bar=off applies to 截图 (?scroll= is applied by the last script), ?theme=dark switches tokens. Buttons do nothing.
 (() => {
@@ -275,7 +293,7 @@ const OCR_TEST = {
     hint: ['填写并保存 API Key 和 Secret Key 后可测试。', 'Save the API Key and Secret Key to test.']
   }
 };
-function ocrTestForm(c, lang) {
+function ocrTestForm(c, lang, capture) {
   const i = lang === 'en' ? 1 : 0, T = k => OCR_TEST.text[k][i];
   const result = OCR_TEST.results[c], testing = c === 'testing', saved = testing || c === 'saved' || !!result;
   const chev = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';
@@ -288,6 +306,7 @@ function ocrTestForm(c, lang) {
   else if (testing) h += `<span class="tbl-status ocr-result" data-ocr-result><span class="spin"></span><span class="msg">${T('testing')}</span></span>`;
   else if (result) h += `<span class="tbl-status ${result[0]} ocr-result" data-ocr-result><span aria-hidden="true">${result[0] === 'ok' ? '✓' : '⚠'}</span> <span class="msg">${result[1 + i]}</span></span>`;
   h += '</span>';
+  if (capture === 'local') h += `<span></span><span data-capture-local><span>${lang === 'en' ? 'Recognise Text in Captures uses on-device recognition only' : '截图识别文字只用本机识别'}</span><button type="button" class="btn">${lang === 'en' ? 'Allow Upload…' : '允许上传…'}</button></span>`;
   h += '<span></span><span class="hint">没有访问密钥、离线或额度用完时，「识别文字」会改用本机识别并标明；「识别表格」只能用云识别。</span>';
   return h;
 }
@@ -295,7 +314,16 @@ function ocrTestForm(c, lang) {
 (() => {
   const q = new URLSearchParams(location.search);
   // ?case= belongs to 文字识别 only with scroll=ocr; otherwise it is the 表格识别 group's.
-  document.getElementById('ocr-form').innerHTML = ocrTestForm(q.get('scroll') === 'ocr' ? q.get('case') : null, q.get('lang'));
+  document.getElementById('ocr-form').innerHTML = ocrTestForm(q.get('scroll') === 'ocr' ? q.get('case') : null, q.get('lang'), q.get('capture'));
+  if (q.get('section') === 'capture' && q.get('scroll') === 'ocr' && q.get('case') === 'consent') {
+    document.getElementById('cloud-consent-scrim').hidden = false;
+    if (q.get('lang') === 'en') {
+      document.getElementById('cloud-consent-title').textContent = 'Use Baidu to Recognise Text?';
+      document.getElementById('cloud-consent-copy').textContent = 'If you agree, images you choose to recognise in the viewer and areas you select with Recognise Text in Captures from the Capture Bar are sent to Baidu. The images leave your Mac and are processed by Baidu. You can turn off Cloud Recognition in Settings at any time.';
+      document.getElementById('cloud-consent-local').textContent = 'On-device Only';
+      document.getElementById('cloud-consent-agree').textContent = 'Agree and Upload';
+    }
+  }
 })();
 </script>
 <script>
