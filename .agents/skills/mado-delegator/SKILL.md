@@ -150,7 +150,7 @@ Medium/High work; keep each pane on one item at a time. Never touch mdpro or its
    **Hosted App before audit** (#912, owner 2026-11-27: hosted run = `workflow_dispatch` of `ci.yml` on the verified
    head, not a draft PR). PR #909 passed every local gate and both audits, then failed on the hosted runner only.
    When `node $SK/scripts/hosted-preaudit.mjs app-facing --worktree <wt> --base <base> --head <sha>` prints
-   `app-facing=yes` (owner-gates' own pattern), push the verified head with push-guard (no PR) and run
+   `app-facing=yes` (the shared decision owner-gates also uses, #1206), push the verified head with push-guard (no PR) and run
    `node $SK/scripts/hosted-preaudit.mjs dispatch --worktree <wt> --ref <branch> --head <sha>` in the background, beside
    owner-gates: it refuses unless `origin/<branch>` is that head, dispatches `ci.yml` (`app_tests=true`, full bundle),
    judges only the one run that is new since its pre-dispatch run list, waits, downloads `app-crash-evidence` into
