@@ -45,11 +45,13 @@ import MadoMacUI
     }
     func shows1b(_ url: URL) async throws {
         try await issue1222Wait("\(url.lastPathComponent) shown") {
-            self.controller.session.imageStatus == .showing && self.controller.session.imageLoader.fileURL == url
+            // A browse loads the folder's own URL for the file (another spelling of the same path): compare resolved paths.
+            self.controller.session.imageStatus == .showing && self.shown1b == url.resolvingSymlinksInPath().path
                 && self.controller.session.mode == .viewing
         }
         try await context.settle()
     }
+    var shown1b: String? { controller.session.imageLoader.fileURL?.resolvingSymlinksInPath().path }
     func browse(_ command: CommandID) {
         _ = controller.route(command, from: .key)
     }
@@ -98,7 +100,7 @@ import MadoMacUI
         gate.release()
         try await w.context.settle()
         try await Task.sleep(for: .milliseconds(600))
-        #expect(w.controller.session.imageLoader.fileURL == w.context.second, "B does not show later")
+        #expect(w.shown1b == w.context.second.resolvingSymlinksInPath().path, "B does not show later")
         w.expectNoHUD1b("→ while the probe was out")
     }
 
