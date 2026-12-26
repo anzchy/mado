@@ -49,6 +49,8 @@ extension CanvasWindowController {
               session.imageStatus == .showing, let source = session.imageLoader.fileURL,
               session.imageLoader.presented != nil else { return }
         dismissViewerSavedConfirmation()
+        // #1222: the viewer shows one result at a time; the top bar replaces a save HUD.
+        removeAnnotateResultHUD()
         let state = exportHost
         let view = AnnotateSaveConfirmationView(fileName: url.lastPathComponent)
         view.messageField.lineBreakMode = .byTruncatingMiddle

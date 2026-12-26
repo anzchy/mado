@@ -249,7 +249,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
-    /// #1222: runs one Annotated Copy save; nil plans, writes and asks as usual. Tests suspend or fail it (stub).
+    /// #1222: runs one Annotated Copy save; nil plans, writes and asks as usual. Tests suspend or fail it.
     var annotateSaveRun: (@MainActor (AnnotateSaveRequest) async -> AnnotateSaveResult)?
     /// 在访达中显示 on page 39's confirmation; tests record it instead of driving Finder.
     var annotateRevealInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
@@ -2289,6 +2289,8 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
         if let window { GridWindowIdentity.showFolder(folder, in: window, realFolder: gridProjection.snapshot?.version.folder) }
     }
     func showGrid(reading: Bool = false) {
+        // #1222: a viewer save HUD goes with the viewer.
+        removeAnnotateResultHUD()
         if waitingAccessPosition != nil { showWaitingAccessState(); return }
         presentation.showGrid(reading: reading)
         inspectorHost.isHidden = reading || !inspectorVisible

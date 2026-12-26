@@ -6,7 +6,7 @@ import MadoInfrastructure
 import MadoMacUI
 
 /// Page 39's views while Annotate Mode is on (#690 WI-6). The strip and the overlay live for the whole mode; the
-/// confirmation comes and goes. Unsaved marks are asked about by the shared departure alert (#1065).
+/// Result HUD comes and goes (#1221, #1222). Unsaved marks are asked about by the shared departure alert (#1065).
 /// i694-fix1: re-judges an annotate-on-show intent refused by ⌘E admission when a sheet ends, the first responder
 /// changes or the window updates, until the intent enters or ends.
 @MainActor final class AnnotateAdmissionWatch {
@@ -31,26 +31,27 @@ struct AnnotateWindowViews {
     var redactionOptions: AnnotateRedactionOptionsView?
     /// #693: the original is decoded once for the redaction patches, the first time a redaction is drawn.
     var redactionSourceRequested = false
-    var confirmation: AnnotateSaveConfirmationView?
-    /// The marks the confirmation reported; any change to them dismisses it.
-    var confirmedMarks: [AnnotationMark]?
     /// The chrome's own hidden state before the mode stepped it aside.
     var chromeWasHidden: Bool?
     /// Names this window saved in the folder; the scan may not have seen them yet.
     var savedNames: [String] = []
     /// #1221: the running copy; ends with the mode.
     var busy: AnnotateBusyOperation?
-    /// #1221: the Result HUD over the image area and the timer that removes it.
+    /// #1221: the Result HUD over the image area and the timer that removes it. #1222: also the save HUD on the viewer
+    /// after a save that left the mode (shown after the views were torn down).
     var resultHUD: AnnotateResultHUD?
     var resultHUDTimer: AnnotateFeedbackTimer?
     /// #1221 fix1 M1: an expired HUD during its 0.15 s fade-out; a new HUD, a failure or leaving removes it at once.
     weak var fadingResultHUD: AnnotateResultHUD?
     /// #1221 fix1 F1: a copy failure waiting for an open leave prompt's answer.
     var heldCopyFailure: AnnotatedCopyError?
+    /// #1222: the save HUD's life (its file, placement, 3 s and watches), also while it waits for the next image.
+    var savedLife: AnnotateSavedHUDLife?
 }
 
-/// The window's surfaces: the shared departure alert on this window (#1065) and page 39's 「已存储为」
-/// confirmation. The save panel and the failure alert stay native (`AlertAnnotateUI`).
+/// The window's surfaces: the shared departure alert on this window (#1065) and the viewer's 「已存储为」 top bar for
+/// Export and Save Copy. An Annotated Copy's result is the save Result HUD (#1222). The save panel and the failure
+/// alert stay native (`AlertAnnotateUI`).
 @MainActor final class InWindowAnnotateUI: AnnotateNativeUI {
     private weak var controller: CanvasWindowController?
     private let native = AlertAnnotateUI()
@@ -70,12 +71,14 @@ struct AnnotateWindowViews {
         await native.chooseSaveLocation(folder: folder, name: name, type: type, window: window)
     }
 
-    /// The confirmation, plus the VoiceOver announcement the native surface posts.
+    /// The viewer's top bar (Export, Save Copy), plus the VoiceOver announcement the native surface posts.
     func showSaved(_ url: URL, window: NSWindow?) {
         native.showSaved(url, window: window)
-        if controller?.session.annotateMode != nil { controller?.showAnnotateConfirmation(url) }
-        else { controller?.showViewerSavedConfirmation(url) }
+        controller?.showViewerSavedConfirmation(url)
     }
+
+    /// #1222: the save Result HUD announces the copy itself, once; nothing else is said or shown here.
+    func annotatedCopySaved(_ url: URL, window: NSWindow?) {}
 
     func showSaveFailure(_ error: AnnotatedCopyError, window: NSWindow?) {
         native.showSaveFailure(error, window: window)
@@ -94,7 +97,7 @@ extension CanvasWindowController {
     var departureAlertShown: Bool { editState.prompting || editState.departing }
 
     /// Keeps page 39's views in step with the Session: installs them on entering, refreshes the strip and the
-    /// marks, dismisses a confirmation whose marks changed, and tears everything down on leaving.
+    /// marks, removes a save HUD whose document changed (#1222), and tears everything down on leaving.
     func syncAnnotateUI() {
         guard let state = session.annotateMode else {
             tearDownAnnotateUI()
@@ -116,13 +119,17 @@ extension CanvasWindowController {
         }
         if state.document.marks.contains(where: { $0.kind == .redaction }) { loadAnnotateRedactionSource() }
         annotateViews.strip?.update(AnnotateStripState(tool: state.tool, canUndo: state.document.canUndo,
-            canRedo: state.document.canRedo, canSave: session.canSaveAnnotatedCopy || annotatePendingText, canCopy: state.fileURL != nil,
-            busy: annotateStripBusy))
-        if let confirmed = annotateViews.confirmedMarks, confirmed != state.document.marks { dismissAnnotateConfirmation() }
+            canRedo: state.document.canRedo,
+            // #1222: 存储 keeps its look while its save runs.
+            canSave: session.canSaveAnnotatedCopy || annotatePendingText || annotateViews.busy?.action == .save,
+            canCopy: state.fileURL != nil, busy: annotateStripBusy))
+        removeStaleAnnotateSavedHUD(revision: state.document.revision)
         showHeldAnnotateCopyFailure()
     }
 
     private func installAnnotateUI(in content: NSView) {
+        // #1222: a viewer save HUD goes when the mode is entered.
+        removeAnnotateResultHUD()
         let overlay = AnnotationOverlayView(frame: content.bounds)
         overlay.autoresizingMask = [.width, .height]
         overlay.isActive = true
@@ -185,11 +192,10 @@ extension CanvasWindowController {
     }
 
     private func tearDownAnnotateUI() {
-        guard annotateViews.strip != nil || annotateViews.overlay != nil || annotateViews.confirmation != nil else { return }
+        guard annotateViews.strip != nil || annotateViews.overlay != nil else { return }
         // #1221: the copy's busy state and its HUD end with the mode.
         endAnnotateFeedback()
-        for view: NSView? in [annotateViews.overlay, annotateViews.strip, annotateViews.redactionOptions,
-                              annotateViews.confirmation] {
+        for view: NSView? in [annotateViews.overlay, annotateViews.strip, annotateViews.redactionOptions] {
             view?.removeFromSuperview()
         }
         let chromeWasHidden = annotateViews.chromeWasHidden
@@ -230,26 +236,6 @@ extension CanvasWindowController {
     /// ←/→/↑/↓ move the selected mark inside the image.
     func nudgeAnnotation(dx: Int, dy: Int) {
         session.nudgeSelectedAnnotation(dx: dx, dy: dy, imageSize: canvas.backdropFrame.sourceSize)
-    }
-
-    // MARK: Confirmation (page 39 `?saved=1`)
-
-    /// 「已存储为 <name>」 with 在访达中显示; a second save replaces it.
-    func showAnnotateConfirmation(_ url: URL) {
-        guard let content = window?.contentView, let state = session.annotateMode else { return }
-        dismissAnnotateConfirmation()
-        let view = AnnotateSaveConfirmationView(fileName: url.lastPathComponent)
-        view.onReveal = { [weak self] in self?.annotateRevealInFinder(url) }
-        view.onClose = { [weak self] in self?.dismissAnnotateConfirmation() }
-        content.addSubview(view)
-        annotateViews.confirmation = view
-        annotateViews.confirmedMarks = state.document.marks
-    }
-
-    private func dismissAnnotateConfirmation() {
-        annotateViews.confirmation?.removeFromSuperview()
-        annotateViews.confirmation = nil
-        annotateViews.confirmedMarks = nil
     }
 
     /// Remembers a saved name in the original's folder for the next copy's planned name.

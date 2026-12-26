@@ -549,6 +549,8 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
             ("mark", { w.context.mark(CGRect(x: 600, y: 600, width: 30, height: 30)); w.controller.syncAnnotateUI() }),
             ("undo", { w.controller.undo(nil) }),
             ("crop", {
+                // A pending crop is proposed with the crop tool only.
+                w.controller.session.selectAnnotateTool(.crop)
                 w.controller.session.setPendingCrop(CGRect(x: 10, y: 10, width: 500, height: 500))
                 _ = w.controller.session.applyPendingCrop()
                 w.controller.syncAnnotateUI()
@@ -867,6 +869,8 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         #expect(a.hud == nil && b.savedHUD === hudB, "A's clock does not touch B")
         b.clock.advance(4)
         #expect(b.savedHUD === hudB, "B's hold is B's")
+        // A's HUD fades out for 0.15 s once its 3 s have passed.
+        try await issue1221Bounded("A's HUD left the window") { hudA.superview == nil }
         #expect(hudA.superview == nil && a.announcements.count == 1 && b.announcements.count == 1)
     }
 
