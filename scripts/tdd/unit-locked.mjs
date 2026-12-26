@@ -2,6 +2,7 @@
 // Runs inside one heavy-lock admission. The #632 watchdog still supervises the
 // same `swift test` command; #631 clears and evaluates its coverage there.
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { coverageAtomicSwiftArgs, coverageAtomicScratchPath } from '../ci/coverage-atomic.mjs';
@@ -11,6 +12,14 @@ const watchdog = fileURLToPath(new URL('../ci/test-watchdog.mjs', import.meta.ur
 const clear = fileURLToPath(new URL('../ci/package-coverage-clear.mjs', import.meta.url));
 const coverage = fileURLToPath(new URL('../ci/package-coverage-local.mjs', import.meta.url));
 const atomicVerify = fileURLToPath(new URL('../ci/coverage-atomic-verify.mjs', import.meta.url));
+
+// #1258 stub (Stub-For: i1258-WI-1): the two parts of the full local run, as CI runs them. No behaviour yet.
+export const UNIT_PARTS = Object.freeze([]);
+export function partSkip() { return ''; }
+export function partArgs() { return []; }
+export function checkUnitParts() { return []; }
+
+const main = () => {
 const args = process.argv.slice(2);
 if (args.length !== 10 || args[0] !== '--out' || args[2] !== '--timeout-seconds' ||
     args[4] !== '--capture-seconds' || args[6] !== '--grace-seconds' ||
@@ -39,3 +48,7 @@ if (args.length !== 10 || args[0] !== '--out' || args[2] !== '--timeout-seconds'
   }
   process.exitCode = status;
 }
+};
+// Run as a script, not when a test imports the part list (realpath: the fixtures live under a symlinked tmp dir).
+const entry = process.argv[1] ? fs.realpathSync(path.resolve(process.argv[1])) : '';
+if (entry === fs.realpathSync(fileURLToPath(import.meta.url))) main();

@@ -28,15 +28,19 @@ const fs=require('node:fs'), cp=require('node:child_process');
 fs.appendFileSync(process.env.ATTEMPTS,JSON.stringify(process.argv.slice(2))+'\\n');
 if(process.env.MADO_HEAVY_LOCK_HELD!=='1')process.exit(23);
 fs.writeFileSync(process.env.STARTED,String(Date.now()));
+// #1258: the MacUI part is the serial one; STATUS_/MODE_ NONUI or MACUI override STATUS and MODE for one part.
+const part=process.argv.includes('--no-parallel')?'MACUI':'NONUI';
+const mode=process.env['MODE_'+part]??process.env.MODE, count=part==='MACUI'?3:7;
 if(process.env.ORDER)fs.appendFileSync(process.env.ORDER,'swift\\n');
-if(process.env.MODE==='hang'){
+if(mode==='hang'){
  fs.writeFileSync(process.env.LEADER,String(process.pid));
  cp.spawn(process.execPath,['-e',"require('fs').writeFileSync(process.env.HELPER,String(process.pid));process.on('SIGTERM',()=>{});setTimeout(()=>process.exit(0),40000);setInterval(()=>{},100);"],{detached:true,stdio:'inherit'});
  setTimeout(()=>process.exit(0),40000);setInterval(()=>{},100);
 }else{
  console.log(process.env.MARKER||'normal-output'); console.error('normal-stderr');
- console.log('✔ Test run with 7 tests in 1 suite passed after 0.001 seconds.');
- process.exit(Number(process.env.STATUS||0));
+ const status=Number(process.env['STATUS_'+part]??process.env.STATUS??0);
+ console.log((status?'✘':'✔')+' Test run with '+count+' tests in 1 suite '+(status?'failed':'passed')+' after 0.001 seconds.');
+ process.exit(status);
 }
 `, { mode: 0o755 });
   const env = { ...fixtureEnv(), PATH: `${bin}:${process.env.PATH}`, MADO_HEAVY_LOCK: path.join(dir, 'heavy.lock'),

@@ -6,11 +6,31 @@ import { spawnSync } from 'node:child_process';
 import { UNIT_LIMITS } from './unit-lane.mjs';
 import { coverageAtomicSwiftArgs, coverageAtomicScratchPath } from '../ci/coverage-atomic.mjs';
 import { root, launcher, lock, alive, delay, fixture, run } from './unit-lane.helpers.mjs';
+import { UNIT_PARTS, partSkip, partArgs, checkUnitParts } from './unit-locked.mjs';
 
 // #1172: the unit-lane family is this file (launcher status, coverage, hang and drain cases), unit-lane-queue.test.mjs (the
 // lock queue case) and unit-lane-m1.test.mjs (i632M1 interruption cases); the shared fixture is unit-lane.helpers.mjs.
 
 function captures(f) { return fs.readdirSync(path.join(f.dir, '.build/unit-watchdog')).map(name => path.join(f.dir, '.build/unit-watchdog', name)); }
+// #1258: the full run is two `swift test` processes, as CI runs them: non-UI in parallel, then MacUI serially.
+const base = ['test', '--package-path', 'Packages/MadoKit', '--scratch-path', coverageAtomicScratchPath, '--enable-code-coverage', ...coverageAtomicSwiftArgs];
+const nonUiArgs = [...base, '--skip', 'MadoMacUITests\\.'];
+const macUiArgs = [...base, '--no-parallel', '--skip', '(MadoCoreTests|MadoApplicationTests|MadoInfrastructureTests)\\.'];
+const attempts = f => fs.readFileSync(f.env.ATTEMPTS, 'utf8').trim().split('\n').map(JSON.parse);
+const partLine = (shard, status, count) => new RegExp(`^unit-lane: part ${shard} exit=${status}: ${status ? '✘' : '✔'} Test run with ${count} tests in 1 suite`, 'm');
+function recordingCoverage(f, { exportFails = '' } = {}) {
+  f.env.ORDER = path.join(f.dir, 'order'); f.env.COVERAGE_ARGS = path.join(f.dir, 'coverage-args');
+  fs.writeFileSync(path.join(f.dir, 'scripts/ci/package-coverage-clear.mjs'),
+    "import fs from 'node:fs';if(process.env.MADO_HEAVY_LOCK_HELD!=='1')process.exit(23);fs.appendFileSync(process.env.ORDER,'clear\\n');");
+  fs.writeFileSync(path.join(f.dir, 'scripts/ci/package-coverage-local.mjs'),
+    "import fs from 'node:fs';if(process.env.MADO_HEAVY_LOCK_HELD!=='1')process.exit(23);const a=process.argv.slice(2);" +
+    "fs.appendFileSync(process.env.COVERAGE_ARGS,JSON.stringify(a)+'\\n');const s=a[a.indexOf('--shard')+1];" +
+    "fs.appendFileSync(process.env.ORDER,(a.includes('--evaluate')?'evaluate':'export '+s)+'\\n');" +
+    `if(a.includes('--shard')&&s===${JSON.stringify(exportFails)})process.exitCode=1;`);
+}
+// A missing file reads as empty, so a missing part log fails its assertion rather than the read.
+const text = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+const order = f => fs.readFileSync(f.env.ORDER, 'utf8').trim().split('\n');
 
 test('full unit success and ordinary failure preserve output, status and single execution', t => {
   for (const status of [0, 1]) {
@@ -18,24 +38,87 @@ test('full unit success and ordinary failure preserve output, status and single 
     const r = run(f);
     assert.equal(r.status, status, r.stderr);
     assert.match(r.stdout, /normal-output/); assert.match(r.stderr, /normal-stderr/);
-    assert.deepEqual(fs.readFileSync(f.env.ATTEMPTS, 'utf8').trim().split('\n').map(JSON.parse),
-      [['test', '--package-path', 'Packages/MadoKit', '--scratch-path', coverageAtomicScratchPath, '--enable-code-coverage', ...coverageAtomicSwiftArgs]]);
-    assert.match(fs.readFileSync(path.join(captures(f)[0], 'test.log'), 'utf8'), /7 tests/);
+    assert.deepEqual(attempts(f), [nonUiArgs, macUiArgs]);
+    assert.match(text(path.join(captures(f)[0], 'non-ui/test.log')), /7 tests/);
+    assert.match(text(path.join(captures(f)[0], 'macui/test.log')), /3 tests/);
+    assert.match(r.stdout, partLine('non-ui', status, 7)); assert.match(r.stdout, partLine('macui', status, 3));
   }
 });
 
-test('atomic probe, fresh profile cleanup, Swift coverage command and strict evaluation share one lock admission', t => {
-  const f = fixture(t);
-  f.env.ORDER = path.join(f.dir, 'order');
-  for (const [name, marker] of [['package-coverage-clear.mjs', 'clear'], ['package-coverage-local.mjs', 'evaluate']]) {
-    fs.writeFileSync(path.join(f.dir, 'scripts/ci', name),
-      `import fs from 'node:fs';if(process.env.MADO_HEAVY_LOCK_HELD!=='1')process.exit(23);fs.appendFileSync(process.env.ORDER,${JSON.stringify(marker + '\n')});`);
+test('unitPartsMatchCiJobsAndRunEveryPackageTestTargetOnce', () => {
+  const workflow = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
+  const job = id => workflow.match(new RegExp(String.raw`^  ${id}:\n([\s\S]*?)(?=^  [a-z][a-z0-9-]*:\n|$(?![\s\S]))`, 'm'))?.[1] ?? '';
+  const ci = { 'non-ui': job('package-tests'), macui: job('package-macui-tests') };
+  assert.deepEqual(UNIT_PARTS.map(p => p.shard), ['non-ui', 'macui']);
+  for (const part of UNIT_PARTS) {
+    const skips = [...ci[part.shard].matchAll(/--skip '([^']+)'/g)].map(m => m[1]);
+    assert.deepEqual(skips, [partSkip(part)], `${part.shard}: one --skip, the same as ci.yml`);
+    assert.equal(/--no-parallel/.test(ci[part.shard]), part.serial, `${part.shard}: serial as in ci.yml`);
   }
+  assert.deepEqual(partArgs(UNIT_PARTS[0]), ['--skip', 'MadoMacUITests\\.']);
+  assert.deepEqual(partArgs(UNIT_PARTS[1]), ['--no-parallel', '--skip', '(MadoCoreTests|MadoApplicationTests|MadoInfrastructureTests)\\.']);
+  const targets = [...fs.readFileSync(path.join(root, 'Packages/MadoKit/Package.swift'), 'utf8')
+    .matchAll(/\.testTarget\(\s*name:\s*"([^"]+)"/g)].map(m => m[1]);
+  assert.equal(targets.length, 4, 'Package.swift test targets read');
+  assert.deepEqual(checkUnitParts(targets), []);
+  // A new target that no part names would run in both parts; a part list that skips a target everywhere runs it nowhere.
+  assert.match(checkUnitParts([...targets, 'MadoNewTests']).join('\n'), /MadoNewTests runs in 2 parts \(non-ui, macui\)/);
+  const nowhere = [{ shard: 'a', targets: ['X'], serial: false }, { shard: 'b', targets: ['X'], serial: true }];
+  assert.match(checkUnitParts(['X'], nowhere).join('\n'), /X runs in 0 parts/);
+  assert.match(checkUnitParts(targets.filter(t => t !== 'MadoMacUITests')).join('\n'), /MadoMacUITests is not a Package\.swift test target/);
+});
+
+test('a failing part never stops the other part and the first failing status is the lane status', t => {
+  for (const [nonUi, macUi, expected] of [[1, 0, 1], [0, 2, 2], [3, 2, 3]]) {
+    const f = fixture(t); f.env.STATUS_NONUI = String(nonUi); f.env.STATUS_MACUI = String(macUi);
+    const r = run(f);
+    assert.equal(r.status, expected, `${nonUi}/${macUi}: ${r.stderr}`);
+    assert.deepEqual(attempts(f), [nonUiArgs, macUiArgs], `${nonUi}/${macUi}`);
+    assert.match(r.stdout, partLine('non-ui', nonUi, 7)); assert.match(r.stdout, partLine('macui', macUi, 3));
+  }
+});
+
+test('the lane outer limit covers both parts at their production limits', () => {
+  const unit = JSON.parse(fs.readFileSync(path.join(root, '.claude/tdd-guardian/config.json'), 'utf8')).lanes.find(l => l.name === 'unit');
+  assert.equal(UNIT_PARTS.length, 2);
+  const perPart = UNIT_LIMITS.timeoutSeconds + UNIT_LIMITS.captureSeconds + UNIT_LIMITS.graceSeconds;
+  // Two parts at their worst plus the full lock wait leave at least 5 minutes for the probe, clears, exports and evaluation.
+  assert.ok(UNIT_PARTS.length * perPart + UNIT_LIMITS.lockWaitSeconds + 300 <= unit.timeoutMs / 1000,
+    `${UNIT_PARTS.length} x ${perPart} s + ${UNIT_LIMITS.lockWaitSeconds} s within ${unit.timeoutMs / 1000} s`);
+});
+
+test('atomic probe, fresh profile cleanup, Swift coverage command and strict evaluation share one lock admission', t => {
+  const f = fixture(t); recordingCoverage(f);
   const r = run(f, { verifyCoverage: true });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(fs.readFileSync(f.env.ORDER, 'utf8').trim().split('\n'), ['verify', 'clear', 'swift', 'evaluate']);
-  assert.deepEqual(fs.readFileSync(f.env.ATTEMPTS, 'utf8').trim().split('\n').map(JSON.parse),
-    [['test', '--package-path', 'Packages/MadoKit', '--scratch-path', coverageAtomicScratchPath, '--enable-code-coverage', ...coverageAtomicSwiftArgs]]);
+  assert.deepEqual(order(f), ['verify', 'clear', 'swift', 'export non-ui', 'clear', 'swift', 'export macui', 'evaluate']);
+  assert.deepEqual(attempts(f), [nonUiArgs, macUiArgs]);
+  const [nonUi, macUi, evaluate] = fs.readFileSync(f.env.COVERAGE_ARGS, 'utf8').trim().split('\n').map(JSON.parse);
+  const out = captures(f)[0];
+  for (const [args, shard] of [[nonUi, 'non-ui'], [macUi, 'macui']]) {
+    assert.deepEqual(args.slice(0, 5), ['--out', out, '--shard', shard, '--not-before'], shard);
+    assert.match(args[5], /^\d{10}$/, shard); assert.equal(args.length, 6, shard);
+  }
+  assert.ok(Number(macUi[5]) >= Number(nonUi[5]), 'the MacUI shard is not older than the non-UI one');
+  assert.deepEqual(evaluate, ['--out', out, '--evaluate']);
+});
+
+test('a shard is exported only after its tests pass and its export failure is 65 without evaluation', t => {
+  for (const [env, exportFails, expected, steps] of [
+    [{ STATUS_NONUI: '1' }, '', 1, ['verify', 'clear', 'swift', 'clear', 'swift']],
+    [{ STATUS_MACUI: '1' }, '', 1, ['verify', 'clear', 'swift', 'export non-ui', 'clear', 'swift']],
+    [{}, 'non-ui', 65, ['verify', 'clear', 'swift', 'export non-ui', 'clear', 'swift']],
+    [{}, 'macui', 65, ['verify', 'clear', 'swift', 'export non-ui', 'clear', 'swift', 'export macui']],
+  ]) {
+    const f = fixture(t); Object.assign(f.env, env); recordingCoverage(f, { exportFails });
+    const r = run(f, { verifyCoverage: true });
+    const label = JSON.stringify(env) + exportFails;
+    assert.equal(r.status, expected, `${label}: ${r.stderr}`);
+    assert.deepEqual(order(f), steps, label);
+    assert.deepEqual(attempts(f), [nonUiArgs, macUiArgs], label);
+    if (expected === 65) assert.match(r.stderr, /coverage verification failed after Swift tests passed/i, label);
+    else assert.doesNotMatch(r.stderr, /coverage verification failed/i, label);
+  }
 });
 
 test('coverage rejection has a distinct status after the Swift tests pass', t => {
@@ -45,7 +128,7 @@ test('coverage rejection has a distinct status after the Swift tests pass', t =>
     "console.log('Coverage gate: FAIL (invalid evidence)'); process.exitCode = 1;\n");
   const r = run(f, { verifyCoverage: true });
   assert.equal(r.status, 65, r.stderr + r.stdout);
-  assert.match(r.stdout, /Test run with 7 tests/);
+  assert.match(r.stdout, /Test run with 7 tests/); assert.match(r.stdout, /Test run with 3 tests/);
   assert.match(r.stdout, /Coverage gate: FAIL/);
   assert.match(r.stderr, /coverage verification failed after Swift tests passed/i);
 });
@@ -57,7 +140,9 @@ test('hung detached helper exits 124, keeps diagnostics and releases the lock', 
   assert.ok(Date.now() - started < 60_000, 'bounded test run and cleanup');
   assert.match(r.stderr, /deadline passed/); assert.match(r.stderr, /exit 124 \(timed out\)/);
   const dir = captures(f)[0];
-  assert.match(fs.readFileSync(path.join(dir, 'stacks/ps.txt'), 'utf8'), /PID PPID %CPU/);
+  assert.match(text(path.join(dir, 'non-ui/stacks/ps.txt')), /PID PPID %CPU/);
+  assert.match(r.stdout, /^unit-lane: part non-ui exit=124: no Test run line$/m);
+  assert.match(r.stdout, /^unit-lane: part macui not run: part non-ui exit=124$/m);
   const pids = [f.env.LEADER, f.env.HELPER].map(file => Number(fs.readFileSync(file, 'utf8')));
   for (let i = 0; i < 30 && pids.some(alive); i++) await delay(50);
   assert.deepEqual(pids.map(alive), [false, false], 'leader and independent helper are dead');
@@ -102,15 +187,16 @@ test('consecutive invocations keep distinct logs and earlier diagnostic evidence
   const f = fixture(t); f.env.MARKER = 'first-run';
   assert.equal(run(f).status, 0);
   assert.ok(fs.existsSync(path.join(f.dir, '.build/unit-watchdog')), 'persistent captures created');
-  const first = captures(f)[0], before = fs.readFileSync(path.join(first, 'test.log'));
+  const first = captures(f)[0], before = text(path.join(first, 'non-ui/test.log'));
   fs.mkdirSync(path.join(first, 'stacks')); fs.writeFileSync(path.join(first, 'stacks/marker'), 'retained');
   f.env.MARKER = 'second-run'; assert.equal(run(f).status, 0);
   const dirs = captures(f); assert.equal(dirs.length, 2);
   assert.ok(dirs.every(dir => path.basename(dir).startsWith('run-')));
   const second = dirs.find(dir => dir !== first); assert.ok(second);
-  assert.deepEqual(fs.readFileSync(path.join(first, 'test.log')), before);
+  assert.deepEqual(text(path.join(first, 'non-ui/test.log')), before);
   assert.equal(fs.readFileSync(path.join(first, 'stacks/marker'), 'utf8'), 'retained');
-  assert.match(fs.readFileSync(path.join(second, 'test.log'), 'utf8'), /second-run/);
+  assert.match(text(path.join(second, 'non-ui/test.log')), /second-run/);
+  assert.match(text(path.join(second, 'macui/test.log')), /second-run/);
 });
 
 test('guardian fixes the production deadline and preserves coverage policy', () => {
