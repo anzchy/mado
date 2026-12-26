@@ -224,6 +224,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     var annotateFlatten: @Sendable (CGImage, Int, [AnnotationMark], CGRect?) throws -> CGImage = AnnotationFlattener.flatten
     /// #693 fix r1: reads the original for the overlay's redaction patches; tests replace it to hold or fail the read.
     var annotateRedactionSourceRead: (@MainActor (URL) async -> AnnotationOverlayView.RedactionSource?)?
+    /// #1223: reads the access 存储's title asks the save rule with; tests replace it to hold or change the answer.
+    var annotateSaveAccessRead: (@MainActor (URL) async -> AnnotatedCopyAccess?)?
     var annotateSaveTask: Task<Void, Never>?
     /// #1061: the Viewer copy uses an independent encoder and writer hook so native tests can hold the operation.
     var editedCopyEngine: any ExportEngine = ExportEncoder()
