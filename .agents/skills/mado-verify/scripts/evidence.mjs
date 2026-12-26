@@ -59,7 +59,7 @@ function appEvidenceDecision(worktree, base, head, gates, lanes, historical = fa
   if (app?.scopeSkip !== undefined || lanes?.apptests?.status === 'scope-skip' || appSkipText(app?.command) || appSkipText(app?.keyLine))
     throw new Error(`App scope skip refused: apptests ${range}: ${reason}; executed App result required`);
   if (app?.exitCode !== 0) return; // The mandatory-gate verdict handles failures and exit 70.
-  if (historical && app?.exitCode === 0) return;
+  if (historical && files?.length && app?.exitCode === 0) return;
   if (!executedAppResult(app, lanes))
     throw new Error(`App result refused: apptests ${range}: ${reason}; positive test count with zero failures and errors required`);
 }

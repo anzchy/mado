@@ -122,3 +122,23 @@ test('i1207 deleting the range marker cannot restore historical unpinned records
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /pinned mainTip and mergeBase/);
 });
+
+test('i1207 historical empty range needs execution proof even without an explicit skip claim', t => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'i1207-history-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'config', 'user.email', 'fixture@example.invalid'); git(dir, 'config', 'user.name', 'Fixture');
+  fs.writeFileSync(path.join(dir, '.gitignore'), '.build/\n');
+  fs.mkdirSync(path.dirname(path.join(dir, rules)), { recursive: true });
+  fs.writeFileSync(path.join(dir, rules), JSON.stringify({ version: 1, rules: [{ type: 'prefix', path: 'AppTests/' }] }));
+  git(dir, 'add', '.gitignore', '.agents'); git(dir, 'commit', '-qm', 'historical base');
+  const head = git(dir, 'rev-parse', 'HEAD'); git(dir, 'update-ref', 'refs/remotes/origin/main', head);
+  const data = { issue: 1207, task: 'historical', branch: 'main', head, integrity: 'none', byType: [], notVerified: [],
+    commentUrl: 'https://github.com/anzchy/mado/issues/1207#issuecomment-9', gates: names.map(name =>
+      ({ name, command: name, exitCode: 0, ...(name === 'apptests' ? { keyLine: 'apptests=0' } : {}) })) };
+  const input = path.join(dir, '.build/input.json'); fs.mkdirSync(path.dirname(input), { recursive: true });
+  fs.writeFileSync(input, JSON.stringify(data));
+  const result = run('node', [evidence, 'record', input], dir);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /App result refused.*empty range/);
+});
