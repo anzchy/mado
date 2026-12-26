@@ -32,7 +32,7 @@ public struct FreshProcessFailure: Error, Sendable, Equatable {
     }
 }
 
-/// Recognises one image in a process that has never recognised before (#1107, ADR-0024).
+/// Recognises one image outside the running process, never in a process whose recogniser has failed (#1107, ADR-0024).
 public protocol FreshProcessTextRecognising: Sendable {
     func recogniseLines(_ image: Data) async throws(FreshProcessFailure) -> [TextRecognitionLine]
 }
