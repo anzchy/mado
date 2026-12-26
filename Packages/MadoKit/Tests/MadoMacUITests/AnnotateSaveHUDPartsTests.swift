@@ -41,7 +41,7 @@ import Testing
 @Suite(.serialized) @MainActor struct Issue1222SaveHUDPartsTests {
 
     /// Without a title or a name the HUD says the catalog's 「已存储为」 with an empty name and keeps its lower width.
-    @Test func issue1222SavedDefaultsWithoutTitleOrName() throws {
+    @Test(.timeLimit(.minutes(2))) func issue1222SavedDefaultsWithoutTitleOrName() throws {
         let host = PartsHost()
         defer { host.window.close() }
         let hud = host.add(AnnotateResultHUD(kind: .saved))
@@ -53,7 +53,7 @@ import Testing
     }
 
     /// OQ-3: beside the button every kind of click stops at the HUD and reveals nothing.
-    @Test func issue1222EveryClickBesideTheButtonStopsAtTheHUD() throws {
+    @Test(.timeLimit(.minutes(2))) func issue1222EveryClickBesideTheButtonStopsAtTheHUD() throws {
         let host = PartsHost()
         defer { host.window.close() }
         let hud = host.add(AnnotateResultHUD(kind: .saved, fileName: "a-annotated.png"))
@@ -70,7 +70,7 @@ import Testing
 
     /// A HUD out of any view answers in its own coordinates: the button inside its frame, the HUD elsewhere, nothing
     /// outside.
-    @Test func issue1222HitTestWithoutASuperview() throws {
+    @Test(.timeLimit(.minutes(2))) func issue1222HitTestWithoutASuperview() throws {
         let hud = AnnotateResultHUD(kind: .saved, fileName: "a-annotated.png")
         hud.frame = NSRect(x: 0, y: 0, width: 200, height: 180)
         _ = hud.layoutSaved(container: CGSize(width: 1280, height: 800))
@@ -82,7 +82,7 @@ import Testing
 
     /// In an unflipped container both kinds dock at the same place on screen (y mirrored); the copied kind has no saved
     /// layout.
-    @Test func issue1222DockInAnUnflippedContainer() throws {
+    @Test(.timeLimit(.minutes(2))) func issue1222DockInAnUnflippedContainer() throws {
         let host = PartsHost()
         defer { host.window.close() }
         let saved = host.add(AnnotateResultHUD(kind: .saved, fileName: "a-annotated.png"))
@@ -101,7 +101,7 @@ import Testing
 
     /// The shortest names: three characters or fewer are never shortened; four or more keep a start, “…” and an end at
     /// least as long.
-    @Test func issue1222ShortestNamesInTheMiddleRule() {
+    @Test(.timeLimit(.minutes(2))) func issue1222ShortestNamesInTheMiddleRule() {
         let font = NSFont.systemFont(ofSize: 12)
         #expect(AnnotateResultHUD.middleTruncated("abc", font: font, width: 1) == "abc")
         // Nothing fits 1 pt: the fewest kept, two characters, one each side.
@@ -109,7 +109,7 @@ import Testing
     }
 
     /// The name's cell draws in its whole bounds.
-    @Test func issue1222NameCellUsesItsWholeBounds() {
+    @Test(.timeLimit(.minutes(2))) func issue1222NameCellUsesItsWholeBounds() {
         let cell = AnnotateHUDNameCell(textCell: "x")
         let rect = NSRect(x: 0, y: 0, width: 40, height: 16)
         #expect(cell.titleRect(forBounds: rect) == rect && cell.drawingRect(forBounds: rect) == rect)
@@ -117,7 +117,7 @@ import Testing
 
     /// 在访达中显示: a button for VoiceOver, never decoded from an archive, a rounded focus ring, and a pressed look
     /// (--color-hover-bg over --color-bg).
-    @Test func issue1222FinderButtonLookAndAccessibility() throws {
+    @Test(.timeLimit(.minutes(2))) func issue1222FinderButtonLookAndAccessibility() throws {
         let host = PartsHost()
         defer { host.window.close() }
         let hud = host.add(AnnotateResultHUD(kind: .saved, fileName: "a-annotated.png"))
