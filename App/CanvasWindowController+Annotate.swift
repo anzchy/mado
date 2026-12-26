@@ -535,7 +535,7 @@ extension CanvasWindowController {
             let folder = source.deletingLastPathComponent()
             let planned = await annotatePlannedCopyName(for: source, services: services, root: root)
             let writer = AnnotatedCopyWriter(leases: services.files)
-            switch request.destination(folder: folder, name: planned.name, access: root == nil ? .fileGrant : .accessRoot) {
+            switch request.destination(folder: folder, name: planned.name, access: Self.annotatedCopyAccess(root)) {
             case .direct:
                 do throws(AnnotatedCopyError) {
                     return .saved(try await writer.write(flat.image, folder: folder, target: .create(planned),
@@ -600,6 +600,8 @@ extension CanvasWindowController {
         let generation = session.imageLoader.generation
         endAnnotateSave(operation)
         let outcome = session.annotateSaveFinished(result)
+        // #1223: the title asks again once the save has ended (OQ-1).
+        askAnnotateSaveAccess()
         defer { syncAnnotateUI() }
         switch result {
         case .saved(let url): annotateUI.annotatedCopySaved(url, window: window)

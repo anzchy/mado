@@ -3752,6 +3752,7 @@
     "Save Annotated Copy":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Save Annotated Copy"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"存储标注副本"}}}},
     "Save Copy":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Save Copy"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"保存副本"}}}},
     "Save":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Save"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"存储"}}}},
+    "Save…":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Save…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"存储…"}}}},
     "Don't Save":{"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Don't Save"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不保存"}}}},
     "Save changes to ‘%@’?": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Save changes to ‘%@’?"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "要保存对“%@”的编辑吗？"}}}},
     "Save an edited copy or discard your changes. The original file stays unchanged.": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Save an edited copy or discard your changes. The original file stays unchanged."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "可以保存副本或放弃更改。原文件保持不变。"}}}},
