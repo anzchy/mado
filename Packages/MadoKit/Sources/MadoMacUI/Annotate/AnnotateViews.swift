@@ -516,8 +516,8 @@ public enum AnnotatePaint {
         button.target = self
         button.action = #selector(clicked(_:))
         if button.style == .tool {
-            button.image = NSImage(systemSymbolName: Self.symbol(item), accessibilityDescription: name)?
-                .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+            button.image = item == .text ? Self.textToolImage(name) : NSImage(systemSymbolName: Self.symbol(item),
+                accessibilityDescription: name)?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
             button.image?.isTemplate = true
         } else {
             button.title = name
@@ -568,15 +568,39 @@ public enum AnnotatePaint {
         case .select: "cursorarrow"
         case .arrow: "arrow.up.right"
         case .rectangle: "rectangle"
-        case .text: "textformat"
         case .highlighter: "highlighter"
         case .pen: "pencil.tip"
         case .redact: "checkerboard.rectangle"
         case .crop: "crop"
         case .step: "1.circle"
         case .undo: "arrow.uturn.backward"
-        default: "arrow.uturn.forward"
+        default: "arrow.uturn.forward" // .redo; .text uses its drawn image and never calls symbol(_:).
         }
+    }
+
+    /// Page 39's 18×18 T (24-unit viewBox, 1.6-unit stroke), independent of SF Symbols localization.
+    private static func textToolImage(_ name: String) -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            let path = NSBezierPath()
+            // SVG y increases downward; AppKit's drawing coordinates increase upward.
+            path.move(to: CGPoint(x: 5, y: 17))
+            path.line(to: CGPoint(x: 5, y: 19))
+            path.line(to: CGPoint(x: 19, y: 19))
+            path.line(to: CGPoint(x: 19, y: 17))
+            path.move(to: CGPoint(x: 12, y: 19))
+            path.line(to: CGPoint(x: 12, y: 5))
+            path.move(to: CGPoint(x: 9, y: 5))
+            path.line(to: CGPoint(x: 15, y: 5))
+            path.transform(using: AffineTransform(scaleByX: 18.0 / 24, byY: 18.0 / 24))
+            path.lineWidth = 1.6 * 18.0 / 24
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            NSColor.black.setStroke()
+            path.stroke()
+            return true
+        }
+        image.accessibilityDescription = name
+        return image
     }
 
     /// Every tool is enabled since #693.
