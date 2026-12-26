@@ -8,6 +8,7 @@ import MadoCore
 // save panel. Matrix .claude/tdd-guardian/tests-20261225-i1223.md, cases R1–R3. Real Session, real AnnotatedCopyPlan.
 
 @MainActor private final class TitleRuleHost: AnnotateSaveHost {
+    var hasImage = true
     var saves: [AnnotateSaveRequest] = []
     func performCanvas(_ command: CommandID, from entry: CommandEntry) {}
     func performCanvasZoom(_ command: CommandID, from entry: CommandEntry) -> Double? { nil }
@@ -79,7 +80,8 @@ private func isPanel(_ destination: AnnotatedCopyDestination) -> Bool {
             let state = try s.state
             #expect(state.directRefused == refused)
             #expect(state.saveOpensPanel(access: access) == expected, "\(String(describing: access)) refused=\(refused)")
-            #expect(try s.state == state, "asking changes nothing")
+            let unchanged = try s.state == state
+            #expect(unchanged, "asking changes nothing")
             // The same answer without a file.
             var noFile = AnnotateModeState(itemID: nil, fileURL: nil)
             noFile.directRefused = refused
@@ -119,7 +121,7 @@ private func isPanel(_ destination: AnnotatedCopyDestination) -> Bool {
         var sequences: [[AnnotateSaveResult]] = results.map { [$0] }
         sequences += results.flatMap { a in results.map { [a, $0] } }
         sequences += results.flatMap { a in results.flatMap { b in results.map { [a, b, $0] } } }
-        #expect(sequences.count == 12 + 144 + 1728)
+        #expect(results.count == 11 && sequences.count == 11 + 121 + 1331)
         let s = await TitleRuleSession.annotating()
         for sequence in sequences {
             s.reenter()
@@ -131,7 +133,8 @@ private func isPanel(_ destination: AnnotatedCopyDestination) -> Bool {
                 let state = try s.state
                 #expect(state.saveOpensPanel(access: .accessRoot) == refusedSoFar, "\(sequence) step \(step)")
                 #expect(state.directRefused == refusedSoFar, "\(sequence) step \(step)")
-                #expect(state.saveOpensPanel(access: .fileGrant), "a file grant always opens the panel")
+                let grantOpens = state.saveOpensPanel(access: .fileGrant)
+                #expect(grantOpens, "\(sequence) step \(step): a file grant always opens the panel")
             }
         }
     }

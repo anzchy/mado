@@ -53,8 +53,8 @@ private func with(_ base: AnnotateStripState, opensPanel: Bool, busy: AnnotateBu
         container.addSubview(strip)
         strip.update(initial)
         for item in AnnotateStripItem.allCases {
-            button(item).pointerLocation = { [unowned self] in self.pointer }
-            button(item).windowNumberAtPoint = { [unowned self] _ in self.window.windowNumber }
+            button(item).pointerLocation = { [weak self] in self?.pointer }
+            button(item).windowNumberAtPoint = { [weak self] _ in self?.window.windowNumber ?? -1 }
         }
         container.layoutSubtreeIfNeeded()
     }
@@ -246,7 +246,7 @@ private func near(_ a: [Double], _ b: [Double], _ tolerance: Double = 3) -> Bool
         let page = try PinnedDesign.page("annotate")
         let host = TitleHost(AnnotateStripState(tool: nil, canUndo: false, canRedo: false, canSave: true, canCopy: true))
         defer { host.close() }
-        #expect(host.save.frame == CGRect(x: 4, y: 439, width: try page.length(".text-button", "width", viewport: 1280),
+        #expect(host.save.frame == CGRect(x: 4, y: 439, width: try page.lengthValue(try page.exactDeclaration(".text-button", "width"), viewport: 1280),
                                           height: try page.length(".text-button", "height", viewport: 1280)))
         #expect(host.save.title == "Save" && host.save.toolTip == "Save ⌘S" && host.save.accessibilityLabel() == "Save")
     }
