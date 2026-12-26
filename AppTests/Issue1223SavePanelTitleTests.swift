@@ -197,6 +197,7 @@ final class Issue1223Counter: @unchecked Sendable {
     @Test(.timeLimit(.minutes(2))) func issue1223RefusedWriteReadsSaveEllipsisAtTheEnd() async throws {
         let w = try await Issue1223Window(access: .answer(.accessRoot))
         defer { w.close() }
+        try await w.access.waitForAsk(1)
         try await w.waitForTitle(false, "root")
         try await w.startSave()
         try w.expectTitle(false, "while the save runs", busy: true)
@@ -265,6 +266,7 @@ final class Issue1223Counter: @unchecked Sendable {
         // Lost (the answer changes).
         let b = try await Issue1223Window(access: .answer(.accessRoot))
         defer { b.close() }
+        try await b.access.waitForAsk(1)
         try await b.waitForTitle(false, "root")
         b.access.mode = .answer(.fileGrant)
         b.controller.syncAnnotateUI()
@@ -361,6 +363,7 @@ final class Issue1223Counter: @unchecked Sendable {
         // The title says 存储… but the folder is a root: written directly, no panel, no error.
         let a = try await Issue1223Window(grant: true, seam: false, access: .answer(.fileGrant))
         defer { a.close() }
+        try await a.access.waitForAsk(1)
         try await a.waitForTitle(true, "a stale File Grant answer")
         a.context.mark()
         a.controller.syncAnnotateUI()
@@ -372,6 +375,7 @@ final class Issue1223Counter: @unchecked Sendable {
         // The title says 存储 but only the file is granted: one panel, no second prompt.
         let b = try await Issue1223Window(grant: false, seam: false, access: .answer(.accessRoot))
         defer { b.close() }
+        try await b.access.waitForAsk(1)
         try await b.waitForTitle(false, "a stale root answer")
         let out = b.context.base.appendingPathComponent("Out")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -393,6 +397,7 @@ final class Issue1223Counter: @unchecked Sendable {
         for endAnswer in [AnnotatedCopyAccess.fileGrant, .accessRoot] {
             let w = try await Issue1223Window(access: .answer(.accessRoot))
             defer { w.close() }
+            try await w.access.waitForAsk(1)
             try await w.waitForTitle(false, "root")
             w.access.mode = .hold
             try await w.startSave()
@@ -445,6 +450,7 @@ final class Issue1223Counter: @unchecked Sendable {
         for (name, result) in results {
             let w = try await Issue1223Window(access: .answer(.accessRoot))
             defer { w.close() }
+            try await w.access.waitForAsk(1)
             try await w.waitForTitle(false, "\(name): root")
             try await w.startSave()
             let asked = w.access.asked.count
@@ -459,6 +465,7 @@ final class Issue1223Counter: @unchecked Sendable {
     @Test(.timeLimit(.minutes(2))) func issue1223ReaskDoesNotFlicker() async throws {
         let w = try await Issue1223Window(access: .answer(.fileGrant))
         defer { w.close() }
+        try await w.access.waitForAsk(1)
         try await w.waitForTitle(true, "File Grant")
         w.access.mode = .hold
         w.becomeKey()
@@ -487,6 +494,7 @@ final class Issue1223Counter: @unchecked Sendable {
         for start in [AnnotatedCopyAccess.fileGrant, .accessRoot] {
             let w = try await Issue1223Window(access: .answer(start))
             defer { w.close() }
+            try await w.access.waitForAsk(1)
             try await w.waitForTitle(start == .fileGrant, "\(start)")
             #expect(w.announcements.isEmpty, "the title is not announced: \(w.announcements)")
             try await w.startSave()
@@ -525,8 +533,10 @@ final class Issue1223Counter: @unchecked Sendable {
     @Test(.timeLimit(.minutes(3))) func issue1223TwoWindowsIndependent() async throws {
         let a = try await Issue1223Window(access: .answer(.accessRoot))
         defer { a.close() }
+        try await a.access.waitForAsk(1)
         let b = try await Issue1223Window(access: .answer(.fileGrant))
         defer { b.close() }
+        try await b.access.waitForAsk(1)
         try await a.waitForTitle(false, "A")
         try await b.waitForTitle(true, "B")
         let bAsked = b.access.asked.count
@@ -543,13 +553,16 @@ final class Issue1223Counter: @unchecked Sendable {
         let orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
         let w = try await Issue1223Window(access: .answer(.accessRoot))
         defer { w.close() }
+        try await w.access.waitForAsk(1)
         try await w.waitForTitle(false, "root")
         for latest in [AnnotatedCopyAccess.fileGrant, .accessRoot] {
             let older: AnnotatedCopyAccess = latest == .fileGrant ? .accessRoot : .fileGrant
             for order in orders {
                 // Start from the older answer's title.
                 w.access.mode = .answer(older)
+                let before = w.access.asked.count
                 w.becomeKey()
+                try await w.access.waitForAsk(before + 1)
                 try await w.waitForTitle(older == .fileGrant, "start \(order)")
                 w.access.mode = .hold
                 let first = w.access.asked.count
@@ -642,6 +655,7 @@ final class Issue1223Counter: @unchecked Sendable {
         #expect(try issue690CatalogValue("Save", "zh-Hans") == "存储")
         let w = try await Issue1223Window(access: .answer(.fileGrant))
         defer { w.close() }
+        try await w.access.waitForAsk(1)
         try await w.waitForTitle(true, "File Grant")
         let button = try w.saveButton
         for language in ["en", "zh-Hans"] {
