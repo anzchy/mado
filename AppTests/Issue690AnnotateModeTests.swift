@@ -776,7 +776,7 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         try context.perform("annotate.save.menu")
-        try await waitUntil("saved with the Result HUD", timeout: .seconds(60)) {
+        try await issue1222Wait("saved with the Result HUD") {
             controller.annotateViews.resultHUD?.kind == .saved
         }
         #expect(context.exists("a-annotated.png"))
@@ -800,12 +800,12 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         controller.saveAnnotatedCopy()
-        try await waitUntil("first HUD", timeout: .seconds(60)) { controller.annotateViews.resultHUD?.kind == .saved }
+        try await issue1222Wait("first HUD") { controller.annotateViews.resultHUD?.kind == .saved }
         try context.drag(from: CGPoint(x: 600, y: 200), to: CGPoint(x: 700, y: 300))
         #expect(controller.annotateViews.resultHUD == nil && context.views(AnnotateResultHUD.self).isEmpty,
                 "a new mark removes the save HUD")
         controller.saveAnnotatedCopy()
-        try await waitUntil("second HUD", timeout: .seconds(60)) { controller.annotateViews.resultHUD?.kind == .saved }
+        try await issue1222Wait("second HUD") { controller.annotateViews.resultHUD?.kind == .saved }
         #expect(context.exists("a-annotated-2.png"))
         let huds = context.views(AnnotateResultHUD.self)
         #expect(huds.count == 1)
@@ -822,7 +822,7 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         controller.saveAnnotatedCopy()
-        try await waitUntil("Result HUD", timeout: .seconds(60)) { controller.annotateViews.resultHUD?.kind == .saved }
+        try await issue1222Wait("Result HUD") { controller.annotateViews.resultHUD?.kind == .saved }
         try #require(controller.annotateViews.resultHUD?.finderButton).performClick(nil)
         let expected = context.file("a-annotated-2.png").resolvingSymlinksInPath()
         #expect(revealed.map { $0.resolvingSymlinksInPath() } == [expected])
@@ -837,7 +837,7 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         controller.saveAnnotatedCopy()
-        try await waitUntil("Result HUD", timeout: .seconds(60)) { controller.annotateViews.resultHUD?.kind == .saved }
+        try await issue1222Wait("Result HUD") { controller.annotateViews.resultHUD?.kind == .saved }
         #expect(controller.session.isAnnotating)
         try context.strip().button(.done).performClick(nil)
         #expect(!controller.session.isAnnotating)

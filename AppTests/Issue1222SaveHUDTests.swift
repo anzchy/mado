@@ -139,7 +139,11 @@ import MadoMacUI
         try Data([0]).write(to: url)
         return url
     }
-    func clickSave() throws { try saveButton.performClick(nil) }
+    /// 存储 as the strip shows it after the last change (a mark added straight on the Session is synced first).
+    func clickSave() throws {
+        controller.syncAnnotateUI()
+        try saveButton.performClick(nil)
+    }
     /// Waits until the save has reached the held seam (`count` saves in all).
     func waitForSave(_ count: Int = 1) async throws {
         try await issue1221Bounded("save \(count) reached") { self.saves.calls.count >= count && self.saves.pending >= 1 }
@@ -191,6 +195,19 @@ import MadoMacUI
     }
 }
 
+/// A wait bounded by its own deadline also in a timed test (`waitUntil` waits for the time limit there), so a run that
+/// never reaches the state fails in seconds, not minutes.
+@MainActor func issue1222Wait(_ what: String, seconds: Double = 30, _ condition: @MainActor () -> Bool) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(seconds * 1000)))
+    while !condition() {
+        guard ContinuousClock.now < deadline else {
+            Issue.record("timed out waiting: \(what)")
+            throw Issue1221WaitError(description: "timed out waiting: \(what)")
+        }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+}
+
 private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨长曝光 第三组 DSC_0342-annotated.jpg"
 
 @MainActor @Suite(.serialized) struct Issue1222SaveHUDTests {
@@ -208,7 +225,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
             try w.context.drag(from: CGPoint(x: 400 + CGFloat(index) * 40, y: 200), to: CGPoint(x: 500, y: 300))
             try run()
             #expect(w.savedHUD == nil, "\(entry): no HUD before the write")
-            try await waitUntil("\(entry): saved", timeout: .seconds(60)) { w.savedHUD != nil }
+            try await issue1222Wait("\(entry): saved") { w.savedHUD != nil }
             let hud = try #require(w.savedHUD)
             #expect(w.context.exists(names[index]), "\(entry): on disk")
             #expect(hud.fileName == names[index] && hud.nameField?.stringValue == names[index], "\(entry)")
@@ -239,7 +256,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         w.ui.panelChoice = chosen
         w.context.mark()
         try w.clickSave()
-        try await waitUntil("panel save", timeout: .seconds(60)) { w.savedHUD != nil }
+        try await issue1222Wait("panel save") { w.savedHUD != nil }
         #expect(FileManager.default.fileExists(atPath: chosen.path))
         #expect(w.savedHUD?.fileName == "chosen name.png")
         try #require(w.savedHUD?.finderButton).performClick(nil)
@@ -249,7 +266,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         w.context.mark(CGRect(x: 300, y: 300, width: 50, height: 50))
         w.controller.syncAnnotateUI()
         try w.clickSave()
-        try await waitUntil("panel cancelled", timeout: .seconds(60)) { w.ui.panelRequests.count == 2 && !w.busy }
+        try await issue1222Wait("panel cancelled") { w.ui.panelRequests.count == 2 && !w.busy }
         #expect(w.savedHUD == nil && w.shownHUDs.isEmpty && w.ui.failures.isEmpty)
         #expect(try !w.spinner && w.annotating && w.announcements.count == 1)
     }
@@ -260,7 +277,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: w.context.folder.path)
         w.context.mark()
         try w.clickSave()
-        try await waitUntil("refusal reported", timeout: .seconds(60)) { w.ui.failures == [.permissionDenied] }
+        try await issue1222Wait("refusal reported") { w.ui.failures == [.permissionDenied] }
         #expect(w.ui.hudAtFailure == [false] && w.ui.spinnerAtFailure == [false])
         #expect(w.savedHUD == nil && w.announcements.isEmpty && !w.busy)
     }
@@ -355,12 +372,12 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         w.ui.holdPanel = true
         w.context.mark()
         try w.clickSave()
-        try await waitUntil("panel open", timeout: .seconds(60)) { w.ui.panelOpen }
+        try await issue1222Wait("panel open") { w.ui.panelOpen }
         w.clock.advance(2)
         #expect(try !w.spinner && w.busy)
         let chosen = w.context.base.appendingPathComponent("picked.png")
         w.ui.releasePanel(chosen)
-        try await waitUntil("saved", timeout: .seconds(60)) { w.savedHUD != nil }
+        try await issue1222Wait("saved") { w.savedHUD != nil }
         #expect(w.savedHUD?.fileName == "picked.png" && !w.busy)
     }
 
@@ -505,7 +522,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         w.context.mark()
         w.controller.syncAnnotateUI()
         try w.clickSave()
-        try await waitUntil("saved", timeout: .seconds(60)) { w.savedHUD != nil }
+        try await issue1222Wait("saved") { w.savedHUD != nil }
         let hud = try #require(w.savedHUD)
         let button = try #require(hud.finderButton)
         w.expectCanvasFocus("showing does not move the focus")
@@ -654,7 +671,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         defer { w.close() }
         w.context.mark()
         try w.leaveWithSave()
-        try await waitUntil("saved and left", timeout: .seconds(60)) { !w.annotating && w.savedHUD != nil }
+        try await issue1222Wait("saved and left") { !w.annotating && w.savedHUD != nil }
         let hud = try #require(w.savedHUD)
         #expect(hud.placement == .viewer && hud.fileName == "a-annotated.png")
         let frame = w.context.topLeft(hud)
@@ -678,7 +695,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         w.controller.enterAnnotateMode()
         w.context.mark()
         try w.leaveWithSave()
-        try await waitUntil("saved and left again", timeout: .seconds(60)) { !w.annotating && w.savedHUD != nil }
+        try await issue1222Wait("saved and left again") { !w.annotating && w.savedHUD != nil }
         w.clock.advance(2.99)
         #expect(w.savedHUD != nil)
         w.clock.advance(0.02)
@@ -717,7 +734,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
             #expect(w.savedHUD == nil, "late=\(late): not before the new image is there")
             w.clock.advance(late ? 3.5 : 1)
             w.controller.openInput([w.context.second])
-            try await waitUntil("b.png shown", timeout: .seconds(60)) {
+            try await issue1222Wait("b.png shown") {
                 w.controller.session.imageStatus == .showing && w.controller.session.imageLoader.fileURL == w.context.second
             }
             try await w.context.settle()
@@ -764,7 +781,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         defer { v.close() }
         v.context.mark()
         try v.leaveWithSave()
-        try await waitUntil("viewer HUD", timeout: .seconds(60)) { v.savedHUD != nil }
+        try await issue1222Wait("viewer HUD") { v.savedHUD != nil }
         let hud = try #require(v.savedHUD)
         v.window.close()
         #expect(hud.superview == nil && v.hud == nil, "the HUD goes with the window")
@@ -779,13 +796,13 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
             if !w.annotating { w.controller.enterAnnotateMode() }
             w.context.mark()
             try w.leaveWithSave()
-            try await waitUntil("\(exit): viewer HUD", timeout: .seconds(60)) { !w.annotating && w.savedHUD != nil }
+            try await issue1222Wait("\(exit): viewer HUD") { !w.annotating && w.savedHUD != nil }
             let hud = try #require(w.savedHUD)
             switch exit {
             case "⌘E": w.controller.enterAnnotateMode()
             case "another image":
                 w.controller.openInput([w.context.second])
-                try await waitUntil("b.png", timeout: .seconds(60)) { w.controller.session.imageLoader.fileURL == w.context.second }
+                try await issue1222Wait("b.png") { w.controller.session.imageLoader.fileURL == w.context.second }
             default: w.controller.showGrid()
             }
             try await issue1221Bounded("\(exit): gone") { hud.superview == nil }
@@ -793,7 +810,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
             if exit == "⌘E" { w.ui.answer = .discard; try w.strip.button(.done).performClick(nil) }
             if exit == "another image" {
                 w.controller.openInput([w.context.first])
-                try await waitUntil("a.png", timeout: .seconds(60)) {
+                try await issue1222Wait("a.png") {
                     w.controller.session.imageStatus == .showing && w.controller.session.imageLoader.fileURL == w.context.first
                 }
             }
@@ -807,7 +824,7 @@ private let longName = "2026-12-24 京都伏见稻荷大社 千本鸟居 清晨�
         w.window.makeKeyAndOrderFront(nil)
         w.context.mark()
         try w.leaveWithSave()
-        try await waitUntil("viewer HUD", timeout: .seconds(60)) { !w.annotating && w.savedHUD != nil }
+        try await issue1222Wait("viewer HUD") { !w.annotating && w.savedHUD != nil }
         let hud = try #require(w.savedHUD)
         w.controller.showViewerSavedConfirmation(w.context.file("exported.png"))
         #expect(w.context.views(AnnotateSaveConfirmationView.self).count == 1, "the top bar as today")
