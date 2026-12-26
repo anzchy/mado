@@ -111,9 +111,9 @@ python3 -m http.server 4313 --bind 127.0.0.1 --directory design/prototypes/picse
 | 38 `?kind=text&reason=failed` | 同上 | `本机识别 · 百度识别失败` / `On-device Recognition · Baidu failed`；同一几何、字号和颜色 |
 | 38 `?kind=text&copied=0` | `#notice-result`, `#notice-text .engine` | 「已识别 N 个字符 · 未拷贝」 / “Recognised N characters · Not copied”；12 字号、文字 `--color-text`；可叠 `engine=cloud` 或 `reason=…` |
 | 38 `?kind=text&reason=quota&copied=0&panel=1` | `#panel`, `#panel .head .engine`, `#panel .head [data-reason]`, `#panel .icon-only` | 面板宽 380、右/下 20、圆角 `--radius-popover`；标题 13/600，引擎与原因 12，关闭按钮 26×26；两者同显且关闭可见 |
-| 38 `?kind=ask` | `#capture-consent`, `#capture-consent-copy`, `#capture-agree[data-default]`, `#capture-local-only` | 系统告知样式：宽 460、padding 20/24、圆角 `--radius-popover`；标题 16、正文 13/1.55、按钮高 26、间距 8；默认按钮「同意并上传」，次按钮「只用本机识别」；英文逐字见页面 |
+| 38 `?kind=ask` | `#capture-consent`, `#capture-consent-copy`, `#capture-agree[data-default]`, `#capture-local-only` | 系统告知样式：宽 460、padding 20/24、圆角 `--radius-popover`；标题 16、正文 13/1.55、按钮高 26、间距 8；正文用「识别文字」标示截图工具条动作；默认按钮「同意并上传」，次按钮「只用本机识别」；英文逐字见页面 |
 | 35 `settings.html?section=capture&scroll=ocr&capture=local` | `#ocr-form [data-capture-local]`, `#ocr-form [data-capture-local] .btn` | 密钥行下方的值列，宽 392、间距 8；文字与按钮 13、按钮高 26/圆角 `--radius-control`；英文完整标签可独占一行，按钮另起一行，不拆标签；默认没有此行 |
-| 35 `?section=capture&scroll=ocr&case=consent` | `#cloud-consent`, `#cloud-consent-copy`, `#cloud-consent-agree[data-default]`, `#cloud-consent-local` | 宽 480、padding 20/24、圆角 `--radius-popover`；标题 16、正文 13/1.55、按钮高 26、间距 8；说明查看器图片与 Capture Bar 选区都会发送给百度，默认「同意并上传」；英文逐字见页面 |
+| 35 `?section=capture&scroll=ocr&case=consent` | `#cloud-consent`, `#cloud-consent-copy`, `#cloud-consent-turn-on[data-default]`, `#cloud-consent-cancel`, `#cloud-consent-terms` | 宽 480、padding 20/24、圆角 `--radius-popover`；标题 16、正文 13/1.55、按钮高 26、间距 8；保留 App 的完整告知（只扩展首句，写出查看器图片与 Capture Bar 选区）；附「百度服务条款」链接，默认「同意并打开」，次按钮「取消」；英文逐字见页面 |
 
 两种告知的按钮均有 2 px `--color-focus-ring` 可见焦点环；新文字两种主题对背景对比度至少 4.5:1。`kind=ask` 是旧的仅查看器同意记录第一次用截图时的补告知；35 页 `case=consent` 是新用户打开全局云识别时的完整同意。超过约 0.5 秒才显示 `kind=working`；截图从框选完成起最多等 10 秒，告知期间暂停计时。这些时间是原生实现约定，静态页不自行计时。
 - 36 `shortcuts.html` 这次不变：它的行由 `scripts/design/shortcut-model.mjs` 与代码逐行比较，标注模式的单字母快捷键（V A R T H P M C N）、⌘E 与全局截图快捷键，由实现这些按键的 ticket 同时加进 36。

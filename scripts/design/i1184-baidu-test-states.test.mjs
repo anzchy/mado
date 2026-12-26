@@ -169,7 +169,7 @@ test('issue 1250 Capture cloud states have stable selectors, copy and fit in bot
       assert.ok((await view.locator('[data-capture-local]').textContent()).includes(lang ? 'Allow Upload…' : '允许上传…'));
       await view.goto(`${origin}/settings.html?section=capture&scroll=ocr&case=consent${theme}${lang}`);
       assert.equal(await view.locator('#cloud-consent').isVisible(), true);
-      assert.ok((await view.locator('#cloud-consent').textContent()).includes(lang ? 'Captures' : '截图'));
+      assert.ok((await view.locator('#cloud-consent-copy').textContent()).includes(lang ? 'Capture Bar' : '截图工具条'));
       assert.equal(await view.locator('#cloud-consent [data-default]').count(), 1);
     }
   } finally {
@@ -232,8 +232,8 @@ test('issue 1250 longest labels, dialog copy, focus rings and contrast fit their
       assert.ok(settingsCopy.scrollHeight <= settingsCopy.height + 1 && settingsCopy.right <= settingsDialog.right);
       assert.equal(settingsCopy.fontSize, '13px');
       assert.ok(ratio(settingsCopy.color, settingsDialog.background) >= 4.5, `${theme}/${lang}: settings consent contrast`);
-      await view.locator('#cloud-consent-agree').focus();
-      assert.equal(await view.locator('#cloud-consent-agree').evaluate(e => getComputedStyle(e).outlineWidth), '2px');
+      await view.locator('#cloud-consent-turn-on').focus();
+      assert.equal(await view.locator('#cloud-consent-turn-on').evaluate(e => getComputedStyle(e).outlineWidth), '2px');
     }
   } finally {
     await view.close(); await browser.close(); await new Promise(resolve => server.close(resolve));
@@ -266,5 +266,58 @@ test('issue 1250 English panel actions and no-text notice remain readable', asyn
     }
   } finally {
     await view.close(); await browser.close(); await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('issue 1250 fix1 global consent retains the app catalogue disclosure and controls', () => {
+  const catalogue = JSON.parse(readFileSync(new URL('../../App/Resources/Localizable.xcstrings', import.meta.url), 'utf8')).strings;
+  const key = Object.keys(catalogue).find(k => k.startsWith('Only the image you ask to recognise is sent to Baidu after you agree'));
+  assert.ok(key);
+  const translated = (key, lang) => catalogue[key].localizations[lang].stringUnit.value;
+  const html = readFileSync(new URL('../../design/prototypes/picsee-browser/states/settings.html', import.meta.url), 'utf8');
+  const first = {
+    'zh-Hans': '只有你同意向这个服务主机上传并选择「识别文字」后，才会把你要识别的那张图片，或你在截图工具条用「识别文字」框选的区域，发送给百度。',
+    en: 'Only the image you ask to recognise, or the area you select with Recognise Text in the Capture Bar, is sent to Baidu after you agree for this service host and choose Recognise Text.'
+  };
+  for (const [lang, replacement] of Object.entries(first)) {
+    const original = translated(key, lang);
+    const suffix = original.slice(original.indexOf(lang === 'en' ? ' Selecting text directly' : '在图片上直接选字'));
+    assert.ok(suffix);
+    const expected = replacement + suffix;
+    assert.ok(html.includes(expected), `${lang} disclosure differs from app suffix`);
+    for (const control of ['Use Baidu to recognise text?', 'Agree and Turn On', 'Cancel', 'Baidu Terms of Service']) {
+      assert.ok(html.includes(translated(control, lang)), `${lang} ${control} differs from app`);
+    }
+  }
+  assert.match(html, /id="cloud-consent-cancel"/);
+  assert.match(html, /id="cloud-consent-turn-on"[^>]*data-default/);
+  assert.match(html, /id="cloud-consent-terms"/);
+  assert.doesNotMatch(html, /id="cloud-consent-(?:local|agree)"/);
+});
+
+test('issue 1250 fix1 Capture ask quoting and app panel wording', () => {
+  const html = readFileSync(new URL('../../design/prototypes/picsee-browser/states/capture-thumbnail.html', import.meta.url), 'utf8');
+  const catalogue = JSON.parse(readFileSync(new URL('../../App/Resources/Localizable.xcstrings', import.meta.url), 'utf8')).strings;
+  assert.match(html, /截图工具条用「识别文字」框选/);
+  assert.doesNotMatch(html, /『识别文字』/);
+  assert.ok(html.includes(catalogue['Recognise as Table'].localizations.en.stringUnit.value));
+  assert.doesNotMatch(html, /Recognise as Table Again/);
+  assert.ok(html.includes(catalogue['Recognised Text'].localizations.en.stringUnit.value));
+});
+
+test('issue 1250 fix1 consent selectors carry the catalogue controls in each language', () => {
+  const html = readFileSync(new URL('../../design/prototypes/picsee-browser/states/settings.html', import.meta.url), 'utf8');
+  const catalogue = JSON.parse(readFileSync(new URL('../../App/Resources/Localizable.xcstrings', import.meta.url), 'utf8')).strings;
+  const pairs = [
+    ['cloud-consent-title', 'Use Baidu to recognise text?'],
+    ['cloud-consent-turn-on', 'Agree and Turn On'],
+    ['cloud-consent-cancel', 'Cancel'],
+    ['cloud-consent-terms', 'Baidu Terms of Service'],
+  ];
+  for (const [id, key] of pairs) {
+    const zh = html.match(new RegExp(`id="${id}"[^>]*>([^<]*)<`))?.[1];
+    const en = html.match(new RegExp(`document\\.getElementById\\('${id}'\\)\\.textContent = '([^']*)'`))?.[1];
+    assert.equal(zh, catalogue[key].localizations['zh-Hans'].stringUnit.value, `${id} Chinese`);
+    assert.equal(en, catalogue[key].localizations.en.stringUnit.value, `${id} English`);
   }
 });

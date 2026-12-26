@@ -172,7 +172,7 @@ https://example.com/agenda</textarea>
   <div class="foot"><span id="panel-hint">可以修改后再拷贝</span><button type="button" class="btn" id="panel-table">按表格重新识别</button><button type="button" class="btn primary" id="panel-copy">拷贝</button></div>
 </div>
 <div class="consent-scrim" id="capture-consent-scrim" hidden><div class="consent-dialog" id="capture-consent" role="alertdialog" aria-labelledby="capture-consent-title" aria-describedby="capture-consent-copy">
-  <h2 id="capture-consent-title">截图也用百度识别文字？</h2><p id="capture-consent-copy">同意后，你在截图工具条用『识别文字』框选的区域会发送给百度，和查看器里一样。不同意时，截图只用本机识别。以后可以在设置里更改。</p>
+  <h2 id="capture-consent-title">截图也用百度识别文字？</h2><p id="capture-consent-copy">同意后，你在截图工具条用「识别文字」框选的区域会发送给百度，和查看器里一样。不同意时，截图只用本机识别。以后可以在设置里更改。</p>
   <div class="consent-actions"><button type="button" class="btn" id="capture-local-only">只用本机识别</button><button type="button" class="btn primary" id="capture-agree" data-default="true">同意并上传</button></div>
 </div></div>
 <script>
@@ -193,7 +193,7 @@ https://example.com/agenda</textarea>
   for (const e of document.querySelectorAll('.engine')) e.textContent = engine ? (en ? 'Baidu Cloud Recognition' : '百度云识别') : (en ? 'On-device Recognition' : '本机识别');
   if (reason && !engine) for (const e of document.querySelectorAll('[data-reason]')) { e.hidden = false; e.textContent = '· ' + reason[en ? 1 : 0]; }
   if (q.get('copied') === '0') $('notice-result').textContent = en ? `Recognised ${$('char-count').textContent} characters · Not copied` : `已识别 ${$('char-count').textContent} 个字符 · 未拷贝`;
-  else if (en) $('notice-result').textContent = `Copied ${$('char-count').textContent} characters`;
+  else if (en) $('notice-result').textContent = `Copied ${$('char-count').textContent} ${Number($('char-count').textContent) === 1 ? 'character' : 'characters'}`;
   if (en) {
     $('panel').classList.add('en');
     $('working-label').textContent = 'Recognising text…'; $('working-cancel').textContent = 'Cancel';
@@ -201,7 +201,7 @@ https://example.com/agenda</textarea>
     $('panel').setAttribute('aria-label', 'Recognised Text');
     $('panel').querySelector('.icon-only').setAttribute('aria-label', 'Close');
     $('panel').querySelector('.icon-only').title = 'Close';
-    $('panel-hint').textContent = 'You can edit before copying'; $('panel-table').textContent = 'Recognise as Table Again'; $('panel-copy').textContent = 'Copy';
+    $('panel-hint').textContent = 'You can edit before copying again'; $('panel-table').textContent = 'Recognise as Table'; $('panel-copy').textContent = 'Copy';
     $('notext-label').textContent = 'No text found · Clipboard unchanged';
     $('capture-consent-title').textContent = 'Use Baidu for Captures too?';
     $('capture-consent-copy').textContent = 'If you agree, the area you select with Recognise Text in the Capture Bar is sent to Baidu, as in the viewer. If you don’t, Captures use on-device recognition only. You can change this later in Settings.';

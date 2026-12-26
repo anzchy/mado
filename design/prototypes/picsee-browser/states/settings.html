@@ -27,7 +27,7 @@
     ?section=capture&scroll=cloud                         截图 scrolled to 云识别 (first-level group: the one switch for 识别文字 and 识别表格)
     ?section=capture&scroll=ocr                           截图 scrolled to 文字识别 (Baidu OCR, no keys saved: 测试 disabled with its hint)
     ?section=capture&scroll=ocr&capture=local             after refusing Capture upload, show the local-only row below the keys
-    ?section=capture&scroll=ocr&case=consent              first global Cloud Recognition consent, now naming Captures
+    ?section=capture&scroll=ocr&case=consent              first global Cloud Recognition consent, with the app disclosure extended to name Capture Bar selections
   Baidu OCR Test (#1184, spec #1183; owner 「先补状态稿」): Test sits on the saved-keys row left of 移除访问密钥, the result
   line below the keys row; ✓/⚠ come from the status rendering. No case shows a consent dialog (owner 「去掉，没同意就不发送」).
     ?section=capture&scroll=ocr&case=saved              keys saved, not tested
@@ -126,11 +126,12 @@
   #ocr-form [data-capture-local] { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 8px; min-width: 0; }
   #ocr-form [data-capture-local] > span { white-space: nowrap; }
   #ocr-form [data-capture-local] .btn { flex: none; white-space: nowrap; }
-  button:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
+  button:focus-visible, .cloud-consent a:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }
   .cloud-consent-scrim { position: absolute; z-index: 10; inset: 0; display: grid; place-items: center; background: var(--color-scrim); }
   .cloud-consent { width: 480px; padding: 20px 24px; border-radius: var(--radius-popover); background: var(--color-panel); box-shadow: var(--shadow-soft); }
   .cloud-consent h2 { margin: 0 0 12px; font-size: var(--font-size-title); }
   .cloud-consent p { margin: 0; font-size: var(--font-size-ui); line-height: 1.55; }
+  .cloud-consent a { display: inline-block; margin-top: 6px; color: var(--color-accent-text); font-size: var(--font-size-ui); text-decoration: underline; }
   .cloud-consent .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
   .cloud-consent .btn.primary { color: var(--color-on-accent); background: var(--color-accent-fill); border-color: transparent; }
   [hidden] { display: none !important; }
@@ -245,9 +246,10 @@
   </div>
 </div>
 <div class="cloud-consent-scrim" id="cloud-consent-scrim" hidden><div class="cloud-consent" id="cloud-consent" role="alertdialog" aria-labelledby="cloud-consent-title" aria-describedby="cloud-consent-copy">
-  <h2 id="cloud-consent-title">将图片发送给百度识别文字？</h2>
-  <p id="cloud-consent-copy">同意后，在查看器里使用「识别文字」的图片，以及在截图工具条用「识别文字」框选的区域都会发送给百度。图片会离开你的 Mac，由百度处理。你可以随时在设置里关闭云识别。</p>
-  <div class="actions"><button type="button" class="btn" id="cloud-consent-local">只用本机识别</button><button type="button" class="btn primary" id="cloud-consent-agree" data-default="true">同意并上传</button></div>
+  <h2 id="cloud-consent-title">要用百度识别文字吗？</h2>
+  <p id="cloud-consent-copy">只有你同意向这个服务主机上传并选择「识别文字」后，才会把你要识别的那张图片，或你在截图工具条用「识别文字」框选的区域，发送给百度。在图片上直接选字永远只用本机识别。上传适用百度服务条款。百度文字识别需要完成实名认证的百度账号，百度文档只列出中国大陆证件。百度保存图片的期限及在中国大陆以外能否使用，尚未确认。</p>
+  <a id="cloud-consent-terms" href="https://ai.baidu.com/ai-doc/REFERENCE/kk3dwjg7d" target="_blank" rel="noopener">百度服务条款</a>
+  <div class="actions"><button type="button" class="btn" id="cloud-consent-cancel">取消</button><button type="button" class="btn primary" id="cloud-consent-turn-on" data-default="true">同意并打开</button></div>
 </div></div>
 <script>
 // Static state page. ?section= selects a sidebar section, ?bar=off applies to 截图 (?scroll= is applied by the last script), ?theme=dark switches tokens. Buttons do nothing.
@@ -318,10 +320,11 @@ function ocrTestForm(c, lang, capture) {
   if (q.get('section') === 'capture' && q.get('scroll') === 'ocr' && q.get('case') === 'consent') {
     document.getElementById('cloud-consent-scrim').hidden = false;
     if (q.get('lang') === 'en') {
-      document.getElementById('cloud-consent-title').textContent = 'Use Baidu to Recognise Text?';
-      document.getElementById('cloud-consent-copy').textContent = 'If you agree, images you choose to recognise in the viewer and areas you select with Recognise Text in Captures from the Capture Bar are sent to Baidu. The images leave your Mac and are processed by Baidu. You can turn off Cloud Recognition in Settings at any time.';
-      document.getElementById('cloud-consent-local').textContent = 'On-device Only';
-      document.getElementById('cloud-consent-agree').textContent = 'Agree and Upload';
+      document.getElementById('cloud-consent-title').textContent = 'Use Baidu to recognise text?';
+      document.getElementById('cloud-consent-copy').textContent = 'Only the image you ask to recognise, or the area you select with Recognise Text in the Capture Bar, is sent to Baidu after you agree for this service host and choose Recognise Text. Selecting text directly on an image always uses on-device recognition only. Baidu’s terms apply. Baidu text recognition needs a Baidu account with real-name verification; its documentation lists only mainland Chinese ID documents. How long Baidu keeps images and whether its service works outside mainland China are unconfirmed.';
+      document.getElementById('cloud-consent-terms').textContent = 'Baidu Terms of Service';
+      document.getElementById('cloud-consent-cancel').textContent = 'Cancel';
+      document.getElementById('cloud-consent-turn-on').textContent = 'Agree and Turn On';
     }
   }
 })();
