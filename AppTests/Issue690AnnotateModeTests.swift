@@ -766,61 +766,64 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
         #expect(!strip.button(.undo).isEnabled && strip.button(.redo).isEnabled)
     }
 
+    // #1222: page 39's top bar gave way to the 存储 Result HUD in Annotate Mode (the viewer keeps its top bar). The clock
+    // is #1221's hand clock, so the HUD's 3 s never run out under a slow host.
     @Test(.timeLimit(.minutes(3))) func issue690SaveShowsConfirmationAndStays() async throws {
         let context = try await Issue690Context(size: page39Size)
         defer { context.close() }
         let controller = try await context.open(fakeUI: false)
+        controller.annotateFeedbackClock = Issue1221Clock()
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         try context.perform("annotate.save.menu")
-        try await waitUntil("saved with the confirmation", timeout: .seconds(60)) {
-            !context.views(AnnotateSaveConfirmationView.self).isEmpty
+        try await waitUntil("saved with the Result HUD", timeout: .seconds(60)) {
+            controller.annotateViews.resultHUD?.kind == .saved
         }
         #expect(context.exists("a-annotated.png"))
-        let confirmation = try #require(context.views(AnnotateSaveConfirmationView.self).first)
-        let frame = context.topLeft(confirmation)
-        #expect(frame.height == 36 && abs(frame.minY - 12) <= 1 && abs(frame.midX - 608) <= 1, "\(frame)")
-        #expect(confirmation.messageField.stringValue.contains("a-annotated.png"))
+        let hud = try #require(controller.annotateViews.resultHUD)
+        let frame = context.topLeft(hud)
+        #expect(abs(frame.midY - 400) <= 1 && abs(frame.midX - 608) <= 1, "\(frame)")
+        #expect(hud.nameField?.stringValue == "a-annotated.png")
+        #expect(context.views(AnnotateSaveConfirmationView.self).isEmpty, "no top bar in Annotate Mode")
         #expect(controller.session.isAnnotating)
         try #require(controller.window).setContentSize(NSSize(width: 1440, height: 900))
-        #expect(abs(context.topLeft(confirmation).midX - 688) <= 1, "\(context.topLeft(confirmation))")
+        context.content.layoutSubtreeIfNeeded()
+        #expect(abs(context.topLeft(hud).midX - 688) <= 1 && abs(context.topLeft(hud).midY - 450) <= 1,
+                "\(context.topLeft(hud))")
     }
 
     @Test(.timeLimit(.minutes(3))) func issue690SecondSaveReplacesConfirmation() async throws {
         let context = try await Issue690Context(size: page39Size)
         defer { context.close() }
         let controller = try await context.open(fakeUI: false)
+        controller.annotateFeedbackClock = Issue1221Clock()
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         controller.saveAnnotatedCopy()
-        try await waitUntil("first confirmation", timeout: .seconds(60)) {
-            !context.views(AnnotateSaveConfirmationView.self).isEmpty
-        }
+        try await waitUntil("first HUD", timeout: .seconds(60)) { controller.annotateViews.resultHUD?.kind == .saved }
         try context.drag(from: CGPoint(x: 600, y: 200), to: CGPoint(x: 700, y: 300))
-        #expect(context.views(AnnotateSaveConfirmationView.self).isEmpty, "a new mark dismisses the confirmation")
+        #expect(controller.annotateViews.resultHUD == nil && context.views(AnnotateResultHUD.self).isEmpty,
+                "a new mark removes the save HUD")
         controller.saveAnnotatedCopy()
-        try await waitUntil("second confirmation", timeout: .seconds(60)) {
-            !context.views(AnnotateSaveConfirmationView.self).isEmpty
-        }
+        try await waitUntil("second HUD", timeout: .seconds(60)) { controller.annotateViews.resultHUD?.kind == .saved }
         #expect(context.exists("a-annotated-2.png"))
-        let confirmations = context.views(AnnotateSaveConfirmationView.self)
-        #expect(confirmations.count == 1)
-        #expect(confirmations.first?.messageField.stringValue.contains("a-annotated-2.png") == true)
+        let huds = context.views(AnnotateResultHUD.self)
+        #expect(huds.count == 1)
+        #expect(huds.first?.nameField?.stringValue == "a-annotated-2.png")
     }
 
     @Test(.timeLimit(.minutes(3))) func issue690RevealReceivesSavedURL() async throws {
         let context = try await Issue690Context(size: page39Size, existing: ["a-annotated.png"])
         defer { context.close() }
         let controller = try await context.open(fakeUI: false)
+        controller.annotateFeedbackClock = Issue1221Clock()
         var revealed: [URL] = []
         controller.annotateRevealInFinder = { revealed.append($0) }
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         controller.saveAnnotatedCopy()
-        try await waitUntil("confirmation", timeout: .seconds(60)) {
-            !context.views(AnnotateSaveConfirmationView.self).isEmpty
-        }
-        try #require(context.views(AnnotateSaveConfirmationView.self).first).revealButton.performClick(nil)
+        try await waitUntil("Result HUD", timeout: .seconds(60)) { controller.annotateViews.resultHUD?.kind == .saved }
+        try #require(controller.annotateViews.resultHUD?.finderButton).performClick(nil)
         let expected = context.file("a-annotated-2.png").resolvingSymlinksInPath()
         #expect(revealed.map { $0.resolvingSymlinksInPath() } == [expected])
         #expect(context.exists("a-annotated-2.png"))
@@ -830,23 +833,17 @@ func issue690CatalogValue(_ key: String, _ language: String) throws -> String {
         let context = try await Issue690Context(size: page39Size)
         defer { context.close() }
         let controller = try await context.open(fakeUI: false)
+        controller.annotateFeedbackClock = Issue1221Clock()
         controller.enterAnnotateMode()
         try context.drag(from: CGPoint(x: 400, y: 200), to: CGPoint(x: 500, y: 300))
         controller.saveAnnotatedCopy()
-        try await waitUntil("confirmation", timeout: .seconds(60)) {
-            !context.views(AnnotateSaveConfirmationView.self).isEmpty
-        }
-        try #require(context.views(AnnotateSaveConfirmationView.self).first).closeButton.performClick(nil)
-        #expect(context.views(AnnotateSaveConfirmationView.self).isEmpty)
+        try await waitUntil("Result HUD", timeout: .seconds(60)) { controller.annotateViews.resultHUD?.kind == .saved }
         #expect(controller.session.isAnnotating)
-        try context.drag(from: CGPoint(x: 600, y: 200), to: CGPoint(x: 700, y: 300))
-        controller.saveAnnotatedCopy()
-        try await waitUntil("confirmation again", timeout: .seconds(60)) {
-            !context.views(AnnotateSaveConfirmationView.self).isEmpty
-        }
         try context.strip().button(.done).performClick(nil)
         #expect(!controller.session.isAnnotating)
-        #expect(context.views(AnnotateSaveConfirmationView.self).isEmpty, "the confirmation never outlives the mode")
+        #expect(controller.annotateViews.resultHUD == nil && context.views(AnnotateResultHUD.self).isEmpty,
+                "the save HUD never outlives the mode when nothing was saved on leaving")
+        #expect(context.views(AnnotateSaveConfirmationView.self).isEmpty)
     }
 
     /// #1065 replaces page 39's in-window sheet with the one native departure alert.
