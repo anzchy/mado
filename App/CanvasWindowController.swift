@@ -116,6 +116,9 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     var sidebarBrowserOverride: SidebarFolderBrowser?
     /// Tests swap the folder lister; the controller still builds and observes its own coordinators.
     var folderScanningOverride: (any FolderScanning)?
+    /// #1222 fix1b (tests only; nil in production): awaited inside an input open's probe, after the open noted the
+    /// navigation and the load it started from, so a test can browse while the probe is still out.
+    var inputProbeHold: (@Sendable (URL) async -> Void)?
     /// #600: tests watch each folder-open task start, scan, finish or get rejected. Nil in production; never logged.
     var folderOpenLifecycleObserver: (@MainActor (FolderOpenLifecycleEvent) -> Void)?
     private var folderOpenTaskCount = 0
@@ -2739,8 +2742,12 @@ extension CanvasWindowController: ViewerInputHost {
                 }
                 let scale = window?.backingScaleFactor ?? 1
                 let maximum = max(1, Int(ceil(max(canvas.bounds.width, canvas.bounds.height) * scale)))
+                let hold = inputProbeHold
                 let admission = ViewerInputAdmission(access: services.files, pipeline: pipeline,
-                    maximumPixelSize: maximum, rootCovering: { await services.files.rootCovering($0) })
+                    maximumPixelSize: maximum, rootCovering: { url in
+                        await hold?(url)
+                        return await services.files.rootCovering(url)
+                    })
                 await session.openInput(input, operation: operation, admission: admission, host: self)
                 if operation.isCurrent { annotateOnShowInputEnded() }
             } catch { if operation.isCurrent { showAccessError(error); annotateOnShowInputEnded() } }
