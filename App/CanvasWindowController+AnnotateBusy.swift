@@ -59,9 +59,11 @@ import MadoMacUI
     var awaitingImage: UUID?
     /// fix1 F1: the window's input request when the leave went on; another open request ends it, and the HUD with it.
     var request: AccessOperation?
-    /// fix1 F1: the first load generation started under `request`: the image the HUD belongs to. Another load after it
-    /// (the request superseded, the same file opened again, the window cleared) drops the HUD.
+    /// fix1 F1, fix1b: the load the request's own open started (claimed in `annotateInputImageOpens`): the image the
+    /// HUD belongs to. Any other load first (browsing, another open), or after it, drops the HUD.
     var claimed: UUID?
+    /// fix1b: the File Preview Set shown when the leave went on; a step in it is browsing, not the request's open.
+    var setAtLeave: FilePreviewSet?
     /// The document the HUD reported; any change to it removes the HUD (Annotate Mode only).
     var revision: Int?
     var observers: [NSObjectProtocol] = []
@@ -281,7 +283,10 @@ extension CanvasWindowController {
         removeAnnotateResultHUD()
         let life = AnnotateSavedHUDLife(url: url, placement: placement)
         life.awaitingImage = awaiting
-        if awaiting != nil { life.request = request }
+        if awaiting != nil {
+            life.request = request
+            life.setAtLeave = session.filePreviewSet
+        }
         annotateViews.savedLife = life
         annotateViews.resultHUDTimer = annotateFeedbackClock.after(AnnotateResultHUD.Kind.saved.lifetime) {
             [weak self, weak life] in
@@ -356,17 +361,29 @@ extension CanvasWindowController {
         guard let left = life.awaitingImage else { return .show }
         guard session.mode == .viewing, session.annotateMode == nil else { return .drop }
         let generation = session.imageLoader.generation
-        // Nothing has loaded since the leave: nothing to show yet (an open still in its probe, or none at all).
-        if life.claimed == nil, generation == left { return .wait }
-        // A load after the leave belongs to the request only while no other open request has begun.
-        guard life.request?.isCurrent != false else { return .drop }
-        if life.claimed == nil { life.claimed = generation }
-        guard generation == life.claimed else { return .drop }
+        // fix1b: until the request's own open claims its load, nothing loaded means wait (its probe is out, or it ends
+        // without an image and the 3 s drop it), and anything that loaded came from elsewhere: browsing, another open.
+        guard let claimed = life.claimed else { return generation == left ? .wait : .drop }
+        guard life.request?.isCurrent != false, generation == claimed else { return .drop }
         switch session.imageStatus {
         case .showing: return session.imageLoader.fileURL != nil ? .show : .wait
         case .loading, .readingFolder, .detailLimited: return .wait
         default: return .drop
         }
+    }
+
+    /// fix1b: an input open starts its image's load here (synchronously, through `open`). A held-back HUD claims that
+    /// load only for the request's own open: the request still current, nothing else loaded since the leave, and not
+    /// a step in the File Preview Set shown then. Any other input load first drops the HUD.
+    func annotateInputImageOpens(_ open: () -> Void) {
+        guard let life = annotateViews.savedLife, let left = life.awaitingImage, life.claimed == nil else { return open() }
+        let stepped = session.filePreviewSet.map { set in
+            set.members == life.setAtLeave?.members && set.index != life.setAtLeave?.index
+        } ?? false
+        let own = life.request?.isCurrent != false && session.imageLoader.generation == left && !stepped
+        open()
+        if own, session.imageLoader.generation != left { life.claimed = session.imageLoader.generation }
+        else { removeAnnotateResultHUD() }
     }
 
     /// S22, S23: the viewer HUD goes with its image (another file or load), the Grid, Annotate Mode and the window.

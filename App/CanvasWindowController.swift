@@ -2755,7 +2755,9 @@ extension CanvasWindowController: ViewerInputHost {
     }
     private func endInput() { inputIntent.invalidate(); session.endFilePreviewSet() }
     func openInputImage(_ url: URL, accessRequest: AccessRequest?) {
-        open(url, accessRequest: accessRequest)
+        // #1222 fix1b: a save HUD held back for the request the leave let go on claims this load only if it is that
+        // request's own open.
+        annotateInputImageOpens { open(url, accessRequest: accessRequest) }
     }
     func showInputNotice(_ notice: ViewerInputNotice) { showInputMessage(notice) }
     func promptForInputFolder(_ folder: URL) { promptForFolder(folder, currentImage: nil, direction: .next) }
