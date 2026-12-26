@@ -17,6 +17,9 @@ const invalidate = () => {
   for (const file of [pointer, publicReport, guardianLCOV]) if (existsSync(file)) unlinkSync(file);
 };
 
+// #1258 stub (Stub-For: i1258-WI-2): one shard per part of the full run, then both evaluated. No behaviour yet.
+export function exportLocalShard() { return 0; }
+
 export function runLocal({ out, notBefore, reuse = false }) {
   let state;
   if (reuse) {
@@ -56,6 +59,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (args.length === 1 && args[0] === '--reuse') process.exitCode = runLocal({ reuse: true });
     else if (args.length === 4 && args[0] === '--out' && args[2] === '--not-before') {
       process.exitCode = runLocal({ out: path.resolve(args[1]), notBefore: Number(args[3]) });
+    } else if (args.length === 6 && args[0] === '--out' && args[2] === '--shard' && args[4] === '--not-before') {
+      process.exitCode = exportLocalShard();
+    } else if (args.length === 3 && args[0] === '--out' && args[2] === '--evaluate') {
+      process.exitCode = 0;
     } else throw new Error('usage: package-coverage-local.mjs --out <absolute path> --not-before <unix seconds> | --reuse');
   } catch (error) {
     process.stderr.write(`package-coverage-local: ${error.message}\n`);

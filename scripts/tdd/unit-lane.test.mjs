@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { UNIT_LIMITS } from './unit-lane.mjs';
 import { coverageAtomicSwiftArgs, coverageAtomicScratchPath } from '../ci/coverage-atomic.mjs';
-import { root, launcher, lock, alive, delay, fixture, run } from './unit-lane.helpers.mjs';
+import { root, launcher, lock, alive, delay, fixture, run, coverageFixture } from './unit-lane.helpers.mjs';
 import { UNIT_PARTS, partSkip, partArgs, checkUnitParts } from './unit-locked.mjs';
 
 // #1172: the unit-lane family is this file (launcher status, coverage, hang and drain cases), unit-lane-queue.test.mjs (the
@@ -131,6 +131,75 @@ test('coverage rejection has a distinct status after the Swift tests pass', t =>
   assert.match(r.stdout, /Test run with 7 tests/); assert.match(r.stdout, /Test run with 3 tests/);
   assert.match(r.stdout, /Coverage gate: FAIL/);
   assert.match(r.stderr, /coverage verification failed after Swift tests passed/i);
+});
+
+// #1258 WI-2: the real local coverage scripts export one shard per part and evaluate their merge, like CI.
+const shardMeta = (out, shard) => JSON.parse(text(path.join(out, 'coverage', shard, 'metadata.json')) || '{}');
+const pointerFile = f => path.join(f.dir, 'coverage/local-unit-current.json');
+function staleProfile(f) {
+  const codecov = path.join(f.dir, coverageAtomicScratchPath, 'arm64-apple-macosx/debug/codecov');
+  fs.mkdirSync(codecov, { recursive: true }); fs.writeFileSync(path.join(codecov, 'default.profdata'), 'left over');
+}
+
+test('local coverage exports one shard per part and a gap in one part is covered by the other', t => {
+  const f = coverageFixture(t); staleProfile(f);
+  f.env.HITS_NONUI = JSON.stringify({ MadoMacUI: 0 }); f.env.HITS_MACUI = JSON.stringify({ MadoCore: 0, MadoInfrastructure: 0 });
+  const r = run(f, { verifyCoverage: true });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /Coverage gate: PASS/);
+  // Each part starts without a profile: the left-over one and the non-UI part's are both cleared first.
+  assert.deepEqual(text(f.env.PROFILES).trim().split('\n'), ['non-ui false', 'macui false']);
+  const out = captures(f)[0], [nonUi, macUi] = ['non-ui', 'macui'].map(shard => shardMeta(out, shard));
+  assert.deepEqual([nonUi.shard, macUi.shard], ['non-ui', 'macui']);
+  assert.deepEqual([nonUi.commit, macUi.commit], [f.sha, f.sha]);
+  assert.match(String(nonUi.runId), /^[1-9]\d*$/); assert.equal(macUi.runId, nonUi.runId);
+  const pointer = JSON.parse(text(pointerFile(f)) || '{}');
+  assert.deepEqual(pointer, { input: path.join(out, 'coverage'), commit: f.sha, runId: nonUi.runId, attempt: 1 });
+  assert.match(text(path.join(f.dir, 'coverage/package-report.md')), /Coverage gate: PASS/);
+  const reuse = f.local(['--reuse']);
+  assert.equal(reuse.status, 0, reuse.stderr); assert.match(reuse.stdout, /Coverage gate: PASS/);
+});
+
+test('local coverage fails for a gap in both parts, a stale part profile, or a missing or foreign shard', t => {
+  const both = coverageFixture(t);
+  both.env.HITS_NONUI = both.env.HITS_MACUI = JSON.stringify({ MadoCore: 0 });
+  const gap = run(both, { verifyCoverage: true });
+  assert.equal(gap.status, 65, gap.stderr); assert.match(gap.stdout, /Coverage gate: FAIL/);
+  assert.equal(fs.existsSync(pointerFile(both)), false, 'no pointer to a failing evaluation');
+  assert.equal(both.local(['--reuse']).status, 1);
+
+  const stale = coverageFixture(t); stale.env.STALE_MACUI = '1';
+  const old = run(stale, { verifyCoverage: true });
+  assert.equal(old.status, 65, old.stderr); assert.match(old.stderr, /profile is stale/);
+  assert.equal(fs.existsSync(path.join(captures(stale)[0], 'coverage/non-ui/metadata.json')), true, 'the non-UI shard was exported');
+  assert.equal(fs.existsSync(pointerFile(stale)), false);
+
+  const f = coverageFixture(t);
+  assert.equal(run(f, { verifyCoverage: true }).status, 0);
+  const out = captures(f)[0], macui = path.join(out, 'coverage/macui/metadata.json'), saved = text(macui);
+  const foreign = (edit, pattern) => {
+    fs.writeFileSync(macui, JSON.stringify(edit(JSON.parse(saved))));
+    const r = f.local(['--out', out, '--evaluate']);
+    assert.equal(r.status, 1, r.stdout); assert.match(r.stderr, pattern);
+    assert.equal(fs.existsSync(pointerFile(f)), false, `${pattern}: pointer invalidated`);
+  };
+  foreign(meta => ({ ...meta, runId: String(Number(meta.runId) + 1) }), /macui run provenance mismatch/);
+  foreign(meta => ({ ...meta, commit: 'b'.repeat(40) }), /macui commit provenance mismatch/);
+  fs.rmSync(path.join(out, 'coverage/macui'), { recursive: true });
+  const missing = f.local(['--out', out, '--evaluate']);
+  assert.equal(missing.status, 1); assert.match(missing.stderr, /macui artifact missing/);
+});
+
+test('local coverage takes the MacUI shard only after the non-UI shard of the same run', t => {
+  const f = coverageFixture(t), out = path.join(f.dir, '.build/unit-watchdog/run-direct');
+  fs.mkdirSync(out, { recursive: true });
+  const first = f.local(['--out', out, '--shard', 'macui', '--not-before', '1']);
+  assert.equal(first.status, 1); assert.match(first.stderr, /export the non-ui shard first/);
+  for (const [bad, pattern] of [[['--out', out, '--shard', 'all', '--not-before', '1'], /unknown shard: all/],
+    [['--out', out, '--shard', 'non-ui'], /usage/], [['--evaluate'], /usage/]]) {
+    const r = f.local(bad);
+    assert.equal(r.status, 1, bad.join(' ')); assert.match(r.stderr, pattern, bad.join(' '));
+  }
 });
 
 test('hung detached helper exits 124, keeps diagnostics and releases the lock', async t => {

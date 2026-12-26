@@ -63,3 +63,58 @@ export function run(f, extra = {}) {
   if (stderrFile) result.stderr = fs.readFileSync(stderrFile, 'utf8');
   return result;
 }
+
+// #1258 WI-2: the real clear, local, export and evaluate scripts in the fixture, with a fake Package that has the four
+// source modules and fake swift build/test, xcodebuild and xcrun llvm-cov. `swift test` writes the part's profile (its
+// content is the shard name); llvm-cov export emits LCOV whose hits come from HITS_NONUI / HITS_MACUI ({module: hits}).
+export const coverageModules = ['MadoCore', 'MadoApplication', 'MadoInfrastructure', 'MadoMacUI'];
+const coverageSource = module => module === 'MadoInfrastructure'
+  ? ['Packages/MadoKit/Sources/MadoInfrastructure/Images/ImageSourceHeader.swift', 'func header() {\n  while false { break }\n  // end chunk\n  throw ImageDecodeError.unreadableImage\n}\n']
+  : [`Packages/MadoKit/Sources/${module}/A.swift`, `func ${module}() {}\n`];
+export function coverageFixture(t) {
+  const f = fixture(t);
+  for (const name of ['package-coverage-clear.mjs', 'package-coverage-local.mjs', 'package-coverage-export.mjs', 'package-coverage.mjs'])
+    fs.copyFileSync(path.join(root, 'scripts/ci', name), path.join(f.dir, 'scripts/ci', name));
+  fs.writeFileSync(path.join(f.dir, 'scripts/ci/package-coverage-exceptions.json'), '[]\n');
+  fs.writeFileSync(path.join(f.dir, 'scripts/ci/package-coverage-function-exceptions.json'), '[]\n');
+  const sources = Object.fromEntries(coverageModules.map(module => coverageSource(module)));
+  for (const [file, contents] of Object.entries(sources)) {
+    fs.mkdirSync(path.dirname(path.join(f.dir, file)), { recursive: true }); fs.writeFileSync(path.join(f.dir, file), contents);
+  }
+  const bin = path.join(f.dir, 'bin');
+  fs.renameSync(path.join(bin, 'swift'), path.join(bin, 'swift-test'));
+  fs.writeFileSync(path.join(bin, 'swift'), `#!${process.execPath}
+const fs=require('node:fs'), path=require('node:path'), cp=require('node:child_process');
+const a=process.argv.slice(2), scratch=a[a.indexOf('--scratch-path')+1];
+const debug=path.join(path.resolve(process.cwd(),scratch),'arm64-apple-macosx/debug'), profile=path.join(debug,'codecov/default.profdata');
+if(a[0]==='build'){console.log(debug);process.exit(0);}
+const part=a.includes('--no-parallel')?'macui':'non-ui';
+fs.appendFileSync(process.env.PROFILES,part+' '+fs.existsSync(profile)+'\\n');
+fs.mkdirSync(path.dirname(profile),{recursive:true});fs.writeFileSync(profile,part);
+if(process.env['STALE_'+part.replace('-','').toUpperCase()])fs.utimesSync(profile,new Date(946684800000),new Date(946684800000));
+const exe=path.join(debug,'MadoKitPackageTests.xctest/Contents/MacOS/MadoKitPackageTests');
+fs.mkdirSync(path.dirname(exe),{recursive:true});fs.writeFileSync(exe,'binary');
+const r=cp.spawnSync(path.join(__dirname,'swift-test'),a,{stdio:'inherit'});process.exit(r.status??1);
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'xcodebuild'), `#!${process.execPath}\nconsole.log('Xcode 26.6\\nBuild version 17F113');\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'xcrun'), `#!${process.execPath}
+const fs=require('node:fs'), a=process.argv.slice(2), sources=${JSON.stringify(sources)};
+if(a[0]==='swift'){console.log('Swift 6.3.3');process.exit(0);}
+if(a[0]==='llvm-cov'&&a[1]==='--version'){console.log('LLVM 21');process.exit(0);}
+if(a[0]!=='llvm-cov'||a[1]!=='export')process.exit(64);
+const shard=fs.readFileSync(a[a.indexOf('-instr-profile')+1],'utf8'), hits=JSON.parse(process.env['HITS_'+shard.replace('-','').toUpperCase()]||'{}');
+process.stdout.write(Object.keys(sources).map(file=>{const m=file.split('/')[3], n=hits[m]??1;
+ const da=['DA:1,'+n].concat(m==='MadoInfrastructure'?['DA:4,'+n]:[]);
+ return ['SF:'+file,'FN:1,'+m+'.fn','FNDA:'+n+','+m+'.fn','FNF:1','FNH:'+(n>0?1:0)].concat(da,['LF:'+da.length,'LH:'+(n>0?da.length:0),'end_of_record']).join('\\n')+'\\n';}).join(''));
+`, { mode: 0o755 });
+  f.env.PROFILES = path.join(f.dir, 'profiles');
+  const git = args => spawnSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@invalid', '-c', 'commit.gpgsign=false', ...args],
+    { cwd: f.dir, env: f.env, encoding: 'utf8' });
+  for (const args of [['init', '-q'], ['add', '.'], ['commit', '-q', '-m', 'fixture']]) {
+    const r = git(args); if (r.status !== 0) throw new Error(`fixture git ${args[0]}: ${r.stderr}`);
+  }
+  f.sha = git(['rev-parse', 'HEAD']).stdout.trim();
+  f.local = args => spawnSync(process.execPath, [path.join(f.dir, 'scripts/ci/package-coverage-local.mjs'), ...args],
+    { cwd: f.dir, env: f.env, encoding: 'utf8', timeout: 60_000 });
+  return f;
+}
