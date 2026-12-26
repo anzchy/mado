@@ -49,3 +49,12 @@ The Baidu account notes (real-name verification, mainland Chinese ID documents o
 Owner decision 2026-11-28: 「修订 ADR-0019，说明移到帮助站」, with this text confirmed as written.
 
 Consequence: a release must not ship before the help pages are live (#887/#888). The #889 link check, once built, gates release on it; until then the ledger limitation for EXT-04 and EXT-06 states that the check does not exist yet.
+
+## Amendment 2026-12-26: Recognise Text from the Capture Bar
+
+Until now Recognise Text from the Capture Bar used On-device Recognition only. The owner decided it follows the same rule as the viewer ([grilling record](../plans/20261226-capture-cloud-text-grilling.md)): with the switch on, consent given, keys saved and a network, the selected region goes to Baidu; otherwise On-device Recognition is used and the result says so.
+
+- **One extra notice.** Someone who had already agreed to Baidu uploads is told once, before the first region is uploaded, that Captures are now included. Declining keeps Captures on the Mac and leaves the viewer's consent as it is; Settings then offers a way to allow it. Consent is still given per service host; this notice exists because Captures were never uploaded before, not because the host changed. Someone who had never agreed sees the full consent dialog, which names Captures too, and one answer covers both places.
+- **Mado uploads, not the Capture helper.** The helper still has no network entitlement and cannot read the keys. Giving it both was rejected: a second process with network and key access, for no gain to the user except not starting Mado.
+- **A separate switch or a separate command for Captures** was rejected: the same command would then behave differently in two places.
+- Selecting text on an image and Recognise Text Only from a table result stay On-device.
