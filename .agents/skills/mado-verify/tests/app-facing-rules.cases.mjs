@@ -90,6 +90,25 @@ test('D06 policy at two commits: exact legacy declaration and renamed skill dire
   assert.equal(decide(historical, ['App/View.swift']).mustRun, true);
 });
 
+test('i1207 shallow missing rules is uncertain while two present ends retain the decision', t => {
+  const source = repo(t, rules(prefix('App/')), null, { baseLegacy: legacyPath, headLegacy: legacyPath });
+  // A shallow clone cannot prove whether the missing file was never introduced.
+  const bare = path.join(os.tmpdir(), `i1207-shallow-${process.pid}-${Date.now()}`);
+  t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
+  const cloned = spawnSync('git', ['clone', '-q', '--depth', '1', `file://${source.worktree}`, bare], { encoding: 'utf8' });
+  assert.equal(cloned.status, 0, cloned.stderr);
+  const head = git(bare, 'rev-parse', 'HEAD');
+  assert.equal(git(bare, 'rev-parse', '--is-shallow-repository'), 'true');
+  assert.match(appFacingAtCommits({ worktree: bare, mergeBase: head, head, paths: ['docs/note.md'] }).reason, /shallow/i);
+  assert.equal(appFacingAtCommits({ worktree: bare, mergeBase: head, head, paths: ['docs/note.md'] }).mustRun, true);
+  const present = repo(t, rules(prefix('App/')), rules(prefix('App/')));
+  const clone2 = `${bare}-present`;
+  t.after(() => fs.rmSync(clone2, { recursive: true, force: true }));
+  assert.equal(spawnSync('git', ['clone', '-q', '--depth', '1', `file://${present.worktree}`, clone2]).status, 0);
+  const tip = git(clone2, 'rev-parse', 'HEAD');
+  assert.equal(appFacingAtCommits({ worktree: clone2, mergeBase: tip, head: tip, paths: ['docs/note.md'] }).mustRun, false);
+});
+
 test('i1211 FIX1 F1 executable legacy policy', t => {
   const executable = repo(t, undefined, undefined, { baseLegacy: legacyPath, headLegacy: legacyPath, legacyMode: 0o755 });
   assert.match(git(executable.worktree, 'ls-tree', executable.head, legacyPath), /^100755 blob /);

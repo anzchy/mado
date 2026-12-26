@@ -51,6 +51,10 @@ function validateRules(data) {
 function rulesAt(worktree, commit) {
   const blob = blobOrNull(worktree, commit, RULES_PATH);
   if (blob !== null) return validateRules(JSON.parse(blob));
+  // A shallow boundary hides earlier introduction and deletion of this file.
+  // A missing blob therefore cannot prove that the legacy declaration applies.
+  if (git(worktree, ['rev-parse', '--is-shallow-repository']).trim() === 'true')
+    throw new Error('shallow history cannot prove legacy App-facing policy');
   // A deleted declarative file is never a valid legacy policy, even if a script
   // still contains the old line. This also covers add-then-delete in one range.
   if (git(worktree, ['log', '--full-history', '-1', '--format=%H', commit, '--', RULES_PATH]).trim())
