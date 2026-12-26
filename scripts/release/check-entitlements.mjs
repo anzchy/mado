@@ -10,7 +10,8 @@
  * shared with the Capture helper as exactly `["GRT84NAK4T.io.github.anzchy.mado.capture"]` (ADR-0022).
  * Debug: the same, plus Xcode's development-signing `get-task-allow = true` if present.
  * The embedded Capture helper (Contents/Library/LoginItems/MadoCaptureHelper.app, required in Release) is checked
- * against its own exact set: see checkHelperEntitlements (#861).
+ * against its own exact set: see checkHelperEntitlements (#861). So is each copy of the text recognition service (the app's
+ * and the helper's, both required in Release): exactly the sandbox, see checkServiceEntitlements (#1107).
  */
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -36,8 +37,12 @@ const HELPER_FLAGS = [
 ];
 // Where the Release build embeds the helper (check-package.mjs's layout).
 export const HELPER_PATH = "Contents/Library/LoginItems/MadoCaptureHelper.app";
-// The text recognition service (#1107, ADR-0024): one copy in the app, one in the helper.
-export const SERVICE_PATHS = [];
+// The text recognition service (#1107, ADR-0024): one copy in the app, one in the helper; both required in Release.
+export const SERVICE_PATHS = [
+  "Contents/XPCServices/MadoTextRecognitionService.xpc",
+  `${HELPER_PATH}/Contents/XPCServices/MadoTextRecognitionService.xpc`,
+];
+const SERVICE_FLAGS = ["com.apple.security.app-sandbox"];
 
 /** Minimal XML property-list reader: dict, array, key, string, integer, real, true, false. */
 export function parsePlistXml(xml) {
@@ -164,9 +169,29 @@ export function checkHelperEntitlements(entitlements, { configuration } = {}) {
   return problems.map((problem) => `Capture helper: ${problem}`);
 }
 
-/** The text recognition service's entitlements (#1107): stub. */
+/**
+ * One copy of the text recognition service (App/TextRecognitionService/TextRecognitionService.entitlements, #1107,
+ * ADR-0024): exactly the sandbox, true; no network, no files, no App Group. Debug may add `get-task-allow = true`.
+ * Each message starts with the copy's path.
+ */
 export function checkServiceEntitlements(entitlements, { configuration, path } = {}) {
-  return [];
+  if (configuration !== "release" && configuration !== "debug") {
+    throw new Error(`configuration must be release or debug, not ${configuration}`);
+  }
+  const problems = [];
+  const allowed = new Set(SERVICE_FLAGS);
+  if (configuration === "debug" && GET_TASK_ALLOW in entitlements) {
+    allowed.add(GET_TASK_ALLOW);
+    if (entitlements[GET_TASK_ALLOW] !== true) problems.push(`${GET_TASK_ALLOW} must be true when present in debug`);
+  }
+  for (const key of Object.keys(entitlements).sort()) {
+    if (!allowed.has(key)) problems.push(`unexpected entitlement ${key}`);
+  }
+  for (const key of SERVICE_FLAGS) {
+    if (!(key in entitlements)) problems.push(`missing entitlement ${key}`);
+    else if (entitlements[key] !== true) problems.push(`${key} must be true, found ${JSON.stringify(entitlements[key])}`);
+  }
+  return problems.map((problem) => `${path}: ${problem}`);
 }
 
 function signedEntitlements(bundle) {
@@ -204,10 +229,26 @@ function main(argv) {
   } else if (configuration === "release") {
     problems.push(`missing Capture helper ${HELPER_PATH}`);
   }
+  // Each copy of the text recognition service is signed with its own entitlements (#1107); Release must contain both.
+  const servicesChecked = [];
+  for (const path of SERVICE_PATHS) {
+    if (!existsSync(join(app, path))) {
+      if (configuration === "release") problems.push(`missing text recognition service ${path}`);
+      continue;
+    }
+    const serviceEntitlements = signedEntitlements(join(app, path));
+    for (const key of Object.keys(serviceEntitlements).sort()) {
+      process.stdout.write(`${path}: ${key} = ${JSON.stringify(serviceEntitlements[key])}\n`);
+    }
+    const serviceProblems = checkServiceEntitlements(serviceEntitlements, { configuration, path });
+    problems.push(...serviceProblems);
+    if (!serviceProblems.length) servicesChecked.push(path);
+  }
   for (const problem of problems) process.stderr.write(`FAIL ${problem}\n`);
   if (problems.length) return 1;
   process.stdout.write(`PASS ${configuration} entitlements for ${bundleId}\n`);
   if (helperChecked) process.stdout.write(`PASS ${configuration} entitlements for the Capture helper\n`);
+  for (const path of servicesChecked) process.stdout.write(`PASS ${configuration} entitlements for ${path}\n`);
   return 0;
 }
 

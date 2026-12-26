@@ -11,9 +11,10 @@
 // action that set up and run the Release build.
 export const RELEASE_FILES = ['project.yml', 'Packages/MadoKit/Package.swift', 'Packages/MadoKit/Package.resolved',
   '.github/workflows/ci.yml', '.github/workflows/release.yml', 'scripts/ci/native-inputs.mjs'];
-// The Capture helper target (all of it), the release build and check scripts with their layout fixtures, the
+// The Capture helper and text recognition service targets (all of them, #1107), the release build and check scripts with their layout fixtures, the
 // product-identity check, and the Xcode setup action.
-export const RELEASE_PREFIXES = ['App/CaptureHelper/', 'scripts/release/', 'scripts/name-checks/', '.github/actions/xcode-setup/'];
+export const RELEASE_PREFIXES = ['App/CaptureHelper/', 'App/TextRecognitionService/', 'scripts/release/', 'scripts/name-checks/',
+  '.github/actions/xcode-setup/'];
 // XcodeGen turns every non-Swift file under App/ into a bundle resource; a package target's resources live beside
 // its sources.
 const RESOURCE_ROOTS = ['App/', 'Packages/MadoKit/Sources/'];
