@@ -127,6 +127,8 @@ private let longName = "an-annotated-screenshot-of-the-settings-window-with-ever
 /// Names ending in g, f, W and 国, and one long enough to be shortened in the middle.
 private let names = ["single-annotated.png", "lift-off-staff", "Staff", "WINDOW-VIEW-W", "WW", "地图-中华人民共和国", "国", longName]
 
+/// The #672 time limit for the suite inside (added after green, without changing its recorded lines).
+@Suite(.timeLimit(.minutes(2))) enum AnnotateSaveHUDInk {
 @MainActor @Suite(.serialized) struct AnnotateSaveHUDInkTests {
 
     /// The written name: every glyph whole at @1x and @2x, centred within 0.5 pt, the width rule and the ellipsis kept;
@@ -200,4 +202,5 @@ private let names = ["single-annotated.png", "lift-off-staff", "Staff", "WINDOW-
             }
         }
     }
+}
 }
