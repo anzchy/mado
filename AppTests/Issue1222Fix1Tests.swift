@@ -53,8 +53,10 @@ import MadoMacUI
     @Test(.timeLimit(.minutes(3))) func issue1222Fix1FailedRequestThenAnotherImage() async throws {
         let w = try await Issue1222Window()
         defer { w.close() }
-        let broken = w.context.file("broken.png")
-        try Data("not an image".utf8).write(to: broken)
+        // A real PNG nobody may read: admitted (not an unsupported format), then its load fails.
+        let broken = try w.realPNG("broken.png")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: broken.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: broken.path) }
         try await w.leaveWithSave(for: { w.controller.openInput([broken]) })
         try await issue1222Wait("broken.png ended") {
             if case .failed = w.controller.session.imageStatus { return w.controller.session.imageLoader.fileURL == broken }
@@ -93,8 +95,8 @@ import MadoMacUI
         w.expectNoHUDEver("B opened again")
     }
 
-    /// 4. A folder open instead of an image: the folder opens on its Grid, which drops the HUD for good; entering its
-    /// first image within the 3 s shows none either.
+    /// 4. A folder open instead of an image: the folder opens on its Grid, which drops the HUD for good; entering one of
+    /// its images within the 3 s (b.png, another load than the image the save left) shows none either.
     @Test(.timeLimit(.minutes(3))) func issue1222Fix1FolderOpenDropsIt() async throws {
         let w = try await Issue1222Window()
         defer { w.close() }
@@ -106,14 +108,14 @@ import MadoMacUI
         #expect(w.savedHUD == nil && w.shownHUDs.isEmpty, "none on the Grid")
         let grid = try #require(issue1221Views(GridBrowserView.self, in: content).first)
         let entry = try #require(w.controller.session.folderScan?.sourceSnapshot?.navigationEntries
-            .first { $0.url.lastPathComponent == "a.png" })
+            .first { $0.url.lastPathComponent == "b.png" })
         w.controller.session.select(entry.itemID)
         grid.synchronizeSelection(w.controller.session.selection)
         w.clock.advance(1)
         _ = w.controller.route(.enter, from: .key)
-        try await issue1222Wait("a.png in the viewer") {
+        try await issue1222Wait("b.png in the viewer") {
             w.controller.session.mode == .viewing && w.controller.session.imageStatus == .showing
-                && w.controller.session.imageLoader.fileURL?.lastPathComponent == "a.png"
+                && w.controller.session.imageLoader.fileURL?.lastPathComponent == "b.png"
         }
         try await w.context.settle()
         w.expectNoHUDEver("the folder's image after the Grid")
