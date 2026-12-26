@@ -120,11 +120,15 @@ test('evidence renderer scans privacy and record writer requires a real comment 
 function check(f, head, extra = ['--issue', '648']) {
   return run('node', [script('evidence.mjs'), 'check', '--head', head, ...extra], f.dir);
 }
-function recordFor(f, data) {
+function recordAttempt(f, data) {
   const source = path.join(f.dir, '.build/input.json');
   fs.mkdirSync(path.dirname(source), { recursive: true });
   fs.writeFileSync(source, JSON.stringify({ issue: 648, task: 'i648', branch: 'test', head: f.head(), mainTip: f.base, mergeBase: f.base, integrity: 'none', byType: [], notVerified: ['none'], commentUrl: 'https://github.com/anzchy/mado/issues/648#issuecomment-9', gates: gates(), ...data }));
   const r = run('node', [script('evidence.mjs'), 'record', source], f.dir);
+  return r;
+}
+function recordFor(f, data) {
+  const r = recordAttempt(f, data);
   assert.equal(r.status, 0, r.stderr);
 }
 
@@ -349,9 +353,10 @@ test('1044 evidence records and renders retained permission skips with hosted CI
   const input = path.join(f.dir,'.build/input.json');
   const rendered = run('node',[script('evidence.mjs'),'render',input],f.dir);
   assert.match(rendered.stdout,/skipped-permission=2; hosted CI binding/);
+  const saved = fs.readFileSync(path.join(f.dir,'.build/mado-verify',`${f.head()}.json`),'utf8');
   for(const broken of [{...app,exitCode:70},{...app,skippedPermission:3},{...app,keyLine:'Tests run: 1023, Failures: 0, Errors: 0, Skipped: 0'}]) {
-    recordFor(f,{gates:gates().map(g => g.name === 'apptests' ? broken : g)});
-    assert.notEqual(check(f,f.head()).status,0);
+    assert.notEqual(recordAttempt(f,{gates:gates().map(g => g.name === 'apptests' ? broken : g)}).status,0);
+    assert.equal(fs.readFileSync(path.join(f.dir,'.build/mado-verify',`${f.head()}.json`),'utf8'),saved);
   }
 });
 
@@ -371,17 +376,15 @@ test('a Codex apptests NOT VERIFIED entry passes the check with a warning; other
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /apptests NOT VERIFIED: Codex sandbox/);
   assert.match(ok.stdout, /owner-gates/);
-  recordFor(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, exitCode: 70, notVerified: '' } : g) });
-  assert.match(check(f, f.head()).stderr, /failed apptests: 70/);
+  const saved = fs.readFileSync(path.join(f.dir, '.build/mado-verify', `${f.head()}.json`), 'utf8');
+  assert.match(recordAttempt(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, exitCode: 70, notVerified: '' } : g) }).stderr, /incomplete gates cannot replace existing complete record/);
   for (const exitCode of [1, 2, 65]) {
-    recordFor(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, exitCode, notVerified: reason } : g) });
-    const failed = check(f, f.head());
+    const failed = recordAttempt(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, exitCode, notVerified: reason } : g) });
     assert.equal(failed.status, 1, `exit ${exitCode}`);
-    assert.match(failed.stderr, new RegExp(`failed apptests: ${exitCode}`));
-    assert.doesNotMatch(failed.stdout, /NOT VERIFIED/);
+    assert.match(failed.stderr, /incomplete gates cannot replace existing complete record/);
   }
-  recordFor(f, { gates: gates().map(g => g.name === 'swift' ? { ...g, exitCode: 1, notVerified: reason } : g) });
-  assert.match(check(f, f.head()).stderr, /failed swift: 1/);
+  assert.match(recordAttempt(f, { gates: gates().map(g => g.name === 'swift' ? { ...g, exitCode: 1, notVerified: reason } : g) }).stderr, /incomplete gates cannot replace existing complete record/);
+  assert.equal(fs.readFileSync(path.join(f.dir, '.build/mado-verify', `${f.head()}.json`), 'utf8'), saved);
 });
 
 test('direct NOT VERIFIED App lane is recorded as not-verified provenance', t => {

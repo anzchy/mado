@@ -169,3 +169,70 @@ test('i1207 Git diff failure refuses a forged skip record', t => {
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /App scope skip refused.*cannot list/i);
 });
+
+test('i1207-F-1 whole App count line proves at least one passed test', t => {
+  const f = fixture(t);
+  const valid = 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0';
+  const hosted = 'Tests run: 1231, Failures: 0, Errors: 0, Skipped: 2 (Screen Recording not granted, issue683); hosted group skipped (OWNER_GATES_HOSTED=0; hosted CI binding)';
+  for (const line of [valid, 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 1', hosted]) {
+    app(f, { keyLine: line });
+    assert.equal(f.call('record').status, 0, line);
+    assert.equal(f.check().status, 0, line);
+  }
+  const good = fs.readFileSync(f.saved, 'utf8');
+  for (const line of [
+    'Tests run: 2, Failures: 0, Errors: 0, Skipped: 2',
+    `${valid}; Failures: 1`, `${valid}; App tests were not run`, `${valid}\n${valid}`,
+    `prefix ${valid}`, 'Tests run: ２, Failures: 0, Errors: 0, Skipped: 0',
+    'Tests run: ٢, Failures: 0, Errors: 0, Skipped: 0'
+  ]) {
+    app(f, { keyLine: line });
+    for (const mode of ['render', 'post', 'record']) assert.notEqual(f.call(mode).status, 0, `${mode}: ${line}`);
+    assert.equal(fs.readFileSync(f.saved, 'utf8'), good);
+    fs.writeFileSync(f.saved, JSON.stringify({ ...JSON.parse(good), gates: f.data.gates }));
+    assert.notEqual(f.check().status, 0, line);
+    fs.writeFileSync(f.saved, good);
+  }
+  app(f, { command: 'App tests were not run', keyLine: valid });
+  assert.notEqual(f.call('record').status, 0);
+  assert.equal(fs.readFileSync(f.saved, 'utf8'), good);
+});
+
+test('i1207-F-2 malformed gate lists refuse all CLI modes before effects', t => {
+  const f = fixture(t), line = 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0';
+  app(f, { keyLine: line });
+  assert.equal(f.call('record').status, 0);
+  const good = fs.readFileSync(f.saved, 'utf8');
+  const clean = structuredClone(f.data.gates);
+  const ghLog = path.join(f.dir, '.build/gh.log'), bin = path.join(f.dir, '.build/bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\necho called >> "$I1207_GH_LOG"\n', { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, I1207_GH_LOG: ghLog };
+  const bad = [
+    [...clean, { ...clean.find(g => g.name === 'apptests'), scopeSkip: 'no App-facing change' }],
+    [{ ...clean.find(g => g.name === 'apptests'), scopeSkip: 'no App-facing change' }, ...clean],
+    ...['0', 0.5, null, undefined].map(exitCode => clean.map(g => g.name === 'apptests' ? { ...g, exitCode } : g)),
+    ...[' apptests', 'AppTests'].map(name => clean.map(g => g.name === 'apptests' ? { ...g, name } : g))
+  ];
+  for (const gates of bad) {
+    f.data.gates = gates;
+    for (const mode of ['render', 'post', 'record']) assert.notEqual(f.call(mode, env).status, 0, `${mode}: ${JSON.stringify(gates)}`);
+    assert.equal(fs.existsSync(ghLog), false);
+    assert.equal(fs.readFileSync(f.saved, 'utf8'), good);
+    fs.writeFileSync(f.saved, JSON.stringify({ ...JSON.parse(good), gates }));
+    assert.notEqual(f.check().status, 0, JSON.stringify(gates));
+    fs.writeFileSync(f.saved, good);
+  }
+});
+
+test('i1207-F-3 incomplete input cannot overwrite a complete record', t => {
+  const f = fixture(t);
+  app(f, { keyLine: 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0' });
+  assert.equal(f.call('record').status, 0);
+  const good = fs.readFileSync(f.saved, 'utf8');
+  f.data.gates = f.data.gates.filter(g => g.name !== 'ledger');
+  const refused = f.call('record');
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /incomplete.*existing.*record|complete record/i);
+  assert.equal(fs.readFileSync(f.saved, 'utf8'), good);
+});
