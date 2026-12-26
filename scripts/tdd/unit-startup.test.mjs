@@ -39,7 +39,8 @@ if(path.basename(process.argv[1]||'')==='swift'){
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stdout, /# pass 1(?:\r?\n|$)/);
   assert.match(r.stdout, /# fail 0(?:\r?\n|$)/);
-  assert.equal(delayed.length, 2, 'one delayed external Swift for each ordinary exit status0/1');
+  // #1258: each run is two Swift processes (the non-UI and MacUI parts), so two per ordinary exit status 0/1.
+  assert.equal(delayed.length, 4, 'one delayed external Swift for each part and ordinary exit status 0/1');
   for (const event of delayed) {
     assert.equal(event.delayMs, 3000);
     assert.match(event.parent, /--timeout-seconds\s+30(?:\s|$)/);
