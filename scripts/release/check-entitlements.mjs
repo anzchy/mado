@@ -36,6 +36,8 @@ const HELPER_FLAGS = [
 ];
 // Where the Release build embeds the helper (check-package.mjs's layout).
 export const HELPER_PATH = "Contents/Library/LoginItems/MadoCaptureHelper.app";
+// The text recognition service (#1107, ADR-0024): one copy in the app, one in the helper.
+export const SERVICE_PATHS = [];
 
 /** Minimal XML property-list reader: dict, array, key, string, integer, real, true, false. */
 export function parsePlistXml(xml) {
@@ -160,6 +162,11 @@ export function checkHelperEntitlements(entitlements, { configuration } = {}) {
     if (!ok) problems.push(`${APP_GROUPS} must be exactly ${JSON.stringify([CAPTURE_GROUP])}, found ${JSON.stringify(groups)}`);
   }
   return problems.map((problem) => `Capture helper: ${problem}`);
+}
+
+/** The text recognition service's entitlements (#1107): stub. */
+export function checkServiceEntitlements(entitlements, { configuration, path } = {}) {
+  return [];
 }
 
 function signedEntitlements(bundle) {

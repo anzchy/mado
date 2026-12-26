@@ -76,6 +76,14 @@ const FORBIDDEN_EXTENSIONS = new Map([
   ["jpg", "photo"], ["jpeg", "photo"], ["png", "image"], ["heic", "photo"], ["heif", "photo"], ["tif", "image"],
   ["tiff", "image"], ["gif", "image"], ["webp", "image"], ["dng", "raw photo"], ["raw", "raw photo"],
 ]);
+// The text recognition service (#1107, ADR-0024), embedded in the app and in the helper.
+export const SERVICE_PATHS = [];
+
+/** The service copies' Info.plist keys against the app's version (#1107): stub. */
+export function checkServiceInfo(info, { version, build } = {}) {
+  return [];
+}
+
 const DEVELOPER_PATHS = [/\/Users\/[^/\0]+\//, /\/home\/[^/\0]+\//, /\/private\/var\/folders\//];
 const PRIVATE_KEY = /-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----/;
 

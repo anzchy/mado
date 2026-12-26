@@ -94,3 +94,12 @@ test('#861 fix 1: the filter takes the validated list; an error or a missing lis
   assert.deepEqual(failed, { release: true, reason: 'listed 1 files, event says 2' });
   assert.equal(classifyRelease({ event: 'pull_request' }).release, true);
 });
+
+test('#1107: the text recognition service target is release content, Swift sources included', () => {
+  for (const file of ['App/TextRecognitionService/main.swift', 'App/TextRecognitionService/Info.plist',
+    'App/TextRecognitionService/TextRecognitionService.entitlements', 'app/textrecognitionservice/main.swift']) {
+    assert.equal(releaseContent(file), true, file);
+  }
+  assert.equal(releaseContent('App/TextRecognitionServiceNotes.swift'), false);
+  assert.equal(pr(entry('App/TextRecognitionService/main.swift')).release, true);
+});
