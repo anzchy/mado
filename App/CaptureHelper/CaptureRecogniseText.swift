@@ -115,7 +115,7 @@ struct CaptureRecogniseTextStrings {
     typealias Recognise = @Sendable (Data) async throws -> TextRecognitionResult
     /// On-device Vision only: the helper cannot read Mado's Cloud settings or keychain (Capture-side Cloud is #689).
     static let onDevice: Recognise = { data in
-        try await TextRecognitionService(onDevice: OnDeviceTextRecognitionProvider()).recognise(data, intent: .explicit)
+        try await TextRecognitionService(onDevice: OnDeviceTextRecognitionProvider.recoveringInFreshProcess()).recognise(data, intent: .explicit)
     }
 
     let panel: CaptureRecogniseTextPanel

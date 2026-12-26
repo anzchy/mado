@@ -13,7 +13,7 @@ import MadoMacUI
     var pasteboard: NSPasteboard = .general
     var makeTextPasteboard: (NSPasteboard) -> any TextPasteboardWriting = { NativeTextPasteboard($0) }
     var recognise: @Sendable (Data, TextRecognitionIntent) async throws -> TextRecognitionResult = { data, intent in
-        try await TextRecognitionService(onDevice: OnDeviceTextRecognitionProvider()).recognise(data, intent: intent)
+        try await TextRecognitionService(onDevice: OnDeviceTextRecognitionProvider.recoveringInFreshProcess()).recognise(data, intent: intent)
     }
     let selection = ImageTextSelection()
     private var overlay: ImageTextSelectionOverlay?
