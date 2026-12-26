@@ -228,3 +228,82 @@ test('i1206 WI-1 owner-gates --precheck stays Package only on an App-facing diff
   assert.equal(fs.existsSync(f.xcodeMarker), false);
   assert.doesNotMatch(summary, /^apptests/m);
 });
+
+// WI-2: hosted-preaudit.mjs app-facing calls the same decision. Both CLIs run on the same commit pairs.
+const preauditScript = fileURLToPath(new URL('./hosted-preaudit.mjs', import.meta.url));
+function preaudit({ dir, mergeBase, head }, script = preauditScript) {
+  const r = spawnSync(process.execPath, [script, 'app-facing', '--worktree', dir, '--base', mergeBase, '--main-tip', mergeBase, '--head', head],
+    { encoding: 'utf8', env: gitEnv });
+  const line = /^app-facing=(yes|no)\n$/.exec(r.stdout);
+  return { status: r.status, stdout: mask(r.stdout), stderr: mask(r.stderr), appFacing: r.status === 0 && line ? line[1] : null };
+}
+const widenedRules = JSON.stringify({ version: 1, rules: [{ type: 'prefix', path: 'docs/' }] });
+const narrowedRules = JSON.stringify({ version: 1, rules: [{ type: 'exact', path: 'project.yml' }] });
+const legacyBase = { [LEGACY_SCRIPT]: `#!/bin/zsh\n${LEGACY_LINE}\n` };
+const write = file => ({ write: w }) => w(file);
+const PAIRS = [
+  ...['App/MadoApp.swift', 'AppTests/FooTests.swift', 'project.yml', 'Packages/MadoKit/Sources/MadoMacUI/View.swift', 'App/视图.swift']
+    .map(file => [file, { change: write(file) }, true]),
+  ...['docs/guide.md', 'Packages/MadoKit/Sources/MadoCore/A.swift', 'sub/project.yml', 'Apple/x.swift', 'AppTestsX/x.swift',
+    'project.yml.bak', 'Packages/MadoKit/Sources/MadoMacUIX/V.swift', 'docs/中文.md', 'docs/a\nApp/b.md']
+    .map(file => [JSON.stringify(file), { change: write(file) }, false]),
+  ...[true, false].flatMap(renames => [
+    [`rename out renames=${renames}`, { renames, base: { 'App/Old.swift': 'a\n' }, change: ({ move }) => move('App/Old.swift', 'docs/Old.swift') }, true],
+    [`rename in renames=${renames}`, { renames, base: { 'docs/In.md': 'a\n' }, change: ({ move }) => move('docs/In.md', 'App/In.swift') }, true],
+    [`delete renames=${renames}`, { renames, base: { 'App/Old.swift': 'a\n' }, change: ({ remove }) => remove('App/Old.swift') }, true],
+    [`docs rename renames=${renames}`, { renames, base: { 'docs/K.md': 'a\n' }, change: ({ move }) => move('docs/K.md', 'docs/M.md') }, false],
+  ]),
+  ['empty range', {}, true],
+  ['D06 widened', { rules: widenedRules, change: write('docs/x.md') }, true],
+  ['D06 narrowed', { rules: narrowedRules, change: write('App/x.swift') }, false],
+  ['D07 emptied rules', { change: ({ write: w }) => w(RULES_PATH, '{"version":1,"rules":[]}\n') }, true],
+  ['D07 deleted rules', { change: ({ remove }) => remove(RULES_PATH) }, true],
+  ['legacy docs', { rules: null, base: legacyBase, change: write('docs/x.md') }, false],
+  ['legacy App', { rules: null, base: legacyBase, change: write('App/x.swift') }, true],
+  ['legacy base, rules introduced', { rules: null, base: legacyBase, change: ({ write: w }) => w(RULES_PATH, realRules) }, true],
+  ['unreadable rules blob', { rules: '{"version":1,"rules":[', change: write('docs/x.md') }, true],
+];
+
+test('i1206 WI-2 the selector and the Hosted pre-audit CLI give the same decision on the same commit pairs', t => {
+  const rows = [];
+  for (const [label, spec, expected] of PAIRS) {
+    const p = pair(t, spec);
+    const local = select(t, p), hosted = preaudit(p);
+    assert.equal(local.status, 0, `${label} select: ${local.stderr}`);
+    assert.equal(hosted.status, 0, `${label} pre-audit: ${hosted.stderr}`);
+    rows.push([label, local.appFacing, hosted.appFacing]);
+    assert.equal(local.appFacing, expected ? '1' : '0', `${label} select`);
+    assert.equal(hosted.appFacing, expected ? 'yes' : 'no', `${label} pre-audit`);
+  }
+  if (process.env.I1206_PAIRS === '1') console.log(rows.map(row => row.join(' | ')).join('\n'));
+});
+
+test('i1206 WI-2 pre-audit: Uncertain policy prints yes with its reason; a wrong commit prints no app-facing line', t => {
+  const uncertain = preaudit(pair(t, { rules: '{"version":1,"rules":[', change: write('docs/x.md') }));
+  assert.equal(uncertain.appFacing, 'yes');
+  assert.match(uncertain.stderr, /Uncertain App-facing policy: /);
+  const empty = preaudit(pair(t));
+  assert.equal(empty.appFacing, 'yes', 'a valid range with no changed paths never allows a skip');
+  const p = pair(t, { change: write('docs/x.md') });
+  for (const [label, range] of [['unknown head', { ...p, head: '0'.repeat(40) }], ['unknown base', { ...p, mergeBase: '0'.repeat(40) }]]) {
+    const r = preaudit(range);
+    assert.notEqual(r.status, 0, label);
+    assert.doesNotMatch(r.stdout, /app-facing=/, label);
+  }
+});
+
+test('i1206 WI-2 pre-audit decides without owner-gates.sh beside it (no shell-source pattern)', t => {
+  const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'app-facing-copy-'));
+  t.after(() => fs.rmSync(tree, { recursive: true, force: true }));
+  for (const rel of ['.agents/skills/mado-delegator/scripts/hosted-preaudit.mjs', '.agents/skills/mado-verify/scripts/app-facing-rules.mjs',
+    '.agents/skills/mado-verify/scripts/verification-range.mjs', '.agents/skills/mado-verify/scripts/gate-policy.mjs']) {
+    fs.mkdirSync(path.dirname(path.join(tree, rel)), { recursive: true });
+    fs.copyFileSync(path.join(root, rel), path.join(tree, rel));
+  }
+  const script = path.join(tree, '.agents/skills/mado-delegator/scripts/hosted-preaudit.mjs');
+  for (const [file, expected] of [['docs/x.md', 'no'], ['App/x.swift', 'yes']]) {
+    const r = preaudit(pair(t, { change: write(file) }), script);
+    assert.equal(r.status, 0, `${file}: ${r.stderr}`);
+    assert.equal(r.appFacing, expected, file);
+  }
+});
