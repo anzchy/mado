@@ -100,6 +100,12 @@ export const KEY_SITES = {
     124: { excluded: ANNOTATE_ONLY }, 125: { excluded: ANNOTATE_ONLY }, 126: { excluded: ANNOTATE_ONLY },
     51: { excluded: ANNOTATE_ONLY }, 117: { excluded: ANNOTATE_ONLY }, 36: { excluded: ANNOTATE_ONLY },
     76: { excluded: ANNOTATE_ONLY } },
+  // #1222: the save Result HUD's 在访达中显示 is its one Tab stop, in Annotate Mode and on the viewer: Tab (48) moves the
+  // focus onto and off it, Space (49), Return (36) and keypad Enter (76) press it, and Esc (53) on it first gives the
+  // focus back to the canvas, then acts as without the HUD.
+  'App/CanvasWindowController+AnnotateBusy.swift': { 48: { excluded: FOCUSED_CONTROL }, 49: { excluded: FOCUSED_CONTROL },
+    36: { excluded: FOCUSED_CONTROL }, 76: { excluded: FOCUSED_CONTROL },
+    53: { excluded: 'Esc on the save HUD\'s focused button returns the focus to the canvas before Esc acts as usual' } },
   'App/CaptureHelper/CaptureRecogniseText.swift': { 0: { excluded: HELPER_EDIT_KEYS }, 8: { excluded: HELPER_EDIT_KEYS },
     7: { excluded: HELPER_EDIT_KEYS }, 9: { excluded: HELPER_EDIT_KEYS }, 6: { excluded: HELPER_EDIT_KEYS } },
   'App/CaptureHelper/CaptureSelectionPanel.swift': { 53: { excluded: 'Esc cancels a transient helper Capture selection, not a Mado command' } },
