@@ -9,12 +9,23 @@ import { failingTestInDiff, flakyGates, gateVerdict, listDiffPaths, nodeLaneRequ
 import { evaluateSeparation, summaryLine } from './tdd-separation.mjs';
 import { directFingerprints, evaluateReuse, linkedLanes, verifyLinkedRecord } from './reuse-policy.mjs';
 import { paneHomeReason } from './task-worktree.mjs';
-import { RULES_PATH } from './app-facing-rules.mjs';
+import { appFacingAtCommits } from './app-facing-rules.mjs';
+import { gitEnv } from './gate-policy.mjs';
 // A pre-#1210 archived repository can carry this script without the range module. Its unpinned records retain
 // the historical path; a head that contains the new module must supply the pinned tuple.
 const rangeModule = path.join(path.dirname(fileURLToPath(import.meta.url)), 'verification-range.mjs');
-const headHasRangeModule = (worktree, sha) =>
-  spawnSync('git', ['cat-file', '-e', `${sha}:.agents/skills/mado-verify/scripts/verification-range.mjs`], { cwd: worktree }).status === 0;
+const headHasRangeModule = (worktree, sha) => {
+  const git = (...args) => spawnSync('git', ['--no-replace-objects', ...args], { cwd: worktree, env: gitEnv(), encoding: 'utf8' });
+  const marker = '.agents/skills/mado-verify/scripts/verification-range.mjs';
+  if (git('cat-file', '-e', `${sha}:${marker}`).status === 0) return true;
+  const main = git('merge-base', sha, 'origin/main');
+  if (main.status !== 0) return true;
+  if (git('cat-file', '-e', `${main.stdout.trim()}:${marker}`).status === 0) return true;
+  const shallow = git('rev-parse', '--is-shallow-repository');
+  if (shallow.status !== 0 || shallow.stdout.trim() === 'true') return true;
+  const log = git('log', '--full-history', '-1', '--format=%H', sha, '--', marker);
+  return log.status !== 0 || Boolean(log.stdout.trim());
+};
 const validateVerificationRange = fs.existsSync(rangeModule)
   ? (await import('./verification-range.mjs')).validateVerificationRange
   : () => { throw new Error('pinned range module is missing'); };
@@ -31,29 +42,26 @@ function permissionSkipProblem(gates) {
 }
 function executedAppResult(app, lanes) {
   if (!app || app.exitCode !== 0 || app.scopeSkip !== undefined || app.notVerified !== undefined ||
-      lanes?.apptests?.status === 'scope-skip' || /\bapptests\s*=/i.test(String(app.command ?? ''))) return false;
+      lanes?.apptests?.status === 'scope-skip' || appSkipText(app.command) || appSkipText(app.keyLine)) return false;
   const keyLine = String(app.keyLine ?? '').trim();
-  return keyLine === 'apptests=0' ||
-    /^Tests run: [1-9]\d*, Failures: 0, Errors: 0, Skipped: \d+(?:; skipped-permission=2; hosted CI binding)?$/.test(keyLine);
+  return /^Tests run: [1-9]\d*, Failures: 0, Errors: 0, Skipped: \d+\b/.test(keyLine);
 }
-function priorAppSkipClaim(app, lanes) {
-  if (!app) return false;
-  const keyLine = String(app.keyLine ?? '').trim();
-  return app.scopeSkip !== undefined || lanes?.apptests?.status === 'scope-skip' ||
-    /\bapptests\s*=/i.test(String(app.command ?? '')) ||
-    (/\bapptests\s*=/i.test(keyLine) && !/^apptests=0$/i.test(keyLine));
-}
-function rejectRulesFileAppSkip(worktree, base, head, gates, lanes) {
+const appSkipText = value => /\bapptests\s*[=:]\s*(?:skip(?:ped)?|pending|not run|n\/a)\b|\bApp(?:Tests| tests| lane)\s+(?:was\s+)?skip(?:ped)?\b|\bskip(?:ped)?\s*\(\s*no App-facing change/i.test(String(value ?? ''));
+function appEvidenceDecision(worktree, base, head, gates, lanes, historical = false) {
   const app = gates?.find(g => g?.name === 'apptests');
-  if (!base || executedAppResult(app, lanes)) return;
-  const files = listDiffPaths(worktree, base, head);
-  // Preserve the earlier diagnostic order for an unlistable range. Only a known App skip claim
-  // owns that error; other gate/range validation still reports its own failure.
-  if (files === null) {
-    if (priorAppSkipClaim(app, lanes)) throw new Error('App scope skip: cannot list the pinned diff');
-    return;
-  }
-  if (files.includes(RULES_PATH)) throw new Error('App scope skip refused: pinned diff changes the rules file; executed App result required');
+  if (!app) return; // The mandatory-gate verdict reports the missing entry.
+  const files = base && head ? listDiffPaths(worktree, base, head) : null;
+  const decision = files?.length ? appFacingAtCommits({ worktree, mergeBase: base, head, paths: files }) :
+    { mustRun: true, reason: files === null ? 'cannot list the pinned diff' : 'empty range' };
+  if (!decision.mustRun) return;
+  const range = `${base || '(missing base)'}..${head || '(missing head)'}`;
+  const reason = decision.reason;
+  if (app?.scopeSkip !== undefined || lanes?.apptests?.status === 'scope-skip' || appSkipText(app?.command) || appSkipText(app?.keyLine))
+    throw new Error(`App scope skip refused: apptests ${range}: ${reason}; executed App result required`);
+  if (app?.exitCode !== 0) return; // The mandatory-gate verdict handles failures and exit 70.
+  if (historical && app?.exitCode === 0) return;
+  if (!executedAppResult(app, lanes))
+    throw new Error(`App result refused: apptests ${range}: ${reason}; positive test count with zero failures and errors required`);
 }
 function privacyHits(body) {
   return [
@@ -128,7 +136,7 @@ function check(args) {
   if (paneHome && !legacyWorktree)
     throw new Error(`${paneHome}; task evidence belongs to the task worktree picsee-wt/${record.issue}-<slug>. A task dispatched before #901 that still runs in its pane home: pass --legacy-worktree`);
   if (paneHome) worktreeWarnings.push(`WARNING worktree ${paneHome}; accepted with --legacy-worktree for a task dispatched before #901`);
-  rejectRulesFileAppSkip(top, record.base, named, record.gates, record.lanes);
+  appEvidenceDecision(top, record.base, named, record.gates, record.lanes, !record.mainTip && !record.mergeBase && !record.link && !headHasRangeModule(top, named));
   if (record.link) verifyLinkedRecord(top, record);
   else if (record.gates?.some(g => g.reusedFrom !== undefined) ||
            Object.values(record.lanes || {}).some(lane => lane.status === 'reused') || record.ciBinding)
@@ -206,13 +214,16 @@ try {
   if (mode !== 'record') {
     const skipProblem = permissionSkipProblem(d.gates);
     if (skipProblem) throw new Error(skipProblem);
-    if (d.mainTip !== undefined || d.mergeBase !== undefined) {
-      if (!d.mainTip || !d.mergeBase || (d.base !== undefined && d.base !== d.mergeBase)) throw new Error('incomplete pinned verification range');
-      validateVerificationRange({ worktree: process.cwd(), mainTip: d.mainTip, mergeBase: d.mergeBase, head: d.head });
-    }
   }
-  if (mode === 'record')
-    rejectRulesFileAppSkip(process.cwd(), d.link ? d.link.newBase : d.mergeBase, d.head, d.gates);
+  if (d.mainTip !== undefined || d.mergeBase !== undefined) {
+    if (!d.mainTip || !d.mergeBase || (d.base !== undefined && d.base !== d.mergeBase)) throw new Error('incomplete pinned verification range');
+    validateVerificationRange({ worktree: process.cwd(), mainTip: d.mainTip, mergeBase: d.mergeBase, head: d.head });
+  }
+  const historical = !d.link && !d.mainTip && !d.mergeBase && !headHasRangeModule(process.cwd(), d.head);
+  if (!d.link && !d.mainTip && !d.mergeBase && !historical)
+    throw new Error('ordinary record requires pinned mainTip and mergeBase from this verification round');
+  const appBase = d.link ? d.link.newBase : d.mergeBase || (historical ? spawnSync('git', ['merge-base', 'origin/main', d.head], { cwd: process.cwd(), env: gitEnv(), encoding: 'utf8' }).stdout?.trim() : undefined);
+  appEvidenceDecision(process.cwd(), appBase, d.head, d.gates, undefined, historical);
   if (d.link) {
     if (d.head !== d.link.newHead || d.base !== d.link.newBase) throw new Error('linked record head/base mismatch');
     const decision = evaluateReuse(process.cwd(), d.link.oldBase, d.link.newBase, d.link.oldHead, d.link.newHead);

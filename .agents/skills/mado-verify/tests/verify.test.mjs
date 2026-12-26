@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 const skill = fileURLToPath(new URL('../', import.meta.url));
 const script = name => path.join(skill, 'scripts', name);
 const mandatoryNames = ['diffcheck', 'swift', 'lcov', 'xcodegen', 'xcodebuild', 'apptests', 'node', 'ledger', 'design', 'source-scans'];
-const gates = (overrides = {}) => mandatoryNames.map(name => ({ name, command: name, exitCode: overrides[name] ?? 0 }));
+const gates = (overrides = {}) => mandatoryNames.map(name => ({ name, command: name, exitCode: overrides[name] ?? 0,
+  ...(name === 'apptests' ? { keyLine: 'Tests run: 2, Failures: 0, Errors: 0, Skipped: 0' } : {}) }));
 function run(cmd, args, cwd, input) {
   return spawnSync(cmd, args, { cwd, encoding: 'utf8', input });
 }
@@ -18,7 +19,10 @@ function fixture(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const args of [['init', '-q'], ['config', 'user.email', 'fixture@example.invalid'], ['config', 'user.name', 'Fixture']]) assert.equal(run('git', args, dir).status, 0);
   fs.writeFileSync(path.join(dir, 'sample.test.swift'), 'func testOne() { #expect(true) }\n');
-  run('git', ['add', 'sample.test.swift'], dir); run('git', ['commit', '-qm', 'base'], dir);
+  const rules = path.join(dir, '.agents/skills/mado-verify/scripts/app-facing-rules.json');
+  fs.mkdirSync(path.dirname(rules), { recursive: true });
+  fs.writeFileSync(rules, JSON.stringify({ version: 1, rules: [{ type: 'prefix', path: 'AppTests/' }, { type: 'exact', path: 'project.yml' }] }));
+  run('git', ['add', 'sample.test.swift', '.agents'], dir); run('git', ['commit', '-qm', 'base'], dir);
   const base = run('git', ['rev-parse', 'HEAD'], dir).stdout.trim();
   run('git', ['update-ref', 'refs/remotes/origin/main', base], dir);
   return { dir, base, head: () => run('git', ['rev-parse', 'HEAD'], dir).stdout.trim(), commit: () => { run('git', ['add', 'sample.test.swift'], dir); run('git', ['commit', '-qm', 'change'], dir); } };
@@ -199,7 +203,7 @@ test('1043 product-only evidence binds source-scans while tooling evidence may s
   assert.equal(check(f, f.head()).status, 0);
 
   assert.equal(run('git', ['update-ref', 'refs/remotes/origin/main', f.head()], f.dir).status, 0);
-  fs.mkdirSync(path.join(f.dir, '.agents'));
+  fs.mkdirSync(path.join(f.dir, '.agents'), { recursive: true });
   fs.writeFileSync(path.join(f.dir, '.agents/tool.mjs'), 'export const tool = true;\n');
   assert.equal(run('git', ['add', '.agents/tool.mjs'], f.dir).status, 0);
   assert.equal(run('git', ['commit', '-qm', 'tooling change'], f.dir).status, 0);
@@ -233,7 +237,7 @@ test('1043 fix1 checks source-scans from the diff, execution evidence, and role'
   assert.equal(nonImplementer.status, 1);
   assert.match(nonImplementer.stderr, /node scope skip refused/);
   assert.equal(run('git', ['update-ref', 'refs/remotes/origin/main', f.head()], f.dir).status, 0);
-  fs.mkdirSync(path.join(f.dir, '.agents'));
+  fs.mkdirSync(path.join(f.dir, '.agents'), { recursive: true });
   fs.writeFileSync(path.join(f.dir, '.agents/tool.mjs'), 'export const tool = true;\n');
   assert.equal(run('git', ['add', '.agents/tool.mjs'], f.dir).status, 0);
   assert.equal(run('git', ['commit', '-qm', 'tooling change'], f.dir).status, 0);
@@ -328,6 +332,9 @@ test('manual check requires the apptests gate; a recorded skip is exit 0 with th
   const f = fixture(t);
   recordFor(f, { gates: gates().filter(g => g.name !== 'apptests') });
   assert.match(check(f, f.head()).stderr, /missing apptests/);
+  fs.mkdirSync(path.join(f.dir, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(f.dir, 'docs/note.md'), 'scope-only change\n');
+  run('git', ['add', 'docs/note.md'], f.dir); run('git', ['commit', '-qm', 'docs'], f.dir);
   recordFor(f, { gates: gates().map(g => g.name === 'apptests' ? { ...g, keyLine: 'apptests=skip (no App-facing change)' } : g) });
   assert.equal(check(f, f.head()).status, 0);
 });
