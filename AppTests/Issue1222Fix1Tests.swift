@@ -63,6 +63,9 @@ import MadoMacUI
             return false
         }
         #expect(w.savedHUD == nil, "no HUD over the failure")
+        // An open whose probe sees another load start drops itself (ViewerInputAdmission); let the failure settle first.
+        try await w.context.settle()
+        try await Task.sleep(for: .milliseconds(1500))
         w.controller.openInput([w.context.second])
         try await w.waitShowing(w.context.second)
         w.expectNoHUDEver("C after the failed B")
