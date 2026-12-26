@@ -85,7 +85,7 @@ test('1217 precheck and full implementer run agree on native and node decisions 
 
 test('1217 precheck refuses malformed and failed classification before lanes', t => {
   for (const [env, reason] of [
-    [{SELECT_OUTPUT: 'native=0\nagents=1\ntdd=1\nnode=maybe\nrules=0'}, /invalid suite selection/],
+    [{SELECT_OUTPUT: 'native=0\nagents=1\ntdd=1\nnode=maybe\napp-facing=0'}, /invalid suite selection/],
     [{SELECT_FAIL: '1'}, /cannot classify gated diff/],
     [{BAD_MAIN_TIP: '1'}, /cannot resolve main snapshot/],
   ]) {

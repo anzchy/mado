@@ -338,9 +338,9 @@ test('D07 same pinned pair forces all three public entries and refuses ordinary 
   const diffFile = path.join(f.root, 'same-pair.nul');
   fs.writeFileSync(diffFile, diff.stdout);
   const delegator = fileURLToPath(new URL('../../mado-delegator/scripts/', import.meta.url));
-  const selected = run('node', [path.join(delegator, 'owner-gates-tools.mjs'), 'select', diffFile], wt);
+  const selected = run('node', [path.join(delegator, 'owner-gates-tools.mjs'), 'select', diffFile, wt, mergeBase, head], wt);
   assert.equal(selected.status, 0, selected.stderr);
-  assert.match(selected.stdout, /^rules=1$/m, 'local full gates must select App tests');
+  assert.match(selected.stdout, /^app-facing=1$/m, 'local full gates must select App tests');
   const hosted = run('node', [path.join(delegator, 'hosted-preaudit.mjs'), 'app-facing',
     '--worktree', wt, '--base', mergeBase, '--main-tip', mainTip, '--head', head], wt);
   assert.equal(hosted.status, 0, hosted.stderr);

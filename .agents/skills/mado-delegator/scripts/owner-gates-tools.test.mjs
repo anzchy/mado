@@ -45,32 +45,49 @@ test('892 WI-1 the node lane is required exactly for diffs under scripts/, .agen
   assert.equal(selectSuites([]).node, true);
 });
 
-test('892 WI-1 select prints native, agents, tdd, node and the D07 rules trigger', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'select-'));
+// #1206 (#1205 D01): select takes the pinned range with diff.nul and prints the shared App-facing decision last. These
+// repositories are built with plumbing (index entries, no checkout), so a path differing only in case stays its own path.
+function rangeRepo(t, paths, baseEntries = {[RULES_PATH]: fs.readFileSync(new URL(`../../../../${RULES_PATH}`, import.meta.url), 'utf8')}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'select-range-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
-  // #892 fix1: the diff file is NUL-delimited (`git diff --name-only -z`).
-  for (const [diff, node] of [['App/MadoApp.swift\0', 0], ['App/MadoApp.swift\0scripts/ci/foo.mjs\0', 1]]) {
-    fs.writeFileSync(path.join(dir, 'diff.nul'), diff);
-    const r = spawnSync(process.execPath, [new URL('./owner-gates-tools.mjs', import.meta.url).pathname, 'select', path.join(dir, 'diff.nul')], {encoding: 'utf8'});
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  const git = (args, input) => {
+    const r = spawnSync('git', ['-C', dir, '-c', 'core.ignorecase=false', '-c', 'user.email=f@example.invalid', '-c', 'user.name=F',
+      '-c', 'commit.gpgsign=false', ...args], {encoding: 'utf8', env, input});
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, new RegExp(`^native=1\\nagents=[01]\\ntdd=[01]\\nnode=${node}\\nrules=0\\n$`));
+    return r.stdout.trim();
+  };
+  const add = (file, body) => git(['update-index', '--add', '--cacheinfo', `100644,${git(['hash-object', '-w', '--stdin'], body)},${file}`]);
+  git(['init', '-q']);
+  for (const [file, body] of Object.entries(baseEntries)) add(file, body);
+  const commit = (message, parent) => git(['commit-tree', git(['write-tree']), ...(parent ? ['-p', parent] : []), '-m', message]);
+  const base = commit('base');
+  for (const file of paths) add(file, `${file} change\n`);
+  const head = commit('change', base);
+  const diff = path.join(dir, 'diff.nul');
+  fs.writeFileSync(diff, spawnSync('git', ['-C', dir, ...DIFF_NAME_ARGS, base, head], {env}).stdout);
+  return {dir, base, head, diff};
+}
+const selectRange = r => spawnSync(process.execPath, [new URL('./owner-gates-tools.mjs', import.meta.url).pathname, 'select', r.diff, r.dir, r.base, r.head], {encoding: 'utf8'});
+
+test('892 WI-1 select prints native, agents, tdd, node and the shared App-facing decision', t => {
+  for (const [paths, node] of [[['App/MadoApp.swift'], 0], [['App/MadoApp.swift', 'scripts/ci/foo.mjs'], 1]]) {
+    const r = selectRange(rangeRepo(t, paths));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^native=1\\nagents=[01]\\ntdd=[01]\\nnode=${node}\\napp-facing=1\\n$`));
   }
 });
 
 test('D07 select recognizes only the complete rules path in a NUL diff', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'select-rules-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const diff = path.join(dir, 'diff.nul');
-  const select = files => {
-    fs.writeFileSync(diff, files.join('\0') + '\0');
-    const r = spawnSync(process.execPath, [new URL('./owner-gates-tools.mjs', import.meta.url).pathname, 'select', diff], { encoding: 'utf8' });
+  const decide = paths => {
+    const r = selectRange(rangeRepo(t, paths));
     assert.equal(r.status, 0, r.stderr);
     return r.stdout;
   };
-  assert.match(select([RULES_PATH]), /^rules=1$/m);
+  assert.match(decide([RULES_PATH]), /^app-facing=1$/m);
   for (const file of [`${RULES_PATH}.bak`, RULES_PATH.toUpperCase(), 'docs/x.md', 'Packages/MadoKit/Sources/MadoCore/A.swift'])
-    assert.match(select([file]), /^rules=0$/m, file);
-  assert.match(select(['docs/a\nApp/b.swift', RULES_PATH]), /^rules=1$/m);
+    assert.match(decide([file]), /^app-facing=0$/m, file);
+  assert.match(decide(['docs/a\nApp/b.swift', RULES_PATH]), /^app-facing=1$/m);
 });
 
 test('WI-2 facts parse captured spec and heavy-lock output', () => {
@@ -382,7 +399,8 @@ test('892 fix1 WI-1 select and rerun-plan read real git -z output: a non-ASCII t
   runGit(dir, 'add', '-A'); runGit(dir, 'commit', '-qm', 'change');
   const diff = path.join(dir, 'diff.nul');
   fs.writeFileSync(diff, runGit(dir, ...DIFF_NAME_ARGS, 'HEAD~1', 'HEAD'));
-  const sel = spawnSync(process.execPath, [tools, 'select', diff], {encoding: 'utf8'});
+  const [base, head] = ['HEAD~1', 'HEAD'].map(rev => runGit(dir, 'rev-parse', rev).trim());
+  const sel = spawnSync(process.execPath, [tools, 'select', diff, dir, base, head], {encoding: 'utf8'});
   assert.equal(sel.status, 0, sel.stderr);
   assert.match(sel.stdout, /^node=1$/m);
   // rerun-plan: a test beside a changed helper is in the diff; the old newline split read one NUL-joined string.
