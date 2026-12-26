@@ -47,6 +47,12 @@ struct AnnotateWindowViews {
     var heldCopyFailure: AnnotatedCopyError?
     /// #1222: the save HUD's life (its file, placement, 3 s and watches), also while it waits for the next image.
     var savedLife: AnnotateSavedHUDLife?
+    /// #1223: the access 存储's title last read for this mode's file; nil until read, or when it cannot be read.
+    var saveAccess: AnnotatedCopyAccess?
+    /// #1223: the latest ask for `saveAccess`; an answer to an older ask is ignored.
+    var saveAccessAsk = 0
+    /// #1223: what 存储's title shows; kept while a save runs (OQ-2).
+    var saveOpensPanel = false
 }
 
 /// The window's surfaces: the shared departure alert on this window (#1065) and the viewer's 「已存储为」 top bar for
@@ -118,13 +124,19 @@ extension CanvasWindowController {
             if options.style != shown { options.update(shown) }
         }
         if state.document.marks.contains(where: { $0.kind == .redaction }) { loadAnnotateRedactionSource() }
+        updateAnnotateStrip(state)
+        removeStaleAnnotateSavedHUD(revision: state.document.revision)
+        showHeldAnnotateCopyFailure()
+    }
+
+    private func updateAnnotateStrip(_ state: AnnotateModeState) {
+        // #1223: the title follows the save's own rule, except while a save runs (its frame and title stay).
+        if !annotateSaveRunning { annotateViews.saveOpensPanel = state.saveOpensPanel(access: annotateViews.saveAccess) }
         annotateViews.strip?.update(AnnotateStripState(tool: state.tool, canUndo: state.document.canUndo,
             canRedo: state.document.canRedo,
             // #1222: 存储 keeps its look while its save runs.
             canSave: session.canSaveAnnotatedCopy || annotatePendingText || annotateViews.busy?.action == .save,
-            canCopy: state.fileURL != nil, busy: annotateStripBusy))
-        removeStaleAnnotateSavedHUD(revision: state.document.revision)
-        showHeldAnnotateCopyFailure()
+            canCopy: state.fileURL != nil, busy: annotateStripBusy, saveOpensPanel: annotateViews.saveOpensPanel))
     }
 
     private func installAnnotateUI(in content: NSView) {
@@ -189,6 +201,7 @@ extension CanvasWindowController {
         chromeOverlay.isHidden = true
         canvas.trailingReserve = Self.annotateStripReserve
         annotateBackdropChanged(canvas.backdropFrame)
+        askAnnotateSaveAccess()
     }
 
     private func tearDownAnnotateUI() {
@@ -256,5 +269,50 @@ extension CanvasWindowController {
                 self?.observeAnnotateMode()
             }
         }
+    }
+}
+
+/// #1223 (P7-11, EDIT-08): 存储 reads 「存储…」 when a save started now would open the save panel. The title asks the
+/// save's own rule (`AnnotateModeState.saveOpensPanel` → `AnnotatedCopyPlan.destination`) with the access last read for
+/// this mode's file. It reads on entering, when a save ends, and when the window becomes key (OQ-1); no polling. The read
+/// opens nothing, decodes nothing and writes nothing; an answer for an older ask, another session or another file is
+/// dropped. While a save runs the title and frame stay (OQ-2); the answer kept then shows when the save ends.
+extension CanvasWindowController {
+    /// The access the save itself uses for a covering root (or none).
+    nonisolated static func annotatedCopyAccess(_ root: AccessRootID?) -> AnnotatedCopyAccess {
+        root == nil ? .fileGrant : .accessRoot
+    }
+
+    /// A save runs (its panel may be open): the title and its frame stay.
+    var annotateSaveRunning: Bool {
+        session.annotateMode?.isSaving == true || annotateViews.busy?.action == .save
+    }
+
+    func askAnnotateSaveAccess() {
+        guard let strip = annotateViews.strip, let source = session.annotateMode?.fileURL else { return }
+        annotateViews.saveAccessAsk += 1
+        let ask = annotateViews.saveAccessAsk
+        let read = annotateSaveAccessRead ?? { [weak self] url in await self?.readAnnotateSaveAccess(url) }
+        Task { @MainActor [weak self] in
+            let access = await read(source)
+            guard let self, self.annotateViews.strip === strip, self.annotateViews.saveAccessAsk == ask,
+                  let state = self.session.annotateMode, state.fileURL == source else { return }
+            // Kept while a save runs and shown when it ends (OQ-2); the save's end also asks again.
+            self.annotateViews.saveAccess = access
+            // Only the strip: the answer changes nothing else (no source read, HUD or held failure).
+            self.updateAnnotateStrip(state)
+        }
+    }
+
+    /// The covering root, as the save looks it up; nil when the access services cannot be read (存储, OQ-3).
+    private func readAnnotateSaveAccess(_ source: URL) async -> AnnotatedCopyAccess? {
+        guard let services = try? await accessServices.value else { return nil }
+        return Self.annotatedCopyAccess(await services.files.rootCovering(source))
+    }
+
+    /// A grant may have changed while the window was in the background (this or another window, Finder).
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard session.isAnnotating else { return }
+        askAnnotateSaveAccess()
     }
 }

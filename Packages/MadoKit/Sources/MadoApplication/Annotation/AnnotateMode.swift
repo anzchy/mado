@@ -179,6 +179,20 @@ public struct AnnotateModeState: Equatable, Sendable {
     }
 }
 
+extension AnnotateModeState {
+    /// #1223: whether a save started now would open the save panel, asked of the save's own rule
+    /// (`AnnotatedCopyPlan.destination`) with the access the host last read. nil (not read yet, or unreadable) is 存储.
+    public func saveOpensPanel(access: AnnotatedCopyAccess?) -> Bool {
+        guard let access else { return false }
+        // The rule reads only the access and the refusal; the folder and name are placeholders when there is no file.
+        let destination = AnnotateSaveRequest(fileURL: fileURL, marks: [], directRefused: directRefused)
+            .destination(folder: fileURL?.deletingLastPathComponent() ?? URL(fileURLWithPath: "/"),
+                         name: fileURL?.lastPathComponent ?? "", access: access)
+        if case .savePanel = destination { return true }
+        return false
+    }
+}
+
 /// Keys inside Annotate Mode. Outside it nothing is consumed, so browsing keeps every key.
 public enum AnnotateKey: Equatable, Sendable {
     case character(String)
