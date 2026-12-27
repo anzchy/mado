@@ -61,20 +61,22 @@ private actor Keys877: TableRecognitionCredentialStore {
                         endpoint: current.endpoint, consent: TableRecognitionConsentRecord(host: host, granted: true)))
                 }, report: { _ in }, onChange: onChange)
         }
-        adapter.presentGuide = { [unowned self] _, alert, answer in
+        adapter.presentGuide = { [weak self] _, alert, answer in
+            guard let self else { return }
             guides.append(alert)
             answerGuide = answer
         }
-        adapter.dismissGuide = { [unowned self] _, alert in dismissedGuides.append(alert) }
-        adapter.openSettings = { [unowned self] step in opened.append(step) }
-        adapter.presentConsent = { [unowned self] _, alert, answer in
+        adapter.dismissGuide = { [weak self] _, alert in guard let self else { return }; dismissedGuides.append(alert) }
+        adapter.openSettings = { [weak self] step in guard let self else { return }; opened.append(step) }
+        adapter.presentConsent = { [weak self] _, alert, answer in
+            guard let self else { return }
             consentAlerts.append(alert)
             answerConsent = answer
         }
         adapter.presentWorking = { _, _, _ in }
         adapter.dismissWorking = { _, _ in }
         adapter.dismissConsent = { _, _ in }
-        adapter.presentFailure = { [unowned self] _, alert, _ in notices.append(alert) }
+        adapter.presentFailure = { [weak self] _, alert, _ in guard let self else { return }; notices.append(alert) }
     }
 
     func installPicture() throws {

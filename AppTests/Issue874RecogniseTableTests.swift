@@ -119,18 +119,20 @@ private func options874(enabled: Bool = true, consent: Bool = false) -> TableRec
                         endpoint: current.endpoint, consent: TableRecognitionConsentRecord(host: host, granted: true)))
                 }, report: { _ in }, onChange: onChange)
         }
-        adapter.presentConsent = { [unowned self] _, alert, answer in
+        adapter.presentConsent = { [weak self] _, alert, answer in
+            guard let self else { return }
             consentAlerts.append(alert)
             answer(consentAnswer)
         }
-        adapter.presentWorking = { [unowned self] _, alert, onCancel in
+        adapter.presentWorking = { [weak self] _, alert, onCancel in
+            guard let self else { return }
             workingAlerts.append(alert)
             cancelWorking = onCancel
         }
-        adapter.dismissWorking = { [unowned self] _, alert in dismissedWorking.append(alert) }
-        adapter.presentFailure = { [unowned self] _, alert, _ in notices.append(alert) }
+        adapter.dismissWorking = { [weak self] _, alert in guard let self else { return }; dismissedWorking.append(alert) }
+        adapter.presentFailure = { [weak self] _, alert, _ in guard let self else { return }; notices.append(alert) }
         // #877: setup needed and Cloud Recognition off have their own first-use dialogs; they count as notices here.
-        adapter.presentGuide = { [unowned self] _, alert, _ in notices.append(alert) }
+        adapter.presentGuide = { [weak self] _, alert, _ in guard let self else { return }; notices.append(alert) }
         let context = try #require(CGContext(data: nil, width: 6, height: 4, bitsPerComponent: 8, bytesPerRow: 24,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(CGColor(red: 1, green: 0.5, blue: 0, alpha: 1))

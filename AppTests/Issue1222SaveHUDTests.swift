@@ -104,8 +104,9 @@ import MadoMacUI
         controller.annotateFeedbackClock = clock
         controller.annotateCopyRender = render.seam
         if seam { controller.annotateSaveRun = saves.seam }
-        controller.annotateAnnounce = { [unowned self] message, _ in self.announcements.append(message) }
-        controller.annotateRevealInFinder = { [unowned self] in self.revealed.append($0) }
+        // #1270: the controller outlives this helper (a save can end after the test); a late call is ignored.
+        controller.annotateAnnounce = { [weak self] message, _ in self?.announcements.append(message) }
+        controller.annotateRevealInFinder = { [weak self] in self?.revealed.append($0) }
         controller.annotateClipboardWrite = { pasteboard, image in
             pasteboard.clearContents()
             return pasteboard.writeObjects([image])

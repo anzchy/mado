@@ -268,11 +268,11 @@ private actor Transport879: HTTPTransport {
                                recordConsent: { host in await settings.grant(host) }, report: { _ in },
                                onChange: onChange)
         }
-        table.presentConsent = { [unowned self] _, _, answer in consents += 1; answer(self.consentAnswer) }
-        table.presentWorking = { [unowned self] _, _, onCancel in cancelWorking = onCancel }
+        table.presentConsent = { [weak self] _, _, answer in guard let self else { return }; consents += 1; answer(self.consentAnswer) }
+        table.presentWorking = { [weak self] _, _, onCancel in guard let self else { return }; cancelWorking = onCancel }
         table.dismissWorking = { _, _ in }
-        table.presentFailure = { [unowned self] _, alert, _ in notices.append(alert) }
-        table.presentGuide = { [unowned self] _, alert, _ in notices.append(alert) }
+        table.presentFailure = { [weak self] _, alert, _ in guard let self else { return }; notices.append(alert) }
+        table.presentGuide = { [weak self] _, alert, _ in guard let self else { return }; notices.append(alert) }
         let context = try #require(CGContext(data: nil, width: 6, height: 4, bitsPerComponent: 8, bytesPerRow: 24,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(CGColor(red: 0, green: 0.5, blue: 1, alpha: 1))

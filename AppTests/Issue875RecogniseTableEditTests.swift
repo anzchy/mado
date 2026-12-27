@@ -75,7 +75,8 @@ private actor Transport875: HTTPTransport {
         adapter.presentWorking = { _, _, _ in }
         adapter.dismissWorking = { _, _ in }
         adapter.presentFailure = { _, alert, _ in Issue.record("unexpected notice \(alert.messageText)") }
-        adapter.recogniseTextOnly = { [unowned self] controller in
+        adapter.recogniseTextOnly = { [weak self] controller in
+            guard let self else { return }
             #expect(controller === self.controller)
             textOnlyRuns += 1
         }
@@ -96,7 +97,8 @@ private actor Transport875: HTTPTransport {
             await task.value
         }
         let panel = try #require(adapter.panel)
-        panel.presentSheet = { [unowned self] _, alert, done in
+        panel.presentSheet = { [weak self] _, alert, done in
+            guard let self else { return }
             sheets.append(alert)
             done(sheetAnswers.isEmpty ? .alertSecondButtonReturn : sheetAnswers.removeFirst())
         }
@@ -475,7 +477,8 @@ func issue875PanelEditMarkdownReplacesTheCellsOnlyWithTheSameRowsAndColumns() as
     #expect(rig.result?.table.rows[1][0] == "Sensonor" && rig.result?.changedCellCount == 1)
 
     // Same rows and columns: the cells take the confirmed text.
-    panel.presentSheet = { [unowned rig] _, alert, done in
+    panel.presentSheet = { [weak rig] _, alert, done in
+        guard let rig else { return }
         rig.sheets.append(alert)
         if let editor = RecognisedTablePanel.markdownEditor(of: alert) {
             editor.string = editor.string.replacingOccurrences(of: "数据转换器", with: "数据转换器、放大器")
@@ -491,7 +494,8 @@ func issue875PanelEditMarkdownReplacesTheCellsOnlyWithTheSameRowsAndColumns() as
     let before = rig.result?.table
     let sheetsBefore = rig.sheets.count
     rig.sheetAnswers = [.alertFirstButtonReturn, .alertFirstButtonReturn]
-    panel.presentSheet = { [unowned rig] _, alert, done in
+    panel.presentSheet = { [weak rig] _, alert, done in
+        guard let rig else { return }
         rig.sheets.append(alert)
         if let editor = RecognisedTablePanel.markdownEditor(of: alert) { editor.string += "\n| Colibrys | 惯性传感器 |" }
         done(rig.sheetAnswers.isEmpty ? .alertSecondButtonReturn : rig.sheetAnswers.removeFirst())
