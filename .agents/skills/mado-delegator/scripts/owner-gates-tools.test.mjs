@@ -106,6 +106,29 @@ test('WI-2 facts parse captured spec and heavy-lock output', () => {
   assert.equal(failureFact('swift', 1, 'Executed 50 tests, with 2 failures\nTime limit reached', []), 'swift: failed=2 timelimit=unknown other=unknown');
 });
 
+test('#1258 fix1 M3 swift fact combines both Package parts and never reports failed=0 for a failing lane', () => {
+  const nonUi = [
+    'Executed 5 tests, with 0 failures (0 unexpected) in 0.100 (0.100) seconds',
+    '✔ Test run with 7 tests in 2 suites passed after 1.000 seconds.',
+    'unit-lane: part non-ui exit=0: ✔ Test run with 7 tests in 2 suites passed after 1.000 seconds.',
+  ].join('\n') + '\n';
+  const macUi = [
+    'Executed 3 tests, with 0 failures (0 unexpected) in 0.100 (0.100) seconds',
+    '✘ Test firstWindow() failed after 0.100 seconds with 1 issue.',
+    '✘ Test secondWindow() failed after 0.200 seconds with 1 issue.',
+    '✘ Test run with 3 tests in 1 suite failed after 1.000 seconds with 2 issues.',
+    'unit-lane: part macui exit=1: ✘ Test run with 3 tests in 1 suite failed after 1.000 seconds with 2 issues.',
+  ].join('\n') + '\n';
+  assert.equal(failureFact('swift', 1, nonUi + macUi, []), 'swift: failed=2 parts=non-ui:0,macui:2 timelimit=unknown other=unknown');
+  assert.equal(failureFact('swift', 1, nonUi + 'Executed 3 tests, with 0 failures (0 unexpected) in 0.100 (0.100) seconds\nunit-lane: part macui exit=1: no Test run line\n', []),
+    'swift: failed=unknown parts=non-ui:0,macui:unknown timelimit=unknown other=unknown');
+  assert.equal(failureFact('swift', 66, nonUi + 'unit-lane: part macui exit=0: no Test run line\nunit-lane: part macui ran no tests: no completed Swift Testing summary in its log\n', []),
+    'swift: failed=unknown parts=non-ui:0,macui:unknown timelimit=unknown other=unknown');
+  assert.equal(failureFact('swift', 124, 'unit-lane: part non-ui exit=124: no Test run line\nunit-lane: part macui not run: part non-ui exit=124\n', []),
+    'swift: failed=unknown parts=non-ui:unknown,macui:not-run timelimit=unknown other=unknown');
+  assert.equal(failureFact('swift', 1, 'Executed 5 tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds', []), 'swift: failed=unknown timelimit=unknown other=unknown');
+});
+
 test('WI-3 preflight fails only on missing prerequisites or an orphaned held lock', () => {
   assert.match(preflight({scriptsOwn:true, nodeModules:false, playwright:true, holder:null}), /node_modules/);
   assert.match(preflight({scriptsOwn:true, nodeModules:true, playwright:false, holder:null}), /Playwright/);

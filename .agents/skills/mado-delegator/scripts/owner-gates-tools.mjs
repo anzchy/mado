@@ -46,6 +46,31 @@ export function selectRange(...args) {
 }
 
 const safe = value => value.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80);
+// #1258: the full Package lane writes both parts into one log, each part's own
+// output followed by its `unit-lane: part <shard> exit=<n>` line. Count each
+// part's failures in its own segment; a failing part whose failures cannot be
+// counted, or that ran no tests, is unknown, and a part that never ran is not-run.
+function swiftPartFailures(output) {
+  const lines = output.split('\n');
+  const parts = [];
+  let segment = [];
+  for (const line of lines) {
+    const ended = /^unit-lane: part (\S+) exit=(\d+)/.exec(line);
+    const skipped = /^unit-lane: part (\S+) not run:/.exec(line);
+    const noTests = /^unit-lane: part (\S+) ran no tests:/.exec(line);
+    if (ended) {
+      const swiftTesting = segment.filter(l => /^\S+ Test (?!run with ).+ failed after /.test(l)).length;
+      const xctest = segment.map(l => /Executed \d+ tests?, with (\d+) failures?/i.exec(l)).filter(Boolean).reduce((sum, m) => sum + Number(m[1]), 0);
+      const count = swiftTesting + xctest;
+      parts.push({shard: ended[1], failed: ended[2] !== '0' && count === 0 ? 'unknown' : count});
+      segment = [];
+    } else if (skipped) parts.push({shard: skipped[1], failed: 'not-run'});
+    else if (noTests) { const part = parts.findLast(p => p.shard === noTests[1]); if (part) part.failed = 'unknown'; }
+    else segment.push(line);
+  }
+  return parts.length ? parts : null;
+}
+
 export function failureFact(lane, code, output, files = []) {
   if (code === 0) return '';
   const lock = /^\[heavy-lock\] lock wait timed out after \d+s$/m.test(output);
@@ -60,8 +85,13 @@ export function failureFact(lane, code, output, files = []) {
     if (/^(?:design|preflight): missing Playwright\b/m.test(output)) return 'design: prereq=Playwright';
   }
   if (lane === 'swift') {
+    const parts = swiftPartFailures(output);
+    if (parts) {
+      const failed = parts.some(part => part.failed === 'unknown') ? 'unknown' : parts.reduce((sum, part) => sum + (part.failed === 'not-run' ? 0 : part.failed), 0);
+      return `swift: failed=${failed === 0 ? 'unknown' : failed} parts=${parts.map(part => `${part.shard}:${part.failed}`).join(',')} timelimit=unknown other=unknown`;
+    }
     const failed = /Executed (\d+) tests?, with (\d+) failures?/i.exec(output)?.[2] ?? /(?:failed|failure)[=: ]+(\d+)/i.exec(output)?.[1] ?? 'unknown';
-    return `swift: failed=${failed} timelimit=unknown other=unknown`;
+    return `swift: failed=${failed === '0' ? 'unknown' : failed} timelimit=unknown other=unknown`;
   }
   if (lane === 'node') {
     const block = output.split(/^✖ failing tests:\s*$/m)[1] ?? '';

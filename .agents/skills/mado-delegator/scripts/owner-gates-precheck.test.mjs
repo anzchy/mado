@@ -247,6 +247,9 @@ test('pre-check reports a failed coverage gate after passing Swift', t => {
   assert.match(f.summary, /^swift=0$/m);
   assert.match(f.summary, /^lcov=1$/m);
   assert.match(f.summary, /Coverage gate: FAIL/);
+  // #1258: both part lines of the full Package run reach the pre-check summary.
+  assert.match(f.summary, /^unit-lane: part non-ui exit=0: ✔ Test run with 7 tests/m);
+  assert.match(f.summary, /^unit-lane: part macui exit=0: ✔ Test run with 7 tests/m);
 });
 
 test('pre-check cannot become a passing PR Gates row', t => {
