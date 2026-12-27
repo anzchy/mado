@@ -28,6 +28,21 @@ private final class Calls: @unchecked Sendable {
     var all: [String] { lock.lock(); defer { lock.unlock() }; return values }
 }
 
+private func waitFor(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+    while !condition() {
+        if Task.isCancelled {
+            Issue.record("cancelled while waiting for test event", sourceLocation: sourceLocation)
+            return false
+        }
+        do { try await Task.sleep(for: .milliseconds(5)) }
+        catch {
+            Issue.record("cancelled while waiting for test event", sourceLocation: sourceLocation)
+            return false
+        }
+    }
+    return true
+}
+
 private struct InProcess: OnDeviceTextRecognitionProviding {
     var error: TextRecognitionError?
     var text = "in process"
@@ -186,7 +201,7 @@ func issue1107TimeoutReportsTheOriginalErrorAndCancelsTheRetry() async {
         Issue.record("expected the original error")
     } catch { #expect(error == purged) }
     #expect(asked.all == ["\(Duration.seconds(30))"], "the time limit is the injected 30 s")
-    while fresh.cancelled.all.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+    guard await waitFor({ !fresh.cancelled.all.isEmpty }) else { return }
     #expect(fresh.cancelled.all == ["cancelled"], "the retry is cancelled at the time limit")
     #expect(log.all.last == "onDevice retry=failed stage=timeout reason=timedOut")
     #expect(fresh.calls.all == ["fresh"])
@@ -210,7 +225,7 @@ func issue1107CancellingDuringTheRetryEndsTheRequest() async {
     let fresh = Fresh(mode: .wait), log = Calls()
     let wrapper = retrying(InProcess(error: purged), fresh, log: log)
     let run = Task { () throws(TextRecognitionError) -> String in try await wrapper.recognise(image) }
-    while fresh.calls.all.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+    guard await waitFor({ !fresh.calls.all.isEmpty }) else { return }
     #expect(fresh.calls.all == ["fresh"])
     run.cancel()
     let result = await run.result
@@ -218,7 +233,7 @@ func issue1107CancellingDuringTheRetryEndsTheRequest() async {
     case .success: Issue.record("a cancelled run must not deliver text")
     case .failure(let error): #expect(error as? TextRecognitionError == .cancelled)
     }
-    while fresh.cancelled.all.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+    guard await waitFor({ !fresh.cancelled.all.isEmpty }) else { return }
     #expect(fresh.cancelled.all == ["cancelled"], "the retry's request ends")
     #expect(log.all.last == "onDevice retry=cancelled")
 }
@@ -239,10 +254,10 @@ func issue1107TwoRunsAtOnceKeepTheirOwnRetries() async throws {
     let both = retrying(InProcess(error: purged), slow)
     let cancelled = Task { () throws(TextRecognitionError) -> String in try await both.recognise(image) }
     let kept = Task { () throws(TextRecognitionError) -> String in try await both.recognise(image) }
-    while slow.calls.all.count < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+    guard await waitFor({ slow.calls.all.count >= 2 }) else { return }
     cancelled.cancel()
     _ = await cancelled.result
-    while slow.cancelled.all.isEmpty { try? await Task.sleep(for: .milliseconds(5)) }
+    guard await waitFor({ !slow.cancelled.all.isEmpty }) else { return }
     #expect(slow.cancelled.all.count == 1, "only the cancelled run's request ends")
     kept.cancel()
     _ = await kept.result

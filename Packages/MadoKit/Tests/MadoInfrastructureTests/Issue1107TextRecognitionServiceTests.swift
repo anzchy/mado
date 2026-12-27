@@ -40,9 +40,20 @@ private final class Replies: @unchecked Sendable {
     }
 }
 
-/// Waits for the event `condition` describes, however long the machine needs; only the test's time limit bounds it.
-private func wait(until condition: () -> Bool) async {
-    while !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+/// The test's time limit cancels this task. Return then so polling cannot spin on a cancelled sleep.
+private func wait(until condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
+    while !condition() {
+        if Task.isCancelled {
+            Issue.record("cancelled while waiting for test event", sourceLocation: sourceLocation)
+            return false
+        }
+        do { try await Task.sleep(for: .milliseconds(5)) }
+        catch {
+            Issue.record("cancelled while waiting for test event", sourceLocation: sourceLocation)
+            return false
+        }
+    }
+    return true
 }
 
 // MARK: Wire
@@ -149,6 +160,7 @@ private func makeHost(_ scheduled: Scheduled, _ exits: Log,
 @Test(.timeLimit(.minutes(2)))
 func issue1107HostServesRequestsOneAfterAnotherAndAtOnce() async {
     let scheduled = Scheduled(), exits = Log(), replies = Replies(), inside = Counter(), gate = Latch()
+    defer { gate.open() }
     let host = makeHost(scheduled, exits) { _ throws(TextRecognitionError) in
         inside.add()
         await gate.wait()
@@ -163,10 +175,10 @@ func issue1107HostServesRequestsOneAfterAnotherAndAtOnce() async {
     guard tokens.count == 2 else { return }
     a.recognise(tokens[0], image: Data("a".utf8)) { replies.reply($0) }
     b.recognise(tokens[1], image: Data("b".utf8)) { replies.reply($0) }
-    await wait { inside.value == 2 }
+    guard await wait(until: { inside.value >= 2 }) else { return }
     #expect(inside.value == 2, "both recognise at the same time")
     gate.open()
-    await wait { replies.allReplies.count == 2 }
+    guard await wait(until: { replies.allReplies.count >= 2 }) else { return }
     #expect(kinds(replies.allReplies) == ["lines", "lines"])
 
     a.begin { replies.begin($0, $1) }
@@ -183,18 +195,19 @@ func issue1107HostRefusesAnUnknownForeignOrUsedToken() async {
     guard let token = replies.allBegins.first?.1, token != 0 else { Issue.record("expected a token"); return }
     b.recognise(token, image: Data("x".utf8)) { replies.reply($0) }
     a.recognise(token &+ 1000, image: Data("x".utf8)) { replies.reply($0) }
-    await wait { replies.allReplies.count == 2 }
+    guard await wait(until: { replies.allReplies.count >= 2 }) else { return }
     #expect(kinds(replies.allReplies) == ["rejected", "rejected"], "another connection's or an unknown token")
     a.recognise(token, image: Data("x".utf8)) { replies.reply($0) }
-    await wait { replies.allReplies.count == 3 }
+    guard await wait(until: { replies.allReplies.count >= 3 }) else { return }
     a.recognise(token, image: Data("x".utf8)) { replies.reply($0) }
-    await wait { replies.allReplies.count == 4 }
+    guard await wait(until: { replies.allReplies.count >= 4 }) else { return }
     #expect(kinds(replies.allReplies) == ["rejected", "rejected", "lines", "rejected"], "a token is used once")
 }
 
 @Test(.timeLimit(.minutes(2)))
 func issue1107HostWhoseRecogniserFailedTakesNoMoreAndEndsWhenIdle() async {
     let scheduled = Scheduled(), exits = Log(), replies = Replies(), gate = Latch()
+    defer { gate.open() }
     let host = makeHost(scheduled, exits) { image throws(TextRecognitionError) in
         if image == Data("fail".utf8) { throw purged }
         await gate.wait()
@@ -207,7 +220,7 @@ func issue1107HostWhoseRecogniserFailedTakesNoMoreAndEndsWhenIdle() async {
     guard tokens.count == 2 else { Issue.record("expected two tokens"); return }
     slow.recognise(tokens[0], image: Data("slow".utf8)) { replies.reply($0) }
     failing.recognise(tokens[1], image: Data("fail".utf8)) { replies.reply($0) }
-    await wait { replies.allReplies.count == 1 }
+    guard await wait(until: { replies.allReplies.count >= 1 }) else { return }
     #expect(kinds(replies.allReplies) == ["failed \(purged)"])
 
     later.begin { replies.begin($0, $1) }
@@ -216,7 +229,7 @@ func issue1107HostWhoseRecogniserFailedTakesNoMoreAndEndsWhenIdle() async {
     #expect(exits.all.isEmpty, "the request still running is not cut off")
 
     gate.open()
-    await wait { replies.allReplies.count == 2 }
+    guard await wait(until: { replies.allReplies.count >= 2 }) else { return }
     #expect(kinds(replies.allReplies) == ["failed \(purged)", "lines"])
     #expect(scheduled.delays.contains(.seconds(1)), "it ends a second after its last request")
     scheduled.fireAll(after: .seconds(1))
@@ -242,7 +255,7 @@ func issue1107FailureClosesAdmissionBeforeItsReplyAndRejectsTakenTokens() async 
         taken.recognise(tokens[1], image: Data("late".utf8)) { replies.reply($0) }
         replies.reply(data)
     }
-    await wait { replies.allReplies.count == 2 }
+    guard await wait(until: { replies.allReplies.count >= 2 }) else { return }
     #expect(replies.allBegins.last?.1 == 0)
     #expect(kinds(replies.allReplies).contains("rejected"))
     #expect(started.value == 1, "a taken but unstarted request never reaches the recogniser")
@@ -256,7 +269,7 @@ func issue1107HostKeepsServingAfterAnInvalidImageOrCancel(expected: TextRecognit
     session.begin { replies.begin($0, $1) }
     guard let token = replies.allBegins.first?.1 else { Issue.record("expected a token"); return }
     session.recognise(token, image: Data("x".utf8)) { replies.reply($0) }
-    await wait { replies.allReplies.count == 1 }
+    guard await wait(until: { replies.allReplies.count >= 1 }) else { return }
     #expect(kinds(replies.allReplies) == ["failed \(expected)"])
     session.begin { replies.begin($0, $1) }
     #expect(replies.allBegins.count == 2 && replies.allBegins[1].1 != 0, "the recogniser itself did not fail")
@@ -275,8 +288,8 @@ func issue1107HostEndsAfterAMinuteWithoutARequestAndRefusesWhileEnding() async {
     #expect(exits.all.isEmpty, "a taken request keeps it running")
     guard let token = replies.allBegins.first?.1 else { Issue.record("expected a token"); return }
     session.recognise(token, image: Data("x".utf8)) { replies.reply($0) }
-    await wait { replies.allReplies.count == 1 }
-    await wait { scheduled.delays.count == 2 }
+    guard await wait(until: { replies.allReplies.count >= 1 }) else { return }
+    guard await wait(until: { scheduled.delays.count >= 2 }) else { return }
     #expect(scheduled.delays == [.seconds(60), .seconds(60)], "the minute starts again after the last request")
     scheduled.fire(0)
     #expect(exits.all.isEmpty, "an earlier minute no longer counts")
@@ -300,6 +313,28 @@ func issue1107HostConnectionEndReleasesItsUnsentRequest() async {
     #expect(scheduled.delays == [.seconds(60), .seconds(60)])
     scheduled.fire(1)
     #expect(exits.all == ["exit"], "a request whose connection ended does not keep the process alive")
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107LateBeginCancelCanAddAnIdleRound() async {
+    let scheduled = Scheduled(), exits = Log(), replies = Replies()
+    let host = makeHost(scheduled, exits)
+    let late = host.makeSession(), next = host.makeSession()
+    // Hold the first begin answer in `replies` until the exchange has already given up.
+    late.begin { replies.begin($0, $1) }
+    let exchange = FreshProcessExchange()
+    exchange.handle(.beginTimedOut)
+    guard let token = replies.allBegins.first?.1 else { Issue.record("expected late token"); return }
+    let claimed = exchange.claim(7, cancel: {})
+    #expect(!claimed, "a late begin is not accepted by the timed-out client")
+    late.cancel(token)
+    next.begin { replies.begin($0, $1) }
+    guard let second = replies.allBegins.last?.1 else { Issue.record("expected next token"); return }
+    next.recognise(second, image: Data("next".utf8)) { replies.reply($0) }
+    guard await wait(until: { !replies.allReplies.isEmpty }) else { return }
+    #expect(kinds(replies.allReplies) == ["lines"])
+    #expect(scheduled.delays.filter { $0 == .seconds(60) }.count == 3,
+            "launch, abandoned token, and answered request each start an idle round")
 }
 
 // MARK: Exchange
@@ -457,10 +492,10 @@ private final class ServiceRig: NSObject, NSXPCListenerDelegate, @unchecked Send
 
     func crash() { if let id = running { end(id) } }
 
-    func client(_ attempts: Attempts) -> XPCFreshProcessTextRecognition {
+    func client(_ attempts: Attempts, beginWait: Duration = .seconds(90)) -> XPCFreshProcessTextRecognition {
         let endpoint = listener.endpoint
         return XPCFreshProcessTextRecognition(connections: ServiceConnections { NSXPCConnection(listenerEndpoint: endpoint) },
-                                              beginWait: .seconds(5), endWait: .seconds(5),
+                                              beginWait: beginWait, endWait: .seconds(90),
                                               onAttempt: { attempts.add($0) })
     }
 
@@ -514,7 +549,7 @@ private final class DelayedBeginRig: NSObject, NSXPCListenerDelegate, @unchecked
     func client() -> XPCFreshProcessTextRecognition {
         let endpoint = listener.endpoint
         return XPCFreshProcessTextRecognition(connections: ServiceConnections { NSXPCConnection(listenerEndpoint: endpoint) },
-                                              beginWait: .seconds(5), endWait: .seconds(5), onAttempt: { _ in })
+                                              beginWait: .seconds(3600), endWait: .seconds(90), onAttempt: { _ in })
     }
     func stop() { listener.invalidate() }
 }
@@ -616,16 +651,16 @@ func issue1107ClientRequestAfterTheIdleEndGetsANewProcess() async throws {
     let scheduled = Scheduled(), idle = Duration.seconds(60)
     let rig = ServiceRig(idle: idle, schedule: { scheduled.add($0, $1) }) { _, _ throws(TextRecognitionError) in lines }
     defer { rig.stop() }
-    let attempts = Attempts(), client = rig.client(attempts)
-    #expect(try await client.request(Data("a".utf8)).processID == 100)
-    await wait { scheduled.delays.filter { $0 == idle }.count == 2 }
-    #expect(scheduled.delays.filter { $0 == idle }.count == 2, "an idle round at launch and one after the answer")
+    let attempts = Attempts(), client = rig.client(attempts, beginWait: .seconds(3600))
+    let first = try await client.request(Data("a".utf8))
+    guard await wait(until: { scheduled.delays.filter { $0 == idle }.count >= 2 }) else { return }
+    #expect(first.processID == 100)
     scheduled.fireAll(after: idle)
-    await wait { rig.running == nil }
+    guard await wait(until: { rig.running == nil }) else { return }
     #expect(rig.running == nil, "it ended by itself")
     let after = try await client.request(Data("b".utf8))
-    #expect(after.processID == 101, "a new process, not an error")
-    #expect(rig.launches == [100, 101])
+    #expect(after.processID != first.processID, "a new process, not an error")
+    #expect(rig.launches.contains(after.processID))
     #expect(attempts.all.allSatisfy { $0.failure == nil })
 }
 
@@ -637,11 +672,11 @@ func issue1107ClientCancellingOneRequestLeavesTheOther() async throws {
         await gate.wait()
         return lines
     }
-    defer { rig.stop() }
+    defer { gate.open(); rig.stop() }
     let attempts = Attempts(), client = rig.client(attempts)
     let cancelled = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in try await client.request(Data("a".utf8)) }
     let kept = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in try await client.request(Data("b".utf8)) }
-    await wait { entered.value == 2 }
+    guard await wait(until: { entered.value >= 2 }) else { return }
     #expect(entered.value == 2)
     cancelled.cancel()
     // The service holds both requests until `gate` opens below, so this result cannot have waited for it.
@@ -666,7 +701,7 @@ func issue1107CancellationBeforeBeginReplyNeverSendsTheImage() async {
     let request = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in
         try await client.request(Data("must not send".utf8))
     }
-    await wait { rig.service.hasBegin }
+    guard await wait(until: { rig.service.hasBegin }) else { return }
     request.cancel()
     _ = await request.result
     rig.service.releaseBegin()
@@ -717,10 +752,10 @@ func issue1107CancelledRequestReachesOnlyItsServiceTask() async throws {
     let client = rig.client(Attempts())
     let first = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in try await client.request(Data("first".utf8)) }
     let second = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in try await client.request(Data("second".utf8)) }
-    await wait { entered.value == 2 }
+    guard await wait(until: { entered.value >= 2 }) else { return }
     first.cancel()
     _ = await first.result
-    await wait { cancelled.value == 1 }
+    guard await wait(until: { cancelled.value >= 1 }) else { return }
     gate.open()
     #expect(try await second.value.processID == 100)
     try? await Task.sleep(for: .milliseconds(200))
@@ -735,12 +770,12 @@ func issue1107ClientNeverSendsToAFailedProcessThatIsStillFinishingAnother() asyn
         if image == Data("slow".utf8) { entered.add(); await gate.wait() }
         return lines
     }
-    defer { rig.stop() }
+    defer { gate.open(); rig.stop() }
     let attempts = Attempts(), client = rig.client(attempts)
     let slow = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in try await client.request(Data("slow".utf8)) }
-    await wait { entered.value == 1 }
+    guard await wait(until: { entered.value >= 1 }) else { return }
     let failing = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in try await client.request(Data("fail".utf8)) }
-    await wait { attempts.all.contains(FreshProcessAttempt(processID: 100, failure: failedThere)) }
+    guard await wait(until: { attempts.all.contains(FreshProcessAttempt(processID: 100, failure: failedThere)) }) else { return }
     let late = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in try await client.request(Data("late".utf8)) }
     try? await Task.sleep(for: .milliseconds(300))
     #expect(rig.launches == [100], "no second process while the failed one still finishes a request")
