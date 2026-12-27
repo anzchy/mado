@@ -80,7 +80,10 @@ local #632 unit lane does the same: it runs the non-UI part, exports its
 shard, clears the profile, runs the MacUI part serially and exports its shard,
 all of one run (same commit, run ID and attempt), and evaluates both with
 `shards: ['non-ui', 'macui']` and `--formal false`; owner-gates re-evaluates
-that retained pair with `--reuse`. Both use the same parser, inventory checks,
+that retained pair with `--reuse`. A direct `--reuse` checks HEAD and the
+production source inventory but not uncommitted test changes, so it reports
+the retained run's result; owner-gates refuses tracked changes before it calls
+`--reuse`. Both use the same parser, inventory checks,
 exception manifest and exact gate. The
 guardian's `coverage/package-eligible.lcov` is generated from the strict
 evaluator's validated mappings, so its 100% threshold uses the same numerator
