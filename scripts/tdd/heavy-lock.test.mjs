@@ -135,7 +135,8 @@ redTest('ciTopLevelRejectsUnverifiedMdproHandoffBeforeLaunch', () => {
   assert.equal(existsSync(env.MADO_MDPRO_LOCK),false);
 });
 
-redTest('madoParentSharedOwnershipAuthenticatesNestedMdproFlag', async () => {
+// #1260: a new parent sets no mdpro flag; its nested job runs and no directory appears.
+redTest('newParentNestedJobRunsWithoutAnMdproDirectory', async () => {
   const env=environment();
   const marker=path.join(env.HOME,'nested-launched');
   const result=await run(['bash','-c','"$1" touch "$2"; exit $?','_',lock,marker],env);
@@ -924,9 +925,10 @@ test('exits and signals propagate under the flock alone', async () => {
 
 test('INT and TERM keep the flock through the group kill grace', async () => {
   for (const sig of ['SIGINT', 'SIGTERM']) {
-    const env = {...environment(), MADO_HEAVY_LOCK_KILL_GRACE_SECS: '1.5'};
+    // The grace is long enough for a cold probe on a loaded Mac; the job outlives it and is KILLed.
+    const env = {...environment(), MADO_HEAVY_LOCK_KILL_GRACE_SECS: '4'};
     const ready = path.join(env.HOME, 'ready');
-    const job = start(['python3', '-c', 'import os,signal,time,pathlib,sys; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(4)', ready], env);
+    const job = start(['python3', '-c', 'import os,signal,time,pathlib,sys; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(8)', ready], env);
     const pid = await readPid(ready, 'ignoring child started');
     try {
       job.child.kill(sig); await pause(150);
@@ -953,14 +955,15 @@ test('AC-6 the job never receives an mdpro flag; direct HELD needs a credential'
 
 test('B2 leader exit keeps the flock until the same-group worker finishes', async () => {
   for (const ending of ['exit 3', 'kill -TERM $$']) {
-    const env = environment(), ready = path.join(env.HOME, 'worker'), done = path.join(env.HOME, 'done');
-    const job = start(['bash', '-c', `(touch "$1"; sleep 1.5; touch "$2") & ${ending}`, '_', ready, done], env);
+    const env = environment(), ready = path.join(env.HOME, 'worker'), done = path.join(env.HOME, 'done'), release = path.join(env.HOME, 'release');
+    // The worker ends only when released, so the probe below cannot race its exit.
+    const job = start(['bash', '-c', `(touch "$1"; while ! test -f "$3"; do sleep 0.02; done; touch "$2") & ${ending}`, '_', ready, done, release], env);
     try {
       await until(() => existsSync(ready), 'background worker started');
       await pause(200);
       assert.equal(existsSync(done), false, 'worker still running');
       assert.equal(await flockHeld(env), true, 'flock held for the worker after the leader exited');
-    } finally { await job.done; }
+    } finally { writeFileSync(release, ''); await job.done; }
     assert.ok(existsSync(done));
     const result = await job.done;
     assert.equal(result.code, ending === 'exit 3' ? 3 : null, result.output);
@@ -1048,6 +1051,16 @@ test('i1260OldAndNewToolCopiesExcludeEachOther', {timeout: 30000}, async () => {
     assert.equal(readFileSync(events, 'utf8'), `${first}-start\n${first}-end\n${second}-start\n${second}-end\n`);
     assert.equal(existsSync(env.MADO_MDPRO_LOCK), false, 'the old copy released its private directory');
   }
+});
+
+test('i1260OldNestedJobUnderNewParentRunsWithoutAnMdproDirectory', {timeout: 30000}, async () => {
+  const old = oldToolCopy();
+  const env = environment(), marker = path.join(env.HOME, 'old-nested-ran');
+  // New parent → old nested supervisor: the old copy skips its directory when nested (HELD).
+  const result = await run(['bash', '-c', '"$1" touch "$2"; status=$?; exit "$status"', '_', old, marker], env);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(existsSync(marker), 'the old nested job ran');
+  assert.equal(existsSync(env.MADO_MDPRO_LOCK), false, 'no mdpro directory was created at any level');
 });
 
 test('i1260NestedJobUnderOldParentWithMdproFlagIsAdmitted', {timeout: 30000}, async () => {
