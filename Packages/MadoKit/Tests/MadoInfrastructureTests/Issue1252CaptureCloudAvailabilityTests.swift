@@ -3,7 +3,7 @@ import Testing
 import MadoApplication
 import MadoInfrastructure
 
-@Test func issue1252CaptureAvailabilityMissingIsFalseAndStoresOneBoolean() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1252CaptureAvailabilityMissingIsFalseAndStoresOneBoolean() async throws {
     let suite = "capture-cloud-test-\(UUID())"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -16,7 +16,7 @@ import MadoInfrastructure
     #expect(!availability.mayUseCloud())
 }
 
-@Test func issue1252OldConsentRecordNeverIncludesCaptures() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1252OldConsentRecordNeverIncludesCaptures() async throws {
     let suite = "capture-consent-test-\(UUID())"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }

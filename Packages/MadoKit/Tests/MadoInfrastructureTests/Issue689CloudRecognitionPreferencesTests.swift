@@ -24,7 +24,7 @@ func issue689PreferencesPersistSwitchAndConsentInUserDefaults() async throws {
     // Exactly the switch and the consent answer; the keys live only in the keychain.
     let stored = defaults.persistentDomain(forName: suite) ?? [:]
     #expect(Set(stored.keys) == ["cloudRecognition.enabled.v1", "cloudRecognition.consentGranted.v1",
-                                 "cloudRecognition.consentDate.v1"])
+                                 "cloudRecognition.consentDate.v1", "cloudRecognition.consentCaptures.v1"])
 }
 
 @Test(.timeLimit(.minutes(2)))

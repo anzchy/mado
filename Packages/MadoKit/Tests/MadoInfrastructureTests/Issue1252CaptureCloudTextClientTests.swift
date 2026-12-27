@@ -25,7 +25,7 @@ private func capture1252Client(store: (any CaptureTextHandoffPort)?, available: 
         continuousTime: { clock.read() }, poll: { clock.advance(0.01); await Task.yield() })
 }
 
-@Test func issue1252ClientFalseAdvisoryNeverWritesOrLaunches() async {
+@Test(.timeLimit(.minutes(2))) func issue1252ClientFalseAdvisoryNeverWritesOrLaunches() async {
     let clock = Capture1252Clock()
     let wakes = Capture1252Count()
     let posts = Capture1252Count()
@@ -36,7 +36,7 @@ private func capture1252Client(store: (any CaptureTextHandoffPort)?, available: 
     #expect(posts.read() == 0)
 }
 
-@Test func issue1252ClientReturnsOnlyMatchingCloudReply() async {
+@Test(.timeLimit(.minutes(2))) func issue1252ClientReturnsOnlyMatchingCloudReply() async {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let clock = Capture1252Clock()
@@ -53,7 +53,7 @@ private func capture1252Client(store: (any CaptureTextHandoffPort)?, available: 
     #expect(store.takeReply(nonce: UUID(), now: capture1252ClientNow, continuousTime: clock.read()) == nil)
 }
 
-@Test func issue1252ClientTimesOutFromSelectionAndWithdraws() async {
+@Test(.timeLimit(.minutes(2))) func issue1252ClientTimesOutFromSelectionAndWithdraws() async {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let clock = Capture1252Clock()
@@ -69,7 +69,7 @@ private func capture1252Client(store: (any CaptureTextHandoffPort)?, available: 
 }
 
 private struct Capture1252Unreachable: Error {}
-@Test func issue1252ClientUnreachableMadoFallsBackAndWithdraws() async {
+@Test(.timeLimit(.minutes(2))) func issue1252ClientUnreachableMadoFallsBackAndWithdraws() async {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let clock = Capture1252Clock()
@@ -79,7 +79,7 @@ private struct Capture1252Unreachable: Error {}
     #expect(store.takeRequest(now: capture1252ClientNow, continuousTime: 100) == nil)
 }
 
-@Test func issue1252ClientWrongNonceNeverBecomesResult() async {
+@Test(.timeLimit(.minutes(2))) func issue1252ClientWrongNonceNeverBecomesResult() async {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let clock = Capture1252Clock()
@@ -92,7 +92,7 @@ private struct Capture1252Unreachable: Error {}
     #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(.timeout))
 }
 
-@Test func issue1252ClientMadoGoneAfterClaimStillEndsAtDeadline() async {
+@Test(.timeLimit(.minutes(2))) func issue1252ClientMadoGoneAfterClaimStillEndsAtDeadline() async {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let clock = Capture1252Clock()
@@ -103,7 +103,7 @@ private struct Capture1252Unreachable: Error {}
     #expect(clock.read() >= 110)
 }
 
-@Test func issue1252ClientCancellationWithdrawsClaimAndRejectsLateReply() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1252ClientCancellationWithdrawsClaimAndRejectsLateReply() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let clock = Capture1252Clock()

@@ -54,7 +54,7 @@ func issue1252CaptureNoticeAndPanelShowAllFallbackReasonsAtScreenCorner() async 
     }
 }
 
-@MainActor @Test func issue1252CaptureTextLaunchUsesBackgroundArgument() {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1252CaptureTextLaunchUsesBackgroundArgument() {
     let configuration = CaptureMadoLauncher.textBackgroundConfiguration()
     #expect(!configuration.activates)
     #expect(configuration.arguments == [CaptureTextHandoff.launchArgument])
@@ -69,7 +69,7 @@ private final class Capture1252Calls: @unchecked Sendable {
     func read() -> Int { lock.lock(); defer { lock.unlock() }; return value }
 }
 
-@MainActor @Test func issue1252TableTextOnlyStaysOnDeviceWhileCaptureMayUseCloud() async {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1252TableTextOnlyStaysOnDeviceWhileCaptureMayUseCloud() async {
     _ = NSApplication.shared
     let calls = Capture1252Calls()
     let clipboard = Capture1252Pasteboard()

@@ -54,13 +54,13 @@ private func capture1252Request(deadline: TimeInterval = 110) -> CaptureTextRequ
     CaptureTextRequest(createdAt: capture1252Now, deadline: deadline, png: Data([137, 80, 78, 71]))
 }
 
-@Test func issue1252CapturePolicyUploadsOnlyWithFreshCaptureConsent() async {
+@Test(.timeLimit(.minutes(2))) func issue1252CapturePolicyUploadsOnlyWithFreshCaptureConsent() async {
     let (policy, cloud, _) = capture1252Policy()
     #expect(await policy.recognise(capture1252Request()) == .text("cloud text"))
     #expect(await cloud.count == 1)
 }
 
-@Test func issue1252CapturePolicyNeverUploadsWithoutAllGuards() async {
+@Test(.timeLimit(.minutes(2))) func issue1252CapturePolicyNeverUploadsWithoutAllGuards() async {
     let cases: [(Bool, Bool, CloudCredentials?, Bool, Bool, TimeInterval)] = [
         (false, true, CloudCredentials(apiKey: "test", secretKey: "test"), true, false, 110),
         (true, false, CloudCredentials(apiKey: "test", secretKey: "test"), true, false, 110),
@@ -80,7 +80,7 @@ private func capture1252Request(deadline: TimeInterval = 110) -> CaptureTextRequ
     }
 }
 
-@Test func issue1252CapturePolicyUsesSharedBaiduFailureClasses() async {
+@Test(.timeLimit(.minutes(2))) func issue1252CapturePolicyUsesSharedBaiduFailureClasses() async {
     let cases: [(TextRecognitionError, CaptureTextReplyOutcome)] = [
         (.cloudQuota, .failure(.quota)), (.cloudAuth, .failure(.auth)),
         (.cloudOffline, .failure(.offline)), (.cloudTimeout, .failure(.timeout)),
@@ -115,7 +115,7 @@ private actor Capture1252WithdrawOnSecondKeyRead: CloudCredentialStore {
     }
 }
 
-@Test func issue1252CapturePolicyRechecksSwitchImmediatelyBeforeUpload() async {
+@Test(.timeLimit(.minutes(2))) func issue1252CapturePolicyRechecksSwitchImmediatelyBeforeUpload() async {
     let cloud = Capture1252Cloud()
     let policy = CaptureCloudTextPolicy(preferences: Capture1252SecondCheckPreferences(),
         credentials: Capture1252Keys(CloudCredentials(apiKey: "test", secretKey: "test")),
@@ -125,7 +125,7 @@ private actor Capture1252WithdrawOnSecondKeyRead: CloudCredentialStore {
     #expect(await cloud.count == 0)
 }
 
-@Test func issue1252CapturePolicyWithdrawalBetweenTakeAndSendMakesNoRequest() async {
+@Test(.timeLimit(.minutes(2))) func issue1252CapturePolicyWithdrawalBetweenTakeAndSendMakesNoRequest() async {
     let flag = Capture1252Withdrawal()
     let cloud = Capture1252Cloud()
     let policy = CaptureCloudTextPolicy(preferences: Capture1252Preferences(enabled: true,
@@ -136,7 +136,7 @@ private actor Capture1252WithdrawOnSecondKeyRead: CloudCredentialStore {
     #expect(await cloud.count == 0)
 }
 
-@Test func issue1252CapturePolicyDeclinedConsentNeverUploads() async {
+@Test(.timeLimit(.minutes(2))) func issue1252CapturePolicyDeclinedConsentNeverUploads() async {
     let cloud = Capture1252Cloud()
     let preferences = Capture1252Preferences(enabled: true,
         record: CloudRecognitionConsentRecord(granted: false, date: capture1252Now, includesCaptures: false))

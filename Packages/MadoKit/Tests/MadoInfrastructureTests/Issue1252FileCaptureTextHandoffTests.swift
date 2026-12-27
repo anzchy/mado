@@ -10,7 +10,7 @@ private final class LockedLogLines: @unchecked Sendable {
     func snapshot() -> [String] { lock.lock(); defer { lock.unlock() }; return lines }
 }
 
-@Test func issue1252TextHandoffClaimsOnceAndBindsReplyToNonce() {
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffClaimsOnceAndBindsReplyToNonce() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -28,7 +28,7 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(store.takeReply(nonce: request.nonce, now: now, continuousTime: 100) == nil)
 }
 
-@Test func issue1252TextHandoffWithdrawalSurvivesTakeAndPreservesNewRequest() {
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffWithdrawalSurvivesTakeAndPreservesNewRequest() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -49,7 +49,7 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(!store.isWithdrawn(third.nonce))
 }
 
-@Test func issue1252TextHandoffRejectsExpiredAndFutureDeadlines() {
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffRejectsExpiredAndFutureDeadlines() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -63,7 +63,7 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(store.takeRequest(now: now, continuousTime: 100) == nil)
 }
 
-@Test func issue1252TextHandoffLaunchClearsReplyAndFilesArePrivate() {
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffLaunchClearsReplyAndFilesArePrivate() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -81,7 +81,7 @@ private final class LockedLogLines: @unchecked Sendable {
     }
 }
 
-@Test func issue1252TextHandoffLogsOnlyClasses() {
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffLogsOnlyClasses() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let lines = LockedLogLines()
     let store = FileCaptureTextHandoff(directory: directory, log: { lines.append($0) })
@@ -96,7 +96,7 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(!combined.contains(directory.path))
 }
 
-@Test func issue1252TextHandoffRejectsUnknownAndNewerFormats() throws {
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffRejectsUnknownAndNewerFormats() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -116,7 +116,7 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(try Data(contentsOf: url).isEmpty)
 }
 
-@Test func issue1252TextHandoffSweepEmptiesStaleReplyAndRequest() {
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffSweepEmptiesStaleReplyAndRequest() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -131,7 +131,7 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(store.takeReply(nonce: request.nonce, now: now, continuousTime: 100) == nil)
 }
 
-@Test func issue1252TextHandoffRejectsPreviousBootEvenWithPlausibleDeadline() {
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffRejectsPreviousBootEvenWithPlausibleDeadline() {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -141,7 +141,7 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(store.takeRequest(now: now, continuousTime: 100) == nil)
 }
 
-@Test func issue1252TextHandoffTwoCopiesServeOneRequestAtMostOnce() async {
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffTwoCopiesServeOneRequestAtMostOnce() async {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -157,7 +157,7 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(claimed == 1)
 }
 
-@Test func issue1252TextHandoffRejectsUnknownReplyFields() throws {
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffRejectsUnknownReplyFields() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
