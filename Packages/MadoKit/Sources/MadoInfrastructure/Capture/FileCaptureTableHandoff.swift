@@ -45,8 +45,10 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
         // A kind, a date, a UUID and bytes always encode; if they did not, nothing is written (reason=io).
         let data = try? JSONEncoder().encode(Record(request: request, image: image))
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = requestURL
-        guard let wrote = claimed({ () -> Bool? in (try? data?.write(to: url, options: .atomic)) != nil }) else {
+        guard let wrote = claimed({ () -> Bool? in
+            guard let data else { return false }
+            return file.replace(data)
+        }) else {
             log("capture table handoff outcome=writeFailed reason=lock")
             return false
         }
@@ -72,9 +74,9 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
     /// Under the claim, empties a nonempty request when `shouldEmpty` says so; nil means it does not decode.
     private func emptying(_ shouldEmpty: (Record?) -> Bool) {
         _ = claimed { () -> Bool? in
-            guard let data = try? Data(contentsOf: requestURL), !data.isEmpty,
+            guard let data = file.read(), !data.isEmpty,
                   shouldEmpty(try? JSONDecoder().decode(Record.self, from: data)) else { return nil }
-            return (try? Data().write(to: requestURL, options: .atomic)) != nil
+            return file.empty()
         }
     }
 
@@ -82,8 +84,8 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
     /// that does not decode is emptied and ignored.
     public func take() -> (request: CaptureTableRequest, image: Data?)? {
         let data: Data? = claimed {
-            guard let data = try? Data(contentsOf: requestURL), !data.isEmpty else { return nil }
-            try? Data().write(to: requestURL, options: .atomic)
+            guard let data = file.read(), !data.isEmpty else { return nil }
+            guard file.empty() else { return nil }
             return data
         }
         guard let data else { return nil }
@@ -96,11 +98,7 @@ public final class FileCaptureTableHandoff: CaptureTableHandoffPort, @unchecked 
 
     /// Runs `body` holding the exclusive claim; nil, touching nothing, when the lock file cannot be opened or locked.
     private func claimed<T>(_ body: () -> T?) -> T? {
-        let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-        while flock(fd, LOCK_EX) != 0 { guard errno == EINTR else { return nil } }
-        defer { flock(fd, LOCK_UN) }
-        return body()
+        file.claim(body)
     }
+    private var file: LockedCaptureFile { LockedCaptureFile(payloadURL: requestURL, lockURL: lockURL) }
 }
