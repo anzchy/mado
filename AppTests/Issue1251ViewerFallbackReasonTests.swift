@@ -242,6 +242,7 @@ func issue1251CompleteNoticeAndPanelCopyFitsWithLocalisedTitles() throws {
 @MainActor @Test(.timeLimit(.minutes(3)))
 func issue1251PanelHeaderFitsAtEveryReasonSwitchWidth() throws {
     _ = NSApplication.shared
+    var combinations = Set<String>()
     for locale in ["en", "zh-Hans"] {
         let engine = locale == "en" ? "On-device Recognition" : try i1251Chinese("On-device Recognition")
         for reasonKey in ["Baidu quota used up", "Baidu keys not valid", "No network", "Baidu timed out", "Baidu failed"] {
@@ -257,6 +258,14 @@ func issue1251PanelHeaderFitsAtEveryReasonSwitchWidth() throws {
             for width in widths.sorted() {
                 overlay.frame.size.width = CGFloat(width + 40)
                 overlay.layoutSubtreeIfNeeded()
+                let control = RecogniseTextOverlay(frame: overlay.frame)
+                control.showPanel(text: "text", engine: engine, onEdit: nil, onCopy: nil,
+                                  onClose: nil, onRecogniseTable: {})
+                control.layoutSubtreeIfNeeded()
+                let noReason = try #require(control.panelView)
+                let stackedHeader = panel.usesStackedHeader(at: CGFloat(width))
+                let stackedFooter = width < 260
+                combinations.insert("\(stackedHeader)-\(stackedFooter)")
                 #expect(panel.frame.width == CGFloat(width))
                 #expect(panel.reasonLabel.frame.maxX <= panel.bounds.maxX - 12, "\(locale) \(reasonKey) \(width)")
                 #expect(!panel.engineTag.frame.intersects(panel.reasonLabel.frame))
@@ -265,13 +274,44 @@ func issue1251PanelHeaderFitsAtEveryReasonSwitchWidth() throws {
                 #expect(panel.copyButton.frame.height == 26)
                 #expect(panel.recogniseTableButton.frame.height == 26)
                 #expect(panel.frame.maxX <= overlay.bounds.maxX)
-                #expect(panel.frame.height == (panel.usesStackedHeader(at: CGFloat(width)) ? 352 : 268))
+                #expect(panel.frame.height == 242 + (stackedHeader ? 78 : 26) + (stackedFooter ? 32 : 0))
+                #expect(noReason.frame.height == (stackedFooter ? 300 : 242))
+                #expect(panel.scrollView.frame.minY - panel.footerLabel.frame.maxY ==
+                        noReason.scrollView.frame.minY - noReason.footerLabel.frame.maxY,
+                        "editor/footer gap: \(locale) \(reasonKey) \(width)")
+                let items: [(String, NSRect)] = [
+                    ("title", panel.titleLabel.frame), ("tag", panel.engineTag.frame),
+                    ("reason", panel.reasonLabel.frame), ("close", panel.closeButton.frame),
+                    ("editor", panel.scrollView.frame), ("hint", panel.footerLabel.frame),
+                    ("table", panel.recogniseTableButton.frame), ("copy", panel.copyButton.frame)
+                ]
+                for (index, item) in items.enumerated() {
+                    #expect(panel.bounds.contains(item.1), "\(locale) \(reasonKey) \(width): \(item.0) outside panel")
+                    for other in items.dropFirst(index + 1) {
+                        #expect(!item.1.intersects(other.1),
+                                "\(locale) \(reasonKey) \(width): \(item.0) overlaps \(other.0)")
+                    }
+                }
+                let controlItems: [(String, NSRect)] = [
+                    ("title", noReason.titleLabel.frame), ("tag", noReason.engineTag.frame),
+                    ("close", noReason.closeButton.frame), ("editor", noReason.scrollView.frame),
+                    ("hint", noReason.footerLabel.frame), ("table", noReason.recogniseTableButton.frame),
+                    ("copy", noReason.copyButton.frame)
+                ]
+                for (index, item) in controlItems.enumerated() {
+                    #expect(noReason.bounds.contains(item.1), "no reason \(locale) \(width): \(item.0) outside panel")
+                    for other in controlItems.dropFirst(index + 1) {
+                        #expect(!item.1.intersects(other.1),
+                                "no reason \(locale) \(width): \(item.0) overlaps \(other.0)")
+                    }
+                }
                 expectLayoutFits(layoutLabelMeasure(panel.reasonLabel.stringValue,
                     font: try #require(panel.reasonLabel.font), frame: panel.reasonLabel.frame.size),
                     view: panel.reasonLabel, shown: reason, locale: locale, test: "issue1251SwitchReason")
             }
         }
     }
+    #expect(combinations == ["false-false", "false-true", "true-false", "true-true"])
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
