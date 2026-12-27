@@ -54,11 +54,6 @@ def nonnegative_env(name, default):
     return value
 
 
-def safe_job_name(command):
-    """A useful diagnostic identifier that contains no command text."""
-    return f'argc={len(command)}'
-
-
 def scan_output(query, timeout, service=None):
     """Like query.communicate(timeout=timeout)[0], but call `service` while the scan runs (#1152).
 
@@ -607,21 +602,6 @@ def reraise(signum):
     return 128 + signum
 
 
-def owner_pid(lock):
-    try:
-        return next((line[4:] for line in (lock / 'owner').read_text().splitlines()
-                     if line.startswith('pid=')), '')
-    except (FileNotFoundError, NotADirectoryError):
-        return ''
-
-
-def holder_desc(lock):
-    try:
-        return (lock / 'owner').read_text().replace('\n', ' ')
-    except (FileNotFoundError, NotADirectoryError):
-        return '(no owner file)'
-
-
 def pid_alive(pid):
     try:
         number = int(pid)
@@ -663,63 +643,6 @@ def lock_status(lock):
         except (OSError, ValueError, KeyError, OverflowError):
             continue
     return {'lock': str(lock), 'holders': holders, 'processQuery': 'ok' if rows is not None else 'unknown'}
-
-
-def acquire_shared(lock, deadline, received, command):
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    started = time.monotonic()
-    heartbeat = started
-    first = True
-    while not received:
-        try:
-            os.mkdir(lock)
-        except FileExistsError:
-            if (lock.is_symlink() or lock.exists()) and not lock.is_dir():
-                print(f'[heavy-lock] mdpro lock path is not a directory: {lock}',
-                      file=sys.stderr, flush=True)
-                return False
-        else:
-            try:
-                (lock / 'owner').write_text(
-                    f'pid={os.getpid()}\nstarted={time.strftime("%Y-%m-%dT%H:%M:%S%z")}\n'
-                    f'cwd={os.getcwd()}\ncmd={safe_job_name(command)}\n')
-            except OSError as error:
-                # A peer may reclaim the ownerless directory before publication.
-                # We have no published ownership: never clean it up or launch.
-                print(f'[heavy-lock] owner publication failed: {error}; waiting',
-                      file=sys.stderr, flush=True)
-            else:
-                return True
-        now = time.monotonic()
-        if now >= heartbeat:
-            pid = owner_pid(lock)
-            if not pid or not pid_alive(pid):
-                print(f'[heavy-lock] mdpro lock owner {pid or "(none)"} is dead; '
-                      'waiting for an mdpro waiter to reclaim it', file=sys.stderr, flush=True)
-            status = 'waiting' if first else f'still waiting ({int(now - started)}s)'
-            print(f'[heavy-lock] {status} for {lock}, held by: {holder_desc(lock)}',
-                  file=sys.stderr, flush=True)
-            first = False
-            heartbeat = now + 60
-        if now >= deadline:
-            print(f'[heavy-lock] lock wait timed out; held by: {holder_desc(lock)}. '
-                  f'Manual recovery: first confirm no process from that job is still running '
-                  f'(inspect the owner PID and its process group); then remove the directory {lock}.',
-                  file=sys.stderr, flush=True)
-            return False
-        wake = min(now + 5, deadline)
-        while not received and time.monotonic() < wake:
-            time.sleep(min(0.05, max(0, wake - time.monotonic())))
-    return False
-
-
-def release_shared(lock):
-    if owner_pid(lock) == str(os.getpid()):
-        (lock / 'owner').unlink()
-        try:
-            lock.rmdir()
-        except OSError:
-            pass
 
 
 # A snapshot is re-taken at most this many times when membership keeps growing during it (#1152).
@@ -1024,13 +947,15 @@ def supervised_main():
         print('[heavy-lock] status destination already exists', file=sys.stderr, flush=True)
         return 70
     lock = Path(os.environ.get('MADO_HEAVY_LOCK', str(Path.home() / '.mado/locks/heavy.lock')))
+    # #1260: the flock is the only heavy lock; mdpro's former directory lock is never read
+    # or touched and MADO_MDPRO_LOCK has no effect. A job started inside an mdpro lock is
+    # still refused, unless an older Mado parent (which took that directory and set the
+    # flag) handed this nested job a verified handoff saying so.
     reverse = os.environ.get('MDPRO_HEAVY_LOCK_HELD') == '1'
     if reverse and not parent_shared:
         print('[heavy-lock] reverse mdpro nesting refused: no verified handoff (#665)',
               file=sys.stderr, flush=True)
         return 70
-    shared_path = os.environ.get('MADO_MDPRO_LOCK', str(Path.home() / '.cache/mdpro-heavy.lock'))
-    shared = None if held or reverse or shared_path == 'off' else Path(shared_path)
     fd = None
     if not held:
         lock.parent.mkdir(parents=True, exist_ok=True)
@@ -1039,8 +964,6 @@ def supervised_main():
     received = []
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda number, frame: received.append(number))
-    acquired = False
-    retain_shared = False
     result = 70
     timed_out = False
     drain_expired = False
@@ -1067,11 +990,6 @@ def supervised_main():
                 except OSError as error:
                     if error.errno not in (errno.EAGAIN, errno.EACCES):
                         raise
-                    if reverse:
-                        print('[heavy-lock] a picsee job holds the picsee lock while waiting for mdpro\'s '
-                              f'lock; picsee lock holder unknown ({lock}); reverse nesting refused',
-                              file=sys.stderr, flush=True)
-                        return 75
                     if not waiting:
                         print(f'[heavy-lock] waiting for {lock}', file=sys.stderr, flush=True)
                         waiting = True
@@ -1079,10 +997,6 @@ def supervised_main():
                         print(f'[heavy-lock] lock wait timed out after {wait_seconds:g}s', file=sys.stderr)
                         return 75
                     time.sleep(min(0.05, max(0, deadline - time.monotonic())))
-            if not received and shared is not None:
-                acquired = acquire_shared(shared, deadline, received, command)
-                if not acquired and not received:
-                    return 75
         if received:
             return reraise(received[0])
         if not nested:
@@ -1131,8 +1045,6 @@ def supervised_main():
         child_env.pop('MADO_HEAVY_ATTEST_FD', None)
         child_env.pop('MADO_HEAVY_FAULT_STATUS_WRITE', None)
         child_env.pop('MADO_HEAVY_FAULT_EXIT_QUERY_PLAN', None)
-        if acquired:
-            child_env['MDPRO_HEAVY_LOCK_HELD'] = '1'
         child_env.pop('MADO_HEAVY_FLOCK_FD', None)
         child_env['MADO_HEAVY_FLOCK_EXPECTED'] = '1' if flock_required else '0'
         passed = [worker_control.fileno()]
@@ -1173,7 +1085,7 @@ def supervised_main():
             # The same servicing as the top of the loop, also run while a scan waits (#1152).
             receive_control(parent_control, groups, hosts, session, guardian_write, flock_required,
                             execution_deadline, ancestor_control_fd=ancestor_control_fd,
-                            shared_owned=acquired or parent_shared, unknown=unknown,
+                            shared_owned=parent_shared, unknown=unknown,
                             flock_fd=control_flock)
         while True:
             result = child.poll()
@@ -1226,8 +1138,7 @@ def supervised_main():
                     after = [] if cleanup == 'complete' else survivor_details(owned_state(root, groups, hosts, excluded))
                     alert.record.update({
                         'phase': 'cleanup', 'cleanup': cleanup, 'survivorsAfterCleanup': after,
-                        'retainedLocks': ([{'kind': 'picsee-flock', 'path': str(lock), 'retained': retained}] if fd is not None else []) +
-                                         ([{'kind': 'mdpro-directory', 'path': str(shared), 'retained': retained}] if acquired else [])})
+                        'retainedLocks': [{'kind': 'picsee-flock', 'path': str(lock), 'retained': retained}] if fd is not None else []})
                     alert.publish(first=False)
                 break
             if rows is None:
@@ -1260,7 +1171,6 @@ def supervised_main():
         known_cleanup = cleanup
         if unknown[0]:
             cleanup = 'incomplete'
-        retain_shared = known_cleanup != 'complete'
         if known_cleanup == 'complete':
             child.wait()
         if not publish_status(status_path, invocation, cleanup, result, timed_out, drain_expired):
@@ -1299,17 +1209,14 @@ def supervised_main():
     except BaseException as error:
         print(f'[heavy-lock] supervisor exception: {error}', file=sys.stderr, flush=True)
         if child is not None:
-            retain_shared = True
             try:
                 root = os.getpgrp() if nested else child.pid
                 session = os.getsid(0) if nested else child.pid
                 cleanup = 'complete' if stop_owned(child, root, groups, hosts, grace,
                                                    parent_control, session, os.getpid() if nested else 0,
                                                    guardian_write, flock_required, ancestor_control_fd, unknown) else 'incomplete'
-                known_cleanup = cleanup
                 if unknown[0]:
                     cleanup = 'incomplete'
-                retain_shared = known_cleanup != 'complete'
                 publish_status(status_path, invocation, cleanup, child.poll(), False)
             except BaseException as cleanup_error:
                 print(f'[heavy-lock] cleanup unknown after exception: {cleanup_error}',
@@ -1324,8 +1231,6 @@ def supervised_main():
             if child is None:
                 guardian_send(guardian_write, 'complete')
             os.close(guardian_write)
-        if acquired and not retain_shared:
-            release_shared(shared)
         if fd is not None:
             os.close(fd)
         if received_flock is not None:
