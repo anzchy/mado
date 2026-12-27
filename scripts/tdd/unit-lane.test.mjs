@@ -101,6 +101,52 @@ test('a part without a completed Swift Testing summary of at least one test fail
   assert.match(r.stdout, /^unit-lane: part macui ran no tests: no completed Swift Testing summary in its log$/m);
 });
 
+// #1258 fix2 F1: only the last "Test run with" line of a part's own log counts, and it must be a complete passing Swift
+// Testing summary (✔ or ━, at least one test, final full stop). A later failed or cut-off summary is not rescued by an
+// earlier good one. The real formats below are taken from local logs.
+const good = '✔ Test run with 954 tests in 26 suites passed after 106.2 seconds.';
+const known = '━ Test run with 2128 tests in 43 suites passed after 15.0 seconds with 2 known issues.';
+const failed = '✘ Test run with 7 tests in 1 suite failed after 0.1 seconds.';
+const cutOff = '✔ Test run with 7 tests in 1 su';
+test('a part passes only when the last Swift Testing summary of its log is a complete passing one', t => {
+  const refused = [
+    ['failed with exit 0', [failed]],
+    ['real failed format with exit 0', ['✘ Test run with 2128 tests in 43 suites failed after 15.0 seconds with 3 issues (including 2 known issues).']],
+    ['no final full stop', ['✔ Test run with 7 tests in 1 suite passed after 0.1 seconds']],
+    ['different leading symbol', ['◇ Test run with 7 tests in 1 suite passed after 0.1 seconds.']],
+    ['no leading symbol', ['Test run with 7 tests in 1 suite passed after 0.1 seconds.']],
+    ['trailing text after the full stop', [good + ' extra']],
+    ['good, then a failed summary', [good, failed]],
+    ['good, then a cut-off summary', [known, cutOff]],
+  ];
+  for (const [part, shard] of [['NONUI', 'non-ui'], ['MACUI', 'macui']]) for (const [label, lines] of refused) {
+    const f = fixture(t); f.env[`SUMMARY_${part}`] = 'lines'; f.env[`SUMMARY_LINES_${part}`] = JSON.stringify(lines);
+    recordingCoverage(f);
+    const r = run(f, { verifyCoverage: true }), what = `${shard} ${label}`;
+    assert.equal(r.status, 66, `${what}: ${r.stderr}`);
+    const found = lines.at(-1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(r.stdout, new RegExp(`^unit-lane: part ${shard} ran no tests: its last Swift Testing summary is not a complete passing one: ${found}$`, 'm'), what);
+    assert.deepEqual(order(f), part === 'NONUI' ? ['verify', 'clear', 'swift', 'clear', 'swift']
+      : ['verify', 'clear', 'swift', 'export non-ui', 'clear', 'swift'], `${what}: no shard of that part, no evaluation`);
+  }
+  const accepted = [
+    ['plain passing format', [good]],
+    ['known issues format', [known]],
+    ['one known issue', ['━ Test run with 2128 tests in 43 suites passed after 15.0 seconds with 1 known issue.']],
+    ['singular test, suite and second', ['✔ Test run with 1 test in 1 suite passed after 1 second.']],
+    ['an earlier failed summary, then a passing last one', [failed, known]],
+  ];
+  for (const [label, lines] of accepted) {
+    const f = fixture(t); f.env.SUMMARY_NONUI = 'lines'; f.env.SUMMARY_LINES_NONUI = JSON.stringify(lines);
+    f.env.SUMMARY_MACUI = 'lines'; f.env.SUMMARY_LINES_MACUI = JSON.stringify(lines);
+    recordingCoverage(f);
+    const r = run(f, { verifyCoverage: true });
+    assert.equal(r.status, 0, `${label}: ${r.stdout}\n${r.stderr}`);
+    assert.doesNotMatch(r.stdout, /ran no tests/, label);
+    assert.deepEqual(order(f), ['verify', 'clear', 'swift', 'export non-ui', 'clear', 'swift', 'export macui', 'evaluate'], label);
+  }
+});
+
 // #1258 fix1 M1: a watchdog killed by a signal is 128+signal (SIGKILL 137), like a timeout it stops the run.
 test('a watchdog killed by a signal keeps 128 plus the signal and stops the run', t => {
   const f = fixture(t); f.env.MODE_NONUI = 'kill-watchdog';
