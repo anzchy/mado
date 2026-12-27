@@ -176,8 +176,9 @@ struct CaptureRecogniseTextStrings {
     }
 
     /// Recognises `png` and copies its text; the notice goes to `visibleFrame`'s bottom-right corner.
-    @discardableResult func present(png: Data, visibleFrame: NSRect, useCloud: Bool = true) -> Task<Void, Never> {
-        let selectedAt = continuousTime()
+    @discardableResult func present(png: Data, visibleFrame: NSRect, useCloud: Bool = true,
+                                    selectedAt: TimeInterval? = nil) -> Task<Void, Never> {
+        let selectedAt = selectedAt ?? continuousTime()
         run = UUID()
         let thisRun = run
         model?.close()
@@ -196,10 +197,10 @@ struct CaptureRecogniseTextStrings {
     }
 
     /// One 截图并识别文字 operation, taken when its selection completes.
-    struct Ticket: Equatable { fileprivate let generation: UInt64 }
+    struct Ticket: Equatable { fileprivate let generation: UInt64; fileprivate let selectedAt: TimeInterval }
 
     /// A ticket for the operation whose selection just completed; take it before any `Task` starts.
-    func ticket() -> Ticket { Ticket(generation: generation) }
+    func ticket() -> Ticket { Ticket(generation: generation, selectedAt: continuousTime()) }
 
     /// 截图并识别文字's read, then `present`, unless a Capture, another selection or quitting called `dismiss()` after
     /// `ticket` was taken: before the read starts (#687c fix r2 F1b), the read never runs; while it runs (fix r1 F1),
@@ -207,17 +208,17 @@ struct CaptureRecogniseTextStrings {
     /// Returns the recognition task when it presented.
     func recognise(ticket: Ticket, read: @MainActor () async throws -> (png: Data, visibleFrame: NSRect),
                    willPresent: @MainActor () -> Void = {}, useCloud: Bool = true) async throws -> Task<Void, Never>? {
-        guard ticket == self.ticket() else { return nil }
+        guard ticket.generation == generation else { return nil }
         let png: Data, frame: NSRect
         do {
             (png, frame) = try await read()
         } catch {
-            guard ticket == self.ticket() else { return nil }
+            guard ticket.generation == generation else { return nil }
             throw error
         }
-        guard ticket == self.ticket() else { return nil }
+        guard ticket.generation == generation else { return nil }
         willPresent()
-        return present(png: png, visibleFrame: frame, useCloud: useCloud)
+        return present(png: png, visibleFrame: frame, useCloud: useCloud, selectedAt: ticket.selectedAt)
     }
 
     /// Ends the run (a late result never copies), makes any pending `recognise` read stale, and takes the notice or

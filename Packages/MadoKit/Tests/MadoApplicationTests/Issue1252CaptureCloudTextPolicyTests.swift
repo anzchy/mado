@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import MadoApplication
+@testable import MadoInfrastructure
 
 private actor Capture1252Preferences: CloudRecognitionPreferencePort {
     var enabled: Bool
@@ -15,6 +16,7 @@ private actor Capture1252Keys: CloudCredentialStore {
     var value: CloudCredentials?
     init(_ value: CloudCredentials?) { self.value = value }
     func credentials() async -> CloudCredentials? { value }
+    func set(_ value: CloudCredentials?) { self.value = value }
 }
 private actor Capture1252Network: NetworkReachabilityPort {
     var online: Bool
@@ -36,6 +38,66 @@ private final class Capture1252Withdrawal: @unchecked Sendable {
     private var withdrawn = false
     func set(_ value: Bool) { lock.lock(); defer { lock.unlock() }; withdrawn = value }
     func get() -> Bool { lock.lock(); defer { lock.unlock() }; return withdrawn }
+}
+private final class Capture1252Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: TimeInterval = 100
+    func set(_ time: TimeInterval) { lock.withLock { value = time } }
+    func read() -> TimeInterval { lock.withLock { value } }
+}
+private actor Capture1252HeldTokenTransport: HTTPTransport {
+    private var tokenContinuation: CheckedContinuation<HTTPResponse, Never>?
+    private var enteredContinuation: CheckedContinuation<Void, Never>?
+    private var tokenEntered = false
+    private var recognitionCount = 0
+    func waitForToken() async {
+        if tokenEntered { return }
+        await withCheckedContinuation { enteredContinuation = $0 }
+    }
+    func releaseToken() {
+        tokenContinuation?.resume(returning: HTTPResponse(statusCode: 200,
+            body: Data(#"{"access_token":"fixture-token","expires_in":3600}"#.utf8)))
+        tokenContinuation = nil
+    }
+    func uploads() -> Int { recognitionCount }
+    func send(_ request: URLRequest, to destination: HTTPDestination) async throws -> HTTPResponse {
+        if request.url?.path == "/oauth/2.0/token" {
+            tokenEntered = true
+            enteredContinuation?.resume(); enteredContinuation = nil
+            return await withCheckedContinuation { tokenContinuation = $0 }
+        }
+        recognitionCount += 1
+        return HTTPResponse(statusCode: 200, body: Data(#"{"words_result":[{"words":"cloud"}]}"#.utf8))
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1252Fix1TokenWaitNeverUploadsAfterGuardChanges() async {
+    for change in ["withdraw", "deadline", "switch", "consent", "keys"] {
+        let withdrawal = Capture1252Withdrawal()
+        let clock = Capture1252Clock()
+        let preferences = Capture1252Preferences(enabled: true,
+            record: CloudRecognitionConsentRecord(granted: true, date: capture1252Now, includesCaptures: true))
+        let keys = Capture1252Keys(CloudCredentials(apiKey: "test", secretKey: "test"))
+        let transport = Capture1252HeldTokenTransport()
+        let provider = BaiduTextRecognitionProvider(transport: transport)
+        let policy = CaptureCloudTextPolicy(preferences: preferences, credentials: keys,
+            reachability: Capture1252Network(true), cloud: provider, now: { capture1252Now },
+            continuousTime: { clock.read() }, isWithdrawn: { _ in withdrawal.get() })
+        let run = Task { await policy.recognise(CaptureTextRequest(createdAt: capture1252Now,
+            deadline: 110, png: BaiduTextRecognitionSample.png)) }
+        await transport.waitForToken()
+        switch change {
+        case "withdraw": withdrawal.set(true)
+        case "deadline": clock.set(110)
+        case "switch": await preferences.setEnabled(false)
+        case "consent": await preferences.setConsentRecord(.init(granted: false, date: capture1252Now,
+            includesCaptures: false))
+        default: await keys.set(nil)
+        }
+        await transport.releaseToken()
+        _ = await run.value
+        #expect(await transport.uploads() == 0, "\(change)")
+    }
 }
 private let capture1252Now = Date(timeIntervalSince1970: 1_800_000_000)
 private func capture1252Policy(enabled: Bool = true, includesCaptures: Bool = true,

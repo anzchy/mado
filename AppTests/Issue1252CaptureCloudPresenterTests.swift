@@ -69,6 +69,35 @@ private final class Capture1252Calls: @unchecked Sendable {
     func read() -> Int { lock.lock(); defer { lock.unlock() }; return value }
 }
 
+private final class Capture1252SelectedAt: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: TimeInterval?
+    func set(_ time: TimeInterval) { lock.lock(); defer { lock.unlock() }; value = time }
+    func read() -> TimeInterval? { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1252Fix1DeadlineStartsWhenSelectionCompletes() async throws {
+    _ = NSApplication.shared
+    var clock: TimeInterval = 100
+    let selected = Capture1252SelectedAt()
+    let presenter = CaptureRecogniseTextPresenter(recognise: { _ in
+        TextRecognitionResult(text: "local", characterCount: 5, engine: .onDevice, isEmpty: false)
+    }, pasteboard: Capture1252Pasteboard(), announce: { _ in })
+    presenter.continuousTime = { clock }
+    presenter.cloudRecognise = { _, selectedAt in
+        selected.set(selectedAt)
+        return TextRecognitionResult(text: "cloud", characterCount: 5, engine: .cloud, isEmpty: false)
+    }
+    let ticket = presenter.ticket()
+    let task = try #require(try await presenter.recognise(ticket: ticket, read: {
+        clock = 106 // Screen read ended six seconds after the selection completed.
+        return (Data([1]), NSRect(x: 0, y: 0, width: 1440, height: 900))
+    }))
+    await task.value
+    #expect(selected.read() == 100)
+    presenter.dismiss()
+}
+
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1252TableTextOnlyStaysOnDeviceWhileCaptureMayUseCloud() async {
     _ = NSApplication.shared
     let calls = Capture1252Calls()

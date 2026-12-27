@@ -47,11 +47,22 @@ import os
             credentials: CloudRecognitionAppServices.keys, reachability: CloudRecognitionAppServices.reachability,
             cloud: CloudRecognitionAppServices.cloud, now: now, continuousTime: continuousTime,
             isWithdrawn: { store.isWithdrawn($0) })
+        let deadlineTask = Task { [weak self] in
+            guard let self else { return }
+            while self.running[request.nonce] == nil {
+                guard !Task.isCancelled else { return }
+                await Task.yield()
+            }
+            let remaining = max(0, request.deadline - self.continuousTime())
+            try? await Task.sleep(for: .seconds(remaining))
+            guard !Task.isCancelled else { return }
+            self.running[request.nonce]?.cancel()
+        }
         running[request.nonce] = Task { [weak self] in
-            defer { self?.running[request.nonce] = nil }
+            defer { deadlineTask.cancel(); self?.running[request.nonce] = nil }
             guard let self, let outcome = await policy.recognise(request), !Task.isCancelled else { return }
             let reply = CaptureTextReply(nonce: request.nonce, createdAt: request.createdAt,
-                                         deadline: request.deadline, bootEpoch: request.bootEpoch, outcome: outcome)
+                                         deadline: request.deadline, outcome: outcome)
             if store.writeReply(reply, now: now(), continuousTime: continuousTime()) {
                 let kind: String = switch outcome {
                 case .text: "cloud"

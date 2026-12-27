@@ -36,7 +36,6 @@ public struct CaptureCloudTextPolicy: Sendable {
     private func current(_ request: CaptureTextRequest) -> Bool {
         !Task.isCancelled && !isWithdrawn(request.nonce)
             && CaptureTextHandoff.isCurrent(createdAt: request.createdAt, deadline: request.deadline,
-                                            bootEpoch: request.bootEpoch,
                                             now: now(), continuousTime: continuousTime())
     }
 
@@ -48,7 +47,7 @@ public struct CaptureCloudTextPolicy: Sendable {
         case .ready: break
         }
         guard current(request) else { return nil }
-        // Recheck just before the provider takes the image, since Settings can change during a token wait.
+        // This check avoids starting a provider that was refused before the token wait.
         let second = await eligibility()
         guard current(request) else { return nil }
         switch second {
@@ -56,8 +55,19 @@ public struct CaptureCloudTextPolicy: Sendable {
         case .offline: return .failure(.offline)
         case .ready(let keys):
             do {
-                let text = try await cloud.recognise(request.png, credentials: keys)
+                let text = try await cloud.recogniseCapture(request.png, credentials: keys, beforeUpload: {
+                    guard current(request) else { return false }
+                    guard case .ready(let latest) = await eligibility(), latest == keys else { return false }
+                    return current(request)
+                })
                 guard current(request) else { return nil }
+                guard let text else {
+                    switch await eligibility() {
+                    case .refused: return .refused
+                    case .offline: return .failure(.offline)
+                    case .ready: return nil
+                    }
+                }
                 return .text(text)
             } catch {
                 guard current(request) else { return nil }

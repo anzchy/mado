@@ -91,6 +91,17 @@ public extension OnDeviceTextRecognitionProviding {
 
 public protocol CloudTextRecognitionProviding: Sendable {
     func recognise(_ image: Data, credentials: CloudCredentials) async throws(TextRecognitionError) -> String
+    /// Capture calls this after the token wait and immediately before handing the image to the OCR transport.
+    func recogniseCapture(_ image: Data, credentials: CloudCredentials,
+                          beforeUpload: @escaping @Sendable () async -> Bool) async throws(TextRecognitionError) -> String?
+}
+
+public extension CloudTextRecognitionProviding {
+    func recogniseCapture(_ image: Data, credentials: CloudCredentials,
+                          beforeUpload: @escaping @Sendable () async -> Bool) async throws(TextRecognitionError) -> String? {
+        guard await beforeUpload() else { return nil }
+        return try await recognise(image, credentials: credentials)
+    }
 }
 
 public struct TextRecognitionService: Sendable {

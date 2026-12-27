@@ -132,14 +132,30 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(store.takeReply(nonce: request.nonce, now: now, continuousTime: 100) == nil)
 }
 
-@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffRejectsPreviousBootEvenWithPlausibleDeadline() {
+@Test(.timeLimit(.minutes(2))) func issue1252Fix1HandoffUsesOnlyContinuousDeadlineAndFreshness() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
     let store = FileCaptureTextHandoff(directory: directory)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let previousBoot = CaptureTextHandoff.bootEpoch - 1
-    let request = CaptureTextRequest(createdAt: now, deadline: 105, bootEpoch: previousBoot, png: Data([1]))
+    let request = CaptureTextRequest(createdAt: now, deadline: 105, png: Data([1]))
     #expect(store.writeRequest(request))
-    #expect(store.takeRequest(now: now, continuousTime: 100) == nil)
+    let data = try Data(contentsOf: directory.appendingPathComponent(FileCaptureTextHandoff.requestFileName))
+    let fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(fields["bootEpoch"] == nil)
+    #expect(store.takeRequest(now: now, continuousTime: 100) == request)
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1252Fix1WithdrawalSurvivesHelperRestart() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let request = CaptureTextRequest(createdAt: now, deadline: 110, png: Data([1]))
+    #expect(store.writeRequest(request))
+    #expect(store.takeRequest(now: now, continuousTime: 100) == request)
+    store.withdraw(request.nonce, now: now)
+    store.clearOnHelperLaunch()
+    #expect(store.isWithdrawn(request.nonce))
+    #expect(!store.writeReply(CaptureTextReply(nonce: request.nonce, createdAt: now,
+        deadline: 110, outcome: .text("private")), now: now, continuousTime: 100))
 }
 
 @Test(.timeLimit(.minutes(2))) func issue1252TextHandoffTwoCopiesServeOneRequestAtMostOnce() async {
