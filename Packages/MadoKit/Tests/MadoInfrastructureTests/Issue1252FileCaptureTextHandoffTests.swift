@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import MadoApplication
-import MadoInfrastructure
+@testable import MadoInfrastructure
 import Darwin
 
 private final class LockedLogLines: @unchecked Sendable {
@@ -232,4 +232,20 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(!second.writeRequest(request))
     let requestFile = blockedReply.appendingPathComponent(FileCaptureTextHandoff.requestFileName)
     #expect(try Data(contentsOf: requestFile).isEmpty)
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1252LockedFileRetriesInterruptedWrite() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let payload = directory.appendingPathComponent("payload")
+    let lock = directory.appendingPathComponent("lock")
+    var writes = 0
+    let file = LockedCaptureFile(payloadURL: payload, lockURL: lock, writer: { fd, bytes, count in
+        writes += 1
+        if writes == 1 { errno = EINTR; return -1 }
+        return Darwin.write(fd, bytes, count)
+    })
+    #expect(file.replace(Data([1, 2, 3])))
+    #expect(writes == 2)
+    #expect(try Data(contentsOf: payload) == Data([1, 2, 3]))
 }

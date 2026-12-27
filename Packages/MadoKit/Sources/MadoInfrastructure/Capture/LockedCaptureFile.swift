@@ -5,6 +5,12 @@ import Foundation
 struct LockedCaptureFile {
     let payloadURL: URL
     let lockURL: URL
+    let writer: (Int32, UnsafeRawPointer, Int) -> Int
+
+    init(payloadURL: URL, lockURL: URL,
+         writer: @escaping (Int32, UnsafeRawPointer, Int) -> Int = Darwin.write) {
+        self.payloadURL = payloadURL; self.lockURL = lockURL; self.writer = writer
+    }
 
     func claim<T>(_ body: () -> T?) -> T? {
         let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
@@ -25,7 +31,7 @@ struct LockedCaptureFile {
         let bytes = (data as NSData).bytes
         var offset = 0
         while offset < data.count {
-            let written = Darwin.write(fd, bytes.advanced(by: offset), data.count - offset)
+            let written = writer(fd, bytes.advanced(by: offset), data.count - offset)
             if written > 0 { offset += written }
             else if written < 0 && errno == EINTR { continue }
             else { success = false; break }
