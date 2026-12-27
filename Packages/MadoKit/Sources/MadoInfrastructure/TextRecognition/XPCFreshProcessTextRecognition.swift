@@ -57,7 +57,7 @@ public struct XPCFreshProcessTextRecognition: FreshProcessTextRecognising {
     public func request(_ image: Data) async throws(FreshProcessFailure) -> FreshProcessAnswer {
         var connectsLeft = 3
         var triedAgain = false
-        while true {
+        while connectsLeft > 0 {
             if Task.isCancelled { throw FreshProcessFailure(stage: .connect, reason: .cancelled) }
             let line = connections.current()
             switch await line.attempt(image, beginWait: beginWait) {
@@ -78,8 +78,8 @@ public struct XPCFreshProcessTextRecognition: FreshProcessTextRecognising {
                 connections.retire(line)
             }
             connectsLeft -= 1
-            if connectsLeft == 0 { throw FreshProcessFailure(stage: .connect, reason: .unavailable) }
         }
+        throw FreshProcessFailure(stage: .connect, reason: .unavailable)
     }
 }
 
@@ -172,10 +172,8 @@ final class ServiceLine: @unchecked Sendable {
                         return
                     }
                     // A cancellation settled before begin answered never sends the image.
-                    exchange.sendImageUnlessCancelled {
-                        proxy.service?.recognise(token, image: image) { exchange.handle(.reply($0)) }
-                    } cancel: {
-                        proxy.service?.cancel(token)
+                    exchange.sendImageUnlessCancelled(token: token, image: image, service: proxy.service) {
+                        exchange.handle(.reply($0))
                     }
                 }
             }
@@ -336,13 +334,15 @@ final class FreshProcessExchange: @unchecked Sendable {
     }
 
     /// A cancellation settled after `claim` but before the image send releases the token instead.
-    func sendImageUnlessCancelled(_ send: () -> Void, cancel: () -> Void) {
+    func sendImageUnlessCancelled(token: UInt64, image: Data, service: (any TextRecognitionServiceXPC)?,
+                                  reply: @escaping @Sendable (Data) -> Void) {
         let cancelled: Bool
         lock.lock()
         if case .failed(_, let failure)? = result, failure.reason == .cancelled { cancelled = true }
         else { cancelled = false }
         lock.unlock()
-        if cancelled { cancel() } else { send() }
+        if cancelled { service?.cancel(token) }
+        else { service?.recognise(token, image: image, reply: reply) }
     }
 
     /// Calls `start` (unless the outcome is already known) and waits for the outcome.

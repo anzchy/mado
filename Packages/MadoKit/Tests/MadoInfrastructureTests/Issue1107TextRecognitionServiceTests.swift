@@ -245,6 +245,47 @@ func issue1107ListenerInvalidationReleasesAnUnsentToken() async throws {
     #expect(exits.all == ["exit"])
 }
 
+private final class CapturedHostDelegate: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
+    let host: TextRecognitionServiceHost
+    private let lock = NSLock()
+    private var accepted: NSXPCConnection?
+    init(_ host: TextRecognitionServiceHost) { self.host = host }
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        let result = host.listener(listener, shouldAcceptNewConnection: connection)
+        lock.lock(); accepted = connection; lock.unlock()
+        return result
+    }
+    func interrupt() {
+        lock.lock(); let handler = accepted?.interruptionHandler; lock.unlock()
+        handler?()
+    }
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107ListenerInterruptionReleasesAnUnsentToken() async {
+    let scheduled = Scheduled(), exits = Log(), replies = Replies()
+    let delegate = CapturedHostDelegate(makeHost(scheduled, exits))
+    let listener = NSXPCListener.anonymous()
+    listener.delegate = delegate
+    listener.resume()
+    defer { listener.invalidate() }
+    let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
+    connection.remoteObjectInterface = TextRecognitionServiceInterface.make()
+    connection.resume()
+    defer { connection.invalidate() }
+    guard let service = connection.remoteObjectProxyWithErrorHandler({ _ in }) as? TextRecognitionServiceXPC else {
+        Issue.record("expected service proxy"); return
+    }
+    service.begin { replies.begin($0, $1) }
+    guard await wait(until: { !replies.allBegins.isEmpty }) else { return }
+    #expect(replies.allBegins.first?.1 != 0)
+    delegate.interrupt()
+    guard await wait(until: { scheduled.delays.count >= 2 }) else { return }
+    #expect(scheduled.delays == [.seconds(60), .seconds(60)])
+    scheduled.fireAll(after: .seconds(60))
+    #expect(exits.all == ["exit"])
+}
+
 @Test(.timeLimit(.minutes(2)))
 func issue1107HostServesRequestsOneAfterAnotherAndAtOnce() async {
     let scheduled = Scheduled(), exits = Log(), replies = Replies(), inside = Counter(), gate = Latch()
@@ -487,20 +528,21 @@ private func seen(_ events: [FreshProcessExchange.Event]) -> Seen {
 }
 
 @Test func issue1107CancellationBetweenClaimAndImageSendReleasesTheToken() {
-    let exchange = FreshProcessExchange(), sent = Counter(), cancelled = Counter()
-    let claimed = exchange.claim(100, cancel: { cancelled.add() })
+    let exchange = FreshProcessExchange(), service = DelayedBeginService()
+    let claimed = exchange.claim(100, cancel: { service.cancel(7) })
     #expect(claimed)
     exchange.handle(.cancelled)
-    exchange.sendImageUnlessCancelled({ sent.add() }, cancel: { cancelled.add() })
-    #expect(sent.value == 0)
-    #expect(cancelled.value == 2, "the cancellation and late send each release the token")
+    exchange.sendImageUnlessCancelled(token: 7, image: Data("must not send".utf8), service: service) { _ in }
+    #expect(service.imageCount == 0)
+    #expect(service.cancelCount == 2, "the cancellation and late send each release the token")
 
-    let live = FreshProcessExchange()
-    let liveClaimed = live.claim(101, cancel: { cancelled.add() })
+    let live = FreshProcessExchange(), liveService = DelayedBeginService(), replies = Replies()
+    let liveClaimed = live.claim(101, cancel: { liveService.cancel(8) })
     #expect(liveClaimed)
-    live.sendImageUnlessCancelled({ sent.add() }, cancel: { cancelled.add() })
-    #expect(sent.value == 1)
-    #expect(cancelled.value == 2)
+    live.sendImageUnlessCancelled(token: 8, image: Data("send".utf8), service: liveService) { replies.reply($0) }
+    #expect(liveService.imageCount == 1)
+    #expect(liveService.cancelCount == 0)
+    #expect(kinds(replies.allReplies) == ["lines"])
 }
 
 @Test(.timeLimit(.minutes(2)))
