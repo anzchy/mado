@@ -78,6 +78,29 @@ test('a failing part never stops the other part and the first failing status is 
   }
 });
 
+// #1258 fix1 F1: exit 0 alone is no proof that a part ran tests. A part passes only with a completed Swift Testing summary
+// of at least one test in its own log; XCTest's "Executed N tests" line is not that evidence. Otherwise the lane is 66.
+test('a part without a completed Swift Testing summary of at least one test fails the lane with 66 and exports no shard', t => {
+  for (const [part, shard] of [['NONUI', 'non-ui'], ['MACUI', 'macui']]) for (const summary of ['zero', 'none']) {
+    const f = fixture(t); f.env[`SUMMARY_${part}`] = summary; recordingCoverage(f);
+    const r = run(f, { verifyCoverage: true }), label = `${shard} ${summary}`;
+    assert.equal(r.status, 66, `${label}: ${r.stderr}`);
+    assert.match(r.stdout, new RegExp(`^unit-lane: part ${shard} ran no tests: ${summary === 'zero'
+      ? 'its Swift Testing summary counts 0 tests' : 'no completed Swift Testing summary in its log'}$`, 'm'), label);
+    assert.deepEqual(attempts(f), [nonUiArgs, macUiArgs], `${label}: the other part still runs`);
+    assert.deepEqual(order(f), part === 'NONUI' ? ['verify', 'clear', 'swift', 'clear', 'swift']
+      : ['verify', 'clear', 'swift', 'export non-ui', 'clear', 'swift'], `${label}: no shard of that part, no evaluation`);
+    assert.doesNotMatch(r.stderr, /coverage verification failed/i, label);
+  }
+  // Without coverage too; an earlier test failure keeps its own status.
+  const plain = fixture(t); plain.env.SUMMARY_MACUI = 'zero';
+  assert.equal(run(plain).status, 66);
+  const first = fixture(t); first.env.STATUS_NONUI = '1'; first.env.SUMMARY_MACUI = 'none';
+  const r = run(first);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stdout, /^unit-lane: part macui ran no tests: no completed Swift Testing summary in its log$/m);
+});
+
 test('the lane outer limit covers both parts at their production limits', () => {
   const unit = JSON.parse(fs.readFileSync(path.join(root, '.claude/tdd-guardian/config.json'), 'utf8')).lanes.find(l => l.name === 'unit');
   assert.equal(UNIT_PARTS.length, 2);

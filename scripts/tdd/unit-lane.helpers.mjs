@@ -29,9 +29,12 @@ fs.appendFileSync(process.env.ATTEMPTS,JSON.stringify(process.argv.slice(2))+'\\
 if(process.env.MADO_HEAVY_LOCK_HELD!=='1')process.exit(23);
 fs.writeFileSync(process.env.STARTED,String(Date.now()));
 // #1258: the MacUI part is the serial one; STATUS_/MODE_ NONUI or MACUI override STATUS and MODE for one part.
+// SUMMARY_<part>=zero prints a completed Swift Testing summary of 0 tests; =none prints only an XCTest count line.
+// MODE kill-watchdog kills the supervising watchdog (this process's parent) with SIGKILL.
 const part=process.argv.includes('--no-parallel')?'MACUI':'NONUI';
-const mode=process.env['MODE_'+part]??process.env.MODE, count=part==='MACUI'?3:7;
+const mode=process.env['MODE_'+part]??process.env.MODE, count=part==='MACUI'?3:7, summary=process.env['SUMMARY_'+part];
 if(process.env.ORDER)fs.appendFileSync(process.env.ORDER,'swift\\n');
+if(mode==='kill-watchdog'){process.kill(process.ppid,'SIGKILL');process.exit(0);}
 if(mode==='hang'){
  fs.writeFileSync(process.env.LEADER,String(process.pid));
  cp.spawn(process.execPath,['-e',"require('fs').writeFileSync(process.env.HELPER,String(process.pid));process.on('SIGTERM',()=>{});setTimeout(()=>process.exit(0),40000);setInterval(()=>{},100);"],{detached:true,stdio:'inherit'});
@@ -39,7 +42,8 @@ if(mode==='hang'){
 }else{
  console.log(process.env.MARKER||'normal-output'); console.error('normal-stderr');
  const status=Number(process.env['STATUS_'+part]??process.env.STATUS??0);
- console.log((status?'✘':'✔')+' Test run with '+count+' tests in 1 suite '+(status?'failed':'passed')+' after 0.001 seconds.');
+ if(summary==='none')console.log('Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds');
+ else console.log((status?'✘':'✔')+' Test run with '+(summary==='zero'?0:count)+' tests in '+(summary==='zero'?0:1)+' suite '+(status?'failed':'passed')+' after 0.001 seconds.');
  process.exit(status);
 }
 `, { mode: 0o755 });
