@@ -5,6 +5,7 @@ import MadoMacUI
 enum RecogniseTextNoticeKind { case success, warning }
 
 enum RecogniseTextEngineLabel {
+    static func reason(_ reason: CloudFallbackReason?) -> String? { nil }
     static func text(engine: TextRecognitionEngine, reason: CloudFallbackReason?) -> String {
         switch engine {
         case .onDevice: String(localized: "On-device Recognition")
@@ -86,6 +87,7 @@ enum RecogniseTextEngineLabel {
     let iconView = NSImageView(frame: .zero)
     let messageLabel = NSTextField(labelWithString: "")
     let engineTag = NSTextField(labelWithString: "")
+    let reasonLabel = NSTextField(labelWithString: "")
     let kind: RecogniseTextNoticeKind
     var onOpen: (() -> Void)?
     var onHoverChange: ((Bool) -> Void)?
@@ -123,7 +125,7 @@ enum RecogniseTextEngineLabel {
         return super.responds(to: aSelector)
     }
 
-    init(message: String, engine: String?, kind: RecogniseTextNoticeKind, onOpen: (() -> Void)?) {
+    init(message: String, engine: String?, reason: String? = nil, kind: RecogniseTextNoticeKind, onOpen: (() -> Void)?) {
         self.kind = kind
         self.onOpen = onOpen
         super.init(frame: .zero)
@@ -241,6 +243,7 @@ enum RecogniseTextEngineLabel {
 @MainActor final class RecogniseTextPanelView: NSView, NSTextViewDelegate {
     let titleLabel = NSTextField(labelWithString: String(localized: "Recognised Text"))
     let engineTag = NSTextField(labelWithString: "")
+    let reasonLabel = NSTextField(labelWithString: "")
     let closeButton = RecogniseTextKeyButton(frame: .zero)
     let scrollView = NSScrollView(frame: .zero)
     let textView = RecogniseTextEditor(frame: .zero)
@@ -253,7 +256,7 @@ enum RecogniseTextEngineLabel {
     var onClose: (() -> Void)?
     var onRecogniseTable: (() -> Void)?
 
-    init(text: String, engine: String, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?,
+    init(text: String, engine: String, reason: String? = nil, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?,
          onRecogniseTable: (() -> Void)? = nil) {
         self.onEdit = onEdit; self.onCopy = onCopy; self.onClose = onClose; self.onRecogniseTable = onRecogniseTable
         super.init(frame: NSRect(x: 0, y: 0, width: 380, height: 242))
@@ -491,7 +494,7 @@ struct RecogniseTextPlacement {
             .max() ?? 0
         return NSRect(x: minX, y: max(20, clearTop), width: size.width, height: size.height)
     }
-    func showNotice(message: String, engine: String?, kind: RecogniseTextNoticeKind, onOpen: (() -> Void)?) {
+    func showNotice(message: String, engine: String?, reason: String? = nil, kind: RecogniseTextNoticeKind, onOpen: (() -> Void)?) {
         clear()
         let view = RecogniseTextNoticeView(message: message, engine: engine, kind: kind, onOpen: onOpen)
         view.onHoverChange = { [weak self] inside in self?.setHold(.hover, inside) }
@@ -503,7 +506,7 @@ struct RecogniseTextPlacement {
         onNoticeChange?()
         armDismissal()
     }
-    func showPanel(text: String, engine: String, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?,
+    func showPanel(text: String, engine: String, reason: String? = nil, onEdit: ((String) -> Void)?, onCopy: (() -> Void)?, onClose: (() -> Void)?,
                    onRecogniseTable: (() -> Void)? = nil) {
         // Notice → panel: the editor takes focus next, so there is no handoff to the canvas in between.
         clear(handingOffFocus: false)
