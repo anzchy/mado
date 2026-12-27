@@ -150,3 +150,41 @@ func issue1251NoticeAndPanelFitEveryReasonInBothAppearancesAndLanguages() throws
         }
     }
 }
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1251CompleteNoticeAndPanelCopyFitsWithLocalisedTitles() throws {
+    _ = NSApplication.shared
+    for locale in ["en", "zh-Hans"] {
+        let engine = locale == "en" ? "On-device Recognition" : try i1251Chinese("On-device Recognition")
+        let message = locale == "en" ? "Copied 12 characters" :
+            try i1251Chinese("Copied %lld characters").replacingOccurrences(of: "%lld", with: "12")
+        let title = locale == "en" ? "Recognised Text" : try i1251Chinese("Recognised Text")
+        for reasonKey in ["Baidu quota used up", "Baidu keys not valid", "No network", "Baidu timed out", "Baidu failed"] {
+            let reason = locale == "en" ? reasonKey : try i1251Chinese(reasonKey)
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                let overlay = RecogniseTextOverlay(frame: NSRect(x: 0, y: 0, width: 238, height: 440))
+                overlay.appearance = try #require(NSAppearance(named: appearance))
+                overlay.showNotice(message: message, engine: engine, reason: reason, kind: .success, onOpen: {})
+                overlay.layoutSubtreeIfNeeded()
+                let notice = try #require(overlay.noticeView)
+                for label in [notice.messageLabel, notice.reasonLabel] {
+                    expectLayoutFits(layoutLabelMeasure(label.stringValue, font: try #require(label.font),
+                        frame: label.frame.size), view: label, shown: label.stringValue,
+                        locale: locale, test: "issue1251CompleteNotice")
+                }
+                #expect(notice.engineTag.frame.maxX <= notice.bounds.maxX - 14)
+                overlay.showPanel(text: "text", engine: engine, reason: reason,
+                                  onEdit: nil, onCopy: nil, onClose: nil)
+                let panel = try #require(overlay.panelView)
+                panel.titleLabel.stringValue = title
+                overlay.layoutSubtreeIfNeeded()
+                for label in [panel.titleLabel, panel.reasonLabel] {
+                    expectLayoutFits(layoutLabelMeasure(label.stringValue, font: try #require(label.font),
+                        frame: label.frame.size), view: label, shown: label.stringValue,
+                        locale: locale, test: "issue1251CompletePanel")
+                }
+                #expect(!panel.titleLabel.frame.intersects(panel.closeButton.frame))
+            }
+        }
+    }
+}

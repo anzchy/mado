@@ -405,7 +405,7 @@ enum RecogniseTextEngineLabel {
         let narrow = width < 260
         let hasReason = !reasonLabel.isHidden
         let headY = bounds.height - 12 - 26
-        titleLabel.frame = NSRect(x: 12, y: headY + 5, width: ceil(titleLabel.intrinsicContentSize.width), height: 16)
+        titleLabel.frame = NSRect(x: 12, y: headY + 5, width: ceil(titleLabel.intrinsicContentSize.width) + 4, height: 16)
         engineTag.frame = NSRect(x: narrow || hasReason ? 12 : titleLabel.frame.maxX + 8,
                                  y: narrow || hasReason ? headY - 26 : headY + 4,
                                  width: ceil(engineTag.intrinsicContentSize.width) + 12, height: 18)
