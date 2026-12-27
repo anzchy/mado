@@ -265,9 +265,38 @@ func issue1251PanelHeaderFitsAtEveryReasonSwitchWidth() throws {
                 #expect(panel.copyButton.frame.height == 26)
                 #expect(panel.recogniseTableButton.frame.height == 26)
                 #expect(panel.frame.maxX <= overlay.bounds.maxX)
+                #expect(panel.frame.height == (panel.usesStackedHeader(at: CGFloat(width)) ? 352 : 268))
+                expectLayoutFits(layoutLabelMeasure(panel.reasonLabel.stringValue,
+                    font: try #require(panel.reasonLabel.font), frame: panel.reasonLabel.frame.size),
+                    view: panel.reasonLabel, shown: reason, locale: locale, test: "issue1251SwitchReason")
             }
         }
     }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1251PanelFitsRealWindowMinimumAndInspectorColumn() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 238, height: 520),
+                          styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.contentMinSize = NSSize(width: 238, height: 340)
+    let overlay = RecogniseTextOverlay(frame: window.contentView!.bounds)
+    overlay.autoresizingMask = [.width, .height]
+    window.contentView?.addSubview(overlay)
+    overlay.showPanel(text: "text", engine: "On-device Recognition", reason: "Baidu keys not valid",
+                      onEdit: nil, onCopy: {}, onClose: {})
+    overlay.layoutSubtreeIfNeeded()
+    let panel = try #require(overlay.panelView)
+    #expect(panel.frame.width == 198)
+    #expect(panel.reasonLabel.frame.maxX <= panel.bounds.maxX - 12)
+    #expect(panel.frame.maxX <= overlay.bounds.maxX)
+    window.setContentSize(NSSize(width: 800, height: 520))
+    overlay.placement = { RecogniseTextPlacement(trailingEdge: 320, obstacles: []) }
+    overlay.layoutSubtreeIfNeeded()
+    #expect(panel.frame.width == 280)
+    #expect(panel.frame.maxX <= 320 - 20)
+    #expect(panel.reasonLabel.frame.maxX <= panel.bounds.maxX - 12)
+    #expect(!panel.reasonLabel.frame.intersects(panel.scrollView.frame))
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))

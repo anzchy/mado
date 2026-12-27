@@ -310,6 +310,10 @@ enum RecogniseTextEngineLabel {
         reasonLabel.font = .systemFont(ofSize: 12)
         reasonLabel.isHidden = reason == nil
         setAccessibilityLabel(String(localized: "Recognised Text") + " · " + engine + (reason.map { " · " + $0 } ?? ""))
+        // The group speaks the header once; its visual fields do not add duplicate AX leaves.
+        titleLabel.setAccessibilityElement(false)
+        engineTag.setAccessibilityElement(false)
+        reasonLabel.setAccessibilityElement(false)
         closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: String(localized: "Close"))
         closeButton.imagePosition = .imageOnly
         closeButton.isBordered = false
@@ -377,6 +381,9 @@ enum RecogniseTextEngineLabel {
         refreshInnerAppearance()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func accessibilityChildren() -> [Any]? {
+        [scrollView, copyButton, closeButton] + (recogniseTableButton.isHidden ? [] : [recogniseTableButton])
+    }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         refreshFloatSurface(self)
@@ -399,23 +406,29 @@ enum RecogniseTextEngineLabel {
             footerLabel.textColor = DesignColor.textSecondary.nsColor
         }
     }
+    func usesStackedHeader(at width: CGFloat) -> Bool {
+        guard !reasonLabel.isHidden else { return width < 260 }
+        let tagWidth = ceil(engineTag.intrinsicContentSize.width) + 12
+        return 12 + tagWidth + 8 + reasonWidth > width - 12
+    }
     override func layout() {
         super.layout()
         let width = bounds.width
         let narrow = width < 260
         let hasReason = !reasonLabel.isHidden
+        let stackedHeader = usesStackedHeader(at: width)
         let headY = bounds.height - 12 - 26
         titleLabel.frame = NSRect(x: 12, y: headY + 5, width: ceil(titleLabel.intrinsicContentSize.width) + 4, height: 16)
-        engineTag.frame = NSRect(x: narrow || hasReason ? 12 : titleLabel.frame.maxX + 8,
-                                 y: narrow || hasReason ? headY - 26 : headY + 4,
+        engineTag.frame = NSRect(x: stackedHeader || hasReason ? 12 : titleLabel.frame.maxX + 8,
+                                 y: stackedHeader || hasReason ? headY - 26 : headY + 4,
                                  width: ceil(engineTag.intrinsicContentSize.width) + 12, height: 18)
         if hasReason {
-            reasonLabel.frame = NSRect(x: narrow ? 12 : engineTag.frame.maxX + 8,
-                y: narrow ? headY - 48 : headY - 25,
+            reasonLabel.frame = NSRect(x: stackedHeader ? 12 : engineTag.frame.maxX + 8,
+                y: stackedHeader ? headY - 48 : headY - 25,
                 width: reasonWidth, height: 16)
         }
         closeButton.frame = NSRect(x: width - 38, y: headY, width: 26, height: 26)
-        scrollView.frame = NSRect(x: 12, y: headY - 8 - (narrow ? (hasReason ? 78 : 26) : (hasReason ? 26 : 0)) - 150,
+        scrollView.frame = NSRect(x: 12, y: headY - 8 - (stackedHeader ? (hasReason ? 78 : 26) : (hasReason ? 26 : 0)) - 150,
                                   width: width - 24, height: 150)
         textView.frame.size.width = scrollView.contentSize.width
         textView.minSize = NSSize(width: scrollView.contentSize.width, height: 150)
@@ -529,7 +542,8 @@ struct RecogniseTextPlacement {
         let trailing = place?.trailingEdge ?? bounds.maxX
         let width = max(0, min(380, trailing - bounds.minX - 40))
         let hasReason = panelView?.reasonLabel.isHidden == false
-        let height: CGFloat = width < 260 ? (hasReason ? 352 : 300) : (hasReason ? 268 : 242)
+        let stackedHeader = panelView?.usesStackedHeader(at: width) ?? (width < 260)
+        let height: CGFloat = stackedHeader ? (hasReason ? 352 : 300) : (hasReason ? 268 : 242)
         return surfaceFrame(size: NSSize(width: width, height: height), trailing: trailing, place: place)
     }
     /// 20 pt from the trailing edge; the bottom edge 20 pt up, or `obstacleGap` above the highest control under it.
