@@ -374,8 +374,9 @@ test('#1263 W-P2: termination ignores the log; a merge block or a failed last su
     const lines = log.replace(/\n$/, '').split('\n');
     for (let i = 0; i <= lines.length; i += 1) {
       const inserted = join([...lines.slice(0, i), ...BLOCK, ...lines.slice(i)]);
-      const want = own.startsWith('tests passed, then the command failed')
-        ? `tests passed, coverage merge failed (exit ${input.code}): ${DAMAGED}` : own;
+      // A run with the merge error but no warning (u6) gains the block's warning, so the profile is then named.
+      const named = own.startsWith('tests passed, then the command failed') || own === `tests passed, coverage merge failed (exit ${input.code})`;
+      const want = named ? `tests passed, coverage merge failed (exit ${input.code}): ${DAMAGED}` : own;
       assert.equal(outcome({ log: inserted, ...input }), want, `${row} block at ${i}`);
     }
     assert.equal(outcome({ log: log + FAIL + '\n', ...input }), `tests failed (exit ${input.code})`, `${row} + FAIL`);
@@ -398,10 +399,14 @@ test('#1263 T-1: the shared summary rule on real lines', () => {
 });
 
 // W-E*: the real watchdog around a node command that writes the fixture in one write, then exits or signals itself.
-const fake = (out, text, code, then = `process.exit(Number(process.env.I1263_CODE))`) =>
-  spawnSync(process.execPath, [script, '--no-spindump', '--out', out, '--timeout-seconds', '30', '--',
-    process.execPath, '-e', `process.stdout.write(process.env.I1263_FIXTURE, () => ${then})`],
-  { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, I1263_FIXTURE: text, I1263_CODE: String(code) } });
+// The fixture goes through a file: a 5 MB environment variable is over the exec size limit.
+const fake = (out, text, code, then = `process.exit(Number(process.env.I1263_CODE))`) => {
+  const fixture = path.join(tempDir(), 'fixture.txt');
+  fs.writeFileSync(fixture, text);
+  return spawnSync(process.execPath, [script, '--no-spindump', '--out', out, '--timeout-seconds', '30', '--',
+    process.execPath, '-e', `process.stdout.write(require('fs').readFileSync(process.env.I1263_FIXTURE), () => ${then})`],
+  { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, I1263_FIXTURE: fixture, I1263_CODE: String(code) } });
+};
 const watchdogLines = r => r.stderr.split('\n').filter(l => l.startsWith('watchdog: '));
 const endsWith = (r, text, status, label) => {
   const lines = watchdogLines(r);
