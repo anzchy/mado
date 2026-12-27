@@ -39,6 +39,10 @@ import os
     func receive() {
         guard let store else { return }
         guard let request = store.takeRequest(now: now(), continuousTime: continuousTime()) else { return }
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .seconds(CaptureTextHandoff.freshness))
+            store.sweep(now: Date())
+        }
         let policy = CaptureCloudTextPolicy(preferences: CloudRecognitionAppServices.preferences,
             credentials: CloudRecognitionAppServices.keys, reachability: CloudRecognitionAppServices.reachability,
             cloud: CloudRecognitionAppServices.cloud, now: now, continuousTime: continuousTime,
@@ -49,7 +53,12 @@ import os
             let reply = CaptureTextReply(nonce: request.nonce, createdAt: request.createdAt,
                                          deadline: request.deadline, bootEpoch: request.bootEpoch, outcome: outcome)
             if store.writeReply(reply, now: now(), continuousTime: continuousTime()) {
-                Self.logger.notice("capture text outcome=replied")
+                let kind: String = switch outcome {
+                case .text: "cloud"
+                case .refused: "refused"
+                case .failure(let reason): "failure.\(String(describing: reason))"
+                }
+                Self.logger.notice("capture text outcome=\(kind, privacy: .public)")
                 postReply()
             }
         }

@@ -140,3 +140,34 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(store.writeRequest(request))
     #expect(store.takeRequest(now: now, continuousTime: 100) == nil)
 }
+
+@Test func issue1252TextHandoffTwoCopiesServeOneRequestAtMostOnce() async {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    #expect(store.writeRequest(CaptureTextRequest(createdAt: now, deadline: 110, png: Data([1]))))
+    let claimed = await withTaskGroup(of: Int.self, returning: Int.self) { group in
+        for _ in 0..<16 {
+            group.addTask { store.takeRequest(now: now, continuousTime: 100) == nil ? 0 : 1 }
+        }
+        var total = 0
+        for await value in group { total += value }
+        return total
+    }
+    #expect(claimed == 1)
+}
+
+@Test func issue1252TextHandoffRejectsUnknownReplyFields() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let nonce = UUID()
+    let reply = CaptureTextReply(nonce: nonce, createdAt: now, deadline: 110, outcome: .text("private"))
+    #expect(store.writeReply(reply, now: now, continuousTime: 100))
+    let url = directory.appendingPathComponent(FileCaptureTextHandoff.replyFileName)
+    var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    object["unknown"] = true
+    try JSONSerialization.data(withJSONObject: object).write(to: url)
+    #expect(store.takeReply(nonce: nonce, now: now, continuousTime: 100) == nil)
+    #expect(try Data(contentsOf: url).isEmpty)
+}

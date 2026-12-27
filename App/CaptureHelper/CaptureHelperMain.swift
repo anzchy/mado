@@ -57,6 +57,7 @@ import MadoMacUI
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
     private let mado = CaptureMadoLauncher()
+    private lazy var textSender = CaptureTextSender.live(mado: mado)
     /// 截图并识别表格's requests to Mado (#878); its store is nil without the App Group container.
     private lazy var tableSender: CaptureTableSender = {
         let sender = CaptureTableSender(store: FileCaptureTableHandoff.shared(),
@@ -109,6 +110,10 @@ import MadoMacUI
 
     /// Only after `CaptureHelperStartup.launch` found the switch on.
     private func start() {
+        CaptureTextSender.clearOnHelperLaunch()
+        textPresenter.cloudRecognise = { [textSender] png, selectedAt in
+            try await textSender.recognise(png, selectedAt: selectedAt)
+        }
         let bar = CaptureBarView(captureAction: { [weak self] in self?.capture() },
                                  regionAction: { [weak self] in self?.startSelection(.region) },
                                  windowAction: { [weak self] in self?.startSelection(.window) },
@@ -502,7 +507,8 @@ import MadoMacUI
             Task { [weak self] in
                 guard let self else { return }
                 _ = try? await textPresenter.recognise(ticket: ticket, read: { region },
-                                                       willPresent: { [statusPanel] in statusPanel?.orderOut(nil) })
+                                                       willPresent: { [statusPanel] in statusPanel?.orderOut(nil) },
+                                                       useCloud: false)
             }
         }
     }

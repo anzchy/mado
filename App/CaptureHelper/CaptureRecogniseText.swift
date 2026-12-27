@@ -94,6 +94,7 @@ struct CaptureRecogniseTextStrings {
     var failed: String
     var clipboardMayHaveChanged: String
     var engine: (TextRecognitionEngine) -> String
+    var reason: (CloudFallbackReason?) -> String? = RecogniseTextEngineLabel.reason
 
     static var localized: CaptureRecogniseTextStrings {
         CaptureRecogniseTextStrings(
@@ -101,7 +102,7 @@ struct CaptureRecogniseTextStrings {
             noText: String(localized: "No text found · Clipboard unchanged"),
             failed: String(localized: "Unable to recognise text"),
             clipboardMayHaveChanged: String(localized: "Couldn't copy the text · The clipboard may have changed"),
-            engine: { engine in RecogniseTextEngineLabel.text(engine: engine, reason: nil) })
+            engine: RecogniseTextEngineLabel.engineName)
     }
 }
 
@@ -119,6 +120,9 @@ struct CaptureRecogniseTextStrings {
     var windows: [NSWindow] { [panel] }
 
     private let recognise: Recognise
+    /// Configured by the helper for Capture Bar runs; fixtures keep the injected on-device recogniser.
+    var cloudRecognise: (@Sendable (Data, TimeInterval) async throws -> TextRecognitionResult)?
+    var continuousTime: () -> TimeInterval = CaptureContinuousClock.seconds
     private let pasteboard: any TextPasteboardWriting
     private let strings: CaptureRecogniseTextStrings
     private let scheduleConfirmationReset: (@escaping @MainActor () -> Void) -> Void
@@ -172,14 +176,18 @@ struct CaptureRecogniseTextStrings {
     }
 
     /// Recognises `png` and copies its text; the notice goes to `visibleFrame`'s bottom-right corner.
-    @discardableResult func present(png: Data, visibleFrame: NSRect) -> Task<Void, Never> {
+    @discardableResult func present(png: Data, visibleFrame: NSRect, useCloud: Bool = true) -> Task<Void, Never> {
+        let selectedAt = continuousTime()
         run = UUID()
         let thisRun = run
         model?.close()
         hide()
         self.visibleFrame = visibleFrame
         tableImage = recogniseTable == nil ? nil : png
-        let model = RecogniseTextModel(recognise: recognise, pasteboard: pasteboard,
+        let selectedRecognise: Recognise = if useCloud, let cloudRecognise {
+            { png in try await cloudRecognise(png, selectedAt) }
+        } else { recognise }
+        let model = RecogniseTextModel(recognise: selectedRecognise, pasteboard: pasteboard,
             isCurrent: { [weak self] identity in self?.run == identity },
             onChange: { [weak self] in self?.render(thisRun) },
             scheduleConfirmationReset: scheduleConfirmationReset)
@@ -198,7 +206,7 @@ struct CaptureRecogniseTextStrings {
     /// its result is dropped (nothing shown, nothing copied), and so is its failure.
     /// Returns the recognition task when it presented.
     func recognise(ticket: Ticket, read: @MainActor () async throws -> (png: Data, visibleFrame: NSRect),
-                   willPresent: @MainActor () -> Void = {}) async throws -> Task<Void, Never>? {
+                   willPresent: @MainActor () -> Void = {}, useCloud: Bool = true) async throws -> Task<Void, Never>? {
         guard ticket == self.ticket() else { return nil }
         let png: Data, frame: NSRect
         do {
@@ -209,7 +217,7 @@ struct CaptureRecogniseTextStrings {
         }
         guard ticket == self.ticket() else { return nil }
         willPresent()
-        return present(png: png, visibleFrame: frame)
+        return present(png: png, visibleFrame: frame, useCloud: useCloud)
     }
 
     /// Ends the run (a late result never copies), makes any pending `recognise` read stale, and takes the notice or
@@ -232,7 +240,7 @@ struct CaptureRecogniseTextStrings {
                     guard let self, let png = self.tableImage else { return }
                     self.recogniseTable?(png, self.visibleFrame)
                 }
-                overlay.showPanel(text: text, engine: strings.engine(engine),
+                overlay.showPanel(text: text, engine: strings.engine(engine), reason: strings.reason(model.fallbackReason),
                     onEdit: { [weak self] in self?.model?.edit($0) },
                     onCopy: { [weak self] in
                         self?.model?.copyEditedText()
@@ -257,7 +265,8 @@ struct CaptureRecogniseTextStrings {
         guard overlay.noticeView == nil else { return }
         switch notice {
         case .copied(let count, let engine):
-            overlay.showNotice(message: strings.copied(count), engine: strings.engine(engine), kind: .success,
+            overlay.showNotice(message: strings.copied(count), engine: strings.engine(engine),
+                               reason: strings.reason(model.fallbackReason), kind: .success,
                                onOpen: { [weak self] in self?.model?.openPanel() })
         case .noText:
             overlay.showNotice(message: strings.noText, engine: nil, kind: .warning, onOpen: nil)

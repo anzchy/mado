@@ -1,0 +1,128 @@
+import Foundation
+import Testing
+import MadoApplication
+import MadoInfrastructure
+
+private final class Capture1252Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: TimeInterval = 100
+    func read() -> TimeInterval { lock.lock(); defer { lock.unlock() }; return value }
+    func advance(_ seconds: TimeInterval) { lock.lock(); defer { lock.unlock() }; value += seconds }
+}
+private final class Capture1252Count: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func add() { lock.lock(); defer { lock.unlock() }; value += 1 }
+    func read() -> Int { lock.lock(); defer { lock.unlock() }; return value }
+}
+private let capture1252ClientNow = Date(timeIntervalSince1970: 1_800_000_000)
+private func capture1252Client(store: (any CaptureTextHandoffPort)?, available: Bool,
+                               clock: Capture1252Clock, wake: @escaping @Sendable () async throws -> Void,
+                               posts: Capture1252Count = Capture1252Count(),
+                               withdrawals: Capture1252Count = Capture1252Count()) -> CaptureCloudTextClient {
+    CaptureCloudTextClient(store: store, mayUseCloud: { available }, wake: wake,
+        postRequest: { posts.add() }, postWithdraw: { withdrawals.add() }, now: { capture1252ClientNow },
+        continuousTime: { clock.read() }, poll: { clock.advance(0.01); await Task.yield() })
+}
+
+@Test func issue1252ClientFalseAdvisoryNeverWritesOrLaunches() async {
+    let clock = Capture1252Clock()
+    let wakes = Capture1252Count()
+    let posts = Capture1252Count()
+    let client = capture1252Client(store: nil, available: false, clock: clock,
+        wake: { wakes.add() }, posts: posts)
+    #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(nil))
+    #expect(wakes.read() == 0)
+    #expect(posts.read() == 0)
+}
+
+@Test func issue1252ClientReturnsOnlyMatchingCloudReply() async {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let clock = Capture1252Clock()
+    let client = capture1252Client(store: store, available: true, clock: clock, wake: {
+        guard let request = store.takeRequest(now: capture1252ClientNow, continuousTime: clock.read()) else { return }
+        let wrong = CaptureTextReply(nonce: UUID(), createdAt: capture1252ClientNow,
+                                     deadline: request.deadline, outcome: .text("wrong"))
+        _ = store.writeReply(wrong, now: capture1252ClientNow, continuousTime: clock.read())
+        let correct = CaptureTextReply(nonce: request.nonce, createdAt: capture1252ClientNow,
+                                       deadline: request.deadline, outcome: .text("cloud text"))
+        _ = store.writeReply(correct, now: capture1252ClientNow, continuousTime: clock.read())
+    })
+    #expect(await client.recognise(Data([1]), selectedAt: 100) == .cloud("cloud text"))
+    #expect(store.takeReply(nonce: UUID(), now: capture1252ClientNow, continuousTime: clock.read()) == nil)
+}
+
+@Test func issue1252ClientTimesOutFromSelectionAndWithdraws() async {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let clock = Capture1252Clock()
+    let requests = Capture1252Count()
+    let withdrawals = Capture1252Count()
+    let client = capture1252Client(store: store, available: true, clock: clock,
+        wake: { try await Task.sleep(for: .seconds(30)) }, posts: requests, withdrawals: withdrawals)
+    #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(.timeout))
+    #expect(clock.read() >= 110)
+    #expect(requests.read() == 1)
+    #expect(withdrawals.read() == 1)
+    #expect(store.takeRequest(now: capture1252ClientNow, continuousTime: 100) == nil)
+}
+
+private struct Capture1252Unreachable: Error {}
+@Test func issue1252ClientUnreachableMadoFallsBackAndWithdraws() async {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let clock = Capture1252Clock()
+    let client = capture1252Client(store: store, available: true, clock: clock,
+        wake: { throw Capture1252Unreachable() })
+    #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(.failure))
+    #expect(store.takeRequest(now: capture1252ClientNow, continuousTime: 100) == nil)
+}
+
+@Test func issue1252ClientWrongNonceNeverBecomesResult() async {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let clock = Capture1252Clock()
+    let client = capture1252Client(store: store, available: true, clock: clock, wake: {
+        guard let request = store.takeRequest(now: capture1252ClientNow, continuousTime: clock.read()) else { return }
+        let wrong = CaptureTextReply(nonce: UUID(), createdAt: capture1252ClientNow,
+                                     deadline: request.deadline, outcome: .text("wrong"))
+        _ = store.writeReply(wrong, now: capture1252ClientNow, continuousTime: clock.read())
+    })
+    #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(.timeout))
+}
+
+@Test func issue1252ClientMadoGoneAfterClaimStillEndsAtDeadline() async {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let clock = Capture1252Clock()
+    let client = capture1252Client(store: store, available: true, clock: clock, wake: {
+        _ = store.takeRequest(now: capture1252ClientNow, continuousTime: clock.read())
+    })
+    #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(.timeout))
+    #expect(clock.read() >= 110)
+}
+
+@Test func issue1252ClientCancellationWithdrawsClaimAndRejectsLateReply() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-client-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let clock = Capture1252Clock()
+    let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {},
+        postRequest: {}, postWithdraw: {}, now: { capture1252ClientNow },
+        continuousTime: { clock.read() }, poll: { try? await Task.sleep(for: .milliseconds(10)) })
+    let run = Task { await client.recognise(Data([1]), selectedAt: 100) }
+    var claimed: CaptureTextRequest?
+    for _ in 0..<10_000 {
+        claimed = store.takeRequest(now: capture1252ClientNow, continuousTime: clock.read())
+        if claimed != nil { break }
+        await Task.yield()
+    }
+    let request = try #require(claimed)
+    run.cancel()
+    _ = await run.value
+    #expect(store.isWithdrawn(request.nonce))
+    let late = CaptureTextReply(nonce: request.nonce, createdAt: capture1252ClientNow,
+                                deadline: request.deadline, outcome: .text("late"))
+    #expect(!store.writeReply(late, now: capture1252ClientNow, continuousTime: 100))
+    #expect(store.takeReply(nonce: request.nonce, now: capture1252ClientNow, continuousTime: 100) == nil)
+}
