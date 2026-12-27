@@ -25,6 +25,7 @@ targets:
         excludes:
           - Resources/Mado.entitlements
           - CaptureHelper
+          - TextRecognitionService
     dependencies:
       - package: MadoKit
         product: MadoCore
@@ -35,6 +36,10 @@ targets:
       - package: MadoKit
         product: MadoMacUI
       - package: Sparkle
+      # #1107 (ADR-0024): the text recognition service, in Contents/XPCServices.
+      - target: MadoTextRecognitionService
+        embed: true
+        codeSign: true
       - target: MadoCaptureHelper
         embed: true
         link: false
@@ -87,6 +92,7 @@ targets:
           - Info.plist
           - Resources
           - CaptureHelper
+          - TextRecognitionService
       - path: AppTests
         excludes:
           - HostedAppProofTests.swift
@@ -144,6 +150,10 @@ targets:
         product: MadoInfrastructure
       - package: MadoKit
         product: MadoMacUI
+      # #1107 (ADR-0024): the helper's own copy of the text recognition service.
+      - target: MadoTextRecognitionService
+        embed: true
+        codeSign: true
     settings:
       base:
         PRODUCT_NAME: MadoCaptureHelper
@@ -153,6 +163,30 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: App/CaptureHelper/Info.plist
         CODE_SIGN_ENTITLEMENTS: App/CaptureHelper/CaptureHelper.entitlements
+  # #1107 (ADR-0024): recognises an image outside the App's (or the helper's) process when the in-process recogniser
+  # fails. Sandbox only; version keys match the App's.
+  MadoTextRecognitionService:
+    type: xpc-service
+    platform: macOS
+    sources:
+      - path: App/TextRecognitionService
+        excludes:
+          - Info.plist
+          - TextRecognitionService.entitlements
+    dependencies:
+      - package: MadoKit
+        product: MadoApplication
+      - package: MadoKit
+        product: MadoInfrastructure
+    settings:
+      base:
+        PRODUCT_NAME: MadoTextRecognitionService
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.anzchy.mado.text-recognition
+        MARKETING_VERSION: 0.0.4
+        CURRENT_PROJECT_VERSION: 1
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: App/TextRecognitionService/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/TextRecognitionService/TextRecognitionService.entitlements
   MadoHostedFocusTests:
     type: bundle.unit-test
     platform: macOS

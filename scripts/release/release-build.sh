@@ -19,7 +19,7 @@ BUNDLE_ID=io.github.anzchy.mado
 DERIVED_DATA=.build/dd-release
 
 # What an ad-hoc build cannot show; printed to the log and the job summary.
-AD_HOC_LIMIT="Ad-hoc signed Release build: no Developer ID identity and no secrets. Its entitlements (the app's and the embedded Capture helper's), product identity and package layout are checked; not covered here: Developer ID signatures and their _CodeSignature entries, Sparkle's re-signed helpers and secure timestamps, which the signed release rehearsal (release.yml workflow_dispatch, #860) covers; notarisation and stapling, which the rehearsal covers only when notarize_app is set; and Gatekeeper, which is checked only on the tag run."
+AD_HOC_LIMIT="Ad-hoc signed Release build: no Developer ID identity and no secrets. Its entitlements (the app's, the embedded Capture helper's and both copies of the text recognition service's), product identity and package layout are checked; not covered here: Developer ID signatures and their _CodeSignature entries, Sparkle's re-signed helpers and secure timestamps, which the signed release rehearsal (release.yml workflow_dispatch, #860) covers; notarisation and stapling, which the rehearsal covers only when notarize_app is set; and Gatekeeper, which is checked only on the tag run."
 
 export_value() {
   echo "$1=$2"
@@ -94,7 +94,8 @@ case "${1:-}" in
   check-identity) need APP "$1"; node scripts/name-checks/built-product.mjs "$APP" --release ;;
   check-package)
     need APP "$1"; need VERSION "$1"; need BUILD "$1"
-    node scripts/release/check-package.mjs "$APP" --require-sparkle-licence --expect-version "$VERSION" --expect-build "$BUILD"
+    node scripts/release/check-package.mjs "$APP" --require-sparkle-licence --require-text-recognition-service \
+      --expect-version "$VERSION" --expect-build "$BUILD"
     ;;
   *)
     echo "usage: release-build.sh version|sparkle-tools|build developer-id|ad-hoc|licence|check-entitlements|check-identity|check-package" >&2

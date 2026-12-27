@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { checkEntitlements, checkHelperEntitlements, parsePlistXml } from "./check-entitlements.mjs";
+import { checkEntitlements, checkHelperEntitlements, checkServiceEntitlements, parsePlistXml, SERVICE_PATHS } from "./check-entitlements.mjs";
 
 const bundleId = "io.github.anzchy.mado";
 
@@ -243,4 +243,46 @@ test("#861 fix 1: get-task-allow is a helper entitlement only in debug, and then
   assert.deepEqual(checkHelperEntitlements({ ...helperSource, "com.apple.security.get-task-allow": false }, { configuration: "debug" }),
     ["Capture helper: com.apple.security.get-task-allow must be true when present in debug"]);
   assert.throws(() => checkHelperEntitlements(helperSource, { configuration: "beta" }), /configuration must be release or debug/);
+});
+
+// #1107 (ADR-0024): the text recognition service is sandboxed with nothing else: no network, no files, no App Group.
+// Both copies (in the app and in the helper) are checked against this exact set.
+const serviceSource = parsePlistXml(readFileSync(new URL("../../App/TextRecognitionService/TextRecognitionService.entitlements", import.meta.url), "utf8"));
+const appCopy = "Contents/XPCServices/MadoTextRecognitionService.xpc";
+const helperCopy = "Contents/Library/LoginItems/MadoCaptureHelper.app/Contents/XPCServices/MadoTextRecognitionService.xpc";
+
+test("#1107: both service copies are checked, and the checked-in service entitlements are exactly the sandbox", () => {
+  assert.deepEqual(SERVICE_PATHS, [appCopy, helperCopy]);
+  assert.deepEqual(serviceSource, { "com.apple.security.app-sandbox": true });
+  for (const configuration of ["release", "debug"]) {
+    for (const path of SERVICE_PATHS) assert.deepEqual(checkServiceEntitlements(serviceSource, { configuration, path }), [], path);
+  }
+});
+
+test("#1107: any other service entitlement, or a missing or false sandbox, fails and names the copy", () => {
+  for (const key of ["com.apple.security.network.client", "com.apple.security.network.server",
+    "com.apple.security.files.user-selected.read-write", "com.apple.security.files.downloads.read-write",
+    "com.apple.security.files.bookmarks.app-scope", appGroups, "com.apple.security.inherit",
+    "com.apple.security.temporary-exception.mach-lookup.global-name"]) {
+    for (const path of SERVICE_PATHS) {
+      assert.deepEqual(checkServiceEntitlements({ ...serviceSource, [key]: true }, { configuration: "release", path }),
+        [`${path}: unexpected entitlement ${key}`], `${path} ${key}`);
+    }
+  }
+  assert.deepEqual(checkServiceEntitlements({}, { configuration: "release", path: appCopy }),
+    [`${appCopy}: missing entitlement com.apple.security.app-sandbox`]);
+  assert.deepEqual(checkServiceEntitlements({ "com.apple.security.app-sandbox": false }, { configuration: "release", path: helperCopy }),
+    [`${helperCopy}: com.apple.security.app-sandbox must be true, found false`]);
+});
+
+test("#1107: get-task-allow is a service entitlement only in debug, and then only true", () => {
+  const taskAllow = { ...serviceSource, "com.apple.security.get-task-allow": true };
+  assert.deepEqual(checkServiceEntitlements(taskAllow, { configuration: "release", path: appCopy }),
+    [`${appCopy}: unexpected entitlement com.apple.security.get-task-allow`]);
+  assert.deepEqual(checkServiceEntitlements(taskAllow, { configuration: "debug", path: appCopy }), []);
+  assert.deepEqual(checkServiceEntitlements({ ...serviceSource, "com.apple.security.get-task-allow": false },
+    { configuration: "debug", path: appCopy }),
+    [`${appCopy}: com.apple.security.get-task-allow must be true when present in debug`]);
+  assert.throws(() => checkServiceEntitlements(serviceSource, { configuration: "beta", path: appCopy }),
+    /configuration must be release or debug/);
 });

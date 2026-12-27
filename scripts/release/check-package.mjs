@@ -3,17 +3,19 @@ import { checkFeed } from '../name-checks/identity.mjs';
 /**
  * Check a built Mado.app for content that must never ship (DIST-03, spec #212 story 34).
  *
- *   node scripts/release/check-package.mjs <Mado.app> [--require-sparkle-licence]
+ *   node scripts/release/check-package.mjs <Mado.app> [--require-sparkle-licence] [--require-text-recognition-service]
  *        [--expect-version 0.0.1] [--expect-build 312]
  *
  * Fails closed: every file and symlink must belong to the enumerated release layout (0.0.1 plus the 0.0.2 Capture helper), and each
  * offending path is listed (research or prototype material, credentials, photos, scripts, documents, or
  * anything unknown). Allowed files must not contain a private key or a build path; symlinks must point at
  * exactly the target Sparkle ships and resolve, as the OS resolves them, inside the bundle. Also checks the Sparkle keys in
- * the shipped Info.plist and, in release mode, that Sparkle's full licence is bundled (#220 M2).
+ * the shipped Info.plist and, in release mode, that Sparkle's full licence is bundled (#220 M2). With
+ * --require-text-recognition-service, both copies of the text recognition service must have all their files, and each
+ * copy's Info.plist must carry the service identity and the expected version and build (#1107).
  */
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,6 +25,16 @@ const SPARKLE = String.raw`Contents/Frameworks/Sparkle\.framework`;
 
 // The embedded Capture helper (ADR-0018, Issue 854).
 const HELPER = String.raw`Contents/Library/LoginItems/MadoCaptureHelper\.app/Contents`;
+
+// The text recognition service (#1107, ADR-0024): one copy in the app, one in the helper, each exactly its Info.plist,
+// its executable and its signature (scripts/release/fixtures/release-layout-0.0.5-text-recognition-service.txt).
+const SERVICE_NAME = "MadoTextRecognitionService";
+const SERVICE_ID = "io.github.anzchy.mado.text-recognition";
+export const SERVICE_PATHS = [`Contents/XPCServices/${SERVICE_NAME}.xpc`,
+  `Contents/Library/LoginItems/MadoCaptureHelper.app/Contents/XPCServices/${SERVICE_NAME}.xpc`];
+const SERVICE_FILES = ["Contents/Info.plist", `Contents/MacOS/${SERVICE_NAME}`, "Contents/_CodeSignature/CodeResources"];
+const SERVICE_LAYOUT = String.raw`(Contents/Library/LoginItems/MadoCaptureHelper\.app/)?Contents/XPCServices/MadoTextRecognitionService\.xpc/` +
+  String.raw`Contents/(Info\.plist|MacOS/MadoTextRecognitionService|_CodeSignature/CodeResources)`;
 
 // The 0.0.1 release layout (scripts/release/fixtures/release-layout-0.0.1.txt) and the 0.0.2 Capture helper's Release layout
 // (scripts/release/fixtures/release-layout-0.0.2-capture-helper.txt): anything else fails closed.
@@ -46,6 +58,7 @@ const LAYOUT_FILES = [
   // Developer ID signing gives the helper's resource bundle a detached signature (rc.2 run 45301251512, Issue 854).
   new RegExp(`^${HELPER}/Resources/MadoKit_MadoMacUI\\.bundle/Contents/_CodeSignature/(CodeDirectory|CodeRequirements|CodeResources|CodeSignature)$`),
 ];
+LAYOUT_FILES.push(new RegExp(`^${SERVICE_LAYOUT}$`));
 const LAYOUT_LINKS = [new RegExp(String.raw`^${SPARKLE}/(Sparkle|Resources|Autoupdate|Updater\.app|XPCServices|Versions/Current)$`)];
 // Each framework link's exact target, as Sparkle 2.10.0 ships it in a built Mado.app.
 const LINK_TARGETS = new Map([
@@ -76,6 +89,14 @@ const FORBIDDEN_EXTENSIONS = new Map([
   ["jpg", "photo"], ["jpeg", "photo"], ["png", "image"], ["heic", "photo"], ["heif", "photo"], ["tif", "image"],
   ["tiff", "image"], ["gif", "image"], ["webp", "image"], ["dng", "raw photo"], ["raw", "raw photo"],
 ]);
+/** The service copies' identity and version keys: the app's version and build (#1107, ADR-0024). */
+export function checkServiceInfo(info, { version, build } = {}) {
+  const expected = { CFBundleIdentifier: SERVICE_ID, CFBundlePackageType: "XPC!", CFBundleExecutable: SERVICE_NAME,
+    ...(version === undefined ? {} : { CFBundleShortVersionString: version }), ...(build === undefined ? {} : { CFBundleVersion: build }) };
+  return Object.entries(expected).filter(([key, value]) => info[key] !== value)
+    .map(([key, value]) => `${key} is ${info[key]}, expected ${value}`);
+}
+
 const DEVELOPER_PATHS = [/\/Users\/[^/\0]+\//, /\/home\/[^/\0]+\//, /\/private\/var\/folders\//];
 const PRIVATE_KEY = /-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----/;
 
@@ -136,7 +157,7 @@ function targetProblem(root, link) {
 }
 
 /** Every offending path with its reason; an empty list means the bundle may ship. */
-export function checkPackage(root, { requireSparkleLicence = false } = {}) {
+export function checkPackage(root, { requireSparkleLicence = false, requireTextRecognitionService = false } = {}) {
   let isDirectory = false;
   try { isDirectory = statSync(root).isDirectory(); } catch { isDirectory = false; }
   if (!isDirectory) throw new Error(`${root} is not a directory`);
@@ -157,6 +178,14 @@ export function checkPackage(root, { requireSparkleLicence = false } = {}) {
     if (PRIVATE_KEY.test(text)) { problems.push({ path, reason: "contains a private key" }); continue; }
     const leak = DEVELOPER_PATHS.map((pattern) => pattern.exec(text)).find(Boolean);
     if (leak) problems.push({ path, reason: `developer path ${leak[0]}…` });
+  }
+  if (requireTextRecognitionService) {
+    for (const copy of SERVICE_PATHS) {
+      for (const file of SERVICE_FILES) {
+        const path = `${copy}/${file}`;
+        if (!files.includes(path)) problems.push({ path, reason: "text recognition service file missing" });
+      }
+    }
   }
   if (requireSparkleLicence) {
     if (!files.includes(SPARKLE_LICENCE_PATH)) {
@@ -193,14 +222,23 @@ function main(argv) {
   const app = argv[0];
   const option = (name) => { const index = argv.indexOf(name); return index >= 0 ? argv[index + 1] : undefined; };
   if (!app || app.startsWith("--")) {
-    process.stderr.write("usage: check-package.mjs <Mado.app> [--require-sparkle-licence] [--expect-version V] [--expect-build N]\n");
+    process.stderr.write("usage: check-package.mjs <Mado.app> [--require-sparkle-licence] [--require-text-recognition-service] [--expect-version V] [--expect-build N]\n");
     return 2;
   }
-  const problems = checkPackage(app, { requireSparkleLicence: argv.includes("--require-sparkle-licence") })
+  const requireTextRecognitionService = argv.includes("--require-text-recognition-service");
+  const problems = checkPackage(app, { requireSparkleLicence: argv.includes("--require-sparkle-licence"), requireTextRecognitionService })
     .map(({ path, reason }) => `${path}: ${reason}`);
-  const info = JSON.parse(execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(app, "Contents/Info.plist")], { encoding: "utf8" }));
+  const readInfo = (path) => JSON.parse(execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(app, path)], { encoding: "utf8" }));
+  const info = readInfo("Contents/Info.plist");
   problems.push(...checkInfo(info, { version: option("--expect-version"), build: option("--expect-build") })
     .map((problem) => `Contents/Info.plist: ${problem}`));
+  // Each service copy carries the app's version keys (#1107).
+  for (const copy of SERVICE_PATHS) {
+    const path = `${copy}/Contents/Info.plist`;
+    if (!existsSync(join(app, path))) continue;
+    problems.push(...checkServiceInfo(readInfo(path), { version: option("--expect-version"), build: option("--expect-build") })
+      .map((problem) => `${path}: ${problem}`));
+  }
   for (const problem of problems) process.stderr.write(`FAIL ${problem}\n`);
   if (problems.length) return 1;
   process.stdout.write(`PASS package contents of ${app}\n`);

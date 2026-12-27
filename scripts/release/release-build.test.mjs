@@ -58,6 +58,8 @@ test("#861: the ad-hoc build shares every other flag, signs with no identity and
     assert.match(step.githubEnv, /^APP=.*\/\.build\/dd-release\/Build\/Products\/Release\/Mado\.app$/m);
     for (const text of [step.stdout, step.summary]) {
       assert.match(text, /Ad-hoc signed Release build: no Developer ID identity and no secrets\./);
+      // #1107: the limit names every entitlement set the ad-hoc build checks.
+      assert.match(text, /Its entitlements \(the app's, the embedded Capture helper's and both copies of the text recognition service's\)/);
       assert.match(text, /not covered here: Developer ID signatures and their _CodeSignature entries/);
       assert.match(text, /rehearsal[^\n]*#860/);
       // #861 fix 1 (M1): the rehearsal notarises and staples only when asked to, and only the tag run checks Gatekeeper.
@@ -141,7 +143,9 @@ test("#861: each check runs the release workflow's exact command on the built ap
   for (const [name, argv] of [
     ["check-entitlements", ["scripts/release/check-entitlements.mjs", "/b/Mado.app", "--configuration", "release", "--expect-bundle-id", "io.github.anzchy.mado"]],
     ["check-identity", ["scripts/name-checks/built-product.mjs", "/b/Mado.app", "--release"]],
-    ["check-package", ["scripts/release/check-package.mjs", "/b/Mado.app", "--require-sparkle-licence", "--expect-version", "0.0.2", "--expect-build", "312"]],
+    // #1107: the release package check also requires both copies of the text recognition service.
+    ["check-package", ["scripts/release/check-package.mjs", "/b/Mado.app", "--require-sparkle-licence",
+      "--require-text-recognition-service", "--expect-version", "0.0.2", "--expect-build", "312"]],
   ]) {
     const step = run([name], { env, fakes });
     try {
@@ -187,7 +191,12 @@ test("#861: version reads MARKETING_VERSION and counts the commits for the build
 const sparkleLicence = "Copyright (c) 2006-2013 Andy Matuschak.\nPermission is hereby granted\nEXTERNAL LICENSES\nbsdiff\n";
 // The app embeds the Capture helper where Xcode puts it, ad-hoc signed with App/CaptureHelper/CaptureHelper.entitlements
 // (plus `helperExtra`), as the Release build does (#861 fix 1).
-function signedApp(extraEntitlements = "", { helperExtra = "", helper = true } = {}) {
+// #1107: and both copies of the text recognition service, signed with App/TextRecognitionService/TextRecognitionService.entitlements
+// (plus `serviceExtra` on the copy at `serviceExtraAt`); `skipService` leaves one copy out.
+const SERVICE = "Contents/XPCServices/MadoTextRecognitionService.xpc";
+const HELPER_SERVICE = `Contents/Library/LoginItems/MadoCaptureHelper.app/${SERVICE}`;
+function signedApp(extraEntitlements = "", { helperExtra = "", helper = true, serviceExtra = "", serviceExtraAt = SERVICE,
+  skipService } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "mado-adhoc-app-"));
   const app = join(dir, "Mado.app");
   const vars = { DEVELOPMENT_LANGUAGE: "en", EXECUTABLE_NAME: "Mado", PRODUCT_BUNDLE_IDENTIFIER: "io.github.anzchy.mado",
@@ -218,13 +227,30 @@ function signedApp(extraEntitlements = "", { helperExtra = "", helper = true } =
     copyFileSync("/usr/bin/true", join(helperApp, "Contents/MacOS/MadoCaptureHelper"));
     writeFileSync(join(dir, "helper.entitlements"), readFileSync(join(root, "App/CaptureHelper/CaptureHelper.entitlements"), "utf8")
       .replace("</dict>", `${helperExtra}</dict>`));
+    for (const copy of [SERVICE, HELPER_SERVICE].filter((copy) => copy.startsWith("Contents/Library") && copy !== skipService)) {
+      embedService(app, dir, copy, copy === serviceExtraAt ? serviceExtra : "", vars);
+    }
     execFileSync("/usr/bin/codesign", ["-f", "-s", "-", "--entitlements", join(dir, "helper.entitlements"), helperApp], { stdio: "ignore" });
   }
+  if (skipService !== SERVICE) embedService(app, dir, SERVICE, serviceExtraAt === SERVICE ? serviceExtra : "", vars);
   const entitlements = fill(readFileSync(join(root, "App/Resources/Mado.entitlements"), "utf8"))
     .replace("</dict>", `${extraEntitlements}</dict>`);
   writeFileSync(join(dir, "app.entitlements"), entitlements);
   execFileSync("/usr/bin/codesign", ["-f", "-s", "-", "--entitlements", join(dir, "app.entitlements"), app], { stdio: "ignore" });
   return { app, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+function embedService(app, dir, copy, extra, vars) {
+  const service = join(app, copy);
+  const serviceVars = { ...vars, EXECUTABLE_NAME: "MadoTextRecognitionService", PRODUCT_NAME: "MadoTextRecognitionService",
+    PRODUCT_BUNDLE_IDENTIFIER: "io.github.anzchy.mado.text-recognition" };
+  mkdirSync(join(service, "Contents/MacOS"), { recursive: true });
+  writeFileSync(join(service, "Contents/Info.plist"), readFileSync(join(root, "App/TextRecognitionService/Info.plist"), "utf8")
+    .replace(/\$\(([A-Z_]+)\)/g, (_, name) => serviceVars[name] ?? assert.fail(`unknown ${name}`)));
+  copyFileSync("/usr/bin/true", join(service, "Contents/MacOS/MadoTextRecognitionService"));
+  const entitlements = join(dir, `service-${copy.length}.entitlements`);
+  writeFileSync(entitlements, readFileSync(join(root, "App/TextRecognitionService/TextRecognitionService.entitlements"), "utf8")
+    .replace("</dict>", `${extra}</dict>`));
+  execFileSync("/usr/bin/codesign", ["-f", "-s", "-", "--entitlements", entitlements, service], { stdio: "ignore" });
 }
 const real = (name, app) => run([name], { cwd: root, env: { APP: app, VERSION: "0.0.2", BUILD: "312" } });
 
@@ -279,4 +305,50 @@ test("#861 fix 1: a new Capture helper entitlement, or no helper, fails the shar
         assert.match(step.stderr, /^FAIL missing Capture helper Contents\/Library\/LoginItems\/MadoCaptureHelper\.app$/m);
       } finally { step.cleanup(); }
     } finally { none.cleanup(); }
+  });
+
+test("#1107: a new entitlement on either service copy, or a missing copy, fails the shared checks",
+  { skip: process.platform !== "darwin" && "needs codesign" }, () => {
+    const clean = signedApp();
+    try {
+      for (const name of ["check-entitlements", "check-package"]) {
+        const step = real(name, clean.app);
+        try { assert.equal(step.status, 0, `${name}: ${step.stdout}${step.stderr}`); } finally { step.cleanup(); }
+      }
+      const step = real("check-entitlements", clean.app);
+      try {
+        for (const copy of [SERVICE, HELPER_SERVICE]) {
+          assert.match(step.stdout, new RegExp(`^PASS release entitlements for ${copy.replaceAll(".", "\\.")}$`, "m"));
+        }
+      } finally { step.cleanup(); }
+      writeFileSync(join(clean.app, SERVICE, "Contents/Resources.json"), "{}");
+      const extraFile = real("check-package", clean.app);
+      try {
+        assert.equal(extraFile.status, 1);
+        assert.match(extraFile.stderr, new RegExp(`^FAIL ${SERVICE.replaceAll(".", "\\.")}/Contents/Resources\\.json: data file$`, "m"));
+      } finally { extraFile.cleanup(); }
+    } finally { clean.cleanup(); }
+    for (const copy of [SERVICE, HELPER_SERVICE]) {
+      const network = signedApp("", { serviceExtra: "<key>com.apple.security.network.client</key><true/>", serviceExtraAt: copy });
+      try {
+        const step = real("check-entitlements", network.app);
+        try {
+          assert.equal(step.status, 1);
+          assert.match(step.stderr, new RegExp(`^FAIL ${copy.replaceAll(".", "\\.")}: unexpected entitlement com\\.apple\\.security\\.network\\.client$`, "m"));
+        } finally { step.cleanup(); }
+      } finally { network.cleanup(); }
+      const none = signedApp("", { skipService: copy });
+      try {
+        const entitlements = real("check-entitlements", none.app);
+        try {
+          assert.equal(entitlements.status, 1);
+          assert.match(entitlements.stderr, new RegExp(`^FAIL missing text recognition service ${copy.replaceAll(".", "\\.")}$`, "m"));
+        } finally { entitlements.cleanup(); }
+        const files = real("check-package", none.app);
+        try {
+          assert.equal(files.status, 1);
+          assert.match(files.stderr, new RegExp(`^FAIL ${copy.replaceAll(".", "\\.")}/Contents/Info\\.plist: text recognition service file missing$`, "m"));
+        } finally { files.cleanup(); }
+      } finally { none.cleanup(); }
+    }
   });

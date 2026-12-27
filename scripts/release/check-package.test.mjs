@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { checkInfo, checkPackage, classifyPath, SPARKLE_LICENCE_PATH } from "./check-package.mjs";
+import { checkInfo, checkPackage, checkServiceInfo, classifyPath, SERVICE_PATHS, SPARKLE_LICENCE_PATH } from "./check-package.mjs";
 
 const samples = ["alley", "gate", "hillside", "lakehouse", "lakeside", "temple"];
 const bundle = "Contents/Resources/MadoKit_MadoMacUI.bundle/Contents/Resources";
@@ -404,4 +404,117 @@ test("the CLI fails closed on each auditor regression and names the path", () =>
     });
   }
   assert.deepEqual(failures, []);
+});
+
+// #1107 (ADR-0024): the text recognition service, one copy in the app and one in the helper. A Release build gives each
+// copy exactly its Info.plist, its executable and its signature's CodeResources.
+const serviceCopies = ["Contents/XPCServices/MadoTextRecognitionService.xpc",
+  "Contents/Library/LoginItems/MadoCaptureHelper.app/Contents/XPCServices/MadoTextRecognitionService.xpc"];
+const serviceFiles = (copy) => [`${copy}/Contents/Info.plist`, `${copy}/Contents/MacOS/MadoTextRecognitionService`,
+  `${copy}/Contents/_CodeSignature/CodeResources`];
+const serviceLayout = readFileSync(new URL("./fixtures/release-layout-0.0.5-text-recognition-service.txt", import.meta.url), "utf8")
+  .split("\n").filter((line) => line && !line.startsWith("#"));
+const serviceInfo = { CFBundleIdentifier: "io.github.anzchy.mado.text-recognition", CFBundlePackageType: "XPC!",
+  CFBundleExecutable: "MadoTextRecognitionService", CFBundleShortVersionString: "0.0.1", CFBundleVersion: "312" };
+
+function withServices(tree, { skip = [], info = serviceInfo } = {}) {
+  for (const path of helperLayout) tree[path] = path.endsWith(".jpg") ? "jpeg" : "<plist/>";
+  for (const copy of serviceCopies) {
+    for (const path of serviceFiles(copy)) {
+      if (!skip.includes(path)) tree[path] = path.endsWith("Info.plist") ? infoXml(info) : "\u0000binary";
+    }
+  }
+  return tree;
+}
+
+test("#1107: both copies of the service are the checked paths, and the layout fixture is exactly their files", () => {
+  assert.deepEqual(SERVICE_PATHS, serviceCopies);
+  assert.deepEqual(serviceLayout, serviceCopies.flatMap(serviceFiles));
+  for (const path of serviceLayout) assert.equal(classifyPath(path), null, path);
+});
+
+test("#1107: a release bundle with both service copies passes, and requiring them passes", () => {
+  withTree(withServices(cleanTree()), (root) => {
+    assert.deepEqual(checkPackage(root, { requireSparkleLicence: true }), []);
+    assert.deepEqual(checkPackage(root, { requireSparkleLicence: true, requireTextRecognitionService: true }), []);
+  });
+});
+
+test("#1107: each missing service file fails when the service is required, and only then", () => {
+  for (const missing of serviceCopies.flatMap(serviceFiles)) {
+    withTree(withServices(cleanTree(), { skip: [missing] }), (root) => {
+      assert.deepEqual(checkPackage(root, { requireTextRecognitionService: true }),
+        [{ path: missing, reason: "text recognition service file missing" }], missing);
+      assert.deepEqual(checkPackage(root), [], `${missing} is required only with requireTextRecognitionService`);
+    });
+  }
+});
+
+test("#1107: the service allow-list stays strict", () => {
+  for (const copy of serviceCopies) {
+    for (const path of [
+      `${copy}/Contents/MacOS/Mado`, `${copy}/Contents/MacOS/MadoTextRecognitionService.bak`, `${copy}/Contents/PkgInfo`,
+      `${copy}/Contents/Resources/settings.json`, `${copy}/Contents/Resources/en.lproj/Localizable.strings`,
+      `${copy}/Contents/Frameworks/MadoInfrastructure.framework/Versions/A/MadoInfrastructure`,
+      `${copy}/Contents/_CodeSignature/CodeDirectory`, `${copy}/Contents/embedded.provisionprofile`,
+      `${copy}/Contents/XPCServices/MadoTextRecognitionService.xpc/Contents/Info.plist`, `${copy}/Info.plist`,
+    ]) assert.notEqual(classifyPath(path), null, path);
+  }
+  for (const path of [
+    "Contents/XPCServices/Other.xpc/Contents/Info.plist", "Contents/XPCServices/Other.xpc/Contents/MacOS/Other",
+    "Contents/XPCServices/MadoTextRecognitionService.xpc/Contents/MacOS/Other",
+    "Contents/Library/LoginItems/MadoCaptureHelper.app/Contents/XPCServices/Other.xpc/Contents/Info.plist",
+    "Contents/Frameworks/MadoTextRecognitionService.xpc/Contents/Info.plist",
+    "Contents/Library/XPCServices/MadoTextRecognitionService.xpc/Contents/Info.plist",
+  ]) assert.notEqual(classifyPath(path), null, path);
+});
+
+test("#1107: checkServiceInfo needs the service identity and the app's version and build", () => {
+  assert.deepEqual(checkServiceInfo(serviceInfo, { version: "0.0.1", build: "312" }), []);
+  const cases = [
+    [{ CFBundleShortVersionString: "0.0.2" }, "CFBundleShortVersionString is 0.0.2, expected 0.0.1"],
+    [{ CFBundleVersion: "1" }, "CFBundleVersion is 1, expected 312"],
+    [{ CFBundleIdentifier: "io.github.anzchy.mado" }, "CFBundleIdentifier is io.github.anzchy.mado, expected io.github.anzchy.mado.text-recognition"],
+    [{ CFBundlePackageType: "APPL" }, "CFBundlePackageType is APPL, expected XPC!"],
+    [{ CFBundleExecutable: "Mado" }, "CFBundleExecutable is Mado, expected MadoTextRecognitionService"],
+  ];
+  for (const [patch, problem] of cases) {
+    assert.deepEqual(checkServiceInfo({ ...serviceInfo, ...patch }, { version: "0.0.1", build: "312" }), [problem], JSON.stringify(patch));
+  }
+});
+
+/** Runs the CLI with --require-text-recognition-service; returns the service's FAIL lines only. */
+function serviceCli(options) {
+  const tree = withServices(cleanTree(), options);
+  tree["Contents/Info.plist"] = infoXml(goodInfo);
+  const root = materialise(tree);
+  try {
+    const framework = join(root, "Contents/Frameworks/Sparkle.framework");
+    symlinkSync("B", join(framework, "Versions/Current"));
+    for (const name of ["Sparkle", "Resources", "Autoupdate", "Updater.app", "XPCServices"]) {
+      symlinkSync(`Versions/Current/${name}`, join(framework, name));
+    }
+    const result = spawnSync(process.execPath, [new URL("./check-package.mjs", import.meta.url).pathname, root,
+      "--require-sparkle-licence", "--require-text-recognition-service", "--expect-version", "0.0.1", "--expect-build", "312"],
+    { encoding: "utf8" });
+    return { status: result.status, lines: result.stderr.split("\n").filter((line) => line.includes("MadoTextRecognitionService")) };
+  } finally { rmSync(dirname(root), { recursive: true, force: true }); }
+}
+
+test("#1107: the release CLI checks both service copies' files and version keys", () => {
+  assert.deepEqual(serviceCli().lines, []);
+  const missing = serviceCli({ skip: [serviceFiles(serviceCopies[1])[1]] });
+  assert.equal(missing.status, 1);
+  assert.deepEqual(missing.lines, [`FAIL ${serviceFiles(serviceCopies[1])[1]}: text recognition service file missing`]);
+  const stale = serviceCli({ info: { ...serviceInfo, CFBundleShortVersionString: "0.0.0" } });
+  assert.equal(stale.status, 1);
+  assert.deepEqual(stale.lines, serviceCopies.map((copy) =>
+    `FAIL ${copy}/Contents/Info.plist: CFBundleShortVersionString is 0.0.0, expected 0.0.1`));
+});
+
+test("#1107: the service's checked-in Info.plist takes the project's version keys", () => {
+  const source = readFileSync(new URL("../../App/TextRecognitionService/Info.plist", import.meta.url), "utf8");
+  assert.match(source, /<key>CFBundleShortVersionString<\/key><string>\$\(MARKETING_VERSION\)<\/string>/);
+  assert.match(source, /<key>CFBundleVersion<\/key><string>\$\(CURRENT_PROJECT_VERSION\)<\/string>/);
+  assert.match(source, /<key>CFBundlePackageType<\/key><string>XPC!<\/string>/);
 });

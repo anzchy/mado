@@ -1,0 +1,9 @@
+# The text recognition service (#1107, ADR-0024) inside a Release Mado.app: one copy in the app, one in the Capture
+# helper. Each signed copy has its Info.plist, its executable and its signature's CodeResources (stripped Release,
+# ad-hoc signed, hardened runtime, CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO, the flags of scripts/release/release-build.sh).
+Contents/XPCServices/MadoTextRecognitionService.xpc/Contents/Info.plist
+Contents/XPCServices/MadoTextRecognitionService.xpc/Contents/MacOS/MadoTextRecognitionService
+Contents/XPCServices/MadoTextRecognitionService.xpc/Contents/_CodeSignature/CodeResources
+Contents/Library/LoginItems/MadoCaptureHelper.app/Contents/XPCServices/MadoTextRecognitionService.xpc/Contents/Info.plist
+Contents/Library/LoginItems/MadoCaptureHelper.app/Contents/XPCServices/MadoTextRecognitionService.xpc/Contents/MacOS/MadoTextRecognitionService
+Contents/Library/LoginItems/MadoCaptureHelper.app/Contents/XPCServices/MadoTextRecognitionService.xpc/Contents/_CodeSignature/CodeResources
