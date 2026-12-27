@@ -911,41 +911,41 @@ private let pressSamples: [AnnotateStripItem] = [.arrow, .rectangle, .copy, .sav
 
 /// 3.17: with no script the loop reads the window's own queue. Nothing there: it ends with no action and no pressed
 /// look left behind. A release waiting there: pulled, and the action runs once. Reading the real queue ends the swift
-/// test process after the suite (later suites never run), so this runs in a child process.
+/// test process after the suite (later suites never run), so this runs in a child process. #1263: the child ends
+/// through `endExitTestChild`, with one exit on the main thread, so its coverage profile is written whole.
 @Test(.timeLimit(.minutes(2))) func issue1220DefaultEventSourceReadsTheWindowQueue() async {
     await #expect(processExitsWith: .success) {
-        let failure = await MainActor.run { () -> String? in
-            _ = NSApplication.shared
-            let host = Host()
-            defer { host.close() }
-            // Ordered in (off-screen): a posted event's location is rebased against the frame the window server
-            // knows, which a window never ordered in may not have yet (intermittently the release landed outside).
-            host.window.orderBack(nil)
-            guard let rest = try? host.render() else { return "no rest render" }
-            for (item, sent) in [(AnnotateStripItem.arrow, AnnotateStripAction.tool(.arrow)), (.save, .save)] {
-                let b = host.button(item)
-                b.nextTrackingEvent = nil
-                b.trackingDeadline = .distantPast
-                var pulled = 0
-                b.trackingObserver = { _ in pulled += 1 }
-                b.mouseDown(with: host.mouse(.leftMouseDown, host.centreInWindow(item)))
-                guard pulled == 0, host.log.isEmpty else { return "\(item): pulled \(pulled), sent \(host.log)" }
-                guard !b.isHighlighted, (try? host.region(host.render(), item)) == host.region(rest, item) else {
-                    return "\(item): a pressed look was left behind"
+        await endExitTestChild {
+            let failure = { () -> String? in
+                _ = NSApplication.shared
+                let host = Host()
+                defer { host.close() }
+                // Ordered in (off-screen): a posted event's location is rebased against the frame the window server
+                // knows, which a window never ordered in may not have yet (intermittently the release landed outside).
+                host.window.orderBack(nil)
+                guard let rest = try? host.render() else { return "no rest render" }
+                for (item, sent) in [(AnnotateStripItem.arrow, AnnotateStripAction.tool(.arrow)), (.save, .save)] {
+                    let b = host.button(item)
+                    b.nextTrackingEvent = nil
+                    b.trackingDeadline = .distantPast
+                    var pulled = 0
+                    b.trackingObserver = { _ in pulled += 1 }
+                    b.mouseDown(with: host.mouse(.leftMouseDown, host.centreInWindow(item)))
+                    guard pulled == 0, host.log.isEmpty else { return "\(item): pulled \(pulled), sent \(host.log)" }
+                    guard !b.isHighlighted, (try? host.region(host.render(), item)) == host.region(rest, item) else {
+                        return "\(item): a pressed look was left behind"
+                    }
+                    host.window.postEvent(host.mouse(.leftMouseUp, host.centreInWindow(item)), atStart: false)
+                    b.trackingDeadline = Date(timeIntervalSinceNow: 5)
+                    b.mouseDown(with: host.mouse(.leftMouseDown, host.centreInWindow(item)))
+                    guard pulled == 1, host.log == [sent], !b.isHighlighted else {
+                        return "\(item): queued release pulled \(pulled), sent \(host.log)"
+                    }
+                    host.log = []
                 }
-                host.window.postEvent(host.mouse(.leftMouseUp, host.centreInWindow(item)), atStart: false)
-                b.trackingDeadline = Date(timeIntervalSinceNow: 5)
-                b.mouseDown(with: host.mouse(.leftMouseDown, host.centreInWindow(item)))
-                guard pulled == 1, host.log == [sent], !b.isHighlighted else {
-                    return "\(item): queued release pulled \(pulled), sent \(host.log)"
-                }
-                host.log = []
-            }
-            return nil
-        }
-        if let failure {
-            FileHandle.standardError.write(Data("issue1220 3.17: \(failure)\n".utf8))
-            exit(1)
+                return nil
+            }()
+            return failure.map { "issue1220 3.17: \($0)" }
         }
     }
 }

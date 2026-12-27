@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { lastSummary, noTestsReason } from './swift-test-summary.mjs';
 
 export const TIMEOUT_STATUS = 124;
 const DEFAULTS = { sampleSeconds: 10, captureSeconds: 90, graceSeconds: 15, snapshotSeconds: 30, spindump: true,
@@ -104,6 +105,37 @@ export function exitStatus({ timedOut, code, signal }) {
   if (timedOut) return TIMEOUT_STATUS;
   if (signal) return 128 + (os.constants.signals[signal] ?? 0);
   return code ?? 1;
+}
+
+const failedSummary = /^✘ Test run with .* failed after /;
+const xctestFailure = /Executed \d+ tests?, with [1-9]\d* failures?/;
+const damagedProfile = /^\s*warning: (.+\.profraw): invalid instrumentation profile data/;
+
+/**
+ * #1263: one line naming how a finished run ended, from its whole log and the values `exitStatus` gets. A run that
+ * timed out, was ended by a signal (its own or one the watchdog received) or never started is incomplete whatever it
+ * printed. Then: tests failed (the last Swift Testing summary failed, or XCTest counted a failure); incomplete (no
+ * complete passing summary, the #1258 rule); tests passed (exit 0); tests passed but `llvm-profdata merge` failed,
+ * naming the damaged profiles; tests passed, then the command failed. `(exit N)` is always the watchdog's status.
+ */
+export function outcome({ log = '', code, signal, timedOut, error }) {
+  const status = exitStatus({ timedOut, code, signal });
+  if (timedOut) return `incomplete: the deadline passed (exit ${status})`;
+  if (signal) return `incomplete: ended by ${signal} (exit ${status})`;
+  if (error) return `incomplete: the command did not start (exit ${status})`;
+  const lines = log.split('\n').map(line => line.replace(/\r$/, ''));
+  const last = lastSummary(lines);
+  if ((last !== undefined && failedSummary.test(last)) || lines.some(line => xctestFailure.test(line)))
+    return `tests failed (exit ${status})`;
+  const reason = noTestsReason(lines);
+  if (reason) return `incomplete: ${reason} (exit ${status})`;
+  if (status === 0) return 'tests passed (exit 0)';
+  if (lines.some(line => line.includes('error: terminated(') && line.includes('llvm-profdata merge'))) {
+    const profiles = [...new Set(lines.map(line => damagedProfile.exec(line)?.[1]).filter(Boolean)
+      .map(file => path.basename(file)))];
+    return `tests passed, coverage merge failed (exit ${status})${profiles.length ? `: ${profiles.join(', ')}` : ''}`;
+  }
+  return `tests passed, then the command failed (exit ${status})`;
 }
 
 export const defaultRun = (cmd, args, options = {}) =>
@@ -362,7 +394,12 @@ export async function watch(options, { log = line => process.stderr.write(`${lin
   await new Promise(resolve => logFile.end(resolve));
   for (const [name, handler] of handlers) process.removeListener(name, handler);
   if (result.error) log(`watchdog: cannot start ${options.command[0]}: ${result.error.message}`);
-  const status = exitStatus({ timedOut, ...result, ...(interrupted ? { signal: interrupted } : {}) });
+  const ended = { timedOut, ...result, ...(interrupted ? { signal: interrupted } : {}) };
+  const status = exitStatus(ended);
+  // #1263: read only after the log stream has ended, so the whole log is there.
+  let text = '';
+  try { text = fs.readFileSync(path.join(options.out, 'test.log'), 'utf8'); } catch { /* no log: nothing printed */ }
+  log(`watchdog: outcome: ${outcome({ log: text, ...ended })}`);
   log(`watchdog: exit ${status}${timedOut ? ' (timed out)' : ''}`);
   return status;
 }
