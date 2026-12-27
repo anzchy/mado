@@ -96,6 +96,26 @@ python3 -m http.server 4313 --bind 127.0.0.1 --directory design/prototypes/picse
 | 35 `settings.html?section=capture` | 截图面板 | [440, 158, 580, 482]，内部滚动，scrollHeight 约 1516（含「表格识别」组和文字识别的「测试」与提示，#1184 本机 Chromium 实测；每条提示一行，细节在帮助网站） |
 | 35 同上 | 表单 | 两列 120 + 392，列距 16，行距 14；标签右对齐止于 x 586，控件从 x 602 开始 |
 | 35 同上 | 工具条开关 `[data-bar-switch]`；5.7 原句 `[data-macos15-line]` | 开关 32×18 于 (602, 244.5)；原句 [602, 394.8, 392, 18]（一行） |
+
+### #1250 · 截图云识别状态（P7-12，EXT-04/05，PREF-01）
+
+下表是原生票 #1251–#1254 的固定地址与选择器。所有地址可加 `&theme=dark`、`&lang=en`（无其他查询参数时用 `?`）；35 页 1280×800，设置窗口 760×520、表单值列宽 392。38 页 1280×800，通知使用同一个 `#corner` / `.notice`、结果 `#notice-text`、引擎 `.engine`、原因 `[data-reason]` 和 `#panel` 组件。**查看器复用这些通知与面板选择器**，只把通知底边放到缩放组上方 8 pt、右边仍 20 pt；不另造查看器页。通知与面板的文案、字号、颜色、间距都以本页 CSS 为准。
+
+| 页面 / 地址 | 选择器 | 原生断言属性（CSS px = pt） |
+| --- | --- | --- |
+| 38 `capture-thumbnail.html?kind=working` | `#corner #notice-working`, `#working-label`, `#working-cancel` | 右/下 20；通知高 34、圆角 999、padding 14、间距 8；文字/按钮 12；文本 `--color-text`，按钮 `--color-hover`；中文「正在识别文字…」/「取消」，英文 “Recognising text…”/“Cancel” |
+| 38 `?kind=text&reason=quota` | `#notice-text .engine`, `#notice-text [data-reason]` | 引擎 18 高、圆角 999、字号 12；原因同字号/文字色；`本机识别 · 百度额度已用完` / `On-device Recognition · Baidu quota used up`；通知右/下 20，向左增长 |
+| 38 `?kind=text&reason=key` | 同上 | `本机识别 · 百度密钥无效` / `On-device Recognition · Baidu keys not valid`；同一几何、字号和颜色 |
+| 38 `?kind=text&reason=offline` | 同上 | `本机识别 · 没有网络` / `On-device Recognition · No network`；同一几何、字号和颜色 |
+| 38 `?kind=text&reason=timeout` | 同上 | `本机识别 · 百度响应超时` / `On-device Recognition · Baidu timed out`；同一几何、字号和颜色 |
+| 38 `?kind=text&reason=failed` | 同上 | `本机识别 · 百度识别失败` / `On-device Recognition · Baidu failed`；同一几何、字号和颜色 |
+| 38 `?kind=text&copied=0` | `#notice-result`, `#notice-text .engine` | 「已识别 N 个字符 · 未拷贝」 / “Recognised N characters · Not copied”；12 字号、文字 `--color-text`；可叠 `engine=cloud` 或 `reason=…` |
+| 38 `?kind=text&reason=quota&copied=0&panel=1` | `#panel`, `#panel .head .engine`, `#panel .head [data-reason]`, `#panel .icon-only` | 面板宽 380、右/下 20、圆角 `--radius-popover`；标题 13/600，引擎与原因 12，关闭按钮 26×26；两者同显且关闭可见 |
+| 38 `?kind=ask` | `#capture-consent`, `#capture-consent-copy`, `#capture-agree[data-default]`, `#capture-local-only` | 系统告知样式：宽 460、padding 20/24、圆角 `--radius-popover`；标题 16、正文 13/1.55、按钮高 26、间距 8；正文用「识别文字」标示截图工具条动作；默认按钮「同意并上传」，次按钮「只用本机识别」；英文逐字见页面 |
+| 35 `settings.html?section=capture&scroll=ocr&capture=local` | `#ocr-form [data-capture-local]`, `#ocr-form [data-capture-local] .btn` | 密钥行下方的值列，宽 392、间距 8；文字与按钮 13、按钮高 26/圆角 `--radius-control`；英文完整标签可独占一行，按钮另起一行，不拆标签；默认没有此行 |
+| 35 `?section=capture&scroll=ocr&case=consent` | `#cloud-consent`, `#cloud-consent-copy`, `#cloud-consent-turn-on[data-default]`, `#cloud-consent-cancel`, `#cloud-consent-terms` | 宽 480、padding 20/24、圆角 `--radius-popover`；标题 16、正文 13/1.55、按钮高 26、间距 8；保留 App 的完整告知（只扩展首句，写出查看器图片与 Capture Bar 选区）；附「百度服务条款」链接，默认「同意并打开」，次按钮「取消」；英文逐字见页面 |
+
+两种告知的按钮均有 2 px `--color-focus-ring` 可见焦点环；新文字两种主题对背景对比度至少 4.5:1。`kind=ask` 是旧的仅查看器同意记录第一次用截图时的补告知；35 页 `case=consent` 是新用户打开全局云识别时的完整同意。超过约 0.5 秒才显示 `kind=working`；截图从框选完成起最多等 10 秒，告知期间暂停计时。这些时间是原生实现约定，静态页不自行计时。
 - 36 `shortcuts.html` 这次不变：它的行由 `scripts/design/shortcut-model.mjs` 与代码逐行比较，标注模式的单字母快捷键（V A R T H P M C N）、⌘E 与全局截图快捷键，由实现这些按键的 ticket 同时加进 36。
 
 ## #347 · Viewer Tools 与 Thumbnail Size 对照映射
