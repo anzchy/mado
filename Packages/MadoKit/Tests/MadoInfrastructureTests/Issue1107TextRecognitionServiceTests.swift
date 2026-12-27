@@ -356,7 +356,8 @@ private func seen(_ events: [FreshProcessExchange.Event]) -> Seen {
 @Test func issue1107TakenTokenAfterCancellationIsReleasedWithoutAnImage() {
     let exchange = FreshProcessExchange(), cancelled = Counter()
     exchange.handle(.cancelled)
-    #expect(!exchange.claim(77, cancel: { cancelled.add() }), "late begin cannot claim a cancelled request")
+    let claimed = exchange.claim(77, cancel: { cancelled.add() })
+    #expect(!claimed, "late begin cannot claim a cancelled request")
     #expect(cancelled.value == 0, "caller releases the rejected late token")
     guard case .failed(nil, let failure)? = exchange.outcome else { Issue.record("expected cancellation"); return }
     #expect(failure == FreshProcessFailure(stage: .connect, reason: .cancelled))
