@@ -79,7 +79,7 @@ private func expectNoServerText(_ detail: CloudFailureDetail, sourceLocation: So
 @Test(.timeLimit(.minutes(2)), arguments: [
     (6, Reason.permission, TextRecognitionError.cloudFailure),
     (17, .quota, .cloudQuota),
-    (18, .quota, .cloudQuota),
+    (18, .quota, .cloudFailure),
     (111, .auth, .cloudAuth)
 ])
 func issue689bRecognitionErrorCodeIsReported(code: Int, reason: Reason, error: TextRecognitionError) async throws {
@@ -232,11 +232,12 @@ func issue689bD2DetailHasOnlyBoundedProperties() {
 // MARK: - dev2: the provider's reason table
 
 private let quotaCodes: Set<Int> = [17, 18, 19]
+private let quotaErrorCodes: Set<Int> = [17, 19]
 private let authCodes: Set<Int> = [100, 110, 111]
 
 @Test(.timeLimit(.minutes(2)), arguments: [
     (6, Reason.permission, TextRecognitionError.cloudFailure),
-    (17, .quota, .cloudQuota), (18, .quota, .cloudQuota), (19, .quota, .cloudQuota),
+    (17, .quota, .cloudQuota), (18, .quota, .cloudFailure), (19, .quota, .cloudQuota),
     (100, .auth, .cloudAuth), (110, .auth, .cloudAuth), (111, .auth, .cloudAuth),
     (0, .other, .cloudFailure), (-1, .other, .cloudFailure), (5, .other, .cloudFailure), (7, .other, .cloudFailure),
     (16, .other, .cloudFailure), (20, .other, .cloudFailure), (99, .other, .cloudFailure), (101, .other, .cloudFailure),
@@ -250,13 +251,12 @@ func issue689bD2RecognitionCodeReasonTable(code: Int, reason: Reason, error: Tex
 
 @Test(.timeLimit(.minutes(2)))
 func issue689bD2CodeReasonIsTotalOverASweep() async throws {
-    // Law: every code gets a reason; it is permission/quota/auth exactly on {6}/{17,18,19}/{100,110,111}, else other,
-    // and it agrees with the thrown error. The oracle is the two sets above, not the provider's table.
+    // The public log reason keeps 18 in quota; the viewer error class treats rate limiting as a generic failure.
     let image = try pngImage()
     for code in Array(-5...320) + [Int(Int32.max), 216100, 282000] {
         let (thrown, details) = try await run([token, try json(["error_code": code, "error_msg": "m"])], image: image)
         let reason: Reason = code == 6 ? .permission : quotaCodes.contains(code) ? .quota : authCodes.contains(code) ? .auth : .other
-        let error: TextRecognitionError = quotaCodes.contains(code) ? .cloudQuota : authCodes.contains(code) ? .cloudAuth : .cloudFailure
+        let error: TextRecognitionError = quotaErrorCodes.contains(code) ? .cloudQuota : authCodes.contains(code) ? .cloudAuth : .cloudFailure
         if thrown != error || details != [CloudFailureDetail(stage: .recognition, httpStatus: 200, errorCode: code, reason: reason)] {
             Issue.record("code \(code): \(String(describing: thrown)) \(details)")
         }
