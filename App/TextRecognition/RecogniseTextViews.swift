@@ -411,12 +411,22 @@ enum RecogniseTextEngineLabel {
         let tagWidth = ceil(engineTag.intrinsicContentSize.width) + 12
         return 12 + tagWidth + 8 + reasonWidth > width - 12
     }
+    func verticalLayout(at width: CGFloat) -> (stackedHeader: Bool, stackedFooter: Bool, headerExtra: CGFloat, height: CGFloat) {
+        let stackedHeader = usesStackedHeader(at: width)
+        let stackedFooter = width < 260
+        let headerExtra: CGFloat = reasonLabel.isHidden
+            ? (stackedHeader ? 26 : 0)
+            : (stackedHeader ? 78 : 26)
+        return (stackedHeader, stackedFooter, headerExtra,
+                242 + headerExtra + (stackedFooter ? 32 : 0))
+    }
     override func layout() {
         super.layout()
         let width = bounds.width
-        let narrow = width < 260
+        let vertical = verticalLayout(at: width)
+        let narrow = vertical.stackedFooter
         let hasReason = !reasonLabel.isHidden
-        let stackedHeader = usesStackedHeader(at: width)
+        let stackedHeader = vertical.stackedHeader
         let headY = bounds.height - 12 - 26
         titleLabel.frame = NSRect(x: 12, y: headY + 5, width: ceil(titleLabel.intrinsicContentSize.width) + 4, height: 16)
         engineTag.frame = NSRect(x: stackedHeader || hasReason ? 12 : titleLabel.frame.maxX + 8,
@@ -428,7 +438,7 @@ enum RecogniseTextEngineLabel {
                 width: reasonWidth, height: 16)
         }
         closeButton.frame = NSRect(x: width - 38, y: headY, width: 26, height: 26)
-        scrollView.frame = NSRect(x: 12, y: headY - 8 - (stackedHeader ? (hasReason ? 78 : 26) : (hasReason ? 26 : 0)) - 150,
+        scrollView.frame = NSRect(x: 12, y: headY - 8 - vertical.headerExtra - 150,
                                   width: width - 24, height: 150)
         textView.frame.size.width = scrollView.contentSize.width
         textView.minSize = NSSize(width: scrollView.contentSize.width, height: 150)
@@ -541,9 +551,7 @@ struct RecogniseTextPlacement {
     private func plannedPanelFrame(place: RecogniseTextPlacement?) -> NSRect {
         let trailing = place?.trailingEdge ?? bounds.maxX
         let width = max(0, min(380, trailing - bounds.minX - 40))
-        let hasReason = panelView?.reasonLabel.isHidden == false
-        let stackedHeader = panelView?.usesStackedHeader(at: width) ?? (width < 260)
-        let height: CGFloat = stackedHeader ? (hasReason ? 352 : 300) : (hasReason ? 268 : 242)
+        let height = panelView?.verticalLayout(at: width).height ?? (width < 260 ? 300 : 242)
         return surfaceFrame(size: NSSize(width: width, height: height), trailing: trailing, place: place)
     }
     /// 20 pt from the trailing edge; the bottom edge 20 pt up, or `obstacleGap` above the highest control under it.
