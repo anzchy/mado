@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import MadoApplication
+@testable import MadoApplication
 
 // #1107: when On-device Recognition fails in the running process, the same image is recognised once in a fresh
 // process. These tests inject the in-process failure and the fresh-process port; nothing here needs macOS 27, a purged
@@ -90,6 +90,46 @@ private func retrying(_ inProcess: InProcess, _ fresh: Fresh, log: Calls = Calls
     -> FreshProcessRetryingTextRecognition {
     FreshProcessRetryingTextRecognition(inProcess: inProcess, freshProcess: fresh, timeout: .seconds(30), sleep: sleep,
                                         log: { log.add($0) })
+}
+
+@Test func issue1107OutcomeArrivingBeforeAttachmentIsDeliveredOnce() async {
+    let once = OnceOutcome(), ended = Calls()
+    once.resume(.lines(freshLines))
+    let outcome = await withCheckedContinuation { continuation in once.attach(continuation) }
+    guard case .lines(let actual) = outcome else { Issue.record("expected early lines"); return }
+    #expect(same(actual, freshLines))
+    once.onEnd { ended.add("end") }
+    once.resume(.failed(.init(stage: .reply, reason: .undecodable)))
+    #expect(ended.all == ["end"])
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107DefaultRetryTimeoutUsesTheFreshAnswer() async throws {
+    let events = Calls()
+    let retry = FreshProcessRetryingTextRecognition(inProcess: InProcess(error: purged),
+                                                    freshProcess: Fresh(mode: .lines(freshLines)),
+                                                    log: { events.add($0) })
+    let result = try await retry.recogniseLines(image)
+    #expect(same(result, freshLines))
+    #expect(events.all == ["onDevice inProcess=failed domain=com.apple.TextRecognition code=13",
+                           "onDevice retry=ok"])
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107DefaultSleepTimesOutAndCancelsTheFreshWorker() async {
+    let fresh = Fresh(mode: .wait), events = Calls()
+    let retry = FreshProcessRetryingTextRecognition(inProcess: InProcess(error: purged),
+                                                    freshProcess: fresh, timeout: .milliseconds(50),
+                                                    log: { events.add($0) })
+    do throws(TextRecognitionError) {
+        _ = try await retry.recogniseLines(image)
+        Issue.record("the fresh process must time out")
+    } catch {
+        #expect(error == purged)
+    }
+    guard await waitFor({ !fresh.cancelled.all.isEmpty }) else { return }
+    #expect(fresh.cancelled.all == ["cancelled"])
+    #expect(events.all.contains("onDevice retry=failed stage=timeout reason=timedOut"))
 }
 
 // MARK: AC-1

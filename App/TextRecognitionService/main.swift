@@ -12,7 +12,7 @@ private let failingImage: Data? = Data("mado-test-1107-recognition-failed".utf8)
 private let failingImage: Data? = nil
 #endif
 
-let host = TextRecognitionServiceHost.bundled(failingImage: failingImage)
+let host = TextRecognitionServiceHost.bundled(failingImage: failingImage, exit: { exit(0) })
 let listener = NSXPCListener.service()
 listener.delegate = host
 listener.resume()

@@ -9,8 +9,14 @@ public extension OnDeviceTextRecognitionProvider {
     /// `.recognitionFailed`, once more in the bundled service, which runs in its own process. Its two log lines are public and carry
     /// no text, image data, size or path.
     static func recoveringInFreshProcess() -> FreshProcessRetryingTextRecognition {
-        FreshProcessRetryingTextRecognition(inProcess: OnDeviceTextRecognitionProvider(),
-                                            freshProcess: XPCFreshProcessTextRecognition(),
+        recoveringInFreshProcess(inProcess: OnDeviceTextRecognitionProvider(),
+                                 freshProcess: XPCFreshProcessTextRecognition())
+    }
+
+    internal static func recoveringInFreshProcess(inProcess: any OnDeviceTextRecognitionProviding,
+                                                  freshProcess: any FreshProcessTextRecognising)
+        -> FreshProcessRetryingTextRecognition {
+        FreshProcessRetryingTextRecognition(inProcess: inProcess, freshProcess: freshProcess,
                                             log: { textRecognitionLogger.notice("\($0, privacy: .public)") })
     }
 }

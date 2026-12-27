@@ -35,7 +35,7 @@ public enum TextRecognitionServiceReply: Sendable {
         }
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        return (try? encoder.encode(wire)) ?? Data()
+        return try! encoder.encode(wire)
     }
 
     /// Nil when the bytes are not a reply.

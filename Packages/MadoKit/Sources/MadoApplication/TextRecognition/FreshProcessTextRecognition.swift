@@ -1,5 +1,9 @@
 import Foundation
 
+private func defaultRetrySleep(_ duration: Duration) async throws {
+    try await Task.sleep(for: duration)
+}
+
 /// Where a fresh-process retry stopped (#1107).
 public enum FreshProcessStage: String, Sendable, Equatable {
     /// No fresh process took the request.
@@ -82,10 +86,10 @@ public struct FreshProcessRetryingTextRecognition: OnDeviceTextRecognitionProvid
 
     public init(inProcess: any OnDeviceTextRecognitionProviding, freshProcess: any FreshProcessTextRecognising,
                 timeout: Duration = .seconds(30),
-                sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                sleep: (@Sendable (Duration) async throws -> Void)? = nil,
                 log: @escaping @Sendable (String) -> Void) {
         self.inProcess = inProcess; self.freshProcess = freshProcess
-        self.timeout = timeout; self.sleep = sleep; self.log = log
+        self.timeout = timeout; self.sleep = sleep ?? defaultRetrySleep; self.log = log
     }
 
     public func recognise(_ image: Data) async throws(TextRecognitionError) -> String {
@@ -123,28 +127,33 @@ public struct FreshProcessRetryingTextRecognition: OnDeviceTextRecognitionProvid
         }
     }
 
-    /// The retry against its time limit; whichever ends first decides, and the other is cancelled. Neither is awaited,
-    /// so a port that ignores cancellation cannot hold the run.
+    /// The retry against its time limit; whichever ends first decides. The worker is cancelled when the limit or caller
+    /// wins; the short-lived timer may finish after an early answer. Neither is awaited, so an uncooperative port
+    /// cannot hold the run.
     private func race(_ image: Data) async -> RetryOutcome {
         let once = OnceOutcome()
         let fresh = freshProcess, sleep = sleep, timeout = timeout
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (done: CheckedContinuation<RetryOutcome, Never>) in
                 once.attach(done)
-                let worker = Task {
+                let worker = Task.detached {
                     do throws(FreshProcessFailure) {
                         once.resume(.lines(try await fresh.recogniseLines(image)))
                     } catch {
                         once.resume(.failed(error))
                     }
                 }
-                let timer = Task {
+                _ = Task.detached {
                     do {
                         try await sleep(timeout)
                         once.resume(.failed(FreshProcessFailure(stage: .timeout, reason: .timedOut)))
                     } catch {}
                 }
-                once.onEnd { worker.cancel(); timer.cancel() }
+                once.onEnd {
+                    // A worker can win synchronously. Cancel outside its task's allocator frame. Cancelling a timer
+                    // whose sleep has not started aborts in this Swift runtime, so let its bounded sleep finish.
+                    DispatchQueue.global().async { worker.cancel() }
+                }
             }
         } onCancel: {
             once.resume(.failed(FreshProcessFailure(stage: .recognise, reason: .cancelled)))
@@ -152,13 +161,13 @@ public struct FreshProcessRetryingTextRecognition: OnDeviceTextRecognitionProvid
     }
 }
 
-private enum RetryOutcome: Sendable {
+enum RetryOutcome: Sendable {
     case lines([TextRecognitionLine])
     case failed(FreshProcessFailure)
 }
 
 /// Delivers the first outcome once, whichever of the retry, the time limit or cancellation comes first.
-private final class OnceOutcome: @unchecked Sendable {
+final class OnceOutcome: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<RetryOutcome, Never>?
     private var outcome: RetryOutcome?

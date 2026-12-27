@@ -150,11 +150,99 @@ private func kinds(_ replies: [TextRecognitionServiceReply?]) -> [String] {
 
 private let purged = TextRecognitionError.recognitionFailed(domain: "com.apple.TextRecognition", code: 13)
 
+private struct FailingInProcess: OnDeviceTextRecognitionProviding {
+    func recognise(_ image: Data) async throws(TextRecognitionError) -> String { throw purged }
+    func recogniseLines(_ image: Data) async throws(TextRecognitionError) -> [TextRecognitionLine] { throw purged }
+}
+
+private struct FixedFreshProcess: FreshProcessTextRecognising {
+    func recogniseLines(_ image: Data) async throws(FreshProcessFailure) -> [TextRecognitionLine] { lines }
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107AppRecoveryCompositionRetriesInTheSuppliedFreshProcess() async throws {
+    let retry = OnDeviceTextRecognitionProvider.recoveringInFreshProcess(inProcess: FailingInProcess(),
+                                                                        freshProcess: FixedFreshProcess())
+    #expect(same(try await retry.recogniseLines(Data("image".utf8)), lines))
+
+    // The App's no-argument composition still chooses the real in-process recogniser.
+    let appRetry = OnDeviceTextRecognitionProvider.recoveringInFreshProcess()
+    do throws(TextRecognitionError) {
+        _ = try await appRetry.recogniseLines(Data("not an image".utf8))
+        Issue.record("invalid image must be refused before a service retry")
+    } catch {
+        #expect(error == .invalidImage)
+    }
+}
+
+private func fixture(_ name: String) throws -> Data {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    return try Data(contentsOf: root.appendingPathComponent("TestAssets/TextRecognition/\(name)"))
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107BundledHostRecognisesAFixtureAndRejectsItsDebugFailureImage() async throws {
+    let exits = Log(), replies = Replies()
+    let bad = Data("purged".utf8)
+    let host = TextRecognitionServiceHost.bundled(failingImage: bad, exit: { exits.add("exit") })
+    let session = host.makeSession()
+    session.begin { replies.begin($0, $1) }
+    let token = try #require(replies.allBegins.first?.1)
+    #expect(token != 0)
+    session.recognise(token, image: bad) { replies.reply($0) }
+    guard await wait(until: { !replies.allReplies.isEmpty }) else { return }
+    guard case .failed(let failure)? = replies.allReplies.first else {
+        Issue.record("expected injected recognition failure"); return
+    }
+    #expect(failure == .recognitionFailed(domain: "io.github.anzchy.mado.test", code: 1107))
+    session.begin { replies.begin($0, $1) }
+    #expect(replies.allBegins.last?.1 == 0)
+
+    let good = TextRecognitionServiceHost.bundled(exit: { exits.add("good exit") })
+    let goodSession = good.makeSession(), goodReplies = Replies()
+    goodSession.begin { goodReplies.begin($0, $1) }
+    let goodToken = try #require(goodReplies.allBegins.first?.1)
+    goodSession.recognise(goodToken, image: try fixture("mixed.png")) { goodReplies.reply($0) }
+    guard await wait(until: { !goodReplies.allReplies.isEmpty }) else { return }
+    guard case .lines(let decoded)? = goodReplies.allReplies.first else {
+        Issue.record("expected real Vision lines"); return
+    }
+    #expect(decoded.contains { $0.text.contains("Hello Mado") })
+    guard await wait(until: { exits.all.contains("exit") }) else { return }
+    #expect(exits.all == ["exit"], "the failed host ends after its answer")
+}
+
 private func makeHost(_ scheduled: Scheduled, _ exits: Log,
                       recognise: @escaping TextRecognitionServiceHost.Recognise = { _ throws(TextRecognitionError) in lines })
     -> TextRecognitionServiceHost {
     TextRecognitionServiceHost(processID: 7, recognise: recognise, schedule: { scheduled.add($0, $1) },
                                exit: { exits.add("exit") })
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107ListenerInvalidationReleasesAnUnsentToken() async throws {
+    let scheduled = Scheduled(), exits = Log(), replies = Replies()
+    let host = makeHost(scheduled, exits)
+    let listener = NSXPCListener.anonymous()
+    listener.delegate = host
+    listener.resume()
+    defer { listener.invalidate() }
+    let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
+    connection.remoteObjectInterface = TextRecognitionServiceInterface.make()
+    connection.resume()
+    guard let service = connection.remoteObjectProxyWithErrorHandler({ _ in }) as? TextRecognitionServiceXPC else {
+        Issue.record("expected service proxy"); return
+    }
+    service.begin { replies.begin($0, $1) }
+    guard await wait(until: { !replies.allBegins.isEmpty }) else { connection.invalidate(); return }
+    #expect(replies.allBegins.first?.1 != 0)
+    connection.invalidate()
+    guard await wait(until: { scheduled.delays.count >= 2 }) else { return }
+    #expect(scheduled.delays == [.seconds(60), .seconds(60)], "connection end released the token")
+    scheduled.fireAll(after: .seconds(60))
+    #expect(exits.all == ["exit"])
 }
 
 @Test(.timeLimit(.minutes(2)))
@@ -398,6 +486,23 @@ private func seen(_ events: [FreshProcessExchange.Event]) -> Seen {
     #expect(failure == FreshProcessFailure(stage: .connect, reason: .cancelled))
 }
 
+@Test func issue1107CancellationBetweenClaimAndImageSendReleasesTheToken() {
+    let exchange = FreshProcessExchange(), sent = Counter(), cancelled = Counter()
+    let claimed = exchange.claim(100, cancel: { cancelled.add() })
+    #expect(claimed)
+    exchange.handle(.cancelled)
+    exchange.sendImageUnlessCancelled({ sent.add() }, cancel: { cancelled.add() })
+    #expect(sent.value == 0)
+    #expect(cancelled.value == 2, "the cancellation and late send each release the token")
+
+    let live = FreshProcessExchange()
+    let liveClaimed = live.claim(101, cancel: { cancelled.add() })
+    #expect(liveClaimed)
+    live.sendImageUnlessCancelled({ sent.add() }, cancel: { cancelled.add() })
+    #expect(sent.value == 1)
+    #expect(cancelled.value == 2)
+}
+
 @Test(.timeLimit(.minutes(2)))
 func issue1107ExchangeAwaitsTheOutcomeAfterStarting() async {
     let exchange = FreshProcessExchange(), started = Log()
@@ -551,13 +656,45 @@ private final class DelayedBeginRig: NSObject, NSXPCListenerDelegate, @unchecked
         return XPCFreshProcessTextRecognition(connections: ServiceConnections { NSXPCConnection(listenerEndpoint: endpoint) },
                                               beginWait: .seconds(3600), endWait: .seconds(90), onAttempt: { _ in })
     }
+    func line() -> ServiceLine { ServiceLine(NSXPCConnection(listenerEndpoint: listener.endpoint)) }
     func stop() { listener.invalidate() }
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107CancelledEndWaiterReturnsAndIsRemoved() async {
+    let rig = DelayedBeginRig()
+    defer { rig.stop() }
+    let line = rig.line(), returned = Counter()
+    let waiter = Task {
+        await line.waitForEnd(timeout: .seconds(3600))
+        returned.add()
+    }
+    guard await wait(until: { line.endWaiterCount == 1 }) else { waiter.cancel(); return }
+    waiter.cancel()
+    await waiter.value
+    #expect(returned.value == 1)
+    #expect(line.endWaiterCount == 0)
+
+    // The timer path also removes its waiter without an ended process.
+    let timer = Task { await line.waitForEnd(timeout: .zero) }
+    await timer.value
+    #expect(line.endWaiterCount == 0)
 }
 
 private final class RigBox: @unchecked Sendable { var rig: ServiceRig? }
 
 private let failedThere = FreshProcessFailure(stage: .recognise,
                                               reason: .recognitionFailed(domain: "com.apple.TextRecognition", code: 13))
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107FreshProcessProtocolReturnsOnlyTheRecognisedLines() async throws {
+    let rig = ServiceRig { _, _ throws(TextRecognitionError) in lines }
+    defer { rig.stop() }
+    let attempts = Attempts()
+    let answer = try await rig.client(attempts).recogniseLines(Data("image".utf8))
+    #expect(same(answer, lines))
+    #expect(attempts.all == [FreshProcessAttempt(processID: 100, failure: nil)])
+}
 
 @Test(.timeLimit(.minutes(2)))
 func issue1107ClientReusesTheLiveProcessInARowAndAtOnce() async throws {

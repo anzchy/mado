@@ -48,17 +48,17 @@ public final class TextRecognitionServiceHost: NSObject, NSXPCListenerDelegate, 
         Task.detached { try? await Task.sleep(for: delay); action() }
     }
 
-    /// The service executable's host: the real on-device recogniser, this process, and `exit(0)`. `failingImage`
+    /// The service executable's host: the real on-device recogniser and this process. `failingImage`
     /// exists for Debug test builds only (the service's main passes it under `#if DEBUG`): that exact image fails as a
     /// purged recogniser would.
-    public static func bundled(failingImage: Data? = nil) -> TextRecognitionServiceHost {
+    public static func bundled(failingImage: Data? = nil, exit: @escaping @Sendable () -> Void) -> TextRecognitionServiceHost {
         let provider = OnDeviceTextRecognitionProvider()
         return TextRecognitionServiceHost(processID: getpid(), recognise: { image throws(TextRecognitionError) in
             if let failingImage, image == failingImage {
                 throw .recognitionFailed(domain: "io.github.anzchy.mado.test", code: 1107)
             }
             return try await provider.recogniseLines(image, priority: .userInitiated)
-        }, exit: { exit(0) })
+        }, exit: exit)
     }
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {

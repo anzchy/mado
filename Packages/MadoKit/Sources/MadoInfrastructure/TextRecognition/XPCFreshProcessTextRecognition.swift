@@ -26,11 +26,11 @@ public struct XPCFreshProcessTextRecognition: FreshProcessTextRecognising {
     private let connections: ServiceConnections
     private let beginWait: Duration
     private let endWait: Duration
-    private let onAttempt: @Sendable (FreshProcessAttempt) -> Void
+    private let onAttempt: (@Sendable (FreshProcessAttempt) -> Void)?
 
     /// `beginWait` covers launchd's relaunch limit (one start per 10 seconds); the caller's time limit covers the whole.
     public init(serviceName: String = TextRecognitionServiceName.bundled, beginWait: Duration = .seconds(12),
-                endWait: Duration = .seconds(12), onAttempt: @escaping @Sendable (FreshProcessAttempt) -> Void = { _ in }) {
+                endWait: Duration = .seconds(12), onAttempt: (@Sendable (FreshProcessAttempt) -> Void)? = nil) {
         self.init(serviceName: serviceName, connections: .shared(for: serviceName), beginWait: beginWait,
                   endWait: endWait, onAttempt: onAttempt)
     }
@@ -41,7 +41,7 @@ public struct XPCFreshProcessTextRecognition: FreshProcessTextRecognising {
     }
 
     private init(serviceName: String, connections: ServiceConnections, beginWait: Duration, endWait: Duration,
-                 onAttempt: @escaping @Sendable (FreshProcessAttempt) -> Void) {
+                 onAttempt: (@Sendable (FreshProcessAttempt) -> Void)?) {
         self.serviceName = serviceName
         self.connections = connections
         self.beginWait = beginWait
@@ -62,10 +62,10 @@ public struct XPCFreshProcessTextRecognition: FreshProcessTextRecognising {
             let line = connections.current()
             switch await line.attempt(image, beginWait: beginWait) {
             case .answered(let answer):
-                onAttempt(FreshProcessAttempt(processID: answer.processID, failure: nil))
+                onAttempt?(FreshProcessAttempt(processID: answer.processID, failure: nil))
                 return answer
             case .failed(let processID, let failure):
-                if let processID { onAttempt(FreshProcessAttempt(processID: processID, failure: failure)) }
+                if let processID { onAttempt?(FreshProcessAttempt(processID: processID, failure: failure)) }
                 guard case .recognitionFailed = failure.reason, processID != nil, !triedAgain else { throw failure }
                 triedAgain = true
                 await line.waitForEnd(timeout: endWait)
@@ -134,6 +134,11 @@ final class ServiceLine: @unchecked Sendable {
     private var exchanges: [ObjectIdentifier: FreshProcessExchange] = [:]
     private var endWaiting: [UUID: CheckedContinuation<Void, Never>] = [:]
 
+    var endWaiterCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return endWaiting.count
+    }
+
     init(_ connection: NSXPCConnection) {
         self.connection = connection
         connection.remoteObjectInterface = TextRecognitionServiceInterface.make()
@@ -167,11 +172,11 @@ final class ServiceLine: @unchecked Sendable {
                         return
                     }
                     // A cancellation settled before begin answered never sends the image.
-                    if case .failed(_, let failure)? = exchange.outcome, failure.reason == .cancelled {
+                    exchange.sendImageUnlessCancelled {
+                        proxy.service?.recognise(token, image: image) { exchange.handle(.reply($0)) }
+                    } cancel: {
                         proxy.service?.cancel(token)
-                        return
                     }
-                    proxy.service?.recognise(token, image: image) { exchange.handle(.reply($0)) }
                 }
             }
         } onCancel: {
@@ -328,6 +333,16 @@ final class FreshProcessExchange: @unchecked Sendable {
     var outcome: AttemptResult? {
         lock.lock(); defer { lock.unlock() }
         return result
+    }
+
+    /// A cancellation settled after `claim` but before the image send releases the token instead.
+    func sendImageUnlessCancelled(_ send: () -> Void, cancel: () -> Void) {
+        let cancelled: Bool
+        lock.lock()
+        if case .failed(_, let failure)? = result, failure.reason == .cancelled { cancelled = true }
+        else { cancelled = false }
+        lock.unlock()
+        if cancelled { cancel() } else { send() }
     }
 
     /// Calls `start` (unless the outcome is already known) and waits for the outcome.
