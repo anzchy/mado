@@ -150,8 +150,10 @@ struct Issue1221WaitError: Error, CustomStringConvertible { let description: Str
         controller.annotateUI = ui
         controller.annotateFeedbackClock = clock
         controller.annotateCopyRender = render.seam
-        controller.annotateAnnounce = { [unowned self] message, _ in self.announcements.append(message) }
-        controller.annotateClipboardWrite = { [unowned self] pasteboard, image in
+        // #1270: the controller outlives this helper (a copy can end after the test); a late call is ignored.
+        controller.annotateAnnounce = { [weak self] message, _ in self?.announcements.append(message) }
+        controller.annotateClipboardWrite = { [weak self] pasteboard, image in
+            guard let self else { return false }
             self.writes += 1
             guard self.writeSucceeds else { return false }
             pasteboard.clearContents()

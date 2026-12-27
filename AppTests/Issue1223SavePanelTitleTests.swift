@@ -73,7 +73,8 @@ import MadoMacUI
         controller.annotateFeedbackClock = clock
         if seam { controller.annotateSaveRun = saves.seam }
         if access != nil { controller.annotateSaveAccessRead = self.access.seam }
-        controller.annotateAnnounce = { [unowned self] message, _ in self.announcements.append(message) }
+        // #1270: the controller outlives this helper (a real save can end after the test); a late call is ignored.
+        controller.annotateAnnounce = { [weak self] message, _ in self?.announcements.append(message) }
         controller.annotateRevealInFinder = { _ in }
         if enter { try await self.enter() }
     }
