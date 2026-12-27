@@ -272,6 +272,9 @@ enum RecogniseTextEngineLabel {
 }
 
 @MainActor final class RecogniseTextPanelView: NSView, NSTextViewDelegate {
+    private static let tagRowOffset: CGFloat = 26
+    private static let tagRowHeight: CGFloat = 18
+    private static let reasonRowGap: CGFloat = 4
     let titleLabel = NSTextField(labelWithString: String(localized: "Recognised Text"))
     let engineTag = NSTextField(labelWithString: "")
     let reasonLabel = NSTextField(labelWithString: "")
@@ -415,8 +418,8 @@ enum RecogniseTextEngineLabel {
         let stackedHeader = usesStackedHeader(at: width)
         let stackedFooter = width < 260
         let headerExtra: CGFloat = reasonLabel.isHidden
-            ? (stackedHeader ? 26 : 0)
-            : (stackedHeader ? 78 : 26)
+            ? (stackedHeader ? Self.tagRowOffset : 0)
+            : (stackedHeader ? Self.tagRowOffset + Self.tagRowHeight + Self.reasonRowGap : Self.tagRowOffset)
         return (stackedHeader, stackedFooter, headerExtra,
                 242 + headerExtra + (stackedFooter ? 32 : 0))
     }
@@ -430,11 +433,11 @@ enum RecogniseTextEngineLabel {
         let headY = bounds.height - 12 - 26
         titleLabel.frame = NSRect(x: 12, y: headY + 5, width: ceil(titleLabel.intrinsicContentSize.width) + 4, height: 16)
         engineTag.frame = NSRect(x: stackedHeader || hasReason ? 12 : titleLabel.frame.maxX + 8,
-                                 y: stackedHeader || hasReason ? headY - 26 : headY + 4,
-                                 width: ceil(engineTag.intrinsicContentSize.width) + 12, height: 18)
+                                 y: stackedHeader || hasReason ? headY - Self.tagRowOffset : headY + 4,
+                                 width: ceil(engineTag.intrinsicContentSize.width) + 12, height: Self.tagRowHeight)
         if hasReason {
             reasonLabel.frame = NSRect(x: stackedHeader ? 12 : engineTag.frame.maxX + 8,
-                y: stackedHeader ? headY - 48 : headY - 25,
+                y: stackedHeader ? headY - vertical.headerExtra : headY - Self.tagRowOffset + 1,
                 width: reasonWidth, height: 16)
         }
         closeButton.frame = NSRect(x: width - 38, y: headY, width: 26, height: 26)
