@@ -884,8 +884,10 @@ redTest('i1260LeftoverMdproVariablesHaveNoEffect', async () => {
   for (const name of ['MADO_MDPRO_LOCK', 'PICSEE_MDPRO_LOCK']) {
     for (const value of ['live-owner directory', 'absent path', 'off']) {
       const env = mdproFreeEnvironment();
-      const target = path.join(env.HOME, 'leftover-mdpro.lock');
+      // Its own folder: the tool writes .mado/ under HOME, the parent snapshot must not see that.
+      const target = path.join(env.HOME, 'mdpro-path/leftover-mdpro.lock');
       if (value === 'live-owner directory') await makeMdproShape(target, value);
+      else mkdirSync(path.dirname(target), {recursive: true});
       env[name] = value === 'off' ? 'off' : target;
       const result = await assertMdproPathIgnored(env, target, `${name}=${value}`);
       assert.equal(result.during.flag, baseline.during.flag, `${name}=${value}: same job environment as the baseline`);
@@ -895,7 +897,7 @@ redTest('i1260LeftoverMdproVariablesHaveNoEffect', async () => {
 
 test('a plain file at an explicit MADO_MDPRO_LOCK path no longer fails the run', async () => {
   const env = mdproFreeEnvironment();
-  const target = path.join(env.HOME, 'mdpro.lock');
+  const target = path.join(env.HOME, 'mdpro-path/mdpro.lock');
   await makeMdproShape(target, 'plain file');
   env.MADO_MDPRO_LOCK = target;
   await assertMdproPathIgnored(env, target, 'plain file');
