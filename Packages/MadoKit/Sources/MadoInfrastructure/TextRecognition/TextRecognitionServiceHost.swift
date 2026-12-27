@@ -21,7 +21,8 @@ public final class TextRecognitionServiceHost: NSObject, NSXPCListenerDelegate, 
     private var nextToken: UInt64 = 1
     /// Taken requests whose image has not arrived, by the connection that took them.
     private var taken: [UInt64: ObjectIdentifier] = [:]
-    private var running = 0
+    /// Started work is keyed by token so cancelling one request cannot affect another.
+    private var running: [UInt64: (owner: ObjectIdentifier, task: Task<Void, Never>)] = [:]
     private var recogniserFailed = false
     private var ending = false
     private var idleRound: UInt64 = 0
@@ -84,33 +85,51 @@ public final class TextRecognitionServiceHost: NSObject, NSXPCListenerDelegate, 
         return token
     }
 
-    fileprivate func start(_ token: UInt64, for session: Session) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard token != 0, taken[token] == ObjectIdentifier(session) else { return false }
+    fileprivate func recognise(_ token: UInt64, for session: Session, image: Data,
+                               reply: @escaping @Sendable (Data) -> Void) {
+        lock.lock()
+        guard token != 0, !recogniserFailed, !ending, taken[token] == ObjectIdentifier(session) else {
+            lock.unlock()
+            reply(TextRecognitionServiceReply.rejected.encoded())
+            return
+        }
         taken[token] = nil
-        running += 1
+        let recogniseImage = recogniseImage
+        let task = Task.detached(priority: .userInitiated) { [self] in
+            var failedHere = false
+            let result: Data
+            do throws(TextRecognitionError) {
+                result = TextRecognitionServiceReply.lines(try await recogniseImage(image)).encoded()
+            } catch {
+                if case .recognitionFailed = error { failedHere = true }
+                result = TextRecognitionServiceReply.failed(error).encoded()
+            }
+            // The failure closes admission under the same lock as begin and recognise, before publishing the reply.
+            if finished(token, failedHere: failedHere) { reply(result) }
+        }
+        running[token] = (ObjectIdentifier(session), task)
+        lock.unlock()
+    }
+
+    private func finished(_ token: UInt64, failedHere: Bool) -> Bool {
+        lock.lock()
+        if failedHere { recogniserFailed = true; taken.removeAll() }
+        guard running.removeValue(forKey: token) != nil else {
+            if failedHere { quieted() } else { lock.unlock() }
+            return false
+        }
+        quieted()
         return true
     }
 
-    fileprivate func recognise(_ image: Data, reply: @escaping @Sendable (Data) -> Void) {
-        let recogniseImage = recogniseImage
-        Task.detached(priority: .userInitiated) { [self] in
-            var failedHere = false
-            do throws(TextRecognitionError) {
-                reply(TextRecognitionServiceReply.lines(try await recogniseImage(image)).encoded())
-            } catch {
-                if case .recognitionFailed = error { failedHere = true }
-                reply(TextRecognitionServiceReply.failed(error).encoded())
-            }
-            finished(failedHere: failedHere)
-        }
-    }
-
-    private func finished(failedHere: Bool) {
+    fileprivate func cancel(_ token: UInt64, for session: Session) {
         lock.lock()
-        running -= 1
-        if failedHere { recogniserFailed = true }
+        let owner = ObjectIdentifier(session)
+        if taken[token] == owner { taken[token] = nil; quieted(); return }
+        guard let work = running[token], work.owner == owner else { lock.unlock(); return }
+        running[token] = nil
         quieted()
+        work.task.cancel()
     }
 
     fileprivate func ended(_ session: Session) {
@@ -118,14 +137,17 @@ public final class TextRecognitionServiceHost: NSObject, NSXPCListenerDelegate, 
         let id = ObjectIdentifier(session)
         let before = taken.count
         taken = taken.filter { $0.value != id }
-        if taken.count == before { lock.unlock(); return }
+        let cancelled = running.filter { $0.value.owner == id }.map(\.value.task)
+        running = running.filter { $0.value.owner != id }
+        if taken.count == before && cancelled.isEmpty { lock.unlock(); return }
         quieted()
+        for task in cancelled { task.cancel() }
     }
 
     /// Called with the lock held; releases it. When no request is taken or running, a process whose recogniser failed
     /// ends after `exitGrace` (its last answer has time to leave), any other after `idleLimit`.
     private func quieted() {
-        guard taken.isEmpty, running == 0, !ending else { lock.unlock(); return }
+        guard taken.isEmpty, running.isEmpty, !ending else { lock.unlock(); return }
         if recogniserFailed {
             lock.unlock()
             schedule(exitGrace) { [self] in endIfQuiet(round: nil) }
@@ -148,7 +170,7 @@ public final class TextRecognitionServiceHost: NSObject, NSXPCListenerDelegate, 
     /// Ends the process once. An idle end counts only if no request came since `round` was started.
     private func endIfQuiet(round: UInt64?) {
         lock.lock()
-        guard !ending, taken.isEmpty, running == 0, round == nil || round == idleRound else { lock.unlock(); return }
+        guard !ending, taken.isEmpty, running.isEmpty, round == nil || round == idleRound else { lock.unlock(); return }
         ending = true
         lock.unlock()
         exitProcess()
@@ -164,11 +186,10 @@ public final class TextRecognitionServiceHost: NSObject, NSXPCListenerDelegate, 
         }
 
         func recognise(_ token: UInt64, image: Data, reply: @escaping @Sendable (Data) -> Void) {
-            guard host.start(token, for: self) else { return reply(TextRecognitionServiceReply.rejected.encoded()) }
-            host.recognise(image, reply: reply)
+            host.recognise(token, for: self, image: image, reply: reply)
         }
 
-        func cancel(_ token: UInt64) { }
+        func cancel(_ token: UInt64) { host.cancel(token, for: self) }
 
         func connectionEnded() { host.ended(self) }
     }

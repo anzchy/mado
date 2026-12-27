@@ -162,8 +162,15 @@ final class ServiceLine: @unchecked Sendable {
                 guard let service = proxy.service else { return exchange.handle(.ended) }
                 service.begin { processID, token in
                     guard token != 0 else { return exchange.handle(.refused) }
-                    exchange.handle(.accepted(processID))
-                    // Sent even when this request has already ended, so the service never keeps a taken token.
+                    guard exchange.claim(processID, cancel: { proxy.service?.cancel(token) }) else {
+                        proxy.service?.cancel(token)
+                        return
+                    }
+                    // A cancellation settled before begin answered never sends the image.
+                    if case .failed(_, let failure)? = exchange.outcome, failure.reason == .cancelled {
+                        proxy.service?.cancel(token)
+                        return
+                    }
                     proxy.service?.recognise(token, image: image) { exchange.handle(.reply($0)) }
                 }
             }
@@ -274,13 +281,13 @@ final class FreshProcessExchange: @unchecked Sendable {
     private let lock = NSLock()
     private var processID: Int32?
     private var result: AttemptResult?
+    private var cancelTaken: (@Sendable () -> Void)?
     private var waiting: [CheckedContinuation<AttemptResult, Never>] = []
-
-    func claim(_ id: Int32, cancel: @escaping @Sendable () -> Void) -> Bool { true }
 
     func handle(_ event: Event) {
         lock.lock()
         var settled: AttemptResult?
+        var cancel: (@Sendable () -> Void)?
         switch event {
         case .accepted(let id):
             if processID == nil, result == nil { processID = id }
@@ -295,6 +302,7 @@ final class FreshProcessExchange: @unchecked Sendable {
         case .cancelled:
             settled = .failed(processID, FreshProcessFailure(stage: processID == nil ? .connect : .recognise,
                                                              reason: .cancelled))
+            if result == nil { cancel = cancelTaken }
         }
         var resumed: [CheckedContinuation<AttemptResult, Never>] = []
         if let settled, result == nil {
@@ -304,7 +312,17 @@ final class FreshProcessExchange: @unchecked Sendable {
         }
         let final = result
         lock.unlock()
+        cancel?()
         if let final { for continuation in resumed { continuation.resume(returning: final) } }
+    }
+
+    /// Registers the token only while this exchange is live. A late begin must release its token without an image.
+    func claim(_ id: Int32, cancel: @escaping @Sendable () -> Void) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard result == nil else { return false }
+        processID = id
+        cancelTaken = cancel
+        return true
     }
 
     var outcome: AttemptResult? {
@@ -330,7 +348,7 @@ final class FreshProcessExchange: @unchecked Sendable {
     private static func outcome(of data: Data, processID: Int32) -> AttemptResult {
         switch TextRecognitionServiceReply.decode(data) {
         case .lines(let lines)?: .answered(FreshProcessAnswer(processID: processID, lines: lines))
-        case .rejected?: .failed(processID, FreshProcessFailure(stage: .connect, reason: .rejected))
+        case .rejected?: .refused
         case .failed(let error)?: .failed(processID, FreshProcessFailure(stage: .recognise, reason: reason(of: error)))
         case nil: .failed(processID, FreshProcessFailure(stage: .reply, reason: .undecodable))
         }

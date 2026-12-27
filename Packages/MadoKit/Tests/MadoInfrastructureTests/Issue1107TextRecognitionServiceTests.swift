@@ -676,6 +676,32 @@ func issue1107CancellationBeforeBeginReplyNeverSendsTheImage() async {
 }
 
 @Test(.timeLimit(.minutes(2)))
+func issue1107CancelledVisionPassDoesNotBlockTheNextOneBeyondThatPass() async throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let image = try Data(contentsOf: root.appendingPathComponent("TestAssets/TextRecognition/mixed.png"))
+    let entered = AsyncStream<Void>.makeStream()
+    let provider = OnDeviceTextRecognitionProvider(performRequest: { handler, request in
+        entered.continuation.yield(())
+        try handler.perform([request])
+    })
+    let first = Task { try await provider.recogniseLines(image, priority: .userInitiated) }
+    for await _ in entered.stream { break }
+    first.cancel()
+    let clock = ContinuousClock(), start = clock.now
+    let next = try await provider.recogniseLines(image, priority: .userInitiated)
+    let milliseconds = (clock.now - start).components
+    print("issue1107 cancelled Vision pass to next answer: \(milliseconds.seconds * 1_000 + milliseconds.attoseconds / 1_000_000_000_000_000) ms")
+    #expect(!next.isEmpty)
+    let warmStart = clock.now
+    _ = try await provider.recogniseLines(image, priority: .userInitiated)
+    let warm = (clock.now - warmStart).components
+    print("issue1107 subsequent uncancelled Vision pass: \(warm.seconds * 1_000 + warm.attoseconds / 1_000_000_000_000_000) ms")
+    _ = await first.result
+}
+
+@Test(.timeLimit(.minutes(2)))
 func issue1107CancelledRequestReachesOnlyItsServiceTask() async throws {
     let entered = Counter(), cancelled = Counter(), gate = Latch()
     let rig = ServiceRig { _, _ throws(TextRecognitionError) in

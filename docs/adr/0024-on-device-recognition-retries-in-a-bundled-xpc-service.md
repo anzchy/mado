@@ -24,6 +24,7 @@ These were tried in process and did not help: other languages, request revision 
    - When that second attempt also fails, the caller gets the original in-process error, so the current notice stays.
    - The service ends by itself after about 60 s without a request. A request that arrives while it is ending gets a new process, not an error.
    - One 30 s limit covers the whole retry. Cancelling one request does not disturb another.
+   - Cancellation and that limit send a per-token cancel to the service; a cancelled Vision pass may finish internally, but it no longer reserves the request or delays the service's idle exit.
 3. **The service is sandboxed and holds no other entitlement**: no network, no files, no App Group. It is embedded in both Mado.app and MadoCaptureHelper.app, signed inside-out with hardened runtime, and carries the App's version keys. `check-package`, `check-entitlements` and the release build accept exactly it.
 4. **The failure hook is for tests only.** The test image that makes the service fail exists only in Debug builds (`#if DEBUG` in the service's `main.swift`). The Release binary does not contain it.
 
