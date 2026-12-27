@@ -193,7 +193,7 @@ private let wordsBody = Data(#"{"words_result":[{"words":"雲"}]}"#.utf8)
     }
 
     @Test(.timeLimit(.minutes(2)))
-    func issue689TransportTimeoutFallsBackOffline() async throws {
+    func issue689TransportTimeoutFallsBackWithTimeoutReason() async throws {
         StubURLProtocol.reset([.hang])
         let started = Date()
         let service = TextRecognitionService(onDevice: LocalWords(), settings: AllowedSettings(), credentialStore: SavedKeys(),
@@ -201,7 +201,7 @@ private let wordsBody = Data(#"{"words_result":[{"words":"雲"}]}"#.utf8)
         let result = try await service.recognise(try pngImage(), intent: .explicit)
         #expect(result.engine == .onDevice)
         #expect(result.text == "local words")
-        #expect(result.fallbackReason == .offline)
+        #expect(result.fallbackReason == .timeout)
         #expect(Date().timeIntervalSince(started) < 15)
         #expect(StubURLProtocol.requests.count == 1)
     }

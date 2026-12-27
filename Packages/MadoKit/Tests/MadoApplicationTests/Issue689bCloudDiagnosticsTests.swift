@@ -349,7 +349,8 @@ func issue689bD2OutcomeMatchesDeliveredEngineInvariant() async {
                 #expect(reports.all.count == 1, "\(label)")
                 switch reports.all.first {
                 case .cloud?: #expect(delivered.engine == .cloud && delivered.fallbackReason == nil, "\(label)")
-                case .skipped?: #expect(delivered.engine == .onDevice && delivered.fallbackReason == nil, "\(label)")
+                case .skipped(let skip)?:
+                    #expect(delivered.engine == .onDevice && delivered.fallbackReason == skip.fallbackReason, "\(label)")
                 case .fallback(let reason, let cloudError)?:
                     #expect(delivered.engine == .onDevice && delivered.fallbackReason == reason, "\(label)")
                     #expect(cloudOutcome == .failure(cloudError), "\(label)")

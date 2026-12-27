@@ -41,7 +41,7 @@ private let rows: [Row] = [
     Row(name: "never asked", consent: nil, engine: .onDevice, cloudCalls: 0),
     Row(name: "declined", consent: false, engine: .onDevice, cloudCalls: 0),
     Row(name: "no key", keys: false, engine: .onDevice, cloudCalls: 0),
-    Row(name: "offline", online: false, engine: .onDevice, cloudCalls: 0),
+    Row(name: "offline", online: false, engine: .onDevice, reason: .offline, cloudCalls: 0),
     Row(name: "auth error", cloudFailure: .cloudAuth, engine: .onDevice, reason: .auth),
     Row(name: "quota error", cloudFailure: .cloudQuota, engine: .onDevice, reason: .quota),
     Row(name: "offline error", cloudFailure: .cloudOffline, engine: .onDevice, reason: .offline),

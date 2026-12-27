@@ -101,12 +101,7 @@ struct CaptureRecogniseTextStrings {
             noText: String(localized: "No text found · Clipboard unchanged"),
             failed: String(localized: "Unable to recognise text"),
             clipboardMayHaveChanged: String(localized: "Couldn't copy the text · The clipboard may have changed"),
-            engine: { engine in
-                switch engine {
-                case .onDevice: String(localized: "On-device Recognition")
-                case .cloud: String(localized: "Baidu Cloud Recognition")
-                }
-            })
+            engine: { engine in RecogniseTextEngineLabel.text(engine: engine, reason: nil) })
     }
 }
 

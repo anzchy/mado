@@ -221,7 +221,7 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
             case .cannotConnectToHost, .cannotFindHost, .timedOut, .dnsLookupFailed: .baiduUnreachable
             default: nil
             }
-            return Failure(.cloudOffline, CloudFailureDetail(stage: stage,
+            return Failure(urlError.code == .timedOut ? .cloudTimeout : .cloudOffline, CloudFailureDetail(stage: stage,
                 transportError: "URLError \(urlError.code.rawValue)"), testResult: testResult)
         }
         if let refusal = error as? URLSessionHTTPTransport.Refusal {
@@ -241,7 +241,7 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
     private static func map(_ code: Int) -> TextRecognitionError {
         switch code {
         case 100, 110, 111: .cloudAuth
-        case 17, 18, 19: .cloudQuota
+        case 17, 19: .cloudQuota
         default: .cloudFailure
         }
     }

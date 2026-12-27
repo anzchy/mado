@@ -94,6 +94,8 @@ private struct CloudWiringOutcome {
     let board: String?
     let engine: TextRecognitionEngine?
     let tag: String?
+    let reason: String?
+    let announcement: String?
     let onDevice: Int
     let cloud: Int
     let credentials: CloudCredentials?
@@ -144,8 +146,33 @@ private let savedKeys = CloudCredentials(apiKey: "test-api-key-1234", secretKey:
     }
     return CloudWiringOutcome(board: board.string(forType: .string), engine: adapter.model?.engine,
                               tag: adapter.focusableNotice?.engineTag.stringValue,
+                              reason: adapter.focusableNotice.flatMap { $0.reasonLabel.isHidden ? nil : $0.reasonLabel.stringValue },
+                              announcement: adapter.focusableNotice?.accessibilityLabel(),
                               onDevice: await calls.onDevice, cloud: await calls.cloud,
                               credentials: await calls.credentials)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1251ViewerShowsTheFallbackReasonFromItsCloudRun() async throws {
+    for (error, reason) in [
+        (TextRecognitionError.cloudQuota, "Baidu quota used up"),
+        (.cloudAuth, "Baidu keys not valid"), (.cloudOffline, "No network"),
+        (.cloudTimeout, "Baidu timed out"), (.cloudFailure, "Baidu failed")
+    ] {
+        let outcome = try await recogniseInViewer(cloudFailure: error)
+        #expect(outcome.board == "local text")
+        #expect(outcome.tag == String(localized: "On-device Recognition"))
+        #expect(outcome.reason == "· " + reason)
+        #expect(outcome.announcement == String(localized: "Copied \(Int64(10)) characters") +
+                " · " + String(localized: "On-device Recognition") + " · " + reason)
+    }
+    let offline = try await recogniseInViewer(online: false)
+    #expect(offline.reason == "· No network")
+    for (enabled, consent, keys) in [(false, true as Bool?, true), (true, false as Bool?, true),
+                                     (true, true as Bool?, false)] {
+        let skipped = try await recogniseInViewer(enabled: enabled, consent: consent, keys: keys)
+        #expect(skipped.reason == nil)
+    }
+    #expect(try await recogniseInViewer().reason == nil)
 }
 
 @MainActor @Test(.timeLimit(.minutes(3))) func issue689RecogniseTextUsesBaiduWhenAllowed() async throws {

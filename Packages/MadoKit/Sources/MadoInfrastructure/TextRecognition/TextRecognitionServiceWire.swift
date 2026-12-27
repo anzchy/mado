@@ -105,6 +105,7 @@ private struct WireError: Codable {
         case .cloudAuth: kind = "cloudAuth"
         case .cloudQuota: kind = "cloudQuota"
         case .cloudOffline: kind = "cloudOffline"
+        case .cloudTimeout: kind = "cloudTimeout"
         case .cloudFailure: kind = "cloudFailure"
         case .cloudImageTooLarge: kind = "cloudImageTooLarge"
         }
@@ -118,6 +119,7 @@ private struct WireError: Codable {
         case "cloudAuth": .cloudAuth
         case "cloudQuota": .cloudQuota
         case "cloudOffline": .cloudOffline
+        case "cloudTimeout": .cloudTimeout
         case "cloudFailure": .cloudFailure
         case "cloudImageTooLarge": .cloudImageTooLarge
         default: nil

@@ -18,6 +18,7 @@ public enum TextRecognitionError: Error, Equatable, Sendable {
     case cloudAuth
     case cloudQuota
     case cloudOffline
+    case cloudTimeout
     case cloudFailure
     case cloudImageTooLarge
 }
@@ -44,7 +45,7 @@ public struct CloudCredentials: Sendable, Equatable, CustomStringConvertible, Cu
 public protocol CloudCredentialStore: Sendable {
     func credentials() async -> CloudCredentials?
 }
-public enum CloudFallbackReason: Sendable, Equatable { case auth, quota, offline, failure }
+public enum CloudFallbackReason: Sendable, Equatable { case auth, quota, offline, timeout, failure }
 
 public struct TextRecognitionResult: Sendable {
     public let text: String
@@ -136,6 +137,7 @@ public struct TextRecognitionService: Sendable {
                     case .cloudAuth: .auth
                     case .cloudQuota: .quota
                     case .cloudOffline: .offline
+                    case .cloudTimeout: .timeout
                     default: .failure
                     }
                     let text = try await onDevice.recognise(image)
@@ -148,11 +150,18 @@ public struct TextRecognitionService: Sendable {
         let text = try await onDevice.recognise(image)
         if Task.isCancelled { throw TextRecognitionError.cancelled }
         if let outcome { report?(outcome) }
+        let fallbackReason: CloudFallbackReason?
+        if case .skipped(let skip)? = outcome {
+            fallbackReason = skip.fallbackReason
+        } else {
+            fallbackReason = nil
+        }
         return TextRecognitionResult(
             text: text,
             characterCount: text.count,
             engine: .onDevice,
-            isEmpty: text.isEmpty
+            isEmpty: text.isEmpty,
+            fallbackReason: fallbackReason
         )
     }
 

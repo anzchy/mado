@@ -250,9 +250,9 @@ import MadoMacUI
         guard let overlay else { return }
         if let panelText = model.panelText, let engine = model.engine {
             if overlay.panelView == nil {
-                fitWindowForPanel()
                 installPanelKeyRouting()
-                overlay.showPanel(text: panelText, engine: Self.label(for: engine),
+                overlay.showPanel(text: panelText, engine: RecogniseTextEngineLabel.engineName(engine),
+                    reason: RecogniseTextEngineLabel.reason(model.fallbackReason),
                     onEdit: { [weak self] in self?.model?.edit($0) },
                     onCopy: { [weak self] in
                         guard self?.activeCurrent?() == true else { self?.model?.close(); return }
@@ -265,6 +265,7 @@ import MadoMacUI
                     // #879: Recognise Table on the image shown, which is the one this text came from: the panel closes
                     // when the viewer moves to another image. The text and the clipboard stay as they are.
                     onRecogniseTable: { [weak self] in self?.controller?.recogniseTable() })
+                fitWindowForPanel()
                 overlay.layoutSubtreeIfNeeded()
                 if let editor = overlay.panelView?.textView { _ = controller?.window?.makeFirstResponder(editor) }
             }
@@ -278,7 +279,8 @@ import MadoMacUI
         case .copied(let count, let engine):
             // #687 fix r5b (F13): the interpolated form resolves the catalogue's English plural (1 character).
             let message = String(localized: "Copied \(Int64(count)) characters")
-            overlay.showNotice(message: message, engine: Self.label(for: engine), kind: .success,
+            overlay.showNotice(message: message, engine: RecogniseTextEngineLabel.engineName(engine),
+                reason: RecogniseTextEngineLabel.reason(model.fallbackReason), kind: .success,
                 onOpen: { [weak self] in self?.model?.openPanel() })
         case .noText:
             overlay.showNotice(message: String(localized: "No text found · Clipboard unchanged"),
@@ -295,13 +297,6 @@ import MadoMacUI
         if announcedRun != activeRun, let label = overlay.noticeView?.accessibilityLabel() {
             announcedRun = activeRun
             announce(label)
-        }
-    }
-
-    private static func label(for engine: TextRecognitionEngine) -> String {
-        switch engine {
-        case .onDevice: String(localized: "On-device Recognition")
-        case .cloud: String(localized: "Baidu Cloud Recognition")
         }
     }
 

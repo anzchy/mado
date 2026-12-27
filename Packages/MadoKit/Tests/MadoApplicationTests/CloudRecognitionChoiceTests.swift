@@ -51,7 +51,8 @@ func issue689EngineChoiceTable() async throws {
         let result = try await service.recognise(Data([1]), intent: .explicit)
         #expect(result.engine == (expectedCloud ? .cloud : .onDevice))
         #expect(result.text == (expectedCloud ? "cloud words" : "local words"))
-        #expect(result.fallbackReason == nil)
+        let offlineSkip: Bool = { if case .granted = consent { return enabled && !online }; return false }()
+        #expect(result.fallbackReason == (offlineSkip ? .offline : nil))
         #expect(await cloud.count == (expectedCloud ? 1 : 0))
     }
 }
