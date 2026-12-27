@@ -44,8 +44,17 @@ export function checkUnitParts(targets, parts = UNIT_PARTS) {
 
 // A timeout (124), lost cleanup (70) or a signal stops the run; an ordinary test failure does not.
 const stops = status => status === 124 || status === 70 || status >= 128;
-const lastRunLine = file => {
-  try { return fs.readFileSync(file, 'utf8').split('\n').filter(l => /Test run with .* tests/.test(l)).at(-1); } catch { return undefined; }
+const logLines = file => { try { return fs.readFileSync(file, 'utf8').split('\n'); } catch { return []; } };
+const lastRunLine = file => logLines(file).filter(l => /Test run with .* tests/.test(l)).at(-1);
+// #1258 fix1 F1: exit 0 alone does not prove that a part ran tests. Its own log must end with a completed Swift Testing
+// summary of at least one test; XCTest's "Executed N tests" line is not that evidence. Otherwise the lane exits 66
+// (distinct from 65 coverage, 70 cleanup, 75 lock wait and 124 timeout) and the part's shard is not exported.
+const NO_TESTS = 66;
+const completedSummary = /^\S+ Test run with (\d+) tests? in \d+ suites? (?:passed|failed) after \d+(?:\.\d+)? seconds?\b/;
+const noTestsReason = file => {
+  const summary = logLines(file).map(line => completedSummary.exec(line)).filter(Boolean).at(-1);
+  if (!summary) return 'no completed Swift Testing summary in its log';
+  return Number(summary[1]) > 0 ? null : 'its Swift Testing summary counts 0 tests';
 };
 
 const main = () => {
@@ -74,8 +83,11 @@ if (args.length !== 10 || args[0] !== '--out' || args[2] !== '--timeout-seconds'
       '--capture-seconds', capture, '--grace-seconds', grace, '--',
       'swift', 'test', '--package-path', 'Packages/MadoKit', '--scratch-path', coverageAtomicScratchPath, '--enable-code-coverage',
       ...coverageAtomicSwiftArgs, ...partArgs(part)]);
-    say(`part ${part.shard} exit=${partStatus}: ${lastRunLine(path.join(partOut, 'test.log')) ?? 'no Test run line'}`);
+    const log = path.join(partOut, 'test.log');
+    say(`part ${part.shard} exit=${partStatus}: ${lastRunLine(log) ?? 'no Test run line'}`);
     if (partStatus !== 0) { status ||= partStatus; if (stops(partStatus)) stopped = `part ${part.shard} exit=${partStatus}`; continue; }
+    const noTests = noTestsReason(log);
+    if (noTests) { say(`part ${part.shard} ran no tests: ${noTests}`); status ||= NO_TESTS; continue; }
     if (status === 0 && verify && coverageOk)
       coverageOk = run(coverage, ['--out', out, '--shard', part.shard, '--not-before', String(notBefore)]) === 0;
   }
