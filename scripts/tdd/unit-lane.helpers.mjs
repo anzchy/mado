@@ -21,6 +21,7 @@ export function fixture(t) {
   fs.copyFileSync(path.join(root, 'scripts/tdd/unit-locked.mjs'), path.join(dir, 'scripts/tdd/unit-locked.mjs'));
   fs.mkdirSync(path.join(dir, 'scripts/ci'), { recursive: true });
   fs.copyFileSync(path.join(root, 'scripts/ci/test-watchdog.mjs'), path.join(dir, 'scripts/ci/test-watchdog.mjs'));
+  fs.copyFileSync(path.join(root, 'scripts/ci/swift-test-summary.mjs'), path.join(dir, 'scripts/ci/swift-test-summary.mjs'));
   fs.copyFileSync(path.join(root, 'scripts/ci/coverage-atomic.mjs'), path.join(dir, 'scripts/ci/coverage-atomic.mjs'));
   fs.writeFileSync(path.join(dir, 'scripts/ci/coverage-atomic-verify.mjs'), "import fs from 'node:fs'; if(process.env.ORDER)fs.appendFileSync(process.env.ORDER,'verify\\n');");
   fs.writeFileSync(path.join(bin, 'swift'), `#!${process.execPath}
