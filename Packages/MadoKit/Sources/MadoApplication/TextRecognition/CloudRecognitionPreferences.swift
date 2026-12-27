@@ -4,7 +4,11 @@ import Foundation
 public struct CloudRecognitionConsentRecord: Equatable, Sendable {
     public let granted: Bool
     public let date: Date
-    public init(granted: Bool, date: Date) { self.granted = granted; self.date = date }
+    /// Missing in records written before Captures were disclosed; defaults to false.
+    public let includesCaptures: Bool
+    public init(granted: Bool, date: Date, includesCaptures: Bool = false) {
+        self.granted = granted; self.date = date; self.includesCaptures = includesCaptures
+    }
 }
 
 /// The global switch and the consent answer. Never the keys: those are in the keychain only.
