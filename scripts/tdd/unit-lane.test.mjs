@@ -101,6 +101,16 @@ test('a part without a completed Swift Testing summary of at least one test fail
   assert.match(r.stdout, /^unit-lane: part macui ran no tests: no completed Swift Testing summary in its log$/m);
 });
 
+// #1258 fix1 M1: a watchdog killed by a signal is 128+signal (SIGKILL 137), like a timeout it stops the run.
+test('a watchdog killed by a signal keeps 128 plus the signal and stops the run', t => {
+  const f = fixture(t); f.env.MODE_NONUI = 'kill-watchdog';
+  const r = run(f);
+  assert.equal(r.status, 137, r.stderr + r.stdout);
+  assert.equal(attempts(f).length, 1, 'the MacUI part does not run');
+  assert.match(r.stdout, /^unit-lane: part non-ui exit=137: no Test run line$/m);
+  assert.match(r.stdout, /^unit-lane: part macui not run: part non-ui exit=137$/m);
+});
+
 test('the lane outer limit covers both parts at their production limits', () => {
   const unit = JSON.parse(fs.readFileSync(path.join(root, '.claude/tdd-guardian/config.json'), 'utf8')).lanes.find(l => l.name === 'unit');
   assert.equal(UNIT_PARTS.length, 2);
