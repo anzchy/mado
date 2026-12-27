@@ -720,6 +720,7 @@ func issue1107CancelledRequestReachesOnlyItsServiceTask() async throws {
     await wait { entered.value == 2 }
     first.cancel()
     _ = await first.result
+    await wait { cancelled.value == 1 }
     gate.open()
     #expect(try await second.value.processID == 100)
     try? await Task.sleep(for: .milliseconds(200))
