@@ -325,7 +325,7 @@ const JOURNEYS = [
         branches: [
           { id: 'J5-text', p: 'capture-thumbnail', q: 'kind=text', title: '38 文字已拷贝', t: '「识别文字」或 [⌃⇧⌘4]', outs: [
               { k: '只拷贝文字、不存图；点通知可查看和修改 → 回到 37', from: 'capture-bar', to: 'capture-bar' }],
-            variants: [['kind=text&panel=1', '点开的文字面板'], ['kind=text&engine=cloud', '百度云识别的结果'], ['kind=notext', '未找到文字']] },
+            variants: [['kind=text&panel=1', '点开的文字面板'], ['kind=text&engine=cloud', '百度云识别的结果'], ['kind=text&reason=key', '想用百度但没用上时，写明改用本机识别的原因：额度、密钥、网络、超时、其他失败（大图里 #1251，截图里 #1252）'], ['kind=notext', '未找到文字']] },
           { id: 'J5-save-off', p: 'capture-thumbnail', q: 'save=off', title: '38 存储关闭', t: '「存储到文件夹」关闭：缩略图多出「存储」（3.5）', outs: [
               { k: '「标注」先存到截图文件夹，再进入 39', from: 'capture-bar', to: 'annotate' }] },
           { id: 'J5-dismiss', t: '不操作，或点 ×', to: '缩略图消失，截图已在截图文件夹和剪贴板里' },
