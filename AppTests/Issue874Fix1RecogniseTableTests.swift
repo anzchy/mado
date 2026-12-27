@@ -200,19 +200,21 @@ func options874F(consent: Bool) -> TableRecognitionOptions {
                         endpoint: current.endpoint, consent: TableRecognitionConsentRecord(host: host, granted: true)))
                 }, report: { _ in }, onChange: onChange)
         }
-        adapter.presentConsent = { [unowned self] _, alert, answer in
+        adapter.presentConsent = { [weak self] _, alert, answer in
+            guard let self else { return }
             consentAlerts.append(alert)
             answerConsent = answer
         }
-        adapter.dismissConsent = { [unowned self] _, alert in dismissedConsent.append(alert) }
-        adapter.presentWorking = { [unowned self] _, alert, _ in workingAlerts.append(alert) }
-        adapter.dismissWorking = { [unowned self] _, alert in
+        adapter.dismissConsent = { [weak self] _, alert in guard let self else { return }; dismissedConsent.append(alert) }
+        adapter.presentWorking = { [weak self] _, alert, _ in guard let self else { return }; workingAlerts.append(alert) }
+        adapter.dismissWorking = { [weak self] _, alert in
+            guard let self else { return }
             dismissedWorking.append(alert)
             sentLineWhenDismissed.append(ViewerRecogniseTableAdapter.sentLine(of: alert)?.stringValue ?? "<none>")
         }
-        adapter.presentFailure = { [unowned self] _, alert, _ in notices.append(alert) }
+        adapter.presentFailure = { [weak self] _, alert, _ in guard let self else { return }; notices.append(alert) }
         // #877: setup needed and Cloud Recognition off have their own first-use dialogs; they count as notices here.
-        adapter.presentGuide = { [unowned self] _, alert, _ in notices.append(alert) }
+        adapter.presentGuide = { [weak self] _, alert, _ in guard let self else { return }; notices.append(alert) }
     }
 
     func installPicture() throws {

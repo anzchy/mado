@@ -62,8 +62,8 @@ import MadoMacUI
         var counter: (() -> Void)?
         menu = CommandMenu(preferencesStore: store, openWithoutWindow: {}, openSettings: {}, openDiagnostics: {},
                            openShortcuts: { counter?() }, windowController: { controller })
-        counter = { [unowned self] in self.shortcuts += 1 }
-        controller.onOpenRequest = { [unowned self] in self.opens += 1 }
+        counter = { [weak self] in guard let self else { return }; self.shortcuts += 1 }
+        controller.onOpenRequest = { [weak self] in guard let self else { return }; self.opens += 1 }
         window.setContentSize(NSSize(width: 1280, height: 800))
     }
     func close() {

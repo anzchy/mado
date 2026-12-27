@@ -63,7 +63,8 @@ private actor Mounts600L: DiskMountPort {
         let services = services
         controller = CanvasWindowController(pipeline: ImageIOPipeline(), preferencesStore: InMemoryDisplayPreferencesStore(),
             accessServices: Task { services }, motionPolicy: MotionPolicy(source: Motion600L()))
-        controller.folderOpenLifecycleObserver = { [unowned self] event in
+        controller.folderOpenLifecycleObserver = { [weak self] event in
+            guard let self else { return }
             events.append(event.description)
             onEvent(event.description)
         }
