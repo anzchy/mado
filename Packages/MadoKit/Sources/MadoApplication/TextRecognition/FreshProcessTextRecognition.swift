@@ -127,33 +127,29 @@ public struct FreshProcessRetryingTextRecognition: OnDeviceTextRecognitionProvid
         }
     }
 
-    /// The retry against its time limit; whichever ends first decides. The worker is cancelled when the limit or caller
-    /// wins; the short-lived timer may finish after an early answer. Neither is awaited, so an uncooperative port
-    /// cannot hold the run.
+    /// The retry against its time limit; whichever ends first decides and cancels both tasks. Neither is awaited, so
+    /// an uncooperative port cannot hold the run. The named default sleep avoids the Swift runtime abort observed when
+    /// cancelling a task that used an inline async default-argument closure.
     private func race(_ image: Data) async -> RetryOutcome {
         let once = OnceOutcome()
         let fresh = freshProcess, sleep = sleep, timeout = timeout
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (done: CheckedContinuation<RetryOutcome, Never>) in
                 once.attach(done)
-                let worker = Task.detached {
+                let worker = Task {
                     do throws(FreshProcessFailure) {
                         once.resume(.lines(try await fresh.recogniseLines(image)))
                     } catch {
                         once.resume(.failed(error))
                     }
                 }
-                _ = Task.detached {
+                let timer = Task {
                     do {
                         try await sleep(timeout)
                         once.resume(.failed(FreshProcessFailure(stage: .timeout, reason: .timedOut)))
                     } catch {}
                 }
-                once.onEnd {
-                    // A worker can win synchronously. Cancel outside its task's allocator frame. Cancelling a timer
-                    // whose sleep has not started aborts in this Swift runtime, so let its bounded sleep finish.
-                    DispatchQueue.global().async { worker.cancel() }
-                }
+                once.onEnd { worker.cancel(); timer.cancel() }
             }
         } onCancel: {
             once.resume(.failed(FreshProcessFailure(stage: .recognise, reason: .cancelled)))
@@ -172,12 +168,14 @@ final class OnceOutcome: @unchecked Sendable {
     private var continuation: CheckedContinuation<RetryOutcome, Never>?
     private var outcome: RetryOutcome?
     private var delivered = false
+    private var completed = false
     private var ended: (() -> Void)?
 
     func attach(_ continuation: CheckedContinuation<RetryOutcome, Never>) {
         lock.lock()
         if let outcome, !delivered {
             delivered = true
+            self.outcome = nil
             lock.unlock()
             continuation.resume(returning: outcome)
             return
@@ -188,11 +186,11 @@ final class OnceOutcome: @unchecked Sendable {
 
     func resume(_ value: RetryOutcome) {
         lock.lock()
-        guard outcome == nil else { lock.unlock(); return }
-        outcome = value
+        guard !completed else { lock.unlock(); return }
+        completed = true
         let waiting = continuation, end = ended
         continuation = nil; ended = nil
-        if waiting != nil { delivered = true }
+        if waiting != nil { delivered = true } else { outcome = value }
         lock.unlock()
         end?()
         waiting?.resume(returning: value)
@@ -201,7 +199,7 @@ final class OnceOutcome: @unchecked Sendable {
     /// Runs `action` when the outcome is known, at once if it already is.
     func onEnd(_ action: @escaping () -> Void) {
         lock.lock()
-        if outcome != nil { lock.unlock(); action(); return }
+        if completed { lock.unlock(); action(); return }
         ended = action
         lock.unlock()
     }

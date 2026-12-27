@@ -182,6 +182,39 @@ func issue1107CallerCancelCancelsWorkerBeforeReturning() async {
 }
 
 @Test(.timeLimit(.minutes(2)))
+func issue1107NamedDefaultSleepSurvivesTwoThousandEarlyAnswers() async throws {
+    let retry = FreshProcessRetryingTextRecognition(inProcess: InProcess(error: purged),
+                                                    freshProcess: Fresh(mode: .lines(freshLines)),
+                                                    log: { _ in })
+    for _ in 0..<2_000 {
+        let lines = try await retry.recogniseLines(image)
+        #expect(same(lines, freshLines))
+    }
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107RetryWorkerInheritsCallerPriority() async throws {
+    final class Priority: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: TaskPriority?
+        func set(_ priority: TaskPriority) { lock.lock(); value = priority; lock.unlock() }
+        var observed: TaskPriority? { lock.lock(); defer { lock.unlock() }; return value }
+    }
+    struct Port: FreshProcessTextRecognising {
+        let priority: Priority
+        func recogniseLines(_ data: Data) async throws(FreshProcessFailure) -> [TextRecognitionLine] {
+            priority.set(Task.currentPriority)
+            return freshLines
+        }
+    }
+    let priority = Priority()
+    let retry = retrying(InProcess(error: purged), Port(priority: priority))
+    let run = Task(priority: .high) { try await retry.recogniseLines(image) }
+    _ = try await run.value
+    #expect(priority.observed == .high)
+}
+
+@Test(.timeLimit(.minutes(2)))
 func issue1107DefaultRetryTimeoutUsesTheFreshAnswer() async throws {
     let events = Calls()
     let retry = FreshProcessRetryingTextRecognition(inProcess: InProcess(error: purged),
