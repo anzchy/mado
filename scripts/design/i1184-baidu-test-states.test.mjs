@@ -271,7 +271,7 @@ test('issue 1250 English panel actions and no-text notice remain readable', asyn
 
 test('issue 1250 fix1 global consent retains the app catalogue disclosure and controls', () => {
   const catalogue = JSON.parse(readFileSync(new URL('../../App/Resources/Localizable.xcstrings', import.meta.url), 'utf8')).strings;
-  const key = Object.keys(catalogue).find(k => k.startsWith('Only the image you ask to recognise is sent to Baidu after you agree'));
+  const key = Object.keys(catalogue).find(k => k.startsWith('Only the image you ask to recognise, or the area you select with Recognise Text in the Capture Bar, is sent to Baidu after you agree'));
   assert.ok(key);
   const translated = (key, lang) => catalogue[key].localizations[lang].stringUnit.value;
   const html = readFileSync(new URL('../../design/prototypes/picsee-browser/states/settings.html', import.meta.url), 'utf8');

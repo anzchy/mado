@@ -66,6 +66,9 @@ import os
 
     func cancelWithdrawn() {
         guard let store else { return }
-        for (nonce, task) in running where store.isWithdrawn(nonce) { task.cancel() }
+        for (nonce, task) in running {
+            guard store.isWithdrawn(nonce) else { continue }
+            task.cancel()
+        }
     }
 }
