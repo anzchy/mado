@@ -92,7 +92,7 @@ private func retrying(_ inProcess: InProcess, _ fresh: Fresh, log: Calls = Calls
                                         log: { log.add($0) })
 }
 
-@Test func issue1107OutcomeArrivingBeforeAttachmentIsDeliveredOnce() async {
+@Test(.timeLimit(.minutes(2))) func issue1107OutcomeArrivingBeforeAttachmentIsDeliveredOnce() async {
     let once = OnceOutcome(), ended = Calls()
     once.resume(.lines(freshLines))
     let outcome = await withCheckedContinuation { continuation in once.attach(continuation) }
