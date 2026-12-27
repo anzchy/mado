@@ -67,6 +67,7 @@ final class RecogniseTextModel {
         panelText = nil
         recognisedText = nil
         engine = nil
+        fallbackReason = nil
         copiedConfirmation = false
         confirmationGeneration = UUID()
         isRunning = true
@@ -90,6 +91,7 @@ final class RecogniseTextModel {
                     case .copied:
                         self.recognisedText = result.text
                         self.engine = result.engine
+                        self.fallbackReason = result.engine == .onDevice ? result.fallbackReason : nil
                         self.notice = .copied(count: result.text.count, engine: result.engine)
                     case .failed(let clipboardIntact):
                         self.notice = clipboardIntact ? .failed : .clipboardMayHaveChanged
@@ -118,6 +120,7 @@ final class RecogniseTextModel {
         panelText = nil
         recognisedText = nil
         engine = nil
+        fallbackReason = nil
         confirmationGeneration = UUID()
         onChange()
     }
@@ -129,6 +132,7 @@ final class RecogniseTextModel {
     }
     func closePanel() {
         panelText = nil
+        fallbackReason = nil
         copiedConfirmation = false
         confirmationGeneration = UUID()
         onChange()

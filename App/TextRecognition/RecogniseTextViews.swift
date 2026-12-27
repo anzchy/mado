@@ -5,8 +5,22 @@ import MadoMacUI
 enum RecogniseTextNoticeKind { case success, warning }
 
 enum RecogniseTextEngineLabel {
-    static func reason(_ reason: CloudFallbackReason?) -> String? { nil }
+    static func reason(_ reason: CloudFallbackReason?) -> String? {
+        guard let reason else { return nil }
+        return switch reason {
+        case .quota: String(localized: "Baidu quota used up")
+        case .auth: String(localized: "Baidu keys not valid")
+        case .offline: String(localized: "No network")
+        case .timeout: String(localized: "Baidu timed out")
+        case .failure: String(localized: "Baidu failed")
+        }
+    }
     static func text(engine: TextRecognitionEngine, reason: CloudFallbackReason?) -> String {
+        let name = engineName(engine)
+        guard engine == .onDevice, let detail = self.reason(reason) else { return name }
+        return name + " · " + detail
+    }
+    static func engineName(_ engine: TextRecognitionEngine) -> String {
         switch engine {
         case .onDevice: String(localized: "On-device Recognition")
         case .cloud: String(localized: "Baidu Cloud Recognition")
@@ -88,6 +102,9 @@ enum RecogniseTextEngineLabel {
     let messageLabel = NSTextField(labelWithString: "")
     let engineTag = NSTextField(labelWithString: "")
     let reasonLabel = NSTextField(labelWithString: "")
+    private var reasonWidth: CGFloat {
+        ceil((reasonLabel.stringValue as NSString).size(withAttributes: [.font: reasonLabel.font ?? NSFont.systemFont(ofSize: 12)]).width) + 4
+    }
     let kind: RecogniseTextNoticeKind
     var onOpen: (() -> Void)?
     var onHoverChange: ((Bool) -> Void)?
@@ -148,12 +165,16 @@ enum RecogniseTextEngineLabel {
         engineTag.layer?.cornerRadius = 9
         engineTag.layer?.backgroundColor = DesignColor.hoverBackground.nsColor.cgColor
         engineTag.isHidden = engine == nil
+        reasonLabel.stringValue = reason.map { "· " + $0 } ?? ""
+        reasonLabel.font = .systemFont(ofSize: 12)
+        reasonLabel.textColor = DesignColor.textPrimary.nsColor
+        reasonLabel.isHidden = reason == nil
         floatSurface(self, radius: 17)
-        addSubview(iconView); addSubview(messageLabel); addSubview(engineTag)
+        addSubview(iconView); addSubview(messageLabel); addSubview(engineTag); addSubview(reasonLabel)
         refreshInnerAppearance()
         setAccessibilityIdentifier("recognise-text.notice")
         setAccessibilityRole(kind == .success ? .button : .staticText)
-        setAccessibilityLabel(message + (engine.map { " · " + $0 } ?? ""))
+        setAccessibilityLabel(message + (engine.map { " · " + $0 } ?? "") + (reason.map { " · " + $0 } ?? ""))
         frame.size = intrinsicContentSize
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -170,14 +191,16 @@ enum RecogniseTextEngineLabel {
                 : DesignColor.textSecondary.nsColor
             messageLabel.textColor = DesignColor.textPrimary.nsColor
             engineTag.textColor = DesignColor.textPrimary.nsColor
+            reasonLabel.textColor = DesignColor.textPrimary.nsColor
         }
     }
     override var intrinsicContentSize: NSSize {
-        if let compactWidth { return NSSize(width: compactWidth, height: 56) }
+        if let compactWidth { return NSSize(width: compactWidth, height: reasonLabel.isHidden ? 56 : 78) }
         let labelWidth = ceil((messageLabel.stringValue as NSString).size(
             withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width)
         let tagWidth = engineTag.isHidden ? 0 : ceil(engineTag.intrinsicContentSize.width) + 12
-        return NSSize(width: 14 + 16 + 8 + labelWidth + (engineTag.isHidden ? 0 : 8 + tagWidth) + 14, height: 34)
+        let extraReasonWidth = reasonLabel.isHidden ? 0 : 8 + reasonWidth
+        return NSSize(width: 14 + 16 + 8 + labelWidth + (engineTag.isHidden ? 0 : 8 + tagWidth) + extraReasonWidth + 14, height: 34)
     }
     override func layout() {
         super.layout()
@@ -186,12 +209,16 @@ enum RecogniseTextEngineLabel {
             messageLabel.font = .systemFont(ofSize: 11)
             messageLabel.lineBreakMode = engineTag.isHidden ? .byWordWrapping : .byClipping
             messageLabel.maximumNumberOfLines = engineTag.isHidden ? 2 : 1
-            iconView.frame = NSRect(x: 14, y: engineTag.isHidden ? 20 : 31, width: 16, height: 16)
-            messageLabel.frame = NSRect(x: 38, y: engineTag.isHidden ? 12 : 30,
+            let extra: CGFloat = reasonLabel.isHidden ? 0 : 22
+            iconView.frame = NSRect(x: 14, y: (engineTag.isHidden ? 20 : 31) + extra, width: 16, height: 16)
+            messageLabel.frame = NSRect(x: 38, y: (engineTag.isHidden ? 12 : 30) + extra,
                                          width: available, height: engineTag.isHidden ? 32 : 16)
             if !engineTag.isHidden {
-                engineTag.frame = NSRect(x: 38, y: 8,
+                engineTag.frame = NSRect(x: 38, y: 8 + extra,
                                          width: ceil(engineTag.intrinsicContentSize.width) + 12, height: 18)
+            }
+            if !reasonLabel.isHidden {
+                reasonLabel.frame = NSRect(x: 38, y: 8, width: available, height: 16)
             }
             return
         }
@@ -203,6 +230,10 @@ enum RecogniseTextEngineLabel {
         if !engineTag.isHidden {
             engineTag.frame = NSRect(x: messageLabel.frame.maxX + 8, y: 8,
                                      width: ceil(engineTag.intrinsicContentSize.width) + 12, height: 18)
+        }
+        if !reasonLabel.isHidden {
+            reasonLabel.frame = NSRect(x: engineTag.frame.maxX + 8, y: 9,
+                                       width: reasonWidth, height: 16)
         }
     }
     override func updateTrackingAreas() {
@@ -244,6 +275,9 @@ enum RecogniseTextEngineLabel {
     let titleLabel = NSTextField(labelWithString: String(localized: "Recognised Text"))
     let engineTag = NSTextField(labelWithString: "")
     let reasonLabel = NSTextField(labelWithString: "")
+    private var reasonWidth: CGFloat {
+        ceil((reasonLabel.stringValue as NSString).size(withAttributes: [.font: reasonLabel.font ?? NSFont.systemFont(ofSize: 12)]).width) + 4
+    }
     let closeButton = RecogniseTextKeyButton(frame: .zero)
     let scrollView = NSScrollView(frame: .zero)
     let textView = RecogniseTextEditor(frame: .zero)
@@ -272,6 +306,10 @@ enum RecogniseTextEngineLabel {
         engineTag.wantsLayer = true
         engineTag.layer?.cornerRadius = 9
         engineTag.layer?.backgroundColor = DesignColor.hoverBackground.nsColor.cgColor
+        reasonLabel.stringValue = reason.map { "· " + $0 } ?? ""
+        reasonLabel.font = .systemFont(ofSize: 12)
+        reasonLabel.isHidden = reason == nil
+        setAccessibilityLabel(String(localized: "Recognised Text") + " · " + engine + (reason.map { " · " + $0 } ?? ""))
         closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: String(localized: "Close"))
         closeButton.imagePosition = .imageOnly
         closeButton.isBordered = false
@@ -333,7 +371,7 @@ enum RecogniseTextEngineLabel {
         recogniseTableButton.target = self; recogniseTableButton.action = #selector(recogniseTablePressed)
         recogniseTableButton.setAccessibilityIdentifier("recognise-text.recognise-table")
         recogniseTableButton.isHidden = onRecogniseTable == nil
-        for child in [titleLabel, engineTag, closeButton, scrollView, footerLabel, recogniseTableButton, copyButton] {
+        for child in [titleLabel, engineTag, reasonLabel, closeButton, scrollView, footerLabel, recogniseTableButton, copyButton] {
             addSubview(child)
         }
         refreshInnerAppearance()
@@ -356,6 +394,7 @@ enum RecogniseTextEngineLabel {
             recogniseTableButton.layer?.backgroundColor = DesignColor.canvasBackground.nsColor.cgColor
             recogniseTableButton.contentTintColor = DesignColor.textPrimary.nsColor
             titleLabel.textColor = DesignColor.textPrimary.nsColor
+            reasonLabel.textColor = DesignColor.textPrimary.nsColor
             textView.textColor = DesignColor.textPrimary.nsColor
             footerLabel.textColor = DesignColor.textSecondary.nsColor
         }
@@ -364,13 +403,19 @@ enum RecogniseTextEngineLabel {
         super.layout()
         let width = bounds.width
         let narrow = width < 260
+        let hasReason = !reasonLabel.isHidden
         let headY = bounds.height - 12 - 26
         titleLabel.frame = NSRect(x: 12, y: headY + 5, width: ceil(titleLabel.intrinsicContentSize.width), height: 16)
-        engineTag.frame = NSRect(x: narrow ? 12 : titleLabel.frame.maxX + 8,
-                                 y: narrow ? headY - 26 : headY + 4,
+        engineTag.frame = NSRect(x: narrow || hasReason ? 12 : titleLabel.frame.maxX + 8,
+                                 y: narrow || hasReason ? headY - 26 : headY + 4,
                                  width: ceil(engineTag.intrinsicContentSize.width) + 12, height: 18)
+        if hasReason {
+            reasonLabel.frame = NSRect(x: narrow ? 12 : engineTag.frame.maxX + 8,
+                y: narrow ? headY - 48 : headY - 25,
+                width: reasonWidth, height: 16)
+        }
         closeButton.frame = NSRect(x: width - 38, y: headY, width: 26, height: 26)
-        scrollView.frame = NSRect(x: 12, y: headY - 8 - (narrow ? 26 : 0) - 150,
+        scrollView.frame = NSRect(x: 12, y: headY - 8 - (narrow ? (hasReason ? 78 : 26) : (hasReason ? 26 : 0)) - 150,
                                   width: width - 24, height: 150)
         textView.frame.size.width = scrollView.contentSize.width
         textView.minSize = NSSize(width: scrollView.contentSize.width, height: 150)
@@ -483,7 +528,9 @@ struct RecogniseTextPlacement {
     private func plannedPanelFrame(place: RecogniseTextPlacement?) -> NSRect {
         let trailing = place?.trailingEdge ?? bounds.maxX
         let width = max(0, min(380, trailing - bounds.minX - 40))
-        return surfaceFrame(size: NSSize(width: width, height: width < 260 ? 300 : 242), trailing: trailing, place: place)
+        let hasReason = panelView?.reasonLabel.isHidden == false
+        let height: CGFloat = width < 260 ? (hasReason ? 352 : 300) : (hasReason ? 268 : 242)
+        return surfaceFrame(size: NSSize(width: width, height: height), trailing: trailing, place: place)
     }
     /// 20 pt from the trailing edge; the bottom edge 20 pt up, or `obstacleGap` above the highest control under it.
     private func surfaceFrame(size: NSSize, trailing: CGFloat, place: RecogniseTextPlacement?) -> NSRect {
@@ -496,7 +543,7 @@ struct RecogniseTextPlacement {
     }
     func showNotice(message: String, engine: String?, reason: String? = nil, kind: RecogniseTextNoticeKind, onOpen: (() -> Void)?) {
         clear()
-        let view = RecogniseTextNoticeView(message: message, engine: engine, kind: kind, onOpen: onOpen)
+        let view = RecogniseTextNoticeView(message: message, engine: engine, reason: reason, kind: kind, onOpen: onOpen)
         view.onHoverChange = { [weak self] inside in self?.setHold(.hover, inside) }
         view.onFocusChange = { [weak self] keyboard, focused in self?.setHold(keyboard ? .keyboard : .accessibility, focused) }
         addSubview(view)
@@ -510,7 +557,7 @@ struct RecogniseTextPlacement {
                    onRecogniseTable: (() -> Void)? = nil) {
         // Notice → panel: the editor takes focus next, so there is no handoff to the canvas in between.
         clear(handingOffFocus: false)
-        let view = RecogniseTextPanelView(text: text, engine: engine, onEdit: onEdit, onCopy: onCopy, onClose: onClose,
+        let view = RecogniseTextPanelView(text: text, engine: engine, reason: reason, onEdit: onEdit, onCopy: onCopy, onClose: onClose,
                                           onRecogniseTable: onRecogniseTable)
         addSubview(view)
         panelView = view
