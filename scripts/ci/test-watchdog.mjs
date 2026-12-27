@@ -106,6 +106,9 @@ export function exitStatus({ timedOut, code, signal }) {
   return code ?? 1;
 }
 
+/** #1263 stub (Stub-For: i1263-WI-2): the one-line outcome of a finished run, from its log and how it ended. */
+export function outcome({ log, code, signal, timedOut, error }) { throw Error('stub: outcome'); }
+
 export const defaultRun = (cmd, args, options = {}) =>
   spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...options });
 const LIST = ['-A', '-o', 'pid=,ppid=,command='];
