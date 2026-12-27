@@ -616,7 +616,7 @@ def pid_alive(pid):
 
 
 def lock_status(lock):
-    """Report live guardian records without waiting for or acquiring either lock."""
+    """Report live guardian records without waiting for or acquiring the lock."""
     holders = []
     rows = process_rows()
     for record in sorted(lock.parent.glob('heavy.lock.guardian-*.owner')):
