@@ -85,7 +85,25 @@ private struct Fresh: FreshProcessTextRecognising {
     }
 }
 
-private func retrying(_ inProcess: InProcess, _ fresh: Fresh, log: Calls = Calls(),
+private struct CancellationObservedFresh: FreshProcessTextRecognising {
+    let started: Calls
+    let cancelled: Calls
+
+    func recogniseLines(_ data: Data) async throws(FreshProcessFailure) -> [TextRecognitionLine] {
+        started.add("started")
+        await withTaskCancellationHandler {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(5)) }
+                catch { break }
+            }
+        } onCancel: {
+            cancelled.add("cancelled")
+        }
+        throw FreshProcessFailure(stage: .recognise, reason: .cancelled)
+    }
+}
+
+private func retrying(_ inProcess: InProcess, _ fresh: any FreshProcessTextRecognising, log: Calls = Calls(),
                       sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) })
     -> FreshProcessRetryingTextRecognition {
     FreshProcessRetryingTextRecognition(inProcess: inProcess, freshProcess: fresh, timeout: .seconds(30), sleep: sleep,
@@ -101,6 +119,66 @@ private func retrying(_ inProcess: InProcess, _ fresh: Fresh, log: Calls = Calls
     once.onEnd { ended.add("end") }
     once.resume(.failed(.init(stage: .reply, reason: .undecodable)))
     #expect(ended.all == ["end"])
+    #expect(Mirror(reflecting: once).descendant("outcome") as? RetryOutcome == nil,
+            "delivered lines must not remain in OnceOutcome")
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107EarlyAnswerCancelsTheInjectedTimer() async throws {
+    let timerStarted = Calls(), timerCancelled = Calls()
+    struct AnswerAfterTimer: FreshProcessTextRecognising {
+        let started: Calls
+        func recogniseLines(_ data: Data) async throws(FreshProcessFailure) -> [TextRecognitionLine] {
+            while started.all.isEmpty {
+                do { try await Task.sleep(for: .milliseconds(5)) }
+                catch { throw .init(stage: .recognise, reason: .cancelled) }
+            }
+            return freshLines
+        }
+    }
+    let retry = retrying(InProcess(error: purged), AnswerAfterTimer(started: timerStarted), sleep: { _ in
+        try await withTaskCancellationHandler {
+            timerStarted.add("started")
+            try await Task.sleep(for: .seconds(60))
+        } onCancel: {
+            timerCancelled.add("cancelled")
+        }
+    })
+    let lines = try await retry.recogniseLines(image)
+    #expect(same(lines, freshLines))
+    #expect(timerStarted.all == ["started"])
+    #expect(timerCancelled.all == ["cancelled"], "the timer ends before an early answer is returned")
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107LimitCancelsWorkerBeforeReturning() async {
+    let started = Calls(), cancelled = Calls()
+    let fresh = CancellationObservedFresh(started: started, cancelled: cancelled)
+    let retry = FreshProcessRetryingTextRecognition(inProcess: InProcess(error: purged), freshProcess: fresh,
+                                                    sleep: { _ in
+                                                        while started.all.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+                                                    }, log: { _ in })
+    do throws(TextRecognitionError) {
+        _ = try await retry.recogniseLines(image)
+        Issue.record("the limit must win")
+    } catch { #expect(error == purged) }
+    #expect(cancelled.all == ["cancelled"], "worker cancellation must precede the returned outcome")
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107CallerCancelCancelsWorkerBeforeReturning() async {
+    let started = Calls(), cancelled = Calls()
+    let fresh = CancellationObservedFresh(started: started, cancelled: cancelled)
+    let retry = retrying(InProcess(error: purged), fresh)
+    let run = Task { () throws(TextRecognitionError) -> [TextRecognitionLine] in try await retry.recogniseLines(image) }
+    guard await waitFor({ !started.all.isEmpty }) else { return }
+    run.cancel()
+    let result = await run.result
+    switch result {
+    case .success: Issue.record("a cancelled request returned lines")
+    case .failure(let error): #expect(error as? TextRecognitionError == .cancelled)
+    }
+    #expect(cancelled.all == ["cancelled"], "worker cancellation must precede the returned outcome")
 }
 
 @Test(.timeLimit(.minutes(2)))
