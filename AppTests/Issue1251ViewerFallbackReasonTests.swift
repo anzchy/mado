@@ -274,7 +274,12 @@ func issue1251PanelHeaderFitsAtEveryReasonSwitchWidth() throws {
                 #expect(panel.copyButton.frame.height == 26)
                 #expect(panel.recogniseTableButton.frame.height == 26)
                 #expect(panel.frame.maxX <= overlay.bounds.maxX)
-                #expect(panel.frame.height == CGFloat(242 + (stackedHeader ? 78 : 26) + (stackedFooter ? 32 : 0)))
+                let headerBottom = [panel.titleLabel, panel.engineTag, panel.reasonLabel, panel.closeButton]
+                    .map(\.frame.minY).min()!
+                #expect(headerBottom - panel.scrollView.frame.maxY == 8,
+                        "header/editor gap: \(locale) \(reasonKey) \(width)")
+                #expect(panel.frame.height == 242 + panel.closeButton.frame.minY - headerBottom +
+                        (stackedFooter ? 32 : 0))
                 #expect(noReason.frame.height == (stackedFooter ? 300 : 242))
                 #expect(panel.scrollView.frame.minY - panel.footerLabel.frame.maxY ==
                         noReason.scrollView.frame.minY - noReason.footerLabel.frame.maxY,
