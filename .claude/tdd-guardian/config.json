@@ -780,6 +780,15 @@
       "timeoutMs": 120000
     },
     {
+      "name": "ci-watchdog-outcome-node",
+      "description": "Manual #1263 WI-2 receipts: the test watchdog's one outcome line (tests failed / passed + coverage merge failed / incomplete) and the shared #1258 summary rule (test-watchdog.test.mjs, unit-lane.test.mjs).",
+      "command": "node scripts/tdd/node-lane.mjs scripts/ci/test-watchdog.test.mjs scripts/tdd/unit-lane.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": ["manual"],
+      "coverage": "none",
+      "timeoutMs": 300000
+    },
+    {
       "name": "device-toolchain-py",
       "description": "Manual #1119 C receipts: device.py build runs app-inputs-hash.mjs --verify-host before any compile and records the checked xcodegen (toolchain_pin_test.py).",
       "command": "python3 scripts/device/tests/toolchain_pin_test.py",

@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { budgetMs, captureDiagnostics, exitStatus, parseArgs, processTree, sampleTargets, TIMEOUT_STATUS, watch }
-  from './test-watchdog.mjs';
+import { budgetMs, captureDiagnostics, exitStatus, outcome, parseArgs, processTree, sampleTargets, TIMEOUT_STATUS,
+  watch } from './test-watchdog.mjs';
+import { lastSummary, noTestsReason } from './swift-test-summary.mjs';
 
 const script = fileURLToPath(new URL('./test-watchdog.mjs', import.meta.url));
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-'));
@@ -223,6 +224,8 @@ test('a hung command is sampled, recorded and killed with 124', { skip: realHang
   assert.match(run.stderr, /spindump disabled/);
   assert.match(run.stderr, /sending TERM/);
   assert.match(run.stderr, /sending KILL/);
+  // #1263 W-I1: the outcome line comes right before the exit line.
+  assert.match(run.stderr, /^watchdog: outcome: incomplete: the deadline passed \(exit 124\)\nwatchdog: exit 124 \(timed out\)$/m);
   const stacks = fs.readdirSync(path.join(out, 'stacks'));
   const ps = fs.readFileSync(path.join(out, 'stacks', 'ps.txt'), 'utf8');
   assert.match(ps, /%CPU RSS/);
@@ -262,4 +265,223 @@ test('a helper orphaned by a leader that exited normally is found by the snapsho
   assert.ok(fs.readdirSync(path.join(out, 'stacks')).includes(`sample-${pid}.txt`), run.stderr);
   assert.match(fs.readFileSync(path.join(out, 'stacks', 'ps.txt'), 'utf8'), /orphan-391/);
   assert.equal(alive(pid), false, 'the orphaned helper does not survive the watchdog');
+});
+
+// MARK: - #1263: one outcome line per run (matrix .claude/tdd-guardian/tests-20261227-i1263.md, W-* and T-1)
+
+// Verbatim from CI run 52078947033 (package-macui-tests-logs/test.log lines 30236, 30238, 32463-32467, 32472, 32632)
+// and from fixtures in the repo (scripts/ci/fixtures/app-a1.txt:447, scripts/tdd/fixtures/xctest-partial-crash.txt:17
+// and :24, scripts/tdd/fixtures/xctest-two-assertions.txt:20). MERGE is the llvm-profdata error as SwiftPM printed it,
+// spliced into a progress line.
+const X0a = "\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds";
+const X0b = "\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.032) seconds";
+const P0 = "◇ Test case passing 2 arguments source → .preview, folder → false to i444ReturnToGridToolEnabledIffCanReturnAndPressReturns(source:folder:) started.";
+const MERGE = "◇ Test case passing 2 arguments source → .preview, folder → true to i444ReturnToGridToolEnabledIffCanReturnAnderror: terminated(1): /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/llvm-profdata merge -sparse /Users/runner/work/mado/mado/Packages/MadoKit/.build-coverage-atomic/arm64-apple-macosx/debug/codecov/XCTest17158899492912484905_0.14759.profraw /Users/runner/work/mado/mado/Packages/MadoKit/.build-coverage-atomic/arm64-apple-macosx/debug/codecov/XCTest17158899492912484905_0.14826.profraw '/Users/runner/work/mado/mado/Packages/MadoKit/.build-coverage-atomic/arm64-apple-macosx/debug/codecov/Swift Testing17158899492912484905_0.22685.profraw' '/Users/runner/work/mado/mado/Packages/MadoKit/.build-coverage-atomic/arm64-apple-macosx/debug/codecov/Swift Testing17158899492912484905_0.17420.profraw' '/Users/runner/work/mado/mado/Packages/MadoKit/.build-coverage-atomic/arm64-apple-macosx/debug/codecov/Swift Testing17158899492912484905_0.15951.profraw' '/Users/runner/work/mado/mado/Packages/MadoKit/.build-coverage-atomic/arm64-apple-macosx/debug/codecov/Swift Testing17158899492912484905_0.14832.profraw' -o /Users/runner/work/mado/mado/Packages/MadoKit/.build-coverage-atomic/arm64-apple-macosx/debug/codecov/default.profdata output:";
+const WARN = "    warning: /Users/runner/work/mado/mado/Packages/MadoKit/.build-coverage-atomic/arm64-apple-macosx/debug/codecov/Swift Testing17158899492912484905_0.15951.profraw: invalid instrumentation profile data (file header is corrupt)";
+const NOMERGE = "    error: no profile can be merged";
+const TAIL = "PressReturns(source:folder:) started.";
+const P1 = "✔ Test i444ReturnToGridToolEnabledIffCanReturnAndPressReturns(source:folder:) with 8 test cases passed after 0.241 seconds.";
+const PASS = "✔ Test run with 954 tests in 26 suites passed after 328.570 seconds.";
+const FAIL = "✘ Test run with 187 tests in 2 suites failed after 244.025 seconds with 1 issue.";
+const XFAIL1 = "\t Executed 1 test, with 1 failure (0 unexpected) in 0.030 (0.031) seconds";
+const XFAIL2 = "\t Executed 1 test, with 2 failures (0 unexpected) in 0.097 (0.097) seconds";
+const ZERO = "✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.";
+// Derived, not verbatim: a second damaged profile the merge line really names, and a cut-off summary.
+const WARN2 = WARN.replace('0.15951', '0.17420');
+const CUT = PASS.slice(0, -1);
+const BLOCK = [MERGE, WARN, NOMERGE, TAIL];
+const REAL = [X0a, X0b, P0, ...BLOCK, P1, PASS].join('\n') + '\n';
+const DAMAGED = 'Swift Testing17158899492912484905_0.15951.profraw';
+const join = lines => lines.length ? lines.join('\n') + '\n' : '';
+const START = { code: 127, error: Error('spawn x ENOENT') };
+
+// W-U1: one row per outcome, and the edges between neighbouring rows.
+const ROWS = [
+  ['u1', REAL, { code: 1 }, `tests passed, coverage merge failed (exit 1): ${DAMAGED}`],
+  ['u2', join([X0a, X0b, P0, P1, PASS]), { code: 0 }, 'tests passed (exit 0)'],
+  ['u3', REAL, { code: 0 }, 'tests passed (exit 0)'],
+  ['u4', join([P0, P1, PASS]), { code: 70 }, 'tests passed, then the command failed (exit 70)'],
+  ['u5', join([P0, WARN, P1, PASS]), { code: 1 }, 'tests passed, then the command failed (exit 1)'],
+  ['u6', join([P0, MERGE, NOMERGE, TAIL, PASS]), { code: 1 }, 'tests passed, coverage merge failed (exit 1)'],
+  ['u7', join([MERGE, WARN, WARN2, WARN, NOMERGE, TAIL, PASS]), { code: 1 },
+    `tests passed, coverage merge failed (exit 1): ${DAMAGED}, Swift Testing17158899492912484905_0.17420.profraw`],
+  ['u8', join([P0, ...BLOCK, FAIL]), { code: 1 }, 'tests failed (exit 1)'],
+  ['u9', join([XFAIL1, ZERO]), { code: 1 }, 'tests failed (exit 1)'],
+  ['u10', join([XFAIL2, PASS]), { code: 0 }, 'tests failed (exit 0)'],
+  ['u11', join([FAIL, PASS]), { code: 0 }, 'tests passed (exit 0)'],
+  ['u12', join([PASS, FAIL]), { code: 0 }, 'tests failed (exit 0)'],
+  ['u13', join([P0, ...BLOCK]), { code: 1 }, 'incomplete: no completed Swift Testing summary in its log (exit 1)'],
+  ['u14', '', { code: 0 }, 'incomplete: no completed Swift Testing summary in its log (exit 0)'],
+  ['u15', join([ZERO]), { code: 0 }, 'incomplete: its Swift Testing summary counts 0 tests (exit 0)'],
+  ['u16', join([P0, CUT]), { code: 0 },
+    `incomplete: its last Swift Testing summary is not a complete passing one: ${CUT} (exit 0)`],
+  ['u17', REAL, { timedOut: true, code: null, signal: 'SIGTERM' }, 'incomplete: the deadline passed (exit 124)'],
+  ['u18', REAL, { code: null, signal: 'SIGKILL' }, 'incomplete: ended by SIGKILL (exit 137)'],
+  ['u19', join([FAIL]), { code: null, signal: 'SIGQUIT' }, 'incomplete: ended by SIGQUIT (exit 131)'],
+  ['u20', '', START, 'incomplete: the command did not start (exit 127)'],
+  ['u21', [P0, P1, PASS].join('\r\n') + '\r\n', { code: 0 }, 'tests passed (exit 0)'],
+];
+
+test('#1263 W-U1: outcome names each way a run can end', () => {
+  for (const [row, log, input, want] of ROWS) assert.equal(outcome({ log, ...input }), want, row);
+});
+
+test('#1263 W-P1: the first matching row wins over the whole domain, and (exit N) is the watchdog status', () => {
+  const terminations = [
+    ...[0, 1, 70].map(code => ({ kind: 'normal', input: { code } })),
+    { kind: 'timeout', input: { timedOut: true, signal: 'SIGTERM', code: null } },
+    { kind: 'signal', input: { signal: 'SIGKILL', code: null } },
+    { kind: 'signal', input: { signal: 'SIGTERM', code: 0 } }, // a signal the watchdog received, merged in
+    { kind: 'start', input: START },
+  ];
+  const summaries = { PASS, FAIL, CUT, ZERO, none: null };
+  let cases = 0;
+  for (const { kind, input } of terminations) for (const [name, summary] of Object.entries(summaries))
+    for (const xfail of [false, true]) for (const merge of [false, true]) {
+      const log = join([X0a, P0, ...(xfail ? [XFAIL1] : []), ...(merge ? BLOCK : []), P1, ...(summary ? [summary] : [])]);
+      const status = exitStatus(input);
+      // The precedence list as data: [applies, prefix].
+      const table = [
+        [kind === 'timeout', 'incomplete: the deadline passed'],
+        [kind === 'signal', 'incomplete: ended by '],
+        [kind === 'start', 'incomplete: the command did not start'],
+        [name === 'FAIL' || xfail, 'tests failed'],
+        [name !== 'PASS', 'incomplete: '],
+        [status === 0, 'tests passed ('],
+        [merge, 'tests passed, coverage merge failed'],
+        [true, 'tests passed, then the command failed'],
+      ];
+      const prefix = table.find(([applies]) => applies)[1];
+      const out = outcome({ log, ...input });
+      const label = JSON.stringify({ input, name, xfail, merge });
+      assert.ok(out.startsWith(prefix), `${label}: ${out}`);
+      const exit = /\(exit (\d+)\)(: .*)?$/.exec(out);
+      assert.ok(exit, `${label}: ${out}`);
+      assert.equal(Number(exit[1]), status, label);
+      cases += 1;
+    }
+  assert.equal(cases, 7 * 5 * 2 * 2);
+});
+
+test('#1263 W-P2: termination ignores the log; a merge block or a failed last summary moves only the right rows', () => {
+  const logs = ROWS.filter(([row]) => !['u17', 'u18', 'u19', 'u20'].includes(row));
+  for (const t of [{ timedOut: true, signal: 'SIGTERM', code: null }, { signal: 'SIGKILL', code: null }, START]) {
+    const seen = new Set(logs.map(([, log]) => outcome({ log, ...t })));
+    assert.equal(seen.size, 1, `${JSON.stringify(t)}: ${[...seen]}`);
+  }
+  for (const [row, log, input] of logs) {
+    const own = outcome({ log, ...input });
+    const lines = log.replace(/\n$/, '').split('\n');
+    for (let i = 0; i <= lines.length; i += 1) {
+      const inserted = join([...lines.slice(0, i), ...BLOCK, ...lines.slice(i)]);
+      const want = own.startsWith('tests passed, then the command failed')
+        ? `tests passed, coverage merge failed (exit ${input.code}): ${DAMAGED}` : own;
+      assert.equal(outcome({ log: inserted, ...input }), want, `${row} block at ${i}`);
+    }
+    assert.equal(outcome({ log: log + FAIL + '\n', ...input }), `tests failed (exit ${input.code})`, `${row} + FAIL`);
+  }
+});
+
+test('#1263 T-1: the shared summary rule on real lines', () => {
+  const rows = [
+    ['a', [PASS], PASS, null],
+    ['b', [], undefined, 'no completed Swift Testing summary in its log'],
+    ['c', [ZERO], ZERO, 'its Swift Testing summary counts 0 tests'],
+    ['d', [FAIL], FAIL, `its last Swift Testing summary is not a complete passing one: ${FAIL}`],
+    ['e', [PASS + '\r'], PASS, null],
+    ['f', [FAIL, PASS, "Test Suite 'Selected tests' passed at 2026-12-27 08:15:37.606."], PASS, null],
+  ];
+  for (const [row, lines, last, reason] of rows) {
+    assert.equal(lastSummary(lines), last, row);
+    assert.equal(noTestsReason(lines), reason, row);
+  }
+});
+
+// W-E*: the real watchdog around a node command that writes the fixture in one write, then exits or signals itself.
+const fake = (out, text, code, then = `process.exit(Number(process.env.I1263_CODE))`) =>
+  spawnSync(process.execPath, [script, '--no-spindump', '--out', out, '--timeout-seconds', '30', '--',
+    process.execPath, '-e', `process.stdout.write(process.env.I1263_FIXTURE, () => ${then})`],
+  { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, I1263_FIXTURE: text, I1263_CODE: String(code) } });
+const watchdogLines = r => r.stderr.split('\n').filter(l => l.startsWith('watchdog: '));
+const endsWith = (r, text, status, label) => {
+  const lines = watchdogLines(r);
+  assert.deepEqual(lines.slice(-2), [`watchdog: outcome: ${text}`, `watchdog: exit ${status}`], label);
+  assert.equal(lines.filter(l => l.startsWith('watchdog: outcome:')).length, 1, label);
+};
+
+test('#1263 W-E1: the real merge failure is named, and the job stays red', () => {
+  const out = tempDir();
+  const r = fake(out, REAL, 1);
+  assert.equal(r.status, 1, r.stderr);
+  endsWith(r, `tests passed, coverage merge failed (exit 1): ${DAMAGED}`, 1);
+  assert.equal(fs.readFileSync(path.join(out, 'test.log'), 'utf8'), REAL, 'test.log is the command output, unchanged');
+});
+
+test('#1263 W-E2..E5: passed, failed, killed and not started each get their own line', () => {
+  const passed = fake(tempDir(), join([X0a, X0b, P0, P1, PASS]), 0);
+  assert.equal(passed.status, 0, passed.stderr);
+  endsWith(passed, 'tests passed (exit 0)', 0, 'passed');
+  const failed = fake(tempDir(), join([P0, ...BLOCK, FAIL]), 1);
+  assert.equal(failed.status, 1, failed.stderr);
+  endsWith(failed, 'tests failed (exit 1)', 1, 'failed');
+  const killed = fake(tempDir(), REAL, 0, `process.kill(process.pid, 'SIGKILL')`);
+  assert.equal(killed.status, 137, killed.stderr);
+  endsWith(killed, 'incomplete: ended by SIGKILL (exit 137)', 137, 'killed');
+  const missing = watchdog(['--out', tempDir(), '--timeout-seconds', '5'], ['no-such-command-1263']);
+  assert.equal(missing.status, 127);
+  assert.match(missing.stderr, /cannot start/);
+  endsWith(missing, 'incomplete: the command did not start (exit 127)', 127, 'did not start');
+});
+
+test('#1263 W-E6, W-E8: the whole log is read, after it is complete', () => {
+  const big = (P0 + '\n').repeat(30_000) + REAL;
+  const out = tempDir();
+  const tail = fake(out, big, 1);
+  assert.equal(tail.status, 1, tail.stderr);
+  endsWith(tail, `tests passed, coverage merge failed (exit 1): ${DAMAGED}`, 1, 'large log');
+  assert.equal(fs.statSync(path.join(out, 'test.log')).size, Buffer.byteLength(big));
+  const early = fake(tempDir(), XFAIL1 + '\n' + (P0 + '\n').repeat(30_000) + PASS + '\n', 0);
+  assert.equal(early.status, 0, early.stderr);
+  endsWith(early, 'tests failed (exit 0)', 0, 'an early XCTest failure');
+});
+
+test('#1263 W-E7: the status never depends on what the command printed', () => {
+  const fixtures = { REAL, passed: join([X0a, X0b, P0, P1, PASS]), failed: join([P0, ...BLOCK, FAIL]), empty: '' };
+  for (const code of [0, 1, 3, 70]) for (const [name, text] of Object.entries(fixtures)) {
+    const r = fake(tempDir(), text, code);
+    assert.equal(r.status, code, `${name} ${code}: ${r.stderr}`);
+    const lines = watchdogLines(r);
+    assert.equal(lines.at(-1), `watchdog: exit ${code}`, `${name} ${code}`);
+    assert.match(lines.at(-2), new RegExp(`^watchdog: outcome: .*\\(exit ${code}\\)(: .*)?$`), `${name} ${code}`);
+    assert.equal(lines.filter(l => l.startsWith('watchdog: outcome:')).length, 1, `${name} ${code}`);
+  }
+});
+
+// W-I*: in process, with ps failing so only the command's own group is ever signalled.
+const psFailing = (cmd, args, options) => fakeRun({ cost: 0, psFails: true }).run(cmd, args, options);
+
+test('#1263 W-I1: a timed-out run is incomplete even when its log holds a passing summary', async () => {
+  const out = tempDir(), lines = [];
+  const command = ['-e', `process.stdout.write(${JSON.stringify(join([P0, P1, PASS]))}); setInterval(() => {}, 1e6)`];
+  const status = await watch(parseArgs(['--out', out, '--timeout-seconds', '1', '--sample-seconds', '1',
+    '--grace-seconds', '1', '--no-spindump', '--', process.execPath, ...command], {}),
+  { log: line => lines.push(line), run: psFailing });
+  assert.equal(status, TIMEOUT_STATUS);
+  assert.deepEqual(lines.slice(-2), ['watchdog: outcome: incomplete: the deadline passed (exit 124)',
+    'watchdog: exit 124 (timed out)']);
+});
+
+test('#1263 W-I2: a run the watchdog was told to stop is incomplete, whatever the command exited with', async () => {
+  const out = tempDir(), lines = [];
+  const command = ['-e', `process.on('SIGTERM', () => process.exit(0)); ` +
+    `process.stdout.write(${JSON.stringify(join([P0, P1, PASS]))}); setInterval(() => {}, 1e6)`];
+  const running = watch(parseArgs(['--out', out, '--timeout-seconds', '30', '--grace-seconds', '1', '--no-spindump',
+    '--', process.execPath, ...command], {}), { log: line => lines.push(line), run: psFailing });
+  const logFile = path.join(out, 'test.log'), until = Date.now() + 10_000;
+  while (!(fs.existsSync(logFile) && fs.readFileSync(logFile, 'utf8').includes(PASS)) && Date.now() < until)
+    await new Promise(resolve => setTimeout(resolve, 25));
+  process.emit('SIGTERM');
+  const status = await running;
+  assert.equal(status, 128 + os.constants.signals.SIGTERM);
+  assert.deepEqual(lines.slice(-2), ['watchdog: outcome: incomplete: ended by SIGTERM (exit 143)', 'watchdog: exit 143']);
 });
