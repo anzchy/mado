@@ -8,6 +8,8 @@ import MadoInfrastructure
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let availability = UserDefaultsCaptureCloudAvailability(defaults: defaults)
+    #expect(UserDefaultsCaptureCloudAvailability.shared(defaults: defaults)?.mayUseCloud() == false)
+    #expect(UserDefaultsCaptureCloudAvailability.shared(defaults: nil) == nil)
     #expect(!availability.mayUseCloud())
     availability.setMayUseCloud(true)
     #expect(availability.mayUseCloud())

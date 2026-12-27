@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import MadoApplication
 import MadoInfrastructure
+import Darwin
 
 private final class LockedLogLines: @unchecked Sendable {
     private let lock = NSLock()
@@ -170,4 +171,47 @@ private final class LockedLogLines: @unchecked Sendable {
     try JSONSerialization.data(withJSONObject: object).write(to: url)
     #expect(store.takeReply(nonce: nonce, now: now, continuousTime: 100) == nil)
     #expect(try Data(contentsOf: url).isEmpty)
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffCoversReplyClassesAndLaunchClock() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
+    let store = try #require(FileCaptureTextHandoff.shared(container: directory))
+    #expect(FileCaptureTextHandoff.shared(container: nil) == nil)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    #expect(CaptureTextHandoff.isHandoffLaunch(["Mado", CaptureTextHandoff.launchArgument]))
+    #expect(!CaptureTextHandoff.isHandoffLaunch(["Mado"]))
+    let first = CaptureContinuousClock.seconds()
+    #expect(CaptureContinuousClock.seconds() >= first)
+    for outcome in [CaptureTextReplyOutcome.refused, .failure(.quota), .failure(.auth),
+                    .failure(.offline), .failure(.timeout), .failure(.failure)] {
+        let nonce = UUID()
+        let reply = CaptureTextReply(nonce: nonce, createdAt: now, deadline: 110, outcome: outcome)
+        #expect(store.writeReply(reply, now: now, continuousTime: 100))
+        #expect(store.takeReply(nonce: nonce, now: now, continuousTime: 100) == reply)
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffRejectsMalformedFailuresAndSweepsEveryAge() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let nonce = UUID()
+    let reply = CaptureTextReply(nonce: nonce, createdAt: now, deadline: 110, outcome: .failure(.quota))
+    let url = directory.appendingPathComponent(FileCaptureTextHandoff.replyFileName)
+    #expect(store.writeReply(reply, now: now, continuousTime: 100))
+    var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    object["failure"] = "unknown"
+    try JSONSerialization.data(withJSONObject: object).write(to: url)
+    #expect(store.takeReply(nonce: nonce, now: now, continuousTime: 100) == nil)
+    for age in [0.0, -1.0, 61.0] {
+        #expect(store.writeReply(reply, now: now, continuousTime: 100))
+        object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        object["createdAt"] = now.addingTimeInterval(-age).timeIntervalSinceReferenceDate
+        try JSONSerialization.data(withJSONObject: object).write(to: url)
+        store.sweep(now: now)
+        #expect(try Data(contentsOf: url).isEmpty == (age != 0))
+    }
+    store.withdraw(nonce, now: now)
+    store.sweep(now: now.addingTimeInterval(61))
+    #expect(!store.isWithdrawn(nonce))
 }

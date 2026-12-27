@@ -17,8 +17,9 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
     public init(directory: URL, log: @escaping @Sendable (String) -> Void = FileCaptureTextHandoff.systemLog) {
         self.directory = directory; self.log = log
     }
-    public static func shared(fileManager: FileManager = .default) -> FileCaptureTextHandoff? {
-        fileManager.containerURL(forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID)
+    public static func shared(container: URL? = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID)) -> FileCaptureTextHandoff? {
+        container
             .map { FileCaptureTextHandoff(directory: $0) }
     }
     private var request: LockedCaptureFile { file(Self.requestFileName, Self.requestLockFileName) }
