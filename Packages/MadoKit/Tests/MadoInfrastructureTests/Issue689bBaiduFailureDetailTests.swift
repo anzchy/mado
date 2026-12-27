@@ -113,7 +113,7 @@ func issue689bTransportFailuresReportOnlyTheirCode() async throws {
     #expect(tokenThrown == .cloudOffline)
     #expect(tokenDetails == [CloudFailureDetail(stage: .token, transportError: "URLError -1009")])
     let (ocrThrown, ocrDetails) = try await run([token, .failure(timedOut)])
-    #expect(ocrThrown == .cloudOffline)
+    #expect(ocrThrown == .cloudTimeout)
     #expect(ocrDetails == [CloudFailureDetail(stage: .recognition, transportError: "URLError -1001")])
     // #890: the transport returns a redirect unfollowed; the provider logs it exactly as the old thrown refusal.
     let (refusedThrown, refusedDetails) = try await run([token, reply("<a href=x>moved</a>", status: 302)])

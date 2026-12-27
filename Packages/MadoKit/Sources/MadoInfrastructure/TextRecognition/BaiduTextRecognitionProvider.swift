@@ -221,7 +221,7 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
             case .cannotConnectToHost, .cannotFindHost, .timedOut, .dnsLookupFailed: .baiduUnreachable
             default: nil
             }
-            return Failure(.cloudOffline, CloudFailureDetail(stage: stage,
+            return Failure(urlError.code == .timedOut ? .cloudTimeout : .cloudOffline, CloudFailureDetail(stage: stage,
                 transportError: "URLError \(urlError.code.rawValue)"), testResult: testResult)
         }
         if let refusal = error as? URLSessionHTTPTransport.Refusal {

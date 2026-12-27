@@ -29,6 +29,19 @@ private let baiduKeys = CloudCredentials(apiKey: "api+key", secretKey: "secret k
 private let tokenJSON = json(#"{"access_token":"TOKEN","expires_in":120}"#)
 private let wordsJSON = json(#"{"words_result":[{"words":"first"},{"words":"第二行"}]}"#)
 
+@Test(.timeLimit(.minutes(2)))
+func issue1251TimeoutAtTokenAndRecognitionIsDistinctFromOffline() async throws {
+    for responses in [
+        [Result<HTTPResponse, URLError>.failure(URLError(.timedOut))],
+        [tokenJSON, .failure(URLError(.timedOut))]
+    ] {
+        let provider = BaiduTextRecognitionProvider(transport: StubHTTP(responses))
+        await #expect(throws: TextRecognitionError.cloudTimeout) {
+            try await provider.recognise(testImage(), credentials: baiduKeys)
+        }
+    }
+}
+
 private func testImage(width: Int = 20, height: Int = 20) throws -> Data {
     let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     let image = try #require(context.makeImage())
