@@ -18,6 +18,7 @@ public enum TextRecognitionError: Error, Equatable, Sendable {
     case cloudAuth
     case cloudQuota
     case cloudOffline
+    case cloudTimeout
     case cloudFailure
     case cloudImageTooLarge
 }
@@ -44,7 +45,7 @@ public struct CloudCredentials: Sendable, Equatable, CustomStringConvertible, Cu
 public protocol CloudCredentialStore: Sendable {
     func credentials() async -> CloudCredentials?
 }
-public enum CloudFallbackReason: Sendable, Equatable { case auth, quota, offline, failure }
+public enum CloudFallbackReason: Sendable, Equatable { case auth, quota, offline, timeout, failure }
 
 public struct TextRecognitionResult: Sendable {
     public let text: String

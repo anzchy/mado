@@ -27,6 +27,7 @@ extension CloudFallbackReason {
         case .auth: "auth"
         case .quota: "quota"
         case .offline: "offline"
+        case .timeout: "timeout"
         case .failure: "failure"
         }
     }
@@ -41,6 +42,7 @@ extension TextRecognitionError {
         case .cloudAuth: "cloudAuth"
         case .cloudQuota: "cloudQuota"
         case .cloudOffline: "cloudOffline"
+        case .cloudTimeout: "cloudTimeout"
         case .cloudFailure: "cloudFailure"
         case .cloudImageTooLarge: "cloudImageTooLarge"
         }

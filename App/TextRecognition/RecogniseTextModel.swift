@@ -30,6 +30,7 @@ final class RecogniseTextModel {
     private(set) var notice: RecogniseTextNotice?
     private(set) var panelText: String?
     private(set) var engine: TextRecognitionEngine?
+    private(set) var fallbackReason: CloudFallbackReason?
     private(set) var copiedConfirmation = false
     private(set) var isRunning = false
     private var recognisedText: String?

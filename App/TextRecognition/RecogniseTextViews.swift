@@ -1,7 +1,17 @@
 import AppKit
+import MadoApplication
 import MadoMacUI
 
 enum RecogniseTextNoticeKind { case success, warning }
+
+enum RecogniseTextEngineLabel {
+    static func text(engine: TextRecognitionEngine, reason: CloudFallbackReason?) -> String {
+        switch engine {
+        case .onDevice: String(localized: "On-device Recognition")
+        case .cloud: String(localized: "Baidu Cloud Recognition")
+        }
+    }
+}
 
 /// The 86% panel tint and shadow are native layers over a platform blur.
 @MainActor private func floatSurface(_ view: NSView, radius: CGFloat) {
