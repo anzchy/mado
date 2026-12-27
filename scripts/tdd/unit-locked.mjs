@@ -5,6 +5,7 @@
 // part's shard, and evaluates both shards at the end.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { coverageAtomicSwiftArgs, coverageAtomicScratchPath } from '../ci/coverage-atomic.mjs';
@@ -69,6 +70,8 @@ if (args.length !== 10 || args[0] !== '--out' || args[2] !== '--timeout-seconds'
   const run = (script, params) => {
     const result = spawnSync(process.execPath, [script, ...params], { cwd: root, env: process.env, stdio: 'inherit' });
     if (result.error) process.stderr.write(`unit-locked: ${result.error.message}\n`);
+    // #1258 fix1 M1: a child killed by a signal is 128+signal (it stops the run), not an ordinary failure.
+    if (result.status === null && result.signal) return 128 + (os.constants.signals[result.signal] ?? 0);
     return result.status ?? 1;
   };
   const say = line => process.stdout.write(`unit-lane: ${line}\n`);
