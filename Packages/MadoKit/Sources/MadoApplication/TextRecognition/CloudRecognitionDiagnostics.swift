@@ -4,6 +4,15 @@ import Foundation
 /// checks them (switch, consent, network, keys).
 public enum CloudSkipReason: String, Sendable, Equatable { case disabled, consentNotGiven, offline, noKeys }
 
+extension CloudSkipReason {
+    var fallbackReason: CloudFallbackReason? {
+        switch self {
+        case .offline: .offline
+        case .disabled, .consentNotGiven, .noKeys: nil
+        }
+    }
+}
+
 /// What one explicit Recognise Text did about Cloud Recognition (#689b dev1). The App logs it, so a silent fallback
 /// on a device names its reason. It never carries the keys, the token or the image.
 public enum CloudRecognitionOutcome: Sendable, Equatable {

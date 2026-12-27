@@ -137,6 +137,7 @@ public struct TextRecognitionService: Sendable {
                     case .cloudAuth: .auth
                     case .cloudQuota: .quota
                     case .cloudOffline: .offline
+                    case .cloudTimeout: .timeout
                     default: .failure
                     }
                     let text = try await onDevice.recognise(image)
@@ -149,11 +150,18 @@ public struct TextRecognitionService: Sendable {
         let text = try await onDevice.recognise(image)
         if Task.isCancelled { throw TextRecognitionError.cancelled }
         if let outcome { report?(outcome) }
+        let fallbackReason: CloudFallbackReason?
+        if case .skipped(let skip)? = outcome {
+            fallbackReason = skip.fallbackReason
+        } else {
+            fallbackReason = nil
+        }
         return TextRecognitionResult(
             text: text,
             characterCount: text.count,
             engine: .onDevice,
-            isEmpty: text.isEmpty
+            isEmpty: text.isEmpty,
+            fallbackReason: fallbackReason
         )
     }
 
