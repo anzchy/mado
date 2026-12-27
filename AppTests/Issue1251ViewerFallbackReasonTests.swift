@@ -2,6 +2,56 @@ import AppKit
 import Foundation
 import Testing
 import MadoApplication
+import MadoInfrastructure
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+
+private actor I1251HTTP: HTTPTransport {
+    var replies: [HTTPResponse]
+    init(code: Int) {
+        replies = [
+            HTTPResponse(statusCode: 200, body: Data(#"{"access_token":"TOKEN","expires_in":120}"#.utf8)),
+            HTTPResponse(statusCode: 200, body: Data("{\"error_code\":\(code),\"error_msg\":\"failure\"}".utf8))
+        ]
+    }
+    func send(_ request: URLRequest, to destination: HTTPDestination) async throws -> HTTPResponse {
+        replies.removeFirst()
+    }
+}
+
+private struct I1251Device: OnDeviceTextRecognitionProviding {
+    func recognise(_ image: Data) async throws(TextRecognitionError) -> String { "local text" }
+}
+private struct I1251Options: CloudRecognitionSettings {
+    func options() async -> CloudRecognitionOptions { .init(enabled: true, consent: .granted, online: true) }
+}
+private struct I1251Credentials: CloudCredentialStore {
+    func credentials() async -> CloudCredentials? { .init(apiKey: "fake", secretKey: "fake") }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1251RawBaiduCodesReachCorrectViewerLabels() async throws {
+    let context = try #require(CGContext(data: nil, width: 20, height: 20, bitsPerComponent: 8,
+        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let image = try #require(context.makeImage())
+    let data = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, image, nil)
+    #expect(CGImageDestinationFinalize(destination))
+    for (code, label) in [
+        (6, "Baidu failed"), (17, "Baidu quota used up"), (18, "Baidu failed"),
+        (19, "Baidu quota used up"), (100, "Baidu keys not valid"),
+        (110, "Baidu keys not valid"), (111, "Baidu keys not valid"), (999, "Baidu failed")
+    ] {
+        let service = TextRecognitionService(onDevice: I1251Device(), settings: I1251Options(),
+            credentialStore: I1251Credentials(), cloud: BaiduTextRecognitionProvider(transport: I1251HTTP(code: code)))
+        let result = try await service.recognise(data as Data, intent: .explicit)
+        #expect(result.engine == .onDevice)
+        #expect(RecogniseTextEngineLabel.reason(result.fallbackReason) == label, "code \(code)")
+    }
+}
 
 @MainActor private final class I1251Board: TextPasteboardWriting {
     @discardableResult func copy(_ text: String) -> Bool { true }
@@ -187,4 +237,56 @@ func issue1251CompleteNoticeAndPanelCopyFitsWithLocalisedTitles() throws {
             }
         }
     }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1251PanelHeaderFitsAtEveryReasonSwitchWidth() throws {
+    _ = NSApplication.shared
+    for locale in ["en", "zh-Hans"] {
+        let engine = locale == "en" ? "On-device Recognition" : try i1251Chinese("On-device Recognition")
+        for reasonKey in ["Baidu quota used up", "Baidu keys not valid", "No network", "Baidu timed out", "Baidu failed"] {
+            let reason = locale == "en" ? reasonKey : try i1251Chinese(reasonKey)
+            let overlay = RecogniseTextOverlay(frame: NSRect(x: 0, y: 0, width: 420, height: 520))
+            overlay.showPanel(text: "text", engine: engine, reason: reason,
+                              onEdit: nil, onCopy: nil, onClose: nil, onRecogniseTable: {})
+            let panel = try #require(overlay.panelView)
+            let switchWidth = Int(ceil(12 + panel.engineTag.intrinsicContentSize.width + 12 + 8 +
+                (reason as NSString).size(withAttributes: [.font: try #require(panel.reasonLabel.font)]).width + 4 + 12))
+            var widths = Set([198, 200, 238, 259, 260, 261, 300, 380])
+            widths.formUnion([switchWidth - 1, switchWidth, switchWidth + 1].filter { (198...380).contains($0) })
+            for width in widths.sorted() {
+                overlay.frame.size.width = CGFloat(width + 40)
+                overlay.layoutSubtreeIfNeeded()
+                #expect(panel.frame.width == CGFloat(width))
+                #expect(panel.reasonLabel.frame.maxX <= panel.bounds.maxX - 12, "\(locale) \(reasonKey) \(width)")
+                #expect(!panel.engineTag.frame.intersects(panel.reasonLabel.frame))
+                #expect(!panel.reasonLabel.frame.intersects(panel.scrollView.frame))
+                #expect(panel.scrollView.frame.height == 150)
+                #expect(panel.copyButton.frame.height == 26)
+                #expect(panel.recogniseTableButton.frame.height == 26)
+                #expect(panel.frame.maxX <= overlay.bounds.maxX)
+            }
+        }
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1251PanelAndNoticeAccessibilityExposeEachPhraseOnce() throws {
+    _ = NSApplication.shared
+    let overlay = RecogniseTextOverlay(frame: NSRect(x: 0, y: 0, width: 420, height: 520))
+    overlay.showNotice(message: "Copied 12 characters", engine: "On-device Recognition",
+                       reason: "Baidu failed", kind: .success, onOpen: {})
+    let notice = try #require(overlay.noticeView)
+    #expect(notice.accessibilityLabel() == "Copied 12 characters · On-device Recognition · Baidu failed")
+    #expect(notice.accessibilityChildren()?.isEmpty == true)
+    overlay.showPanel(text: "text", engine: "On-device Recognition", reason: "Baidu failed",
+                      onEdit: nil, onCopy: {}, onClose: {}, onRecogniseTable: {})
+    let panel = try #require(overlay.panelView)
+    let exposed = (panel.accessibilityChildren() ?? []).compactMap { $0 as? NSView }
+    #expect(panel.accessibilityLabel() == "Recognised Text · On-device Recognition · Baidu failed")
+    #expect(!exposed.contains { $0 === panel.titleLabel || $0 === panel.engineTag || $0 === panel.reasonLabel })
+    #expect(exposed.contains { $0 === panel.scrollView })
+    #expect(exposed.contains { $0 === panel.copyButton })
+    #expect(exposed.contains { $0 === panel.recogniseTableButton })
+    #expect(exposed.contains { $0 === panel.closeButton })
 }

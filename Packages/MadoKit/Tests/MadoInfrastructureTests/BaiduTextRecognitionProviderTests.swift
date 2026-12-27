@@ -89,7 +89,7 @@ func issue689BaiduRejectsImageBeforeNetwork() async throws {
     #expect(await http.count == 0)
 }
 
-@Test(.timeLimit(.minutes(2)), arguments: [(110, TextRecognitionError.cloudAuth), (111, .cloudAuth), (17, .cloudQuota), (18, .cloudQuota), (19, .cloudQuota), (999, .cloudFailure)])
+@Test(.timeLimit(.minutes(2)), arguments: [(110, TextRecognitionError.cloudAuth), (111, .cloudAuth), (17, .cloudQuota), (18, .cloudFailure), (19, .cloudQuota), (999, .cloudFailure)])
 func issue689BaiduErrorMapping(code: Int, expected: TextRecognitionError) async throws {
     let http = StubHTTP([tokenJSON, json("{\"error_code\":\(code),\"error_msg\":\"secret key\"}")])
     let provider = BaiduTextRecognitionProvider(transport: http)
