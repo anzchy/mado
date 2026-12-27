@@ -323,11 +323,11 @@ func issue689ConsentDialogNamesBaiduTheOneImageAndTheTerms(_ locale: String) thr
     #expect(!alert.informativeText.hasPrefix(alert.messageText), "Consent body must not repeat its title in \(locale)")
     if locale == "zh-Hans" {
         #expect(alert.messageText == "要用百度识别文字吗？")
-        #expect(alert.informativeText == "只有你同意向这个服务主机上传并选择「识别文字」后，才会把你要识别的那张图片发送给百度。在图片上直接选字永远只用本机识别。上传适用百度服务条款。百度文字识别需要完成实名认证的百度账号，百度文档只列出中国大陆证件。百度保存图片的期限及在中国大陆以外能否使用，尚未确认。")
+        #expect(alert.informativeText == "只有你同意向这个服务主机上传并选择「识别文字」后，才会把你要识别的那张图片，或你在截图工具条用「识别文字」框选的区域，发送给百度。在图片上直接选字永远只用本机识别。上传适用百度服务条款。百度文字识别需要完成实名认证的百度账号，百度文档只列出中国大陆证件。百度保存图片的期限及在中国大陆以外能否使用，尚未确认。")
         #expect(alert.buttons.map(\.title) == ["同意并打开", "取消"])
     } else {
         #expect(alert.messageText == "Use Baidu to recognise text?")
-        #expect(alert.informativeText == "Only the image you ask to recognise is sent to Baidu after you agree for this service host and choose Recognise Text. Selecting text directly on an image always uses on-device recognition only. Baidu’s terms apply. Baidu text recognition needs a Baidu account with real-name verification; its documentation lists only mainland Chinese ID documents. How long Baidu keeps images and whether its service works outside mainland China are unconfirmed.")
+        #expect(alert.informativeText == "Only the image you ask to recognise, or the area you select with Recognise Text in the Capture Bar, is sent to Baidu after you agree for this service host and choose Recognise Text. Selecting text directly on an image always uses on-device recognition only. Baidu’s terms apply. Baidu text recognition needs a Baidu account with real-name verification; its documentation lists only mainland Chinese ID documents. How long Baidu keeps images and whether its service works outside mainland China are unconfirmed.")
         #expect(alert.buttons.map(\.title) == ["Agree and Turn On", "Cancel"])
     }
     #expect(alert.alertStyle == .informational)

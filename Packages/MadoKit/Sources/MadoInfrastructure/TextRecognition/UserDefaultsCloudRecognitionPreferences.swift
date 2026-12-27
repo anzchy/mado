@@ -6,6 +6,7 @@ public final class UserDefaultsCloudRecognitionPreferences: CloudRecognitionPref
     static let enabledKey = "cloudRecognition.enabled.v1"
     static let consentGrantedKey = "cloudRecognition.consentGranted.v1"
     static let consentDateKey = "cloudRecognition.consentDate.v1"
+    static let consentCapturesKey = "cloudRecognition.consentCaptures.v1"
 
     private let defaults: UserDefaults
 
@@ -21,11 +22,13 @@ public final class UserDefaultsCloudRecognitionPreferences: CloudRecognitionPref
     public func consentRecord() async -> CloudRecognitionConsentRecord? {
         guard let granted = defaults.object(forKey: Self.consentGrantedKey) as? Bool,
               let date = defaults.object(forKey: Self.consentDateKey) as? Date else { return nil }
-        return CloudRecognitionConsentRecord(granted: granted, date: date)
+        return CloudRecognitionConsentRecord(granted: granted, date: date,
+                                             includesCaptures: defaults.object(forKey: Self.consentCapturesKey) as? Bool == true)
     }
 
     public func setConsentRecord(_ record: CloudRecognitionConsentRecord) async {
         defaults.set(record.granted, forKey: Self.consentGrantedKey)
         defaults.set(record.date, forKey: Self.consentDateKey)
+        defaults.set(record.includesCaptures, forKey: Self.consentCapturesKey)
     }
 }

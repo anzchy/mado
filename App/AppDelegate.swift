@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
         _ = memoryPressure
+        Task { await CloudRecognitionAppServices.refreshCaptureAvailability() }
         #if DEBUG && PICSEE_UI_TEST_FIXTURE
         do {
             uiTestFixtureRoot = try UITestFixtureLaunch.prepare(arguments: ProcessInfo.processInfo.arguments,
@@ -120,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   openShortcuts: { [weak self] in self?.showShortcuts() })
         // #878 fix1 WI-3: launched for a table hand-off, Mado stays behind the content the user will select.
         deferredViewer = CaptureTableHandoff.isHandoffLaunch(launchArguments)
+            || CaptureTextHandoff.isHandoffLaunch(launchArguments)
         if !deferredViewer { viewer().showWindow(nil) }
         viewer().refreshRecents()
         #if DEBUG && PICSEE_UI_TEST_FIXTURE
@@ -130,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // was in before the capture helper is followed from here on, for the give-back (#973 fix2).
         FrontApps.start()
         CaptureTableReceiver.start()
+        CaptureTextReceiver.start()
         if !deferredViewer { startUpdatesOnce() }
     }
 

@@ -36,22 +36,25 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         let nonce: UUID
         let createdAt: Date
         let deadline: TimeInterval
+        let bootEpoch: Int64
         let png: Data
         init(_ request: CaptureTextRequest) {
             version = 1; nonce = request.nonce; createdAt = request.createdAt
-            deadline = request.deadline; png = request.png
+            deadline = request.deadline; bootEpoch = request.bootEpoch; png = request.png
         }
-        var request: CaptureTextRequest { CaptureTextRequest(nonce: nonce, createdAt: createdAt, deadline: deadline, png: png) }
+        var request: CaptureTextRequest { CaptureTextRequest(nonce: nonce, createdAt: createdAt, deadline: deadline,
+                                                            bootEpoch: bootEpoch, png: png) }
     }
     private struct ReplyRecord: Codable {
         let version: Int
         let nonce: UUID
         let createdAt: Date
         let deadline: TimeInterval
+        let bootEpoch: Int64
         let text: String?
         let failure: String?
         init(_ reply: CaptureTextReply) {
-            version = 1; nonce = reply.nonce; createdAt = reply.createdAt; deadline = reply.deadline
+            version = 1; nonce = reply.nonce; createdAt = reply.createdAt; deadline = reply.deadline; bootEpoch = reply.bootEpoch
             switch reply.outcome {
             case .text(let value): text = value; failure = nil
             case .failure(let reason): text = nil; failure = Self.name(reason)
@@ -66,7 +69,8 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
                 else if let reason = Self.reason(failure) { outcome = .failure(reason) }
                 else { return nil }
             } else { return nil }
-            return CaptureTextReply(nonce: nonce, createdAt: createdAt, deadline: deadline, outcome: outcome)
+            return CaptureTextReply(nonce: nonce, createdAt: createdAt, deadline: deadline,
+                                    bootEpoch: bootEpoch, outcome: outcome)
         }
         static func name(_ value: CloudFallbackReason) -> String {
             switch value { case .quota: "quota"; case .auth: "auth"; case .offline: "offline"; case .timeout: "timeout"; case .failure: "other" }
@@ -83,13 +87,13 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         return Set(object.keys) == expected
     }
     private func requestValue(_ data: Data) -> CaptureTextRequest? {
-        guard exactKeys(data, ["version", "nonce", "createdAt", "deadline", "png"]),
+        guard exactKeys(data, ["version", "nonce", "createdAt", "deadline", "bootEpoch", "png"]),
               let record = try? JSONDecoder().decode(RequestRecord.self, from: data), record.version == 1,
               !record.png.isEmpty else { return nil }
         return record.request
     }
     private func replyValue(_ data: Data) -> CaptureTextReply? {
-        let base = ["version", "nonce", "createdAt", "deadline"]
+        let base = ["version", "nonce", "createdAt", "deadline", "bootEpoch"]
         guard exactKeys(data, Set(base + ["text"])) || exactKeys(data, Set(base + ["failure"])),
               let record = try? JSONDecoder().decode(ReplyRecord.self, from: data), record.version == 1 else { return nil }
         return record.reply
@@ -119,6 +123,7 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         } ?? nil
         guard let value else { return nil }
         guard CaptureTextHandoff.isCurrent(createdAt: value.createdAt, deadline: value.deadline,
+                                           bootEpoch: value.bootEpoch,
                                            now: now, continuousTime: continuousTime), !isWithdrawn(value.nonce) else {
             log("capture text handoff outcome=dropped reason=expiredOrWithdrawn"); return nil
         }
@@ -143,6 +148,7 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
     @discardableResult public func writeReply(_ value: CaptureTextReply, now: Date,
                                                continuousTime: TimeInterval) -> Bool {
         guard prepare(), CaptureTextHandoff.isCurrent(createdAt: value.createdAt, deadline: value.deadline,
+                                                       bootEpoch: value.bootEpoch,
                                                        now: now, continuousTime: continuousTime),
               let data = try? JSONEncoder().encode(ReplyRecord(value)) else { return false }
         let wrote = request.claim { () -> Bool? in
@@ -159,6 +165,7 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
                 guard let data = reply.read(), !data.isEmpty, reply.empty(),
                       let value = replyValue(data), value.nonce == nonce,
                       CaptureTextHandoff.isCurrent(createdAt: value.createdAt, deadline: value.deadline,
+                                                   bootEpoch: value.bootEpoch,
                                                    now: now, continuousTime: continuousTime) else { return nil }
                 return value
             }

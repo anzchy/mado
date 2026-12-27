@@ -84,7 +84,22 @@ enum CloudRecognitionAppServices {
     /// #1185: Settings' Test runs on the same provider; it takes a fresh token and leaves the cached one alone. Each
     /// Settings window gets its own model, so a Test result is never kept past it or across launches.
     static var settingsModel: CloudRecognitionSettingsModel {
-        CloudRecognitionSettingsModel(preferences: preferences, keys: keys, testRunner: cloud)
+        CloudRecognitionSettingsModel(preferences: preferences, keys: keys, testRunner: cloud,
+                                      didChange: { await refreshCaptureAvailability() })
+    }
+
+    static let captureAvailability = UserDefaultsCaptureCloudAvailability.shared()
+
+    /// Only an advisory Boolean crosses to the helper. Mado checks these inputs again before upload.
+    static func refreshCaptureAvailability() async {
+        guard let captureAvailability else { return }
+        guard await preferences.isEnabled(),
+              let consent = await preferences.consentRecord(), consent.granted, consent.includesCaptures,
+              await keys.hasKeys() else {
+            captureAvailability.setMayUseCloud(false)
+            return
+        }
+        captureAvailability.setMayUseCloud(true)
     }
 
     /// #871: Table Recognition shares the global switch (`preferences`) but keeps its own per-host consent, its own

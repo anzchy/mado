@@ -35,7 +35,7 @@ func issue689SwitchTurnsOnOnlyAfterKeysAndConsent() async throws {
     #expect(await model.requestEnable() == .needsConsent)
     #expect(await preferences.enabled == false)
     #expect(await model.answerConsent(granted: true) == .enabled)
-    #expect(await preferences.record == CloudRecognitionConsentRecord(granted: true, date: consentDay))
+    #expect(await preferences.record == CloudRecognitionConsentRecord(granted: true, date: consentDay, includesCaptures: true))
     #expect(await preferences.enabled)
     #expect(await model.state() == CloudRecognitionSettingsState(isOn: true, hasKeys: true, consent: .granted, maskedAPIKey: "••••••••7890"))
     // Consent is remembered: off and on again does not ask.
@@ -62,7 +62,7 @@ func issue689ConsentCancelLeavesSwitchOffAndAsksAgain() async throws {
 func issue689ConsentWithoutKeysDoesNotTurnOn() async throws {
     let (model, preferences, _) = settingsModel()
     #expect(await model.answerConsent(granted: true) == .needsKeys)
-    #expect(await preferences.record == CloudRecognitionConsentRecord(granted: true, date: consentDay))
+    #expect(await preferences.record == CloudRecognitionConsentRecord(granted: true, date: consentDay, includesCaptures: true))
     #expect(await preferences.enabled == false)
     #expect(await model.state() == CloudRecognitionSettingsState(isOn: false, hasKeys: false, consent: .granted, maskedAPIKey: nil))
 }

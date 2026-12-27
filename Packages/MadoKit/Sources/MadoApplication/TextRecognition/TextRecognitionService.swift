@@ -133,13 +133,7 @@ public struct TextRecognitionService: Sendable {
                     return TextRecognitionResult(text: text, characterCount: text.count, engine: .cloud, isEmpty: text.isEmpty)
                 } catch {
                     if Task.isCancelled || error == .cancelled { throw TextRecognitionError.cancelled }
-                    let reason: CloudFallbackReason = switch error {
-                    case .cloudAuth: .auth
-                    case .cloudQuota: .quota
-                    case .cloudOffline: .offline
-                    case .cloudTimeout: .timeout
-                    default: .failure
-                    }
+                    let reason = CloudFallbackReason.from(error: error)
                     let text = try await onDevice.recognise(image)
                     if Task.isCancelled { throw TextRecognitionError.cancelled }
                     report?(.fallback(reason, error))

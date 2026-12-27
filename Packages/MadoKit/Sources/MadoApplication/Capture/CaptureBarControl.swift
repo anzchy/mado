@@ -21,6 +21,9 @@ public enum CaptureBarIdentity {
     public static let recordingEndedNotification = "io.github.anzchy.mado.capture.recordingEnded"
     /// Helper → Mado: 截图并识别表格 left a request in the App Group; take it (#878).
     public static let tableRequestNotification = "io.github.anzchy.mado.capture.tableRequest"
+    public static let textRequestNotification = "io.github.anzchy.mado.capture.textRequest"
+    public static let textReplyNotification = "io.github.anzchy.mado.capture.textReply"
+    public static let textWithdrawNotification = "io.github.anzchy.mado.capture.textWithdraw"
     /// Mado → helper: setup is done; start the region selection for 截图并识别表格 (#878; also Select Again).
     public static let tableSelectNotification = "io.github.anzchy.mado.capture.tableSelect"
     /// Mado → helper: Recognise Text Only on the region last sent for a table (#878).

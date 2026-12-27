@@ -130,3 +130,13 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(store.takeRequest(now: now, continuousTime: 100) == nil)
     #expect(store.takeReply(nonce: request.nonce, now: now, continuousTime: 100) == nil)
 }
+
+@Test func issue1252TextHandoffRejectsPreviousBootEvenWithPlausibleDeadline() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
+    let store = FileCaptureTextHandoff(directory: directory)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let previousBoot = CaptureTextHandoff.bootEpoch - 1
+    let request = CaptureTextRequest(createdAt: now, deadline: 105, bootEpoch: previousBoot, png: Data([1]))
+    #expect(store.writeRequest(request))
+    #expect(store.takeRequest(now: now, continuousTime: 100) == nil)
+}

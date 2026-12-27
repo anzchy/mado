@@ -31,6 +31,15 @@ public enum CloudRecognitionOutcome: Sendable, Equatable {
 }
 
 extension CloudFallbackReason {
+    public static func from(error: TextRecognitionError) -> CloudFallbackReason {
+        switch error {
+        case .cloudAuth: .auth
+        case .cloudQuota: .quota
+        case .cloudOffline: .offline
+        case .cloudTimeout: .timeout
+        default: .failure
+        }
+    }
     var name: String {
         switch self {
         case .auth: "auth"

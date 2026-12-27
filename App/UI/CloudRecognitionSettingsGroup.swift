@@ -70,7 +70,7 @@ struct CloudRecognitionSettingsEnvironment {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = localize("Use Baidu to recognise text?")
-        alert.informativeText = localize("Only the image you ask to recognise is sent to Baidu after you agree for this service host and choose Recognise Text. Selecting text directly on an image always uses on-device recognition only. Baidu’s terms apply. Baidu text recognition needs a Baidu account with real-name verification; its documentation lists only mainland Chinese ID documents. How long Baidu keeps images and whether its service works outside mainland China are unconfirmed.")
+        alert.informativeText = localize("Only the image you ask to recognise, or the area you select with Recognise Text in the Capture Bar, is sent to Baidu after you agree for this service host and choose Recognise Text. Selecting text directly on an image always uses on-device recognition only. Baidu’s terms apply. Baidu text recognition needs a Baidu account with real-name verification; its documentation lists only mainland Chinese ID documents. How long Baidu keeps images and whether its service works outside mainland China are unconfirmed.")
         alert.addButton(withTitle: localize("Agree and Turn On"))
         alert.addButton(withTitle: localize("Cancel"))
         let link = TermsLinkButton(title: localize("Baidu Terms of Service"), open: { openURL(termsURL) })

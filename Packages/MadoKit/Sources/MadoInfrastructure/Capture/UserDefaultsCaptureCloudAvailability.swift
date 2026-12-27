@@ -2,10 +2,13 @@ import Foundation
 import MadoApplication
 
 /// Advisory bit in the App Group suite. The helper never reads credentials or consent records.
-public struct UserDefaultsCaptureCloudAvailability: Sendable {
+public struct UserDefaultsCaptureCloudAvailability: @unchecked Sendable {
     public static let key = "captureText.mayUseCloud.v1"
-    public init(defaults: UserDefaults) {}
-    public static func shared() -> UserDefaultsCaptureCloudAvailability? { nil }
-    public func mayUseCloud() -> Bool { false }
-    public func setMayUseCloud(_ allowed: Bool) {}
+    private let defaults: UserDefaults
+    public init(defaults: UserDefaults) { self.defaults = defaults }
+    public static func shared() -> UserDefaultsCaptureCloudAvailability? {
+        UserDefaults(suiteName: CaptureBarIdentity.appGroupID).map(UserDefaultsCaptureCloudAvailability.init(defaults:))
+    }
+    public func mayUseCloud() -> Bool { defaults.object(forKey: Self.key) as? Bool == true }
+    public func setMayUseCloud(_ allowed: Bool) { defaults.set(allowed, forKey: Self.key) }
 }
