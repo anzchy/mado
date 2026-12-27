@@ -276,6 +276,8 @@ final class FreshProcessExchange: @unchecked Sendable {
     private var result: AttemptResult?
     private var waiting: [CheckedContinuation<AttemptResult, Never>] = []
 
+    func claim(_ id: Int32, cancel: @escaping @Sendable () -> Void) -> Bool { true }
+
     func handle(_ event: Event) {
         lock.lock()
         var settled: AttemptResult?

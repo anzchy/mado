@@ -168,6 +168,8 @@ public final class TextRecognitionServiceHost: NSObject, NSXPCListenerDelegate, 
             host.recognise(image, reply: reply)
         }
 
+        func cancel(_ token: UInt64) { }
+
         func connectionEnded() { host.ended(self) }
     }
 }

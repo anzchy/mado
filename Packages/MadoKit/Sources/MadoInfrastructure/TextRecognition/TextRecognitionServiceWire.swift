@@ -13,6 +13,7 @@ public enum TextRecognitionServiceName {
 @objc public protocol TextRecognitionServiceXPC {
     func begin(reply: @escaping @Sendable (Int32, UInt64) -> Void)
     func recognise(_ token: UInt64, image: Data, reply: @escaping @Sendable (Data) -> Void)
+    func cancel(_ token: UInt64)
 }
 
 public enum TextRecognitionServiceInterface {

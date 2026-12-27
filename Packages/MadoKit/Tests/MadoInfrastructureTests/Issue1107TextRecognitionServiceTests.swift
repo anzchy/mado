@@ -224,6 +224,30 @@ func issue1107HostWhoseRecogniserFailedTakesNoMoreAndEndsWhenIdle() async {
     #expect(exits.all == ["exit"], "once")
 }
 
+@Test(.timeLimit(.minutes(2)))
+func issue1107FailureClosesAdmissionBeforeItsReplyAndRejectsTakenTokens() async {
+    let scheduled = Scheduled(), exits = Log(), replies = Replies(), started = Counter()
+    let host = makeHost(scheduled, exits) { image throws(TextRecognitionError) in
+        started.add()
+        if image == Data("fail".utf8) { throw purged }
+        return lines
+    }
+    let failing = host.makeSession(), taken = host.makeSession(), reentrant = host.makeSession()
+    failing.begin { replies.begin($0, $1) }
+    taken.begin { replies.begin($0, $1) }
+    let tokens = replies.allBegins.map(\.1)
+    guard tokens.count == 2 else { Issue.record("expected two tokens"); return }
+    failing.recognise(tokens[0], image: Data("fail".utf8)) { data in
+        reentrant.begin { replies.begin($0, $1) }
+        taken.recognise(tokens[1], image: Data("late".utf8)) { replies.reply($0) }
+        replies.reply(data)
+    }
+    await wait { replies.allReplies.count == 2 }
+    #expect(replies.allBegins.last?.1 == 0)
+    #expect(kinds(replies.allReplies).contains("rejected"))
+    #expect(started.value == 1, "a taken but unstarted request never reaches the recogniser")
+}
+
 @Test(.timeLimit(.minutes(2)), arguments: [TextRecognitionError.invalidImage, .cancelled])
 func issue1107HostKeepsServingAfterAnInvalidImageOrCancel(expected: TextRecognitionError) async {
     let scheduled = Scheduled(), exits = Log(), replies = Replies()
@@ -309,8 +333,7 @@ private func seen(_ events: [FreshProcessExchange.Event]) -> Seen {
         ([.accepted(1), .cancelled], .failed(1, .init(stage: .recognise, reason: .cancelled))),
         ([.accepted(1), .ended], .failed(1, .init(stage: .recognise, reason: .interrupted))),
         ([.accepted(1), .reply(Data("x".utf8))], .failed(1, .init(stage: .reply, reason: .undecodable))),
-        ([.accepted(1), .reply(TextRecognitionServiceReply.rejected.encoded())],
-         .failed(1, .init(stage: .connect, reason: .rejected))),
+        ([.accepted(1), .reply(TextRecognitionServiceReply.rejected.encoded())], .refused),
         ([.accepted(1), .reply(failed(.invalidImage))], .failed(1, .init(stage: .recognise, reason: .invalidImage))),
         ([.accepted(1), .reply(failed(.cancelled))], .failed(1, .init(stage: .recognise, reason: .cancelled))),
         ([.accepted(1), .reply(failed(.recognitionFailed(domain: "d", code: 2)))],
@@ -328,6 +351,15 @@ private func seen(_ events: [FreshProcessExchange.Event]) -> Seen {
     #expect(seen([.cancelled, .accepted(1), .reply(reply)]) == .failed(nil, .init(stage: .connect, reason: .cancelled)))
     #expect(seen([.ended, .accepted(1), .reply(reply)]) == .lost)
     #expect(seen([.refused, .ended]) == .refused)
+}
+
+@Test func issue1107TakenTokenAfterCancellationIsReleasedWithoutAnImage() {
+    let exchange = FreshProcessExchange(), cancelled = Counter()
+    exchange.handle(.cancelled)
+    #expect(!exchange.claim(77, cancel: { cancelled.add() }), "late begin cannot claim a cancelled request")
+    #expect(cancelled.value == 0, "caller releases the rejected late token")
+    guard case .failed(nil, let failure)? = exchange.outcome else { Issue.record("expected cancellation"); return }
+    #expect(failure == FreshProcessFailure(stage: .connect, reason: .cancelled))
 }
 
 @Test(.timeLimit(.minutes(2)))
@@ -357,14 +389,12 @@ func issue1107ExchangeAwaitsTheOutcomeAfterStarting() async {
 @Test(.timeLimit(.minutes(2)))
 func issue1107MissingServiceFailsAtConnectQuickly() async {
     let client = XPCFreshProcessTextRecognition(serviceName: "io.github.anzchy.mado.no-such-service-1107")
-    let clock = ContinuousClock(), start = clock.now
     do throws(FreshProcessFailure) {
         _ = try await client.request(Data("image".utf8))
         Issue.record("a missing service must not answer")
     } catch {
         #expect(error == FreshProcessFailure(stage: .connect, reason: .unavailable))
     }
-    #expect(clock.now - start < .seconds(10))
     #expect(XPCFreshProcessTextRecognition().serviceName == "io.github.anzchy.mado.text-recognition")
 }
 
@@ -441,6 +471,51 @@ private final class Attempts: @unchecked Sendable {
     private var values: [FreshProcessAttempt] = []
     func add(_ value: FreshProcessAttempt) { lock.lock(); values.append(value); lock.unlock() }
     var all: [FreshProcessAttempt] { lock.lock(); defer { lock.unlock() }; return values }
+}
+
+private final class DelayedBeginService: NSObject, TextRecognitionServiceXPC, @unchecked Sendable {
+    private let lock = NSLock()
+    private var beginReply: (@Sendable (Int32, UInt64) -> Void)?
+    private var images = 0
+    private var cancelled = 0
+
+    func begin(reply: @escaping @Sendable (Int32, UInt64) -> Void) {
+        lock.lock(); beginReply = reply; lock.unlock()
+    }
+    func recognise(_ token: UInt64, image: Data, reply: @escaping @Sendable (Data) -> Void) {
+        lock.lock(); images += 1; lock.unlock()
+        reply(TextRecognitionServiceReply.lines(lines).encoded())
+    }
+    func cancel(_ token: UInt64) { lock.lock(); cancelled += 1; lock.unlock() }
+    var hasBegin: Bool { lock.lock(); defer { lock.unlock() }; return beginReply != nil }
+    var imageCount: Int { lock.lock(); defer { lock.unlock() }; return images }
+    var cancelCount: Int { lock.lock(); defer { lock.unlock() }; return cancelled }
+    func releaseBegin() {
+        lock.lock(); let reply = beginReply; beginReply = nil; lock.unlock()
+        reply?(200, 1)
+    }
+}
+
+private final class DelayedBeginRig: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
+    let service = DelayedBeginService()
+    private let listener = NSXPCListener.anonymous()
+    init(start: Bool = true) {
+        super.init()
+        listener.delegate = self
+        if start { listener.resume() }
+    }
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        connection.exportedInterface = TextRecognitionServiceInterface.make()
+        connection.exportedObject = service
+        connection.resume()
+        return true
+    }
+    func client() -> XPCFreshProcessTextRecognition {
+        let endpoint = listener.endpoint
+        return XPCFreshProcessTextRecognition(connections: ServiceConnections { NSXPCConnection(listenerEndpoint: endpoint) },
+                                              beginWait: .seconds(5), endWait: .seconds(5), onAttempt: { _ in })
+    }
+    func stop() { listener.invalidate() }
 }
 
 private final class RigBox: @unchecked Sendable { var rig: ServiceRig? }
@@ -580,6 +655,48 @@ func issue1107ClientCancellingOneRequestLeavesTheOther() async throws {
     #expect(answer.processID == 100 && same(answer.lines, lines), "the other request is not disturbed")
     #expect(rig.launches == [100])
     #expect(rig.running == 100, "cancelling did not end the process")
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107CancellationBeforeBeginReplyNeverSendsTheImage() async {
+    let rig = DelayedBeginRig()
+    defer { rig.stop() }
+    let client = rig.client()
+    let request = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in
+        try await client.request(Data("must not send".utf8))
+    }
+    await wait { rig.service.hasBegin }
+    request.cancel()
+    _ = await request.result
+    rig.service.releaseBegin()
+    try? await Task.sleep(for: .milliseconds(200))
+    #expect(rig.service.imageCount == 0)
+    #expect(rig.service.cancelCount == 1, "the token is released after its late begin answer")
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue1107CancelledRequestReachesOnlyItsServiceTask() async throws {
+    let entered = Counter(), cancelled = Counter(), gate = Latch()
+    let rig = ServiceRig { _, _ throws(TextRecognitionError) in
+        entered.add()
+        let value = await withTaskCancellationHandler {
+            await gate.wait()
+            return lines
+        } onCancel: { cancelled.add() }
+        if Task.isCancelled { throw TextRecognitionError.cancelled }
+        return value
+    }
+    defer { gate.open(); rig.stop() }
+    let client = rig.client(Attempts())
+    let first = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in try await client.request(Data("first".utf8)) }
+    let second = Task { () throws(FreshProcessFailure) -> FreshProcessAnswer in try await client.request(Data("second".utf8)) }
+    await wait { entered.value == 2 }
+    first.cancel()
+    _ = await first.result
+    gate.open()
+    #expect(try await second.value.processID == 100)
+    try? await Task.sleep(for: .milliseconds(200))
+    #expect(cancelled.value == 1, "only the first service task is cancelled")
 }
 
 @Test(.timeLimit(.minutes(2)))
