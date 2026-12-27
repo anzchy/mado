@@ -215,3 +215,21 @@ private final class LockedLogLines: @unchecked Sendable {
     store.sweep(now: now.addingTimeInterval(61))
     #expect(!store.isWithdrawn(nonce))
 }
+
+@Test(.timeLimit(.minutes(2))) func issue1252TextHandoffLockFailuresFailClosedAndClearUnclaimedRequest() throws {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let request = CaptureTextRequest(createdAt: now, deadline: 110, png: Data([1]))
+    let reply = CaptureTextReply(nonce: request.nonce, createdAt: now, deadline: 110, outcome: .text("private"))
+    let blockedRequest = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
+    try FileManager.default.createDirectory(at: blockedRequest.appendingPathComponent(FileCaptureTextHandoff.requestLockFileName), withIntermediateDirectories: true)
+    let first = FileCaptureTextHandoff(directory: blockedRequest)
+    #expect(!first.writeRequest(request))
+    #expect(first.isWithdrawn(request.nonce))
+    #expect(!first.writeReply(reply, now: now, continuousTime: 100))
+    let blockedReply = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-\(UUID())", isDirectory: true)
+    try FileManager.default.createDirectory(at: blockedReply.appendingPathComponent(FileCaptureTextHandoff.replyLockFileName), withIntermediateDirectories: true)
+    let second = FileCaptureTextHandoff(directory: blockedReply)
+    #expect(!second.writeRequest(request))
+    let requestFile = blockedReply.appendingPathComponent(FileCaptureTextHandoff.requestFileName)
+    #expect(try Data(contentsOf: requestFile).isEmpty)
+}

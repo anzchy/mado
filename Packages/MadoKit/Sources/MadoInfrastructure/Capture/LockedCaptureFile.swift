@@ -22,15 +22,13 @@ struct LockedCaptureFile {
         let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return false }
         var success = true
-        data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var offset = 0
-            while offset < raw.count {
-                let written = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
-                if written > 0 { offset += written }
-                else if written < 0 && errno == EINTR { continue }
-                else { success = false; break }
-            }
+        let bytes = (data as NSData).bytes
+        var offset = 0
+        while offset < data.count {
+            let written = Darwin.write(fd, bytes.advanced(by: offset), data.count - offset)
+            if written > 0 { offset += written }
+            else if written < 0 && errno == EINTR { continue }
+            else { success = false; break }
         }
         if close(fd) != 0 { success = false }
         if success { success = rename(temporary.path, payloadURL.path) == 0 }
