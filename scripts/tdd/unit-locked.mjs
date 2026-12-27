@@ -51,10 +51,16 @@ const lastRunLine = file => logLines(file).filter(l => /Test run with .* tests/.
 // summary of at least one test; XCTest's "Executed N tests" line is not that evidence. Otherwise the lane exits 66
 // (distinct from 65 coverage, 70 cleanup, 75 lock wait and 124 timeout) and the part's shard is not exported.
 const NO_TESTS = 66;
-const completedSummary = /^\S+ Test run with (\d+) tests? in \d+ suites? (?:passed|failed) after \d+(?:\.\d+)? seconds?\b/;
+// #1258 fix2 F1: only the last line that starts a run summary counts, and it must be a complete passing one, anchored at
+// both ends (✔ or ━, singular or plural, optional "with N known issue(s)", final full stop). A later failed or cut-off
+// summary is never rescued by an earlier good one. A test that prints a perfect copy of the summary last is out of scope.
+const summaryStart = /^(?:\S+ )?Test run with\b/;
+const passingSummary = /^[✔━] Test run with (\d+) tests? in \d+ suites? passed after \d+(?:\.\d+)? seconds?(?: with [1-9]\d* known issues?)?\.$/;
 const noTestsReason = file => {
-  const summary = logLines(file).map(line => completedSummary.exec(line)).filter(Boolean).at(-1);
-  if (!summary) return 'no completed Swift Testing summary in its log';
+  const last = logLines(file).map(line => line.replace(/\r$/, '')).filter(line => summaryStart.test(line)).at(-1);
+  if (last === undefined) return 'no completed Swift Testing summary in its log';
+  const summary = passingSummary.exec(last);
+  if (!summary) return `its last Swift Testing summary is not a complete passing one: ${last}`;
   return Number(summary[1]) > 0 ? null : 'its Swift Testing summary counts 0 tests';
 };
 
