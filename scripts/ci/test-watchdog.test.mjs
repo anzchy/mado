@@ -458,7 +458,9 @@ test('#1263 W-E7: the status never depends on what the command printed', () => {
 });
 
 // W-I*: in process, with ps failing so only the command's own group is ever signalled.
-const psFailing = (cmd, args, options) => fakeRun({ cost: 0, psFails: true }).run(cmd, args, options);
+// The interrupt path asks /bin/ps; the fake runner only knows `ps`.
+const psFailing = (cmd, args, options) =>
+  fakeRun({ cost: 0, psFails: true }).run(cmd === '/bin/ps' ? 'ps' : cmd, args, options);
 
 test('#1263 W-I1: a timed-out run is incomplete even when its log holds a passing summary', async () => {
   const out = tempDir(), lines = [];
