@@ -3,8 +3,8 @@
 // queries, 0.2 s apart, within 5 s of the first failure) while it keeps
 // handling cancellation, registration and the execution deadline. It releases
 // only after a successful snapshot shows no owned member; survivors go to the
-// existing drain; an exhausted budget is still unknown cleanup (70, shared lock
-// kept). MADO_HEAVY_FAULT_EXIT_QUERY_PLAN=<file> scripts the post-exit
+// existing drain; an exhausted budget is still unknown cleanup (70; since #1260
+// there is no second lock to keep). MADO_HEAVY_FAULT_EXIT_QUERY_PLAN=<file> scripts the post-exit
 // queries with real substitute processes and logs each consumed token.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -175,7 +175,7 @@ test('exitQueryPermanentFailureIsUnknownAfterFourSpacedAttempts', { timeout: 250
   assert.deepEqual(tokens.map(t => t.token), ['error', 'error', 'error', 'error']);
   for (let i = 1; i < tokens.length; i++) assert.ok(tokens[i].at - tokens[i - 1].at >= 0.15, `attempt ${i + 1} waited its interval`);
   assert.ok(tokens.at(-1).at - tokens[0].at < 5, 'within the 5 s budget');
-  assert.equal(existsSync(env.MADO_MDPRO_LOCK), true, 'unknown cleanup keeps the shared lock');
+  assert.equal(existsSync(env.MADO_MDPRO_LOCK), false, 'unknown cleanup creates or keeps no second lock (#1260)');
 });
 
 test('exitQueryPermanentTimeoutIsBounded', { timeout: 25000 }, async () => {
@@ -187,7 +187,7 @@ test('exitQueryPermanentTimeoutIsBounded', { timeout: 25000 }, async () => {
   assert.ok(tokens.length >= 1 && tokens.length <= 4, JSON.stringify(tokens));
   assert.ok(tokens.every(t => t.token === 'timeout'));
   assert.ok(r.at - readExit(marker).wall < 8000, `bounded after the leader exit (${r.at - readExit(marker).wall} ms)`);
-  assert.equal(existsSync(env.MADO_MDPRO_LOCK), true);
+  assert.equal(existsSync(env.MADO_MDPRO_LOCK), false, 'no second lock (#1260)');
 });
 
 test('exitQueryTokensAreConsumedOnlyAfterTheLeaderExits', { timeout: 25000 }, async () => {

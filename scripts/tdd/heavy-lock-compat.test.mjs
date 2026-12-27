@@ -24,7 +24,7 @@ function base() {
   return { home, env };
 }
 
-test('legacy heavy-lock variables still select the lock file and the mdpro lock', () => {
+test('legacy heavy-lock variables still select the lock file; PICSEE_MDPRO_LOCK maps onto an ignored name', () => {
   const { home, env } = base();
   const old = path.join(home, 'locks/legacy.lock');
   const result = spawnSync(lock, ['sh', '-c', 'printf "%s|%s" "$MADO_HEAVY_LOCK" "$MADO_MDPRO_LOCK"'], {

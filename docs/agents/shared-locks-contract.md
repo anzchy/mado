@@ -10,6 +10,7 @@ One page for every project that shares this Mac's locks (#738 WI-1; RClick's des
   - Ordinary jobs no longer inherit the flock; nested supervisors receive it by `SCM_RIGHTS`.
   - The guardian record has new fields: `startedEpoch`, `budgetSeconds`, `child=`, `group=`.
   - There is a `status` subcommand.
+- **One heavy lock since #1260** (owner, 2026-12-26: 「停用第二把锁」). The heavy-lock tool takes only the flock. It never reads, creates, changes or deletes mdpro's former directory `~/.cache/mdpro-heavy.lock`; a leftover directory or file there blocks nothing. mdpro has been stopped since 2026-11-11; if it resumes, it must call Mado's tool rather than its own directory lock.
 - **`UNVERIFIED`** marks a statement not confirmed in code or by a probe.
 - **Code wins over this page.** A mismatch is listed under Discrepancies.
 
@@ -20,12 +21,11 @@ Design background: [heavy-lock-contract.md](heavy-lock-contract.md).
 | Lock | Path | Kind | Held by |
 |---|---|---|---|
 | Heavy (machine) | `~/.mado/locks/heavy.lock`, the same file as `~/.picsee/locks/heavy.lock` | Persistent file, BSD `flock(LOCK_EX)` | The acquiring heavy-lock supervisor and its guardian process, not the job |
-| Heavy (mdpro) | `~/.cache/mdpro-heavy.lock/` | Directory made by `mkdir`, with an `owner` file | The acquiring supervisor, after the flock |
 | Desktop GUI | `~/.cache/desktop-gui.lock/` and the mutex `~/.cache/desktop-gui.mutex` | Directory with an `owner` file. Every acquire and release runs under `flock` on the mutex | The device run that printed the `acquisition_id` |
 
 - **Path aliases.** On the dev machine, `~/.mado` is a symlink to `~/.picsee`; the directory could not be renamed (commit `159c53da`). Both spellings reach one inode, so either path excludes the other.
   - `MADO_HEAVY_LOCK` overrides the heavy path.
-  - `MADO_MDPRO_LOCK` sets the mdpro path; `off` skips it.
+  - `MADO_MDPRO_LOCK` has no effect since #1260 (a path or `off`).
   - The GUI paths are fixed.
 - **Guardian record** (heavy flock): `<lock dir>/heavy.lock.guardian-<invocation>.owner`, mode 0600, one `key=value` per line:
   - `pid` (the guardian), `cmd`, `started`, `startedEpoch`, `budgetSeconds`
@@ -34,7 +34,6 @@ Design background: [heavy-lock-contract.md](heavy-lock-contract.md).
   - `child=<root pid>` and `group=<registered nested pgid>` lines
 
   Next to it, a `.log` holds guardian errors. The supervisor removes both after verified cleanup.
-- **mdpro directory record**, as written by Mado's tool: `owner` with `pid`, `started`, `cwd` and `cmd=argc=<n>`. mdpro's own records carry more fields (`process_start`, `cmd=--keeper …`); `UNVERIFIED` beyond a read of mdpro's `scripts/heavy-lock.sh` header.
 - **GUI owner record**: exactly eight lines, `project session batch start pid expected_minutes purpose acquisition_id` (uuid4), mode 0600, created with `O_EXCL|O_NOFOLLOW`.
   - Mado still writes `project=picsee`; RClick writes `project=rclick`.
   - A release is refused unless `project`, `batch` and `acquisition_id` all match.
@@ -58,8 +57,8 @@ Design background: [heavy-lock-contract.md](heavy-lock-contract.md).
 | Name | Meaning | Default |
 |---|---|---|
 | `MADO_HEAVY_LOCK` | Heavy flock path | `~/.mado/locks/heavy.lock` |
-| `MADO_MDPRO_LOCK` | mdpro directory path; `off` skips it | `~/.cache/mdpro-heavy.lock` |
-| `MADO_HEAVY_LOCK_WAIT_SECS` | Acquisition wait, shared by both waits | 1800 |
+| `MADO_MDPRO_LOCK` | Ignored since #1260, whatever its value; older callers may still set it | — |
+| `MADO_HEAVY_LOCK_WAIT_SECS` | Flock acquisition wait | 1800 |
 | `MADO_HEAVY_LOCK_EXEC_SECS` | Run cap after launch (finite, > 0) | By command: 300 for list/discovery, 600 for filtered `swift test`, 1200 for full `swift test`, 1800 for coverage and anything else |
 | `MADO_HEAVY_LOCK_KILL_GRACE_SECS` | Grace between TERM and KILL | 10 |
 | `MADO_HEAVY_LOCK_DRAIN_SECS` | How long to wait after exit before sending TERM | 30 |
@@ -68,8 +67,8 @@ Design background: [heavy-lock-contract.md](heavy-lock-contract.md).
 | `MADO_HEAVY_CONTROL_FD` | Registration socket passed to the job | Set by the supervisor |
 | `MADO_HEAVY_FLOCK_EXPECTED` | `1` when the parent holds a local flock; the nested supervisor then requires the FD by `SCM_RIGHTS` | Set by the supervisor |
 | `MADO_HEAVY_FLOCK_FD` | Removed from every job's environment; the job holds no flock FD | — |
-| `MDPRO_HEAVY_LOCK_HELD` | Set to `1` for the job only when Mado's tool took the mdpro directory. Set by any caller other than a registered Mado parent, it means reverse nesting under mdpro and is refused with 70 before locking (#665) | — |
-| `PICSEE_HEAVY*`, `PICSEE_MDPRO*` | Former names. `heavy-lock.sh` copies each to its `MADO_*` name when that is unset; a `MADO_*` value wins. Removed with the `~/.picsee` path (#556) | — |
+| `MDPRO_HEAVY_LOCK_HELD` | Never set by the tool since #1260. Set by any caller other than a registered Mado parent, it means reverse nesting under mdpro and is refused with 70 before locking (#665). A nested job under an older Mado parent (before #1260), which set it after taking the directory, is still admitted | — |
+| `PICSEE_HEAVY*`, `PICSEE_MDPRO*` | Former names. `heavy-lock.sh` copies each to its `MADO_*` name when that is unset; a `MADO_*` value wins. `PICSEE_MDPRO_LOCK` therefore has no effect either. Removed with the `~/.picsee` path (#556) | — |
 
 **Internal, do not set:** `MADO_HEAVY_CI_TOP_LEVEL`, `MADO_HEAVY_CI_TEST`, `MADO_HEAVY_STATUS_PATH`, `MADO_HEAVY_STATUS_DIR`, `MADO_HEAVY_ATTEST_FD`, `MADO_HEAVY_GUARDIAN_*` and `MADO_HEAVY_FAULT_*`. They serve CI, Mado's private status records for its own lanes, and tests. `gui-lock.sh` reads no environment except its test hooks (`MADO_GUI_LOCK_TEST`, `…_WAIT_SECONDS`, `…_PRE_MUTEX_FILE`); RClick's copy uses `RCLICK_*`.
 
@@ -80,7 +79,7 @@ Design background: [heavy-lock-contract.md](heavy-lock-contract.md).
 | heavy-lock | The command's own code | Normal run with verified cleanup. A command killed by a signal is re-raised as that signal, except SIGKILL and SIGSTOP, which return 137 and 145 |
 | heavy-lock | 0 | Also the result of `status` / `--status` (see above) |
 | heavy-lock | 64 | No command (usage) |
-| heavy-lock | 75 | Acquisition failed and nothing was launched. Either the wait ran out (flock or mdpro directory), or, immediately, the mdpro path exists but is not a directory |
+| heavy-lock | 75 | The flock wait ran out; nothing was launched |
 | heavy-lock | 124 | Run cap reached, cleanup verified |
 | heavy-lock | 70 | Refused or unsafe: bad environment value, `HELD=1` without a parent, reverse mdpro nesting, nested admission refused, cleanup unverified or unknown, status publication failure, supervisor exception |
 | gui-lock | 0 / 75 | `acquire` or `wait` succeeded / busy (`acquire`) or the wait timed out (`wait`) |
@@ -124,9 +123,7 @@ The reverse does not hold either: a guardian that has exited does not prove its 
 - **Nobody** unlinks or renames the persistent files `heavy.lock` and `desktop-gui.mutex`.
   - Nobody calls `LOCK_UN` on the heavy lock: its open-file description is shared with the guardian and nested supervisors.
   - The GUI mutex is different. It is flocked only around each check-and-mutate, and the same `gui-lock.sh` call unlocks it on its own descriptor.
-- **The mdpro directory** is removed only by its acquirer's release. Mado's tool removes it only when its own PID is in `owner`. When cleanup is known to be incomplete, the directory is retained (one exception under Discrepancies).
-  - Mado's tool never reclaims the directory.
-  - mdpro's tool reclaims a directory whose owner PID is dead; `UNVERIFIED` beyond its header, and mdpro stopped 2026-11-11.
+- **The former mdpro directory** `~/.cache/mdpro-heavy.lock` is not touched by Mado's tool (#1260). Removing a leftover one from disk is the owner's decision; it no longer blocks anything.
 - **The GUI directory** is removed only by `release` with the matching `acquisition_id`.
 - **Never another project's lock or process.**
   - A lock that looks stale is reported to its owner and to the user, not removed.
@@ -147,13 +144,13 @@ There is one source: Mado's repo copy, `scripts/heavy-lock.sh` plus `scripts/tdd
 These are the interface points rclick-delegator listed on 2026-11-21; it also gave an OK on the #768 diff. Its review message of 2026-11-21 covered the round-1 version of this page and returned it OK to merge with six edits. Five are applied as asked. The sixth asked for an owner-recovery recipe that lets the owner SIGKILL its own guardian; after two audit rounds the Mado owner removed that exception on 2026-11-21 (see Owner recovery and Still open).
 
 - **No first-come order among waiters.** Whoever polls first after a release wins; a long waiter can lose to a newcomer.
-- **Waiting** is bounded by `MADO_HEAVY_LOCK_WAIT_SECS` (default 1800 s), then exit 75. Waiters poll: `LOCK_NB` every 50 ms on the flock, every 5 s on the mdpro directory.
+- **Waiting** is bounded by `MADO_HEAVY_LOCK_WAIT_SECS` (default 1800 s), then exit 75. Waiters poll the flock with `LOCK_NB` every 50 ms.
 - **Exit codes:** 64 for usage and 75 for a wait timeout. Otherwise the command's own exit code passes through, with three exceptions:
   - 124 (run cap);
   - 70 (unsafe);
   - the argv `status` / `--status`, which is never run as a command.
 - **Run cap:** 1800 s for any command not recognised as `swift test` or `xcodebuild -list`. Override it with `MADO_HEAVY_LOCK_EXEC_SECS` before launch. A ladder that runs longer than the cap exits 124, which looks like a test failure, so set `MADO_HEAVY_LOCK_EXEC_SECS` explicitly for such a command.
-- **Lock paths:** `~/.mado/locks/heavy.lock` and `~/.picsee/locks/heavy.lock` name the same lock. No lock state path moves unless all three projects agree, in a quiet window.
+- **Lock paths:** `~/.mado/locks/heavy.lock` and `~/.picsee/locks/heavy.lock` name the same lock. No lock state path moves unless Mado and RClick (and mdpro, if it resumes) agree, in a quiet window.
 - **Exclusion** holds while either the supervisor or the guardian is alive (see Holder loss).
 - **Optional for consumers:** `status`, alerts and status records.
 
@@ -163,12 +160,7 @@ These are the interface points rclick-delegator listed on 2026-11-21; it also ga
 
 ## Discrepancies
 
-- DISCREPANCY: three places tell the reader to delete the mdpro directory by hand after a 75. This page's rule is report, not remove. Resolve in WI-2 or a docs change.
-  - `heavy-lock.py` prints "then remove the directory …".
-  - `heavy-lock.md` describes manual deletion after checking the owner PID.
-  - `.agents/skills/macos-device-test/references/device-runbook.md` (line ~414) says to "check the owner's `cmd` with `pgrep -f`, … then manually remove the directory". That check cannot work: the owner `cmd` is `argc=<n>`, so `pgrep -f` matches nothing and the directory looks stale.
 - DISCREPANCY: `heavy-lock.sh` (line 31) calls it "the `~/.picsee` symlink". On the dev machine the symlink is `~/.mado → .picsee`; the state directory is still named `.picsee`.
 - DISCREPANCY: the resource-broker skill says the locks give mutual exclusion "in arrival order". The code polls, so order among waiters is not guaranteed.
 - DISCREPANCY: a nested call that is the job's exec'd process exits 70 (`nested admission refused: Operation not permitted`). This covers both the direct `heavy-lock.sh heavy-lock.sh <cmd>` and a single-command `bash -c "heavy-lock.sh …"`. Nesting from a child of a running shell works. No other doc mentions this.
-- DISCREPANCY: "on incomplete cleanup the mdpro directory is retained" does not hold after `--mark-host-unknown`. `heavy-lock.py` (~1103–1106) sets `retain_shared` from the known cleanup before the unknown-host mark turns `cleanup` into `incomplete`, so `finally` (~1170) releases the directory while the run exits 70 incomplete. Known limitation; no code change here.
 - Checked 2026-11-21: `git grep` for `MADO_HEAVY_FLOCK_FD` and `MADO_HEAVY` in RClick main `435790d` tracked files finds nothing, so no tracked RClick caller relies on the inherited flock FD that #768 removed. Untracked RClick briefs are not covered.

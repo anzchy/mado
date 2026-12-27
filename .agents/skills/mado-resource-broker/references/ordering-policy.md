@@ -50,7 +50,7 @@ If the candidate set (step 1 without the H3 condition) is non-empty, no conflict
 
 ## What `status.md` shows every cycle
 
-`updated_at`, scheduler PID and generation at the top; then the holders (heavy, gui) with PID and start time from the lock owner files named in `config.json` (the heavy lock records under `~/.mado/locks/` and mdpro's directory lock; the desktop lock directory `~/.cache/desktop-gui.lock/owner`; RClick uses the same files), the unmanaged participants seen, active leases with their remaining planned time, the ordered queue with rule ids and expected order (an estimate, not a promise), live facts, flags (overrun, abandoned, unknown holder, deadline at risk, stall) and questions. Facts older than 3 minutes are marked.
+`updated_at`, scheduler PID and generation at the top; then the holders (heavy, gui) with PID and start time from the lock owner files named in `config.json` (the heavy lock records under `~/.mado/locks/`; the desktop lock directory `~/.cache/desktop-gui.lock/owner`; RClick uses the same files), the unmanaged participants seen, active leases with their remaining planned time, the ordered queue with rule ids and expected order (an estimate, not a promise), live facts, flags (overrun, abandoned, unknown holder, deadline at risk, stall) and questions. Facts older than 3 minutes are marked.
 
 ## Notices
 

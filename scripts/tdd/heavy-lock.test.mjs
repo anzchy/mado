@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, existsSync, writeFileSync, rmSync, mkdirSync, statSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { createRequire } from 'node:module';
 import { runAttestedSync } from './status-channel.mjs';
 import { fixtureEnv } from './fixture-env.mjs';
 import { publishedPIDLines, safeKill, pidAlive } from './fixture-pid.mjs';
@@ -134,7 +135,8 @@ redTest('ciTopLevelRejectsUnverifiedMdproHandoffBeforeLaunch', () => {
   assert.equal(existsSync(env.MADO_MDPRO_LOCK),false);
 });
 
-redTest('madoParentSharedOwnershipAuthenticatesNestedMdproFlag', async () => {
+// #1260: a new parent sets no mdpro flag; its nested job runs and no directory appears.
+redTest('newParentNestedJobRunsWithoutAnMdproDirectory', async () => {
   const env=environment();
   const marker=path.join(env.HOME,'nested-launched');
   const result=await run(['bash','-c','"$1" touch "$2"; exit $?','_',lock,marker],env);
@@ -559,8 +561,6 @@ redTest('orphanedGuardianDiagnosticsNeverPersistJobArguments', async () => {
     }
     assert.match(readFileSync(path.join(diagnostics,files.find(name=>name.endsWith('.owner'))),'utf8'),
       /^job=argc=\d+$/m);
-    const sharedOwner=readFileSync(path.join(env.MADO_MDPRO_LOCK,'owner'),'utf8');
-    assert.equal(sharedOwner.includes(secret),false,'shared owner must not retain the job argument');
   } finally {
     holder.child.kill('SIGKILL');
   }
@@ -809,233 +809,275 @@ test('lock wait timeout keeps exit 75 without entering the command', async () =>
   }
 });
 
-// Shared-lock contract: every path is private to this test's temporary directory.
-function fakeHolder(env, pid) {
-  mkdirSync(env.MADO_MDPRO_LOCK);
-  writeFileSync(path.join(env.MADO_MDPRO_LOCK, 'owner'), `pid=${pid}\nstarted=fixture\ncwd=/fixture\ncmd=sleep\n`);
-}
-function releaseFake(env) { rmSync(env.MADO_MDPRO_LOCK, { recursive: true, force: true }); }
+// #1260: one heavy lock. The tool never reads, creates, changes or deletes mdpro's former
+// directory lock, and MADO_MDPRO_LOCK / PICSEE_MDPRO_LOCK have no effect. Every path is
+// private to this test's temporary HOME.
 const pause = ms => new Promise(r => setTimeout(r, ms));
-test('AC-1 live mdpro holder blocks picsee until release', async () => {
-  const env=environment(), ready=path.join(env.HOME,'ready');
-  const sleeper=spawn('sleep',['20']);
-  fakeHolder(env,sleeper.pid);
-  const job=start(['touch',ready],env);
-  try {
-    await until(()=>/held by:.*pid=/.test(job.output()),'waiter reports the live holder');
-    assert.equal(existsSync(ready),false);
-  } finally { releaseFake(env); sleeper.kill(); await job.done; }
-  assert.ok(existsSync(ready));
+// One snapshot function, used by the test and (as source) inside the job, so "during" and
+// "before/after" are compared in the same form.
+const pathStateSource = `(p) => {
+  const fs = require('node:fs'), path = require('node:path');
+  // The parent's mtime and entries catch a create-then-remove of the path itself.
+  const parentDir = path.dirname(p);
+  const parent = fs.existsSync(parentDir) ? {mtimeMs: fs.statSync(parentDir).mtimeMs, entries: fs.readdirSync(parentDir).sort()} : 'absent';
+  let s;
+  try { s = fs.lstatSync(p); } catch (error) { if (error.code === 'ENOENT') return {state: 'absent', parent}; throw error; }
+  const dir = s.isDirectory(), owner = path.join(p, 'owner');
+  return {state: dir ? 'dir' : s.isFile() ? 'file' : 'other', ino: s.ino, mtimeMs: s.mtimeMs, parent,
+    entries: dir ? fs.readdirSync(p).sort() : null,
+    bytes: dir ? (fs.existsSync(owner) ? fs.readFileSync(owner, 'utf8') : null) : fs.readFileSync(p, 'utf8')};
+}`;
+const pathState = new Function('require', `return (${pathStateSource})`)(createRequire(import.meta.url));
+async function deadPid() { const dead = spawn('true'); await new Promise(r => dead.on('close', r)); return dead.pid; }
+async function makeMdproShape(p, shape) {
+  const owner = pid => `pid=${pid}\nstarted=fixture\ncwd=/fixture\ncmd=argc=1\n`;
+  if (shape === 'absent') return;
+  mkdirSync(path.dirname(p), {recursive: true});
+  if (shape === 'plain file') { writeFileSync(p, 'peer'); return; }
+  mkdirSync(p);
+  if (shape === 'live-owner directory') writeFileSync(path.join(p, 'owner'), owner(process.pid));
+  if (shape === 'dead-owner directory') writeFileSync(path.join(p, 'owner'), owner(await deadPid()));
+}
+const mdproShapes = ['absent', 'live-owner directory', 'dead-owner directory', 'ownerless directory', 'plain file'];
+// Runs one job that records the path's state and the job's MDPRO_HEAVY_LOCK_HELD while it runs.
+async function runRecordingMdproPath(env, target) {
+  const markers = path.join(env.HOME, 'markers'); mkdirSync(markers, {recursive: true});
+  const marker = path.join(markers, `during-${Math.random().toString(16).slice(2)}`);
+  const job = [process.execPath, '-e',
+    `const state=(${pathStateSource})(process.argv[1]);` +
+    `require('node:fs').writeFileSync(process.argv[2], JSON.stringify({state, flag: process.env.MDPRO_HEAVY_LOCK_HELD ?? 'unset'}));`,
+    target, marker];
+  const began = Date.now();
+  const result = await run(job, env);
+  return {...result, elapsed: Date.now() - began, during: existsSync(marker) ? JSON.parse(readFileSync(marker, 'utf8')) : null};
+}
+function mdproFreeEnvironment(extra = {}) {
+  const env = {...environment(), MADO_HEAVY_LOCK_WAIT_SECS: '1', ...extra};
+  delete env.MADO_MDPRO_LOCK; delete env.PICSEE_MDPRO_LOCK; delete env.MDPRO_HEAVY_LOCK_HELD;
+  return env;
+}
+async function assertMdproPathIgnored(env, target, label) {
+  const before = pathState(target);
+  const result = await runRecordingMdproPath(env, target);
+  assert.equal(result.code, 0, `${label}: the job must run at once: ${result.output}`);
+  assert.ok(result.elapsed < 5000, `${label}: admitted without waiting (${result.elapsed} ms)`);
+  assert.doesNotMatch(result.output, /mdpro|not a directory|held by/, `${label}: no mdpro wait or diagnostic`);
+  assert.deepEqual(result.during?.state, before, `${label}: the path is unchanged while the job runs`);
+  assert.deepEqual(pathState(target), before, `${label}: the path is unchanged afterwards`);
+  return result;
+}
+
+redTest('i1260DefaultMdproPathNeverBlocksOrChanges', async () => {
+  for (const shape of mdproShapes) {
+    const env = mdproFreeEnvironment();
+    const target = path.join(env.HOME, '.cache/mdpro-heavy.lock');
+    await makeMdproShape(target, shape);
+    const result = await assertMdproPathIgnored(env, target, shape);
+    assert.equal(result.during.flag, 'unset', `${shape}: the job never sees MDPRO_HEAVY_LOCK_HELD`);
+    if (shape === 'absent') assert.equal(existsSync(path.join(env.HOME, '.cache')), false, 'absent: not even its parent is created');
+  }
+}, {timeout: 30000});
+
+redTest('i1260LeftoverMdproVariablesHaveNoEffect', async () => {
+  const baseline = await runRecordingMdproPath(mdproFreeEnvironment(), path.join(scratch, 'no-such-path'));
+  assert.equal(baseline.code, 0, baseline.output);
+  assert.equal(baseline.during.flag, 'unset', 'baseline: the job never sees MDPRO_HEAVY_LOCK_HELD');
+  for (const name of ['MADO_MDPRO_LOCK', 'PICSEE_MDPRO_LOCK']) {
+    for (const value of ['live-owner directory', 'absent path', 'off']) {
+      const env = mdproFreeEnvironment();
+      // Its own folder: the tool writes .mado/ under HOME, the parent snapshot must not see that.
+      const target = path.join(env.HOME, 'mdpro-path/leftover-mdpro.lock');
+      if (value === 'live-owner directory') await makeMdproShape(target, value);
+      else mkdirSync(path.dirname(target), {recursive: true});
+      env[name] = value === 'off' ? 'off' : target;
+      const result = await assertMdproPathIgnored(env, target, `${name}=${value}`);
+      assert.equal(result.during.flag, baseline.during.flag, `${name}=${value}: same job environment as the baseline`);
+    }
+  }
+}, {timeout: 30000});
+
+test('a plain file at an explicit MADO_MDPRO_LOCK path no longer fails the run', async () => {
+  const env = mdproFreeEnvironment();
+  const target = path.join(env.HOME, 'mdpro-path/mdpro.lock');
+  await makeMdproShape(target, 'plain file');
+  env.MADO_MDPRO_LOCK = target;
+  await assertMdproPathIgnored(env, target, 'plain file');
+  assert.equal(readFileSync(target, 'utf8'), 'peer');
 });
-test('AC-2 shared owner is live and describes the job; exits and signal propagate', async () => {
-  for (const ending of ['exit 0','exit 3','kill -TERM $$']) {
-    const env=environment(), ready=path.join(env.HOME,'ready'), release=path.join(env.HOME,'release');
-    const job=start(['bash','-c',`touch "$1"; while ! test -f "$2"; do sleep 0.02; done; ${ending}`,'_',ready,release],env);
-    try {
-      await until(()=>existsSync(ready),'job started');
-      const owner=readFileSync(path.join(env.MADO_MDPRO_LOCK,'owner'),'utf8');
-      const pid=Number(owner.match(/^pid=(\d+)$/m)[1]);
-      process.kill(pid,0);
-      assert.equal(pid,job.child.pid);
-      assert.ok(owner.includes(`cwd=${root}\n`));
-      assert.match(owner,/^cmd=argc=\d+$/m);
-      assert.match(owner,/^started=.+/m);
-    } finally { writeFileSync(release,''); await job.done; }
-    const result=await job.done;
-    assert.equal(result.code,ending==='exit 0'?0:ending==='exit 3'?3:null);
-    assert.equal(result.signal,ending.startsWith('kill')?'SIGTERM':null);
-    assert.equal(existsSync(env.MADO_MDPRO_LOCK),false);
+
+// While a job holds the flock, a probe with no wait budget exits 75 without launching.
+async function flockHeld(env) {
+  const probe = await run(['bash', '-c', 'echo probe-entered'], {...env, MADO_HEAVY_LOCK_WAIT_SECS: '0'});
+  assert.ok([0, 75].includes(probe.code), probe.output);
+  assert.equal(/probe-entered/.test(probe.output), probe.code === 0, probe.output);
+  return probe.code === 75;
+}
+
+test('exits and signals propagate under the flock alone', async () => {
+  for (const ending of ['exit 0', 'exit 3', 'kill -TERM $$']) {
+    const env = mdproFreeEnvironment();
+    const result = await run(['bash', '-c', ending], env);
+    assert.equal(result.code, ending === 'exit 0' ? 0 : ending === 'exit 3' ? 3 : null, result.output);
+    assert.equal(result.signal, ending.startsWith('kill') ? 'SIGTERM' : null, result.output);
+    assert.equal(await flockHeld(env), false, `${ending}: the flock is free afterwards`);
   }
 });
-test('AC-3 stale and ownerless mdpro locks time out without mutation or launch', async () => {
-  for (const ownerless of [false,true]) {
-    const env={...environment(),MADO_HEAVY_LOCK_WAIT_SECS:'0.15'};
-    const dead=spawn('true'); await new Promise(r=>dead.on('close',r));
-    fakeHolder(env,dead.pid);
-    if(ownerless) rmSync(path.join(env.MADO_MDPRO_LOCK,'owner'));
-    const before=statSync(env.MADO_MDPRO_LOCK);
-    const contents=readdirSync(env.MADO_MDPRO_LOCK);
-    const result=await run(['echo','must-not-launch'],env);
-    assert.equal(result.code,75,result.output);
-    assert.doesNotMatch(result.output,/must-not-launch|reclaiming stale/);
-    assert.match(result.output,/waiting for an mdpro waiter to reclaim it/);
-    assert.match(result.output,/inspect the owner PID and its process group/);
-    assert.equal(statSync(env.MADO_MDPRO_LOCK).ino,before.ino);
-    assert.equal(statSync(env.MADO_MDPRO_LOCK).mtimeMs,before.mtimeMs);
-    assert.deepEqual(readdirSync(env.MADO_MDPRO_LOCK),contents);
-    assert.ok(!readdirSync(env.HOME).some(n=>n.includes('.stale.')));
-  }
-});
-test('AC-4 INT and TERM keep shared lock through group kill grace', async () => {
-  for(const sig of ['SIGINT','SIGTERM']) {
-    const env={...environment(),MADO_HEAVY_LOCK_KILL_GRACE_SECS:'0.5'};
-    const ready=path.join(env.HOME,'ready');
-    const job=start(['python3','-c','import signal,time,pathlib,sys; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text(str(__import__("os").getpid())); time.sleep(3)',ready],env);
-    const pid=await readPid(ready,'ignoring child started');
+
+test('INT and TERM keep the flock through the group kill grace', async () => {
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    // The grace is long enough for a cold probe on a loaded Mac; the job outlives it and is KILLed.
+    const env = {...environment(), MADO_HEAVY_LOCK_KILL_GRACE_SECS: '4'};
+    const ready = path.join(env.HOME, 'ready');
+    const job = start(['python3', '-c', 'import os,signal,time,pathlib,sys; signal.signal(signal.SIGTERM,signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(8)', ready], env);
+    const pid = await readPid(ready, 'ignoring child started');
     try {
       job.child.kill(sig); await pause(150);
-      process.kill(pid,0);
-      assert.ok(existsSync(env.MADO_MDPRO_LOCK),'held while child ignores TERM');
+      process.kill(pid, 0);
+      assert.equal(await flockHeld(env), true, `${sig}: the flock stays held while the child ignores TERM`);
     } finally { await job.done; }
-    assert.equal((await job.done).signal,sig);
-    assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
-    assert.equal(existsSync(env.MADO_MDPRO_LOCK),false);
-  }
-});
-test('AC-5 shared timeout exits 75 and releases picsee flock', async () => {
-  const env=environment(); fakeHolder(env,process.pid);
-  try {
-    const result=await run(['echo','must-not-run'],{...env,MADO_HEAVY_LOCK_WAIT_SECS:'0.2'});
-    assert.equal(result.code,75,result.output);
-    assert.doesNotMatch(result.output,/must-not-run/);
-    assert.equal((await run(['true'],{...env,MADO_MDPRO_LOCK:'off',MADO_HEAVY_LOCK_WAIT_SECS:'0.2'})).code,0);
-    assert.ok(existsSync(env.MADO_MDPRO_LOCK),'live peer never reclaimed');
-  } finally { releaseFake(env); }
-});
-test('AC-6 opt-out does not invent mdpro ownership; direct HELD needs a credential', async () => {
-  for(const direct of [false,true]) {
-    const env={...environment(),MADO_MDPRO_LOCK:'off',MADO_HEAVY_LOCK_HELD:direct?'1':''};
-    const result=await run(['bash','-c','test -z "$MDPRO_HEAVY_LOCK_HELD"'],env);
-    assert.equal(result.code,direct?70:0,result.output);
-    assert.equal(existsSync(env.MADO_HEAVY_LOCK),!direct);
-  }
-  assert.equal((await run(['bash','-c','test "$MDPRO_HEAVY_LOCK_HELD" = 1'],environment())).code,0);
-  assert.equal((await run(['bash','-c','test "$MDPRO_HEAVY_LOCK_HELD" = 1'],{...environment(),MADO_HEAVY_LOCK_HELD:'1',MDPRO_HEAVY_LOCK_HELD:'1'})).code,70);
-});
-const mdproLock=process.env.MADO_MDPRO_SCRIPT;
-test('AC-7 real mdpro script serializes in both directions', {timeout:30000}, async t => {
-  if (!mdproLock) { t.skip('MADO_MDPRO_SCRIPT not set'); return; }
-  for(const first of ['picsee','mdpro']) {
-    const env=environment(), events=path.join(env.HOME,'events');
-    env.MDPRO_HEAVY_LOCK=env.MADO_MDPRO_LOCK;
-    function launch(which,args) {
-      const child=spawn(which==='picsee'?lock:mdproLock,args,{env,cwd:root});
-      let output=''; child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);
-      return new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',(code,signal)=>resolve({code,signal,output}));});
-    }
-    const holder=launch(first,['bash','-c','echo "$2-start $(date +%s)" >> "$1"; sleep 5; echo "$2-end $(date +%s)" >> "$1"','_',events,first]);
-    await until(()=>existsSync(events),'first job started');
-    const second=first==='picsee'?'mdpro':'picsee';
-    const waiter=launch(second,['bash','-c','echo "$2-date $(date +%s)" >> "$1"','_',events,second]);
-    const results=await Promise.all([holder,waiter]);
-    console.log(`AC-7 ${first} first:\n${readFileSync(events,'utf8')}${results.map(r=>r.output).join('')}`);
-    assert.deepEqual(results.map(r=>r.code),[0,0]);
-    assert.deepEqual(readFileSync(events,'utf8').trim().split('\n').map(s=>s.split(' ')[0]),[`${first}-start`,`${first}-end`,`${second}-date`]);
+    assert.equal((await job.done).signal, sig);
+    assert.throws(() => process.kill(pid, 0), {code: 'ESRCH'});
+    assert.equal(await flockHeld(env), false, `${sig}: released after the group is gone`);
   }
 });
 
-test('B2 leader exit retains directory until same-group worker finishes', async () => {
+test('AC-6 the job never receives an mdpro flag; direct HELD needs a credential', async () => {
+  for (const direct of [false, true]) {
+    const env = {...environment(), MADO_MDPRO_LOCK: 'off', MADO_HEAVY_LOCK_HELD: direct ? '1' : ''};
+    const result = await run(['bash', '-c', 'test -z "$MDPRO_HEAVY_LOCK_HELD"'], env);
+    assert.equal(result.code, direct ? 70 : 0, result.output);
+    assert.equal(existsSync(env.MADO_HEAVY_LOCK), !direct);
+  }
+  const unset = await run(['bash', '-c', 'test -z "${MDPRO_HEAVY_LOCK_HELD+x}"'], mdproFreeEnvironment());
+  assert.equal(unset.code, 0, `default settings export no MDPRO_HEAVY_LOCK_HELD: ${unset.output}`);
+  assert.equal((await run(['bash', '-c', 'test "$MDPRO_HEAVY_LOCK_HELD" = 1'], {...environment(), MADO_HEAVY_LOCK_HELD: '1', MDPRO_HEAVY_LOCK_HELD: '1'})).code, 70);
+});
+
+test('B2 leader exit keeps the flock until the same-group worker finishes', async () => {
   for (const ending of ['exit 3', 'kill -TERM $$']) {
-    const env=environment(), ready=path.join(env.HOME,'worker'), done=path.join(env.HOME,'done'), entered=path.join(env.HOME,'waiter');
-    const job=start(['bash','-c',`(touch "$1"; sleep 1; touch "$2") & ${ending}`,'_',ready,done],env);
-    await until(()=>existsSync(ready),'background worker started');
-    const waiter=spawn('bash',['-c','while ! mkdir "$1" 2>/dev/null; do sleep 0.02; done; touch "$2"; rmdir "$1"','_',env.MADO_MDPRO_LOCK,entered]);
-    const waiterDone=new Promise(r=>waiter.on('close',r));
+    const env = environment(), ready = path.join(env.HOME, 'worker'), done = path.join(env.HOME, 'done'), release = path.join(env.HOME, 'release');
+    // The worker ends only when released, so the probe below cannot race its exit.
+    const job = start(['bash', '-c', `(touch "$1"; while ! test -f "$3"; do sleep 0.02; done; touch "$2") & ${ending}`, '_', ready, done, release], env);
     try {
+      await until(() => existsSync(ready), 'background worker started');
       await pause(200);
-      assert.ok(existsSync(env.MADO_MDPRO_LOCK),'directory held for worker');
-      assert.equal(existsSync(entered),false,'mdpro waiter stays blocked');
-    } finally { await job.done; await waiterDone; }
+      assert.equal(existsSync(done), false, 'worker still running');
+      assert.equal(await flockHeld(env), true, 'flock held for the worker after the leader exited');
+    } finally { writeFileSync(release, ''); await job.done; }
     assert.ok(existsSync(done));
-    const result=await job.done;
-    assert.equal(result.code,ending==='exit 3'?3:null,result.output);
-    assert.equal(result.signal,ending==='exit 3'?null:'SIGTERM');
+    const result = await job.done;
+    assert.equal(result.code, ending === 'exit 3' ? 3 : null, result.output);
+    assert.equal(result.signal, ending === 'exit 3' ? null : 'SIGTERM');
+    assert.equal(await flockHeld(env), false, 'released after the worker finished');
   }
 });
 
-test('N2 reverse nesting refuses before picsee flock and leaves the shared lock untouched', async () => {
-  const env={...environment(),MDPRO_HEAVY_LOCK_HELD:'1',MADO_HEAVY_LOCK_WAIT_SECS:'0.2'};
-  fakeHolder(env,process.pid);
-  const before=statSync(env.MADO_MDPRO_LOCK);
-  const result=await run(['bash','-c','test "$MADO_HEAVY_LOCK_HELD" = 1 && test "$MDPRO_HEAVY_LOCK_HELD" = 1 && test -f "$MADO_HEAVY_LOCK"'],env);
-  assert.equal(result.code,70,result.output);
-  assert.match(result.output,/no verified handoff/);
-  assert.equal(existsSync(env.MADO_HEAVY_LOCK),false);
-  assert.equal(statSync(env.MADO_MDPRO_LOCK).ino,before.ino);
-  assert.ok(existsSync(path.join(env.MADO_MDPRO_LOCK,'owner')));
-});
-test('N4 file at shared lock path fails clearly without traceback', async () => {
-  const env=environment(); writeFileSync(env.MADO_MDPRO_LOCK,'peer');
-  const result=await run(['echo','must-not-launch'],env);
-  assert.equal(result.code,75);
-  assert.match(result.output,/not a directory/);
-  assert.doesNotMatch(result.output,/Traceback|must-not-launch/);
-  assert.equal(readFileSync(env.MADO_MDPRO_LOCK,'utf8'),'peer');
+test('N2 reverse nesting refuses before the flock and leaves an mdpro path untouched', async () => {
+  const env = {...environment(), MDPRO_HEAVY_LOCK_HELD: '1', MADO_HEAVY_LOCK_WAIT_SECS: '0.2'};
+  await makeMdproShape(env.MADO_MDPRO_LOCK, 'live-owner directory');
+  const before = pathState(env.MADO_MDPRO_LOCK);
+  const result = await run(['bash', '-c', 'test "$MADO_HEAVY_LOCK_HELD" = 1 && test "$MDPRO_HEAVY_LOCK_HELD" = 1 && test -f "$MADO_HEAVY_LOCK"'], env);
+  assert.equal(result.code, 70, result.output);
+  assert.match(result.output, /no verified handoff/);
+  assert.equal(existsSync(env.MADO_HEAVY_LOCK), false);
+  assert.deepEqual(pathState(env.MADO_MDPRO_LOCK), before);
 });
 
-for (const mode of ['survivors','publication','heartbeat']) {
+for (const mode of ['survivors']) {
   test(`fault injection: ${mode}`, () => {
-    const env={...environment(),MADO_HEAVY_LOCK_WAIT_SECS:mode==='heartbeat'?'200':'0.1',MADO_HEAVY_LOCK_KILL_GRACE_SECS:'0'};
-    if(mode==='heartbeat') fakeHolder(env,process.pid);
-    const result=spawnSync('python3',['scripts/tdd/fixtures/heavy-lock-faults.py','scripts/tdd/heavy-lock.py',mode],{env,encoding:'utf8',timeout:5000});
+    const env = {...environment(), MADO_HEAVY_LOCK_WAIT_SECS: '0.1', MADO_HEAVY_LOCK_KILL_GRACE_SECS: '0'};
+    const result = spawnSync('python3', ['scripts/tdd/fixtures/heavy-lock-faults.py', 'scripts/tdd/heavy-lock.py', mode], {env, encoding: 'utf8', timeout: 5000});
     assert.ifError(result.error);
-    assert.equal(result.status,0,result.stderr);
-    assert.doesNotMatch(result.stderr,/Traceback/);
-    if(mode==='survivors') assert.match(result.stderr,/WARNING.*incomplete cleanup.*123456789/);
-    if(mode==='publication') assert.match(result.stderr,/owner publication failed/);
-    if(mode==='heartbeat') assert.match(result.stderr,/still waiting \(\d+s\)/);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /Traceback/);
+    assert.match(result.stderr, /WARNING.*incomplete cleanup.*123456789/);
   });
 }
 
-test('R1 contended reverse nesting fails promptly without disturbing the flock holder', async () => {
-  const env=environment(), entered=path.join(env.HOME,'entered');
-  fakeHolder(env,process.pid); // M holds S; P will take F and wait on S.
-  const peer=start(['touch',entered],env);
+test('R1 reverse nesting fails promptly without disturbing the flock holder', async () => {
+  const env = environment(), ready = path.join(env.HOME, 'ready'), release = path.join(env.HOME, 'release');
+  const holder = start(['bash', '-c', 'touch "$1"; while ! test -f "$2"; do sleep 0.02; done', '_', ready, release], env);
   try {
-    await until(()=>peer.output().includes('held by:'),'P owns F and waits for S');
-    const began=Date.now();
-    const nested=spawnSync(lock,['echo','must-not-launch'],{env:{...env,MDPRO_HEAVY_LOCK_HELD:'1'},encoding:'utf8',timeout:1500});
+    await until(() => existsSync(ready), 'holder owns the flock');
+    const began = Date.now();
+    const nested = spawnSync(lock, ['echo', 'must-not-launch'], {env: {...env, MDPRO_HEAVY_LOCK_HELD: '1'}, encoding: 'utf8', timeout: 1500});
     assert.ifError(nested.error);
-    assert.equal(nested.status,70,nested.stderr);
-    assert.ok(Date.now()-began<1500);
-    assert.match(nested.stderr,/no verified handoff/);
-    assert.doesNotMatch(nested.stdout,/must-not-launch/);
-    process.kill(peer.child.pid,0);
-    assert.equal(existsSync(entered),false);
-  } finally { releaseFake(env); await peer.done; }
-  assert.equal((await peer.done).code,0);
-  assert.ok(existsSync(entered),'P completes after M releases S');
+    assert.equal(nested.status, 70, nested.stderr);
+    assert.ok(Date.now() - began < 1500);
+    assert.match(nested.stderr, /no verified handoff/);
+    assert.doesNotMatch(nested.stdout, /must-not-launch/);
+    process.kill(holder.child.pid, 0);
+    assert.equal(await flockHeld(env), true, 'the holder keeps the flock');
+  } finally { writeFileSync(release, ''); }
+  assert.equal((await holder.done).code, 0);
 });
 
-for (const mode of ['vanished']) {
-  test(`R2/R3 fault injection: ${mode}`, () => {
-    const env={...environment(),MADO_HEAVY_LOCK_DRAIN_SECS:mode==='drain-message'?'100':'0.2',MADO_HEAVY_LOCK_KILL_GRACE_SECS:'0'};
-    const result=spawnSync('python3',['scripts/tdd/fixtures/heavy-lock-faults.py','scripts/tdd/heavy-lock.py',mode],{env,encoding:'utf8',timeout:5000});
-    assert.ifError(result.error);
-    assert.equal(result.status,0,result.stderr);
-    if(mode==='vanished') assert.doesNotMatch(result.stderr,/not a directory/);
-  });
+// #1260 compatibility with a copy of the tool from before the change (another worktree, an
+// older pane). It is the commit this branch started from; agent-tests check out full history.
+const OLD_TOOL_COMMIT = 'ca23177c55862aea8f4d76c3d34e961455ad881f';
+function oldToolCopy() {
+  const dir = mkdtempSync(path.join(scratch, 'old-tool-'));
+  mkdirSync(path.join(dir, 'scripts/tdd'), {recursive: true});
+  for (const file of ['scripts/heavy-lock.sh', 'scripts/tdd/heavy-lock.py']) {
+    const shown = spawnSync('git', ['show', `${OLD_TOOL_COMMIT}:${file}`], {cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
+    if (shown.status !== 0) assert.fail(`the pinned old tool ${OLD_TOOL_COMMIT} is unavailable (${file}): ${shown.stderr}`);
+    writeFileSync(path.join(dir, file), shown.stdout, {mode: 0o755});
+  }
+  return path.join(dir, 'scripts/heavy-lock.sh');
+}
+function startWith(tool, args, env) {
+  const child = spawn(tool, args, {env, cwd: root});
+  let output = '';
+  child.stdout.on('data', b => output += b); child.stderr.on('data', b => output += b);
+  const done = new Promise((resolve, reject) => { child.on('error', reject); child.on('close', (code, signal) => resolve({code, signal, output})); });
+  return {child, done, output: () => output};
 }
 
-
-test('F4 drain bound stops worker before real mdpro waiter enters and preserves status 3', {timeout:15000}, async t => {
-  if (!mdproLock) { t.skip('MADO_MDPRO_SCRIPT not set'); return; }
-  const env={...environment(),MADO_HEAVY_LOCK_DRAIN_SECS:'1',MADO_HEAVY_LOCK_KILL_GRACE_SECS:'0.1'};
-  env.MDPRO_HEAVY_LOCK=env.MADO_MDPRO_LOCK;
-  const ready=path.join(env.HOME,'worker'), entered=path.join(env.HOME,'entered');
-  const job=start(['bash','-c','(sleep 30) </dev/null >/dev/null 2>&1 & echo $! > "$1"; exit 3','_',ready],env);
-  let pid, waiter, waiterDone;
-  try {
-    await until(()=>existsSync(ready),'background worker started');
-    await readPid(ready,'background worker pid published'); // #1146
-    pid=Number(readFileSync(ready,'utf8'));
-    process.kill(pid,0);
-    waiter=spawn(mdproLock,['bash','-c','if kill -0 "$1" 2>/dev/null; then echo alive; else echo gone; fi > "$2"','_',String(pid),entered],{env,cwd:root});
-    let output=''; waiter.stdout.on('data',b=>output+=b);waiter.stderr.on('data',b=>output+=b);
-    waiterDone=new Promise((resolve,reject)=>{waiter.on('error',reject);waiter.on('close',code=>resolve({code,output}));});
-    await until(()=>output.includes('waiting for'),'real mdpro waiter queues while owner is live');
-    const result=await job.done;
-    const peer=await waiterDone;
-    assert.equal(result.code,3,result.output);
-    assert.equal(peer.code,0,peer.output);
-    assert.equal(readFileSync(entered,'utf8'),'gone\n','mdpro must never enter beside surviving worker');
-    assert.throws(()=>process.kill(pid,0),{code:'ESRCH'},'worker gone after drain termination');
-    assert.equal(existsSync(env.MADO_MDPRO_LOCK),false,'normal cleanup after group empties');
-  } finally {
-    if(pid) { try { process.kill(pid,'SIGKILL'); } catch(error) { if(error.code!=='ESRCH') throw error; } }
-    await job.done;
-    if(waiterDone) await waiterDone;
+test('i1260OldAndNewToolCopiesExcludeEachOther', {timeout: 30000}, async () => {
+  const tools = {old: oldToolCopy(), new: lock};
+  for (const [first, second] of [['old', 'new'], ['new', 'old']]) {
+    const env = environment(), events = path.join(env.HOME, 'events'), release = path.join(env.HOME, 'release');
+    const holder = startWith(tools[first], ['bash', '-c', 'echo "$2-start" >> "$1"; while ! test -f "$3"; do sleep 0.02; done; echo "$2-end" >> "$1"', '_', events, first, release], env);
+    let waiter;
+    try {
+      await until(() => existsSync(events), `${first} holder started`);
+      waiter = startWith(tools[second], ['bash', '-c', 'echo "$2-start" >> "$1"; echo "$2-end" >> "$1"', '_', events, second], env);
+      await until(() => waiter.output().includes('waiting for'), `${second} waits for the ${first} holder`);
+      await pause(200);
+      assert.equal(readFileSync(events, 'utf8'), `${first}-start\n`, `${second} must not enter beside ${first}`);
+    } finally { writeFileSync(release, ''); }
+    const results = await Promise.all([holder.done, waiter.done]);
+    assert.deepEqual(results.map(r => r.code), [0, 0], results.map(r => r.output).join(''));
+    assert.equal(readFileSync(events, 'utf8'), `${first}-start\n${first}-end\n${second}-start\n${second}-end\n`);
+    assert.equal(existsSync(env.MADO_MDPRO_LOCK), false, 'the old copy released its private directory');
   }
+});
+
+test('i1260OldNestedJobUnderNewParentRunsWithoutAnMdproDirectory', {timeout: 30000}, async () => {
+  const old = oldToolCopy();
+  const env = environment(), marker = path.join(env.HOME, 'old-nested-ran');
+  // New parent → old nested supervisor: the old copy skips its directory when nested (HELD).
+  const result = await run(['bash', '-c', '"$1" touch "$2"; status=$?; exit "$status"', '_', old, marker], env);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(existsSync(marker), 'the old nested job ran');
+  assert.equal(existsSync(env.MADO_MDPRO_LOCK), false, 'no mdpro directory was created at any level');
+});
+
+test('i1260NestedJobUnderOldParentWithMdproFlagIsAdmitted', {timeout: 30000}, async () => {
+  const old = oldToolCopy();
+  const env = environment(), marker = path.join(env.HOME, 'grandchild-ran');
+  // Old parent → new nested supervisor → new grandchild supervisor; each level keeps its shell running.
+  // The grandchild still sees the old parent's flag: the new tool neither strips it nor refuses it
+  // while the handoff it forwards says the old parent holds the directory (shared=parent_shared).
+  const script = 'test "$MDPRO_HEAVY_LOCK_HELD" = 1 || exit 41; "$1" bash -c \'"$1" bash -c "test \\"\\$MDPRO_HEAVY_LOCK_HELD\\" = 1 && touch \\"\\$1\\"" _ "$2"; status=$?; exit "$status"\' _ "$1" "$2"; status=$?; exit "$status"';
+  const result = await new Promise((resolve, reject) => {
+    const child = spawn(old, ['bash', '-c', script, '_', lock, marker], {env, cwd: root});
+    let output = ''; child.stdout.on('data', b => output += b); child.stderr.on('data', b => output += b);
+    child.on('error', reject); child.on('close', code => resolve({code, output}));
+  });
+  assert.equal(result.code, 0, result.output);
+  assert.ok(existsSync(marker), 'the new grandchild ran');
+  assert.equal(existsSync(env.MADO_MDPRO_LOCK), false, 'the old parent released its private directory');
 });
 
 // F5: exercise the real process listing with an unreaped zombie.
@@ -1096,8 +1138,8 @@ redTest('lockAgeAlertFiresWhenHolderExceedsBudget', () => {
   assert.deepEqual(alert.survivorsAfterCleanup, []);
   assert.deepEqual(alert.retainedLocks, [
     {kind: 'picsee-flock', path: env.MADO_HEAVY_LOCK, retained: false},
-    {kind: 'mdpro-directory', path: env.MADO_MDPRO_LOCK, retained: false},
-  ]);
+  ], 'the flock is the only heavy lock (#1260)');
+  assert.equal(existsSync(env.MADO_MDPRO_LOCK), false, 'no mdpro directory was taken');
   const log = readFileSync(path.join(env.HOME, '.mado/herdr/delegator/attention.log'), 'utf8');
   assert.equal(log.split('\n').filter(Boolean).length, 1);
   assert.match(log, new RegExp(`heavy-lock holder exceeded its 0\\.5s budget; pid ${alert.pid} pgid ${alert.pgid}; alert ${alerts[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
@@ -1140,8 +1182,9 @@ redTest('lockAgeAlertKeepsRetainedLockPathsWhenCleanupIsUnknown', () => {
   assert.equal(alert.cleanup, 'incomplete');
   assert.equal(alert.survivorsAtDeadline, null, 'an unavailable process query is unknown, never empty');
   assert.equal(alert.survivorsAfterCleanup, null);
-  assert.deepEqual(alert.retainedLocks.map(lock => lock.retained), [true, true]);
-  rmSync(env.MADO_MDPRO_LOCK, {recursive: true, force: true});
+  assert.deepEqual(alert.retainedLocks.map(lock => [lock.kind, lock.retained]), [['picsee-flock', true]],
+    'only the flock is listed, retained (#1260)');
+  assert.equal(existsSync(env.MADO_MDPRO_LOCK), false, 'no mdpro directory was taken or kept');
 });
 
 redTest('lockAgeAlertStaysSilentWithinBudget', () => {

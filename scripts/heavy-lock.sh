@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Run heavy jobs under picsee's flock, then mdpro's shared directory lock.
+# Run heavy jobs under Mado's flock, the one heavy lock (#1260).
 # Usage: scripts/heavy-lock.sh <command...>
 # MADO_HEAVY_LOCK: persistent file (default ~/.mado/locks/heavy.lock).
-# MADO_MDPRO_LOCK: mdpro directory (default ~/.cache/mdpro-heavy.lock); off skips.
-# MADO_HEAVY_LOCK_WAIT_SECS: acquisition timeout, default 1800; exits 75.
+# MADO_MDPRO_LOCK / PICSEE_MDPRO_LOCK: ignored. mdpro's directory lock
+# (~/.cache/mdpro-heavy.lock) is retired; the tool never touches that path.
+# mdpro, stopped since 2026-11-11, must call this tool if it resumes.
+# MADO_HEAVY_LOCK_WAIT_SECS: flock wait, default 1800; exits 75.
 # MADO_HEAVY_LOCK_KILL_GRACE_SECS: TERM grace before KILL, default 10.
 # MADO_HEAVY_LOCK_DRAIN_SECS: post-exit drain bound, default 30; then TERM/grace/KILL + up to 5s.
 # MDPRO_HEAVY_LOCK_HELD=1: reverse nesting has no verified handoff; exit 70
-# before lock acquisition or launch. Issue #665 will restore this path.
-# picsee never reclaims shared directories. Retain if workers survive KILL;
-# mdpro may reclaim a dead owner after holder SIGKILL or survivors beyond KILL.
+# before lock acquisition or launch (#665). Only a nested job under an older
+# Mado parent that still sets it, with a verified handoff, is admitted.
 # MADO_HEAVY_LOCK_HELD=1: nesting hint; a live parent control FD is required.
 # Lock-age alert (#672): when a top-level holder passes its execution budget, the
 # supervisor writes $MADO_HEAVY_ALERT_DIR/lock-alerts/<id>.json (default dir
