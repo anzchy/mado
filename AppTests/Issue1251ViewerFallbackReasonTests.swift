@@ -315,6 +315,8 @@ func issue1251PanelAndNoticeAccessibilityExposeEachPhraseOnce() throws {
     #expect(panel.accessibilityLabel() == "Recognised Text · On-device Recognition · Baidu failed")
     #expect(!exposed.contains { $0 === panel.titleLabel || $0 === panel.engineTag || $0 === panel.reasonLabel })
     #expect(exposed.contains { $0 === panel.scrollView })
+    #expect(panel.scrollView.documentView === panel.textView)
+    #expect(panel.textView.isAccessibilityElement())
     #expect(exposed.contains { $0 === panel.copyButton })
     #expect(exposed.contains { $0 === panel.recogniseTableButton })
     #expect(exposed.contains { $0 === panel.closeButton })
