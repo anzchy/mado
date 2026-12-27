@@ -619,7 +619,7 @@ private final class ServiceRig: NSObject, NSXPCListenerDelegate, @unchecked Send
             started.append(id)
             host = TextRecognitionServiceHost(processID: id, recognise: { image throws(TextRecognitionError) in
                 try await recognise(id, image)
-            }, idleLimit: idle, exitGrace: .milliseconds(20), schedule: schedule, exit: { [weak self] in self?.end(id) })
+            }, idleLimit: idle, exitGrace: .seconds(1), schedule: schedule, exit: { [weak self] in self?.end(id) })
         }
         let current = host!
         connections.append(connection)
@@ -658,12 +658,21 @@ private final class Attempts: @unchecked Sendable {
 
 private final class DelayedBeginService: NSObject, TextRecognitionServiceXPC, @unchecked Sendable {
     private let lock = NSLock()
+    private var firstBegin = true
     private var beginReply: (@Sendable (Int32, UInt64) -> Void)?
     private var images = 0
     private var cancelled = 0
 
     func begin(reply: @escaping @Sendable (Int32, UInt64) -> Void) {
-        lock.lock(); beginReply = reply; lock.unlock()
+        lock.lock()
+        if firstBegin {
+            firstBegin = false
+            beginReply = reply
+            lock.unlock()
+        } else {
+            lock.unlock()
+            reply(200, 2)
+        }
     }
     func recognise(_ token: UInt64, image: Data, reply: @escaping @Sendable (Data) -> Void) {
         lock.lock(); images += 1; lock.unlock()
@@ -682,6 +691,8 @@ private final class DelayedBeginService: NSObject, TextRecognitionServiceXPC, @u
 private final class DelayedBeginRig: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     let service = DelayedBeginService()
     private let listener = NSXPCListener.anonymous()
+    private let lock = NSLock()
+    private var clientConnection: NSXPCConnection?
     init(start: Bool = true) {
         super.init()
         listener.delegate = self
@@ -695,8 +706,22 @@ private final class DelayedBeginRig: NSObject, NSXPCListenerDelegate, @unchecked
     }
     func client() -> XPCFreshProcessTextRecognition {
         let endpoint = listener.endpoint
-        return XPCFreshProcessTextRecognition(connections: ServiceConnections { NSXPCConnection(listenerEndpoint: endpoint) },
+        return XPCFreshProcessTextRecognition(connections: ServiceConnections { [self] in
+            let connection = NSXPCConnection(listenerEndpoint: endpoint)
+            lock.lock(); clientConnection = connection; lock.unlock()
+            return connection
+        },
                                               beginWait: .seconds(3600), endWait: .seconds(90), onAttempt: { _ in })
+    }
+    func probeOnClientConnection() async -> (Int32, UInt64)? {
+        let connection = lock.withLock { clientConnection }
+        guard let connection else { return nil }
+        return await withCheckedContinuation { continuation in
+            guard let service = connection.remoteObjectProxyWithErrorHandler({ _ in
+                continuation.resume(returning: nil)
+            }) as? TextRecognitionServiceXPC else { continuation.resume(returning: nil); return }
+            service.begin { continuation.resume(returning: ($0, $1)) }
+        }
     }
     func line() -> ServiceLine { ServiceLine(NSXPCConnection(listenerEndpoint: listener.endpoint)) }
     func stop() { listener.invalidate() }
@@ -805,14 +830,14 @@ func issue1107ClientNeverRetriesAnInvalidImage() async {
 
 @Test(.timeLimit(.minutes(2)))
 func issue1107ClientReportsACrashWithoutAnotherAttempt() async {
-    let box = RigBox()
+    let box = RigBox(), release = Latch()
     let rig = ServiceRig { _, _ throws(TextRecognitionError) in
         box.rig?.crash()
-        try? await Task.sleep(for: .seconds(5))
+        await release.wait()
         return lines
     }
     box.rig = rig
-    defer { rig.stop() }
+    defer { release.open(); rig.stop() }
     let attempts = Attempts(), client = rig.client(attempts)
     do throws(FreshProcessFailure) {
         _ = try await client.request(Data("a".utf8))
@@ -884,7 +909,10 @@ func issue1107CancellationBeforeBeginReplyNeverSendsTheImage() async {
     request.cancel()
     _ = await request.result
     rig.service.releaseBegin()
-    try? await Task.sleep(for: .milliseconds(200))
+    guard await wait(until: { rig.service.cancelCount >= 1 }) else { return }
+    let laterBegin = await rig.probeOnClientConnection()
+    #expect(laterBegin?.0 == 200 && laterBegin?.1 == 2,
+            "a later message on the same connection was answered after cancellation")
     #expect(rig.service.imageCount == 0)
     #expect(rig.service.cancelCount == 1, "the token is released after its late begin answer")
 }
