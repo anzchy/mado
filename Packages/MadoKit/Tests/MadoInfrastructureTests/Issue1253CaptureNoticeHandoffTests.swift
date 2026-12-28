@@ -17,6 +17,25 @@ import MadoInfrastructure
     #expect(!store.resume(nonce: second, createdAt: now, deadline: 107))
 }
 
+@Test(.timeLimit(.minutes(2))) func issue1253NoticeLockFailureFailsClosedAtBeginAndResume() throws {
+    let manager = FileManager.default
+    let blocked = manager.temporaryDirectory.appendingPathComponent("capture-notice-lock-\(UUID())")
+    try manager.createDirectory(at: blocked.appendingPathComponent(FileCaptureTextHandoff.requestLockFileName),
+                                withIntermediateDirectories: true)
+    let first = FileCaptureTextHandoff(directory: blocked)
+    #expect(first.beginAsking(nonce: UUID(), remaining: 7) == nil)
+
+    let directory = manager.temporaryDirectory.appendingPathComponent("capture-notice-resume-lock-\(UUID())")
+    let second = FileCaptureTextHandoff(directory: directory)
+    let nonce = UUID()
+    let lease = try #require(second.beginAsking(nonce: nonce, remaining: 7))
+    defer { lease.end() }
+    let lockFile = directory.appendingPathComponent(FileCaptureTextHandoff.requestLockFileName)
+    try manager.removeItem(at: lockFile)
+    try manager.createDirectory(at: lockFile, withIntermediateDirectories: false)
+    #expect(!second.resume(nonce: nonce, createdAt: Date(timeIntervalSince1970: 1_800_000_000), deadline: 107))
+}
+
 @Test func issue1253NoticeLeasePausesForFiveMinutesAndResumesRemainingTime() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-notice-\(UUID())")
     let store = FileCaptureTextHandoff(directory: directory)

@@ -89,9 +89,12 @@ private final class LeaseHolder1253: @unchecked Sendable {
 private final class ResumeRace1253: CaptureTextHandoffPort, CaptureTextNoticePort, @unchecked Sendable {
     private let lock = NSLock()
     private let invalidResume: Bool
+    private let liveAsking: Bool
     private var request: CaptureTextRequest?
     private var reads = 0
-    init(invalidResume: Bool = false) { self.invalidResume = invalidResume }
+    init(invalidResume: Bool = false, liveAsking: Bool = false) {
+        self.invalidResume = invalidResume; self.liveAsking = liveAsking
+    }
     func writeRequest(_ value: CaptureTextRequest) -> Bool { lock.withLock { request = value }; return true }
     func takeRequest(now: Date, continuousTime: TimeInterval) -> CaptureTextRequest? { nil }
     func withdraw(_ nonce: UUID, now: Date) {}
@@ -111,8 +114,16 @@ private final class ResumeRace1253: CaptureTextHandoffPort, CaptureTextNoticePor
         return read == 1 ? .asking(remaining: 7) : .resumed(createdAt: capture1253RaceDate, deadline: 107)
     }
     func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool { false }
-    func noticeOwnerAlive() -> Bool { false }
+    func noticeOwnerAlive() -> Bool { liveAsking }
     func clearNotice(nonce: UUID) {}
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253LiveNoticePollsThenResumes() async {
+    let store = ResumeRace1253(liveAsking: true)
+    let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {},
+        postRequest: {}, postWithdraw: {}, now: { capture1253RaceDate },
+        continuousTime: { 100 }, poll: { await Task.yield() })
+    #expect(await client.recognise(Data([1]), selectedAt: 100) == .cloud("cloud"))
 }
 
 @Test(.timeLimit(.minutes(2))) func issue1253ExpiredResumedDeadlineFallsBackOnDevice() async {
