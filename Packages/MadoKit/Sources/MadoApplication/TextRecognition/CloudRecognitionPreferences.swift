@@ -58,8 +58,12 @@ public struct CloudRecognitionSettingsState: Equatable, Sendable {
     /// Saved keys: Test is enabled (it tests only what is saved).
     public var canTest: Bool { hasKeys }
     public init(isOn: Bool, hasKeys: Bool, consent: CloudRecognitionConsent, maskedAPIKey: String?,
-                captureAnswer: CaptureConsentAnswer = .notAsked,
                 test: CloudRecognitionTestStatus? = nil) {
+        self.init(isOn: isOn, hasKeys: hasKeys, consent: consent, maskedAPIKey: maskedAPIKey,
+                  captureAnswer: .notAsked, test: test)
+    }
+    public init(isOn: Bool, hasKeys: Bool, consent: CloudRecognitionConsent, maskedAPIKey: String?,
+                captureAnswer: CaptureConsentAnswer, test: CloudRecognitionTestStatus? = nil) {
         self.isOn = isOn; self.hasKeys = hasKeys; self.consent = consent; self.maskedAPIKey = maskedAPIKey
         self.captureAnswer = captureAnswer
         self.test = test
