@@ -56,3 +56,23 @@ private final class LeaseHolder1253: @unchecked Sendable {
     await gate.open()
     #expect(await result.value == .cloud("cloud"))
 }
+
+@Test(.timeLimit(.minutes(2))) func issue1253HelperStopsWaitingWhenMadoLeaseDies() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-dead-notice-\(UUID())")
+    let store = FileCaptureTextHandoff(directory: directory)
+    let clock = PausedClock1253()
+    let gate = PausedGate1253()
+    let holder = LeaseHolder1253()
+    let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {
+        guard let request = store.takeRequest(now: clock.date(), continuousTime: clock.read()),
+              let lease = store.beginAsking(nonce: request.nonce, remaining: 7) else { return }
+        holder.hold(lease)
+        await gate.signal()
+    }, postRequest: {}, postWithdraw: {}, now: { clock.date() }, continuousTime: { clock.read() },
+       poll: { await Task.yield() })
+    let result = Task { await client.recognise(Data([1]), selectedAt: 100) }
+    await gate.waitEntered()
+    clock.jumpFiveMinutes()
+    holder.release() // As when Mado is killed, the kernel drops its flock.
+    #expect(await result.value == .onDevice(nil))
+}

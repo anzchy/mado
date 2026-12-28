@@ -44,3 +44,14 @@ import MadoInfrastructure
     #expect(store.isWithdrawn(nonce))
     #expect(store.noticeState(nonce: nonce) == .asking(remaining: 7))
 }
+
+@Test func issue1253TwoMadoCopiesCanHoldOnlyOneNoticeLease() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-two-notices-\(UUID())")
+    let first = FileCaptureTextHandoff(directory: directory)
+    let second = FileCaptureTextHandoff(directory: directory)
+    let lease = try #require(first.beginAsking(nonce: UUID(), remaining: 7))
+    #expect(second.beginAsking(nonce: UUID(), remaining: 7) == nil)
+    lease.end()
+    let next = try #require(second.beginAsking(nonce: UUID(), remaining: 7))
+    next.end()
+}
