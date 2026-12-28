@@ -44,6 +44,14 @@ public final class CaptureTextWithdrawalQueue: @unchecked Sendable {
         let tasks = lock.withLock { Array(pending.values) }
         for task in tasks { await task.value }
     }
+
+    public func trackWrite(_ task: Task<Bool, Never>) { fatalError("stub") }
+}
+
+public enum CaptureTextQuitDrain {
+    public static func wait(atMost seconds: TimeInterval, queue: CaptureTextWithdrawalQueue) async {
+        fatalError("stub")
+    }
 }
 
 /// The helper's bounded wait. The caller runs On-device Recognition after an onDevice answer.
