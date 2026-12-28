@@ -257,7 +257,9 @@ func issue870RemovedDetailLivesOnTheLinkedHelpPages() throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix1HelpDistinguishesHostConsentFromCaptureNotice() throws {
-    let cloud = try page("cloud-recognition.html")
+    let site = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("site/cloud-recognition.html")
+    let cloud = try String(contentsOf: site, encoding: .utf8)
     #expect(cloud.contains("截图「识别文字」的额外告知写明接收方是百度") &&
             cloud.contains("The extra Capture notice names Baidu as the recipient"))
 }
