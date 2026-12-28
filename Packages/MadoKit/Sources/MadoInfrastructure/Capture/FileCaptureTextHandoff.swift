@@ -39,12 +39,13 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         let createdAt: Date
         let deadline: TimeInterval
         let png: Data
+        let frontApp: CaptureTableRequest.FrontApp?
         init(_ request: CaptureTextRequest) {
-            version = 1; nonce = request.nonce; createdAt = request.createdAt
-            deadline = request.deadline; png = request.png
+            version = 2; nonce = request.nonce; createdAt = request.createdAt
+            deadline = request.deadline; png = request.png; frontApp = request.frontApp
         }
         var request: CaptureTextRequest { CaptureTextRequest(nonce: nonce, createdAt: createdAt, deadline: deadline,
-                                                            png: png) }
+                                                            png: png, frontApp: frontApp) }
     }
     private struct ReplyRecord: Codable {
         let version: Int
@@ -87,8 +88,10 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         return Set(object.keys) == expected
     }
     private func requestValue(_ data: Data) -> CaptureTextRequest? {
-        guard exactKeys(data, ["version", "nonce", "createdAt", "deadline", "png"]),
-              let record = try? JSONDecoder().decode(RequestRecord.self, from: data), record.version == 1,
+        let base: Set<String> = ["version", "nonce", "createdAt", "deadline", "png"]
+        guard let record = try? JSONDecoder().decode(RequestRecord.self, from: data),
+              (record.version == 1 && exactKeys(data, base)) ||
+                (record.version == 2 && (exactKeys(data, base) || exactKeys(data, base.union(["frontApp"])))),
               !record.png.isEmpty else { return nil }
         return record.request
     }

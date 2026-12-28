@@ -71,7 +71,10 @@ import os
                 let coordinator = CaptureConsentCoordinator(preferences: CloudRecognitionAppServices.preferences,
                     credentials: CloudRecognitionAppServices.keys, notice: notice, now: now,
                     continuousTime: continuousTime,
-                    present: { nonce in await CaptureConsentNotice.shared.present(nonce: nonce) },
+                    present: { nonce in
+                        let front = await MainActor.run { request.frontApp.flatMap(FrontApps.resolve) }
+                        return await CaptureConsentNotice.shared.present(nonce: nonce, handedOffFront: front)
+                    },
                     didChange: { await CloudRecognitionAppServices.refreshCaptureAvailability() },
                     isWithdrawn: { store.isWithdrawn($0) })
                 switch await coordinator.prepare(request) {

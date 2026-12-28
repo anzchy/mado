@@ -33,8 +33,9 @@ struct CaptureTextSender: Sendable {
             CFNotificationName(name as CFString), nil, nil, true)
     }
 
-    func recognise(_ png: Data, selectedAt: TimeInterval) async throws -> TextRecognitionResult {
-        switch await client.recognise(png, selectedAt: selectedAt) {
+    func recognise(_ png: Data, selectedAt: TimeInterval,
+                   frontApp: CaptureTableRequest.FrontApp? = nil) async throws -> TextRecognitionResult {
+        switch await client.recognise(png, selectedAt: selectedAt, frontApp: frontApp) {
         case .cloud(let text):
             Self.logger.notice("capture text engine=cloud")
             return TextRecognitionResult(text: text, characterCount: text.count, engine: .cloud, isEmpty: text.isEmpty)

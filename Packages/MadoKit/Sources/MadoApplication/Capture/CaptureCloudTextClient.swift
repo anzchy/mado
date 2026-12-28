@@ -111,14 +111,15 @@ public struct CaptureCloudTextClient: Sendable {
         func markFailed() { failed = true }
     }
 
-    public func recognise(_ png: Data, selectedAt: TimeInterval) async -> CaptureCloudTextAttempt {
+    public func recognise(_ png: Data, selectedAt: TimeInterval,
+                          frontApp: CaptureTableRequest.FrontApp? = nil) async -> CaptureCloudTextAttempt {
         guard mayUseCloud() else { return .onDevice(nil) }
         guard let store, !png.isEmpty else { return .onDevice(.failure) }
         let current = continuousTime()
         guard selectedAt.isFinite, current.isFinite, current >= selectedAt else { return .onDevice(.timeout) }
         let deadline = selectedAt + CaptureTextHandoff.timeout
         guard current < deadline else { return .onDevice(.timeout) }
-        let request = CaptureTextRequest(createdAt: now(), deadline: deadline, png: png)
+        let request = CaptureTextRequest(createdAt: now(), deadline: deadline, png: png, frontApp: frontApp)
         let withdraw: @Sendable () -> Task<Void, Never> = {
             CaptureTextWithdrawalQueue.shared.enqueue {
                 store.withdraw(request.nonce, now: now())

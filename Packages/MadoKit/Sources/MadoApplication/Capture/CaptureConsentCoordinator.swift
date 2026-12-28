@@ -88,6 +88,6 @@ public struct CaptureConsentCoordinator: Sendable {
         }
         clear = false // The helper must observe resumed before it takes the final reply.
         return .ready(CaptureTextRequest(nonce: request.nonce, createdAt: resumedAt,
-                                         deadline: deadline, png: request.png))
+                                         deadline: deadline, png: request.png, frontApp: request.frontApp))
     }
 }
