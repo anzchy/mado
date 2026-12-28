@@ -52,6 +52,7 @@ import MadoApplication
 }
 
 @MainActor private final class Fix5bFailingBoard: TextPasteboardWriting {
+    var changeCount = 1
     var result: TextCopyResult = .failed(clipboardIntact: false)
     @discardableResult func copy(_ text: String) -> Bool { result == .copied }
     func copyText(_ text: String) -> TextCopyResult { result }

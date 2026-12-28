@@ -109,8 +109,7 @@ import MadoInfrastructure
     /// Sends an image request and holds the image, tied to that request, for Recognise Text Only on its result. The
     /// images of accepted Mado runs stay when a later one is sent (a busy Mado can drop the later one); any other
     /// earlier image goes. An image whose send fails goes at once (#879 fix1 WI-3, #962).
-    func sendImage(_ png: Data, visibleFrame: NSRect, clipboardCount: Int = 0) async -> Failure? {
-        _ = clipboardCount // Stub-For: i1254-WI-H-table-count
+    func sendImage(_ png: Data, visibleFrame: NSRect, clipboardCount: Int) async -> Failure? {
         let nonce = UUID()
         let run = currentRun()
         let retained = held.filter { isCurrentRun?($0.nonce) ?? ($0.nonce == run) }
@@ -119,7 +118,7 @@ import MadoInfrastructure
             guard !retainedNonces.contains(image.nonce) else { continue }
             didRelease(image.nonce)
         }
-        held = retained + [(nonce, png, visibleFrame, 0)]
+        held = retained + [(nonce, png, visibleFrame, clipboardCount)]
         didHold(nonce)
         while held.count > Self.maximumHeldImages {
             let expired = held.removeFirst()

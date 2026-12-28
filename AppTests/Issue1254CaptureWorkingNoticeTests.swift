@@ -39,7 +39,7 @@ import MadoApplication
             #expect(abs(notice.frame.maxX - (presenter.overlay.bounds.maxX - 20)) <= 1)
             expectLayoutFits(layoutLabelMeasure(working, font: try #require(label.font),
                 frame: label.frame.size), view: label, shown: working, locale: locale, test: "issue1254Working")
-            button.performClick(nil)
+            try issue1254ClickCancel(button, in: presenter.panel)
             #expect(!presenter.panel.isVisible)
             await task.value
             #expect(board.text == nil)
@@ -49,8 +49,26 @@ import MadoApplication
 }
 
 @MainActor private final class Capture1254NoticeBoard: TextPasteboardWriting {
+    var changeCount = 1
     var text: String?
-    func copy(_ text: String) -> Bool { self.text = text; return true }
+    func copy(_ text: String) -> Bool { self.text = text; changeCount += 1; return true }
+}
+
+@MainActor private func issue1254ClickCancel(_ button: NSButton, in panel: CaptureRecogniseTextPanel) throws {
+    #expect(panel.isVisible)
+    #expect(!panel.isKeyWindow)
+    let centre = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+    let frameView = try #require(panel.contentView?.superview)
+    #expect(frameView.hitTest(frameView.convert(centre, from: nil)) === button)
+    let time = ProcessInfo.processInfo.systemUptime
+    let up = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: centre, modifierFlags: [],
+        timestamp: time + 0.01, windowNumber: panel.windowNumber, context: nil,
+        eventNumber: 2, clickCount: 1, pressure: 0))
+    let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: centre, modifierFlags: [],
+        timestamp: time, windowNumber: panel.windowNumber, context: nil,
+        eventNumber: 1, clickCount: 1, pressure: 1))
+    NSApp.postEvent(up, atStart: false)
+    panel.sendEvent(down)
 }
 
 @MainActor private final class Capture1254ChangedBoard: TextPasteboardWriting {
@@ -122,7 +140,7 @@ private actor Capture1254ReadGate {
         $0.identifier?.rawValue == "capture-text.working"
     })
     let button = try #require(notice.subviews.compactMap { $0 as? NSButton }.first)
-    button.performClick(nil)
+    try issue1254ClickCancel(button, in: presenter.panel)
     #expect(!presenter.panel.isVisible)
     await gate.open()
     #expect(try await operation.value == nil)

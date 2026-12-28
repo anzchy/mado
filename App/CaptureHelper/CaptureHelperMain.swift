@@ -478,6 +478,7 @@ import MadoMacUI
     private func recogniseTable(request: @escaping @MainActor () -> CaptureRequest, selectedDisplay: UInt32?,
                                 keepingAlive overlays: [NSWindow]) {
         guard let collapse, let admission = collapse.admitCapture() else { return }  // as capture(request:…)
+        let clipboardCount = textPresenter.clipboardChangeCount
         Task { [weak self] in
             defer { admission.end() }
             guard let self else { return }
@@ -489,7 +490,8 @@ import MadoMacUI
                 }
                 // Mado gets the request before the admission ends (fix2 F2): a Quit chosen meanwhile waits for it.
                 try await collapse.whileCapturing(admission, read, then: { region in
-                    await self.deliverTableImage(region.png, visibleFrame: region.visibleFrame)
+                    await self.deliverTableImage(region.png, visibleFrame: region.visibleFrame,
+                                                 clipboardCount: clipboardCount)
                 })
             } catch {
                 report(error)
@@ -503,14 +505,15 @@ import MadoMacUI
     /// request names it, not the note of an earlier Capture.
     private func sendTableImage(_ png: Data, visibleFrame: NSRect, capturedFrom: CaptureTableRequest.FrontApp? = nil) {
         frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: capturedFrom)
-        sendToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
+        let clipboardCount = textPresenter.clipboardChangeCount
+        sendToMado { await $0.sendImage(png, visibleFrame: visibleFrame, clipboardCount: clipboardCount) }
     }
 
     /// A selected region for Recognise Table, as `sendTableImage`, returning once Mado has the request or the failure
     /// shows (fix2 F2): the region's admission lasts until then.
-    private func deliverTableImage(_ png: Data, visibleFrame: NSRect) async {
+    private func deliverTableImage(_ png: Data, visibleFrame: NSRect, clipboardCount: Int) async {
         frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: nil)
-        await deliverToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
+        await deliverToMado { await $0.sendImage(png, visibleFrame: visibleFrame, clipboardCount: clipboardCount) }
     }
 
     /// Recognise Text Only from Mado's table result or failure: the image of the request Mado names, on this Mac
@@ -518,7 +521,8 @@ import MadoMacUI
     private func recogniseTableRegionText(notification: String) {
         tableSender.performTextOnly(notification: notification, claims: tableTextOnlyClaim) { [weak self] region in
             guard let self else { return }
-            let ticket = textPresenter.ticket(visibleFrame: region.visibleFrame)
+            let ticket = textPresenter.ticket(visibleFrame: region.visibleFrame,
+                                              clipboardCount: region.clipboardCount)
             Task { [weak self] in
                 guard let self else { return }
                 _ = try? await textPresenter.recognise(ticket: ticket, read: { (region.png, region.visibleFrame) },

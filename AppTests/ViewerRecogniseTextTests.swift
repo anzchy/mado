@@ -5,11 +5,13 @@ import MadoApplication
 import MadoInfrastructure
 
 @MainActor private final class FakeTextPasteboard: TextPasteboardWriting {
+    var changeCount = 1
     var writes: [String] = []
     var succeeds = true
     @discardableResult func copy(_ text: String) -> Bool {
         guard succeeds else { return false }
         writes.append(text)
+        changeCount += 1
         return true
     }
 }

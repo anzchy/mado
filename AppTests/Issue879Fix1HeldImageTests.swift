@@ -24,7 +24,7 @@ func issue879HeldImageGoesOnceRecogniseTextOnlyTakesIt() async throws {
     sender.post = {}
     sender.after = { _, _ in }
     let png = try png879H(4)
-    #expect(await sender.sendImage(png, visibleFrame: .zero) == nil)
+    #expect(await sender.sendImage(png, visibleFrame: .zero, clipboardCount: 0) == nil)
     let nonce = try #require(sender.heldImage?.nonce)
     #expect(sender.takeForTextOnly(claim: nonce)?.png == png)
     #expect(sender.heldImage == nil, "the text panel has its own copy now; the helper keeps none")
@@ -43,16 +43,16 @@ func issue879HeldImageGoesWhenItsSendFails() async throws {
     var run: UUID?
     sender.currentRun = { run }
     let a = try png879H(4), b = try png879H(6)
-    #expect(await sender.sendImage(a, visibleFrame: .zero) == nil)
+    #expect(await sender.sendImage(a, visibleFrame: .zero, clipboardCount: 0) == nil)
     let aNonce = try #require(sender.heldImage?.nonce)
     run = aNonce
     reachable = false
-    #expect(await sender.sendImage(b, visibleFrame: .zero) == .madoUnreachable)
+    #expect(await sender.sendImage(b, visibleFrame: .zero, clipboardCount: 0) == .madoUnreachable)
     #expect(sender.heldImage?.nonce == aNonce, "B never reached Mado: only the run's A is left")
     #expect(sender.takeForTextOnly(claim: aNonce)?.png == a)
     #expect(sender.heldImage == nil)
     let none = CaptureTableSender(store: nil, wake: { _ in })
     none.log = { _ in }
-    #expect(await none.sendImage(b, visibleFrame: .zero) == .noContainer)
+    #expect(await none.sendImage(b, visibleFrame: .zero, clipboardCount: 0) == .noContainer)
     #expect(none.heldImage == nil, "nothing written, nothing held")
 }

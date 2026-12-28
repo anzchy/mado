@@ -15,7 +15,6 @@ enum TextCopyResult: Equatable {
 }
 
 extension TextPasteboardWriting {
-    var changeCount: Int { 0 }
     func copyText(_ text: String) -> TextCopyResult { copy(text) ? .copied : .failed(clipboardIntact: true) }
 }
 

@@ -54,7 +54,8 @@ func issue1251RawBaiduCodesReachCorrectViewerLabels() async throws {
 }
 
 @MainActor private final class I1251Board: TextPasteboardWriting {
-    @discardableResult func copy(_ text: String) -> Bool { true }
+    var changeCount = 1
+    @discardableResult func copy(_ text: String) -> Bool { changeCount += 1; return true }
 }
 
 private actor I1251Gate {

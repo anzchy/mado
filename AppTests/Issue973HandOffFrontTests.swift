@@ -178,7 +178,7 @@ func issue973R1TheHelperNamesTheAppBeforeItTakesTheFront() async throws {
     sender.frontApp = { warp }
     #expect(await sender.send(.setup, image: nil) == nil)
     #expect(try #require(store.take()).request.frontApp == warp)
-    #expect(await sender.sendImage(Data([0x89, 0x50, 0x4E, 0x47]), visibleFrame: .zero) == nil)
+    #expect(await sender.sendImage(Data([0x89, 0x50, 0x4E, 0x47]), visibleFrame: .zero, clipboardCount: 0) == nil)
     #expect(try #require(store.take()).request.frontApp == warp)
 }
 

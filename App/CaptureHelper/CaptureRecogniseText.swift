@@ -129,6 +129,7 @@ struct CaptureRecogniseTextStrings {
         async throws -> TextRecognitionResult)?
     var continuousTime: () -> TimeInterval = CaptureContinuousClock.seconds
     private let pasteboard: any TextPasteboardWriting
+    var clipboardChangeCount: Int { pasteboard.changeCount }
     private let strings: CaptureRecogniseTextStrings
     private let scheduleConfirmationReset: (@escaping @MainActor () -> Void) -> Void
     private let scheduleWorking: (TimeInterval, @escaping @MainActor () -> Void) -> Void
@@ -229,12 +230,11 @@ struct CaptureRecogniseTextStrings {
     }
 
     /// A ticket for the operation whose selection just completed; take it before any `Task` starts.
-    func ticket(visibleFrame: NSRect? = nil, clipboardCount ignoredClipboardCount: Int? = nil) -> Ticket {
-        _ = ignoredClipboardCount // Stub-For: i1254-WI-H-table-count
+    func ticket(visibleFrame: NSRect? = nil, clipboardCount: Int? = nil) -> Ticket {
         let selectedAt = continuousTime()
-        let clipboardCount = pasteboard.changeCount
-        let ticket = Ticket(generation: generation, selectedAt: selectedAt, clipboardCount: clipboardCount)
-        pendingState = CaptureTextRunState(selectedAt: selectedAt, clipboardChangeCount: clipboardCount)
+        let count = clipboardCount ?? pasteboard.changeCount
+        let ticket = Ticket(generation: generation, selectedAt: selectedAt, clipboardCount: count)
+        pendingState = CaptureTextRunState(selectedAt: selectedAt, clipboardChangeCount: count)
         if let visibleFrame {
             self.visibleFrame = visibleFrame
             scheduleWorking(0.5) { [weak self] in
