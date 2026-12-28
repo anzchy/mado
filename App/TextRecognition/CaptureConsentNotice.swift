@@ -8,6 +8,7 @@ import MadoApplication
         let host: NSWindow
         let alert: NSAlert
         let monitor: Any?
+        let timer: Timer?
         let giveBack: (@MainActor () -> Void)?
         let continuation: CheckedContinuation<CaptureConsentChoice, Never>
     }
@@ -28,11 +29,17 @@ import MadoApplication
         }
     }
 
-    func present(nonce: UUID, handedOffFront: NSRunningApplication? = nil) async -> CaptureConsentChoice {
+    func present(nonce: UUID, handedOffFront: NSRunningApplication? = nil,
+                 beat: (@Sendable () -> Void)? = nil) async -> CaptureConsentChoice {
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 if Task.isCancelled { continuation.resume(returning: .dismiss); return }
                 if let old = showing { dismiss(nonce: old.nonce) }
+                guard NSApp.modalWindow == nil,
+                      !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else {
+                    continuation.resume(returning: .dismiss)
+                    return
+                }
                 let front = FrontApps.note.noteAtHostUp(frontmost: FrontApps.frontmost(),
                                                       handedOff: handedOffFront)
                 let giveBack = front.map(FrontApps.give)
@@ -56,7 +63,19 @@ import MadoApplication
                     }
                     return event
                 }
+                NotificationCenter.default.addObserver(self, selector: #selector(sheetWillBegin(_:)),
+                    name: NSWindow.willBeginSheetNotification, object: nil)
+                let timer = beat.map { beat in
+                    Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            guard self?.showing?.nonce == nonce else { return }
+                            beat()
+                        }
+                    }
+                }
+                if let timer { RunLoop.main.add(timer, forMode: .common) }
                 showing = Showing(nonce: nonce, host: host, alert: alert, monitor: monitor,
+                                  timer: timer,
                                   giveBack: giveBack, continuation: continuation)
                 ViewerRecogniseTableAdapter.showCaptureHost(host)
                 alert.beginSheetModal(for: host) { [weak self] response in
@@ -74,10 +93,22 @@ import MadoApplication
         finish(nonce: nonce, response: .abort)
     }
 
+    func dismissCurrent() {
+        if let showing { dismiss(nonce: showing.nonce) }
+    }
+
+    @objc private func sheetWillBegin(_ notification: Notification) {
+        guard let current = showing, let parent = notification.object as? NSWindow,
+              parent !== current.host else { return }
+        dismiss(nonce: current.nonce)
+    }
+
     private func finish(nonce: UUID, response: NSApplication.ModalResponse) {
         guard let current = showing, current.nonce == nonce else { return }
         showing = nil
         if let monitor = current.monitor { NSEvent.removeMonitor(monitor) }
+        current.timer?.invalidate()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willBeginSheetNotification, object: nil)
         current.host.orderOut(nil)
         current.host.close()
         if FrontApps.frontmost() == NSRunningApplication.current { current.giveBack?() }

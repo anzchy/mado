@@ -83,6 +83,7 @@ typealias CaptureTableHostWindow = CaptureDialogHostWindow
         let taken = CaptureTableHandoff.take(store, now: now(), dropped: { drop = $0 })
         if let drop { log("capture table handoff outcome=dropped reason=\(drop.rawValue)") }
         guard let taken else { return }
+        CaptureConsentNotice.shared.dismissCurrent()
         switch taken.received {
         case .checkSetup: checkSetup(frontApp: taken.frontApp)
         case .recognise(let png, let nonce):

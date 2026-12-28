@@ -73,7 +73,10 @@ import os
                     continuousTime: continuousTime,
                     present: { nonce in
                         let front = await MainActor.run { request.frontApp.flatMap(FrontApps.resolve) }
-                        return await CaptureConsentNotice.shared.present(nonce: nonce, handedOffFront: front)
+                        return await CaptureConsentNotice.shared.present(nonce: nonce, handedOffFront: front,
+                            beat: {
+                                Task.detached(priority: .utility) { _ = notice.advanceNoticeBeat(nonce: nonce) }
+                            })
                     },
                     didChange: { await CloudRecognitionAppServices.refreshCaptureAvailability() },
                     isWithdrawn: { store.isWithdrawn($0) })

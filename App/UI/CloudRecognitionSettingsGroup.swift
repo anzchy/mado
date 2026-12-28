@@ -11,6 +11,7 @@ struct CloudRecognitionSettingsEnvironment {
     /// The App's macOS Keychain, defaults and a sheet on the Settings window.
     @MainActor static var live: CloudRecognitionSettingsEnvironment {
         CloudRecognitionSettingsEnvironment(model: CloudRecognitionAppServices.settingsModel) { window, alert, answer in
+            CaptureConsentNotice.shared.dismissCurrent()
             if let window {
                 alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
             } else {
