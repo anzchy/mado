@@ -13,11 +13,18 @@ private final class PausedClock1253: @unchecked Sendable {
 private actor PausedGate1253 {
     private var entered = false
     private var entrant: CheckedContinuation<Void, Never>?
+    private var observed = false
+    private var observer: CheckedContinuation<Void, Never>?
     private var release: CheckedContinuation<Void, Never>?
     func signal() { entered = true; entrant?.resume(); entrant = nil }
     func waitEntered() async {
         if entered { return }
         await withCheckedContinuation { entrant = $0 }
+    }
+    func signalObserved() { observed = true; observer?.resume(); observer = nil }
+    func waitObserved() async {
+        if observed { return }
+        await withCheckedContinuation { observer = $0 }
     }
     func waitRelease() async { await withCheckedContinuation { release = $0 } }
     func open() { release?.resume(); release = nil }
@@ -49,9 +56,10 @@ private final class LeaseHolder1253: @unchecked Sendable {
                                      outcome: .text("cloud"))
         _ = store.writeReply(reply, now: clock.date(), continuousTime: clock.read())
     }, postRequest: {}, postWithdraw: {}, now: { clock.date() }, continuousTime: { clock.read() },
-       poll: { await Task.yield() })
+       poll: { await gate.signalObserved(); await Task.yield() })
     let result = Task { await client.recognise(Data([1]), selectedAt: 100) }
     await gate.waitEntered()
+    await gate.waitObserved()
     clock.jumpFiveMinutes()
     await gate.open()
     #expect(await result.value == .cloud("cloud"))
@@ -69,9 +77,10 @@ private final class LeaseHolder1253: @unchecked Sendable {
         holder.hold(lease)
         await gate.signal()
     }, postRequest: {}, postWithdraw: {}, now: { clock.date() }, continuousTime: { clock.read() },
-       poll: { await Task.yield() })
+       poll: { await gate.signalObserved(); await Task.yield() })
     let result = Task { await client.recognise(Data([1]), selectedAt: 100) }
     await gate.waitEntered()
+    await gate.waitObserved()
     clock.jumpFiveMinutes()
     holder.release() // As when Mado is killed, the kernel drops its flock.
     #expect(await result.value == .onDevice(nil))

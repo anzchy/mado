@@ -111,7 +111,7 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(try Data(contentsOf: url).isEmpty)
     #expect(store.writeRequest(request))
     object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    object["version"] = 2
+    object["version"] = 3
     try JSONSerialization.data(withJSONObject: object).write(to: url)
     #expect(store.takeRequest(now: now, continuousTime: 100) == nil)
     #expect(try Data(contentsOf: url).isEmpty)

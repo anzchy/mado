@@ -9,7 +9,7 @@ private final class Availability1253Output: @unchecked Sendable {
     func get() -> CaptureCloudAvailability? { lock.withLock { value } }
 }
 
-@Test func issue1253CaptureAvailabilityDecisionTable() async {
+@Test(.timeLimit(.minutes(2))) func issue1253CaptureAvailabilityDecisionTable() async {
     let viewer: [(String, CloudRecognitionConsentRecord?)] = [
         ("none", nil),
         ("viewer declined", .init(granted: false, date: Date())),

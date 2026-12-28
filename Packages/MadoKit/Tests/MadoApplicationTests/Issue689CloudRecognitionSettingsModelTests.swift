@@ -37,7 +37,7 @@ func issue689SwitchTurnsOnOnlyAfterKeysAndConsent() async throws {
     #expect(await model.answerConsent(granted: true) == .enabled)
     #expect(await preferences.record == CloudRecognitionConsentRecord(granted: true, date: consentDay, includesCaptures: true))
     #expect(await preferences.enabled)
-    #expect(await model.state() == CloudRecognitionSettingsState(isOn: true, hasKeys: true, consent: .granted, maskedAPIKey: "••••••••7890"))
+    #expect(await model.state() == CloudRecognitionSettingsState(isOn: true, hasKeys: true, consent: .granted, maskedAPIKey: "••••••••7890", captureAnswer: .included))
     // Consent is remembered: off and on again does not ask.
     await model.disable()
     #expect(await model.state().isOn == false)
@@ -64,7 +64,7 @@ func issue689ConsentWithoutKeysDoesNotTurnOn() async throws {
     #expect(await model.answerConsent(granted: true) == .needsKeys)
     #expect(await preferences.record == CloudRecognitionConsentRecord(granted: true, date: consentDay, includesCaptures: true))
     #expect(await preferences.enabled == false)
-    #expect(await model.state() == CloudRecognitionSettingsState(isOn: false, hasKeys: false, consent: .granted, maskedAPIKey: nil))
+    #expect(await model.state() == CloudRecognitionSettingsState(isOn: false, hasKeys: false, consent: .granted, maskedAPIKey: nil, captureAnswer: .included))
 }
 
 @Test(.timeLimit(.minutes(2)))
@@ -76,7 +76,7 @@ func issue689RemovingKeysTurnsSwitchOff() async throws {
     try await model.removeKeys()
     #expect(await secrets.items.isEmpty)
     #expect(await preferences.enabled == false)
-    #expect(await model.state() == CloudRecognitionSettingsState(isOn: false, hasKeys: false, consent: .granted, maskedAPIKey: nil))
+    #expect(await model.state() == CloudRecognitionSettingsState(isOn: false, hasKeys: false, consent: .granted, maskedAPIKey: nil, captureAnswer: .included))
     // A stored "on" with the keys gone elsewhere reads as off.
     await preferences.setEnabled(true)
     #expect(await model.state().isOn == false)

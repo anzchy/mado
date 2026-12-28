@@ -20,7 +20,7 @@ private actor Online1253: NetworkReachabilityPort {
     func isOnline() async -> Bool { true }
 }
 
-@Test func issue1253CaptureAnswerKeepsViewerConsentAndSurvivesSwitchAndKeyRemoval() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1253CaptureAnswerKeepsViewerConsentAndSurvivesSwitchAndKeyRemoval() async throws {
     let suite = "capture-answer-\(UUID())"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -38,7 +38,7 @@ private actor Online1253: NetworkReachabilityPort {
     #expect(await preferences.consentRecord() == original)
 }
 
-@Test func issue1253OldViewerConsentIsNotCaptureConsent() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1253OldViewerConsentIsNotCaptureConsent() async throws {
     let suite = "capture-old-answer-\(UUID())"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -51,7 +51,7 @@ private actor Online1253: NetworkReachabilityPort {
     #expect(await preferences.captureConsentAnswer() == .included)
 }
 
-@Test func issue1253CaptureDeclinePreventsNetworkEvenWithOldIncludedRecord() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1253CaptureDeclinePreventsNetworkEvenWithOldIncludedRecord() async throws {
     let suite = "capture-decline-guard-\(UUID())"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -69,7 +69,7 @@ private actor Online1253: NetworkReachabilityPort {
     #expect(await cloud.count() == 0)
 }
 
-@Test func issue1253LaterCaptureAgreementAllowsOldViewerRecord() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1253LaterCaptureAgreementAllowsOldViewerRecord() async throws {
     let suite = "capture-later-agree-\(UUID())"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }

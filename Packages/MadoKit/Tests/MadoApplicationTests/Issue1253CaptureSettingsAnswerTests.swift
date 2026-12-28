@@ -19,7 +19,7 @@ private actor EmptySecrets1253: CloudSecretStorePort {
     func removeSecret(service: String, account: String) async throws(CloudSecretStoreError) {}
 }
 
-@Test func issue1253SettingsShowsDeclineAndReallowsWithoutChangingViewer() async {
+@Test(.timeLimit(.minutes(2))) func issue1253SettingsShowsDeclineAndReallowsWithoutChangingViewer() async {
     let preferences = SettingsAnswer1253()
     let viewer = await preferences.consentRecord()
     let model = CloudRecognitionSettingsModel(preferences: preferences,
