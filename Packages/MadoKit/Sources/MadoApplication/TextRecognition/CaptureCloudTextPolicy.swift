@@ -29,6 +29,7 @@ public struct CaptureCloudTextPolicy: Sendable {
     private func eligibility() async -> Eligibility {
         guard await preferences.isEnabled(),
               let consent = await preferences.consentRecord(), consent.granted, consent.includesCaptures,
+              await preferences.captureConsentAnswer() == .included,
               let keys = await credentials.credentials(), !keys.apiKey.isEmpty, !keys.secretKey.isEmpty else { return .refused }
         guard await reachability.isOnline() else { return .offline }
         return .ready(keys)
