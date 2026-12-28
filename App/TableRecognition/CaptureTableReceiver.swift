@@ -5,7 +5,7 @@ import MadoInfrastructure
 
 /// The sheets' window for 截图并识别表格 (#878): transparent, so only the sheet shows; it can be key, so the sheet
 /// takes the keyboard.
-final class CaptureTableHostWindow: NSPanel {
+final class CaptureDialogHostWindow: NSPanel {
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 420, height: 1), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: true)
@@ -20,6 +20,7 @@ final class CaptureTableHostWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
+typealias CaptureTableHostWindow = CaptureDialogHostWindow
 
 /// Mado's side of 截图并识别表格 (#878): it takes the helper's request, checks setup before the region selection
 /// (T8: state 41 `setup` / `off`, then Continue Recognition), and recognises the captured region through the viewer's
@@ -49,7 +50,7 @@ final class CaptureTableHostWindow: NSPanel {
     private var setupSheet: NSAlert?
 
     init(store: (any CaptureTableHandoffPort)? = FileCaptureTableHandoff.shared(),
-         host: NSWindow = CaptureTableHostWindow()) {
+         host: NSWindow = CaptureDialogHostWindow()) {
         self.store = store
         adapter = ViewerRecogniseTableAdapter(captureHost: host)
         adapter.selectAgain = { [weak self] in self?.post(CaptureBarIdentity.tableSelectNotification) }

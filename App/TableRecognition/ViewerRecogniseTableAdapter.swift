@@ -105,13 +105,14 @@ import MadoInfrastructure
     /// only when no other app is in front (#973 fix2 r1): the host is a non-activating panel and its sheet took Space
     /// and Esc with Warp active (device a1-w-warp-space), while a request honoured late left Mado in front after the
     /// give-back.
-    var showHost: @MainActor (NSWindow) -> Void = { host in
+    static func showCaptureHost(_ host: NSWindow) {
         host.center()
         host.makeKeyAndOrderFront(nil)
         let activates = hostActivatesMado(frontmost: FrontApps.frontmost().map(FrontApps.role))
         FrontApps.logLine("capture host shown activates=\(activates)")
         if activates { CaptureOwnActivation.note(); NSApp.activate() }
     }
+    var showHost: @MainActor (NSWindow) -> Void = ViewerRecogniseTableAdapter.showCaptureHost
     /// Brings Mado forward when the capture path's result panel appears (#967 fix1), so the panel is in front and
     /// takes the keyboard. The helper no longer activates a running Mado, and the cooperative `activate()` is
     /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined

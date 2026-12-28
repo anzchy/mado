@@ -15,8 +15,7 @@ import MadoApplication
     var isShowing: Bool { showing != nil }
 
     static func makeHost() -> NSWindow {
-        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 1),
-                            styleMask: [.titled], backing: .buffered, defer: false)
+        let host = CaptureDialogHostWindow()
         host.isReleasedWhenClosed = false
         return host
     }
@@ -37,8 +36,7 @@ import MadoApplication
                 let front = FrontApps.note.noteAtHostUp(frontmost: FrontApps.frontmost(),
                                                       handedOff: handedOffFront)
                 let giveBack = front.map(FrontApps.give)
-                let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 1),
-                                    styleMask: [.titled], backing: .buffered, defer: false)
+                let host = Self.makeHost()
                 host.title = ""
                 host.isReleasedWhenClosed = false
                 host.isOpaque = false
@@ -47,6 +45,8 @@ import MadoApplication
                 host.center()
                 let alert = Self.alert(localize: { String(localized: String.LocalizationValue($0)) })
                 let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    guard let shown = self?.showing,
+                          event.window === shown.host || event.window === shown.alert.window else { return event }
                     let escape = event.keyCode == 53
                     let close = event.modifierFlags.contains(.command) &&
                         event.charactersIgnoringModifiers?.lowercased() == "w"
@@ -58,9 +58,7 @@ import MadoApplication
                 }
                 showing = Showing(nonce: nonce, host: host, alert: alert, monitor: monitor,
                                   giveBack: giveBack, continuation: continuation)
-                CaptureOwnActivation.note()
-                host.makeKeyAndOrderFront(nil)
-                NSApp.activate()
+                ViewerRecogniseTableAdapter.showCaptureHost(host)
                 alert.beginSheetModal(for: host) { [weak self] response in
                     self?.finish(nonce: nonce, response: response)
                 }
