@@ -9,7 +9,7 @@ import MadoApplication
     func userCopies(_ text: String) { self.text = text; changeCount += 1 }
 }
 
-@MainActor @Test func issue1254TestPasteboardCountsOwnAndUserWrites() {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1254TestPasteboardCountsOwnAndUserWrites() {
     let board = Table1254Board()
     #expect(board.changeCount == 1)
     board.userCopies("from another app")
