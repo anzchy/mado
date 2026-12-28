@@ -109,6 +109,8 @@ export const KEY_SITES = {
   'App/CaptureHelper/CaptureRecogniseText.swift': { 0: { excluded: HELPER_EDIT_KEYS }, 8: { excluded: HELPER_EDIT_KEYS },
     7: { excluded: HELPER_EDIT_KEYS }, 9: { excluded: HELPER_EDIT_KEYS }, 6: { excluded: HELPER_EDIT_KEYS } },
   'App/CaptureHelper/CaptureSelectionPanel.swift': { 53: { excluded: 'Esc cancels a transient helper Capture selection, not a Mado command' } },
+  'App/TextRecognition/CaptureConsentNotice.swift': {
+    53: { excluded: 'Esc dismisses the Capture upload notice without storing an answer' } },
   'App/UI/CaptureShortcutField.swift': {
     53: { excluded: RECORDER }, 51: { excluded: RECORDER }, 117: { excluded: RECORDER } },
 };
@@ -135,6 +137,9 @@ export const CHARACTER_EXCLUSIONS = {
   'App/TextRecognition/RecogniseTextViews.swift': {
     reason: 'Space and Return open the focused recognition notice, not a global shortcut',
     anchor: /let character = event\.charactersIgnoringModifiers/g },
+  'App/TextRecognition/CaptureConsentNotice.swift': {
+    reason: 'Command-W closes only the Capture upload notice without storing an answer',
+    anchor: /event\.charactersIgnoringModifiers\?\.lowercased\(\) == "w"/g },
   'App/CaptureHelper/CaptureRecogniseText.swift': {
     reason: 'the standard Edit keys (⌘A/C/X/V/Z, ⇧⌘Z) in the Capture helper\'s text panel, which has no Edit menu (#687c)',
     anchor: /let typed = event\.charactersIgnoringModifiers\?\.lowercased\(\)/g },
