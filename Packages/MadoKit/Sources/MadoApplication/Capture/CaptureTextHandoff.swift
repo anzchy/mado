@@ -52,6 +52,24 @@ public enum CaptureTextHandoff {
     }
 }
 
+/// No image or recognised text is stored with a paused notice.
+public enum CaptureTextNoticeState: Equatable, Sendable {
+    case asking(remaining: TimeInterval)
+    case resumed(createdAt: Date, deadline: TimeInterval)
+}
+
+public protocol CaptureTextNoticeLease: Sendable {
+    func end()
+}
+
+public protocol CaptureTextNoticePort: Sendable {
+    func beginAsking(nonce: UUID, remaining: TimeInterval) -> (any CaptureTextNoticeLease)?
+    func noticeState(nonce: UUID) -> CaptureTextNoticeState?
+    func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool
+    func noticeOwnerAlive() -> Bool
+    func clearNotice(nonce: UUID)
+}
+
 /// A one-shot signal that an app launch serves a Capture in the background, independent of request locks.
 public protocol CaptureBackgroundLaunchMarkPort: Sendable {
     func write(now: Date) -> Bool
