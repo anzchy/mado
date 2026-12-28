@@ -34,7 +34,7 @@ private actor LegacyAnswerPort1253: CloudRecognitionPreferencePort {
     func setCaptureConsentAnswer(_ value: CaptureConsentAnswer) async { answer = value }
 }
 
-@Test func issue1253Fix1LegacyPreferencePortCannotClaimRollbackOwnership() async {
+@Test(.timeLimit(.minutes(2))) func issue1253Fix1LegacyPreferencePortCannotClaimRollbackOwnership() async {
     let port = LegacyAnswerPort1253()
     await port.setCaptureConsentAnswer(.included, ownedBy: UUID())
     #expect(await port.captureConsentAnswer() == .included)
