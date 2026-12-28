@@ -56,15 +56,40 @@ import os
 
     private func start(_ request: CaptureTextRequest, store: any CaptureTextHandoffPort,
                        now: @escaping @Sendable () -> Date,
-                       continuousTime: @escaping @Sendable () -> TimeInterval) {
-        let policy = CaptureCloudTextPolicy(preferences: CloudRecognitionAppServices.preferences,
-            credentials: CloudRecognitionAppServices.keys, reachability: CloudRecognitionAppServices.reachability,
-            cloud: CloudRecognitionAppServices.cloud, now: now, continuousTime: continuousTime,
-            isWithdrawn: { store.isWithdrawn($0) })
+                       continuousTime: @escaping @Sendable () -> TimeInterval) async {
+        // A later Capture replaces the earlier notice before it tries to acquire the notice lease.
+        let previous = running.filter { $0.key != request.nonce }
+        for (nonce, task) in previous {
+            let mayHoldNoticeLease = timers[nonce] == nil
+            cancel(nonce)
+            if mayHoldNoticeLease { await task.value }
+        }
         running[request.nonce] = Task.detached(priority: .utility) { [weak self] in
-            if let outcome = await policy.recognise(request), !Task.isCancelled {
-                let reply = CaptureTextReply(nonce: request.nonce, createdAt: request.createdAt,
-                                             deadline: request.deadline, outcome: outcome)
+            var active = request
+            var outcome: CaptureTextReplyOutcome?
+            if let notice = store as? any CaptureTextNoticePort {
+                let coordinator = CaptureConsentCoordinator(preferences: CloudRecognitionAppServices.preferences,
+                    credentials: CloudRecognitionAppServices.keys, notice: notice, now: now,
+                    continuousTime: continuousTime,
+                    present: { nonce in await CaptureConsentNotice.shared.present(nonce: nonce) },
+                    didChange: { await CloudRecognitionAppServices.refreshCaptureAvailability() },
+                    isWithdrawn: { store.isWithdrawn($0) })
+                switch await coordinator.prepare(request) {
+                case .ready(let accepted):
+                    active = accepted
+                    await self?.armTimer(request.nonce, deadline: accepted.deadline, continuousTime: continuousTime)
+                    let policy = CaptureCloudTextPolicy(preferences: CloudRecognitionAppServices.preferences,
+                        credentials: CloudRecognitionAppServices.keys,
+                        reachability: CloudRecognitionAppServices.reachability,
+                        cloud: CloudRecognitionAppServices.cloud, now: now, continuousTime: continuousTime,
+                        isWithdrawn: { store.isWithdrawn($0) })
+                    outcome = await policy.recognise(active)
+                case .refused: outcome = .refused
+                }
+            } else { outcome = .refused }
+            if let outcome, !Task.isCancelled {
+                let reply = CaptureTextReply(nonce: active.nonce, createdAt: active.createdAt,
+                                             deadline: active.deadline, outcome: outcome)
                 if store.writeReply(reply, now: now(), continuousTime: continuousTime()), !Task.isCancelled {
                     let kind: String = switch outcome {
                     case .text: "cloud"
@@ -76,14 +101,18 @@ import os
             }
             await self?.finish(request.nonce)
         }
-        timers[request.nonce] = Task { [weak self] in
-            let remaining = max(0, request.deadline - continuousTime())
-            try? await Task.sleep(for: .seconds(remaining))
-            guard !Task.isCancelled else { return }
-            self?.running[request.nonce]?.cancel()
-        }
         // A withdrawal notification can arrive while the detached claim is waiting for the lock.
         cancelWithdrawn()
+    }
+
+    private func armTimer(_ nonce: UUID, deadline: TimeInterval,
+                          continuousTime: @escaping @Sendable () -> TimeInterval) {
+        timers[nonce] = Task { [weak self] in
+            let remaining = max(0, deadline - continuousTime())
+            try? await Task.sleep(for: .seconds(remaining))
+            guard !Task.isCancelled else { return }
+            self?.running[nonce]?.cancel()
+        }
     }
 
     private func notifyReply(kind: String) {
@@ -98,6 +127,7 @@ import os
 
     private func cancel(_ nonce: UUID) {
         running[nonce]?.cancel()
+        CaptureConsentNotice.shared.dismiss(nonce: nonce)
     }
 
     func cancelWithdrawn() {
