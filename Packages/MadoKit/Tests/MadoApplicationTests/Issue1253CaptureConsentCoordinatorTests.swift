@@ -1,0 +1,113 @@
+import Foundation
+import Testing
+import MadoApplication
+
+private actor ConsentPreferences1253: CloudRecognitionPreferencePort {
+    var enabled = true
+    var record = CloudRecognitionConsentRecord(granted: true, date: Date(timeIntervalSince1970: 1_700_000_000))
+    var answer: CaptureConsentAnswer = .notAsked
+    func isEnabled() async -> Bool { enabled }
+    func setEnabled(_ value: Bool) async { enabled = value }
+    func consentRecord() async -> CloudRecognitionConsentRecord? { record }
+    func setConsentRecord(_ value: CloudRecognitionConsentRecord) async { record = value }
+    func captureConsentAnswer() async -> CaptureConsentAnswer { answer }
+    func setCaptureConsentAnswer(_ value: CaptureConsentAnswer) async { answer = value }
+}
+private actor ConsentKeys1253: CloudCredentialStore {
+    func credentials() async -> CloudCredentials? { .init(apiKey: "fixture", secretKey: "fixture") }
+}
+private final class ConsentLease1253: CaptureTextNoticeLease, @unchecked Sendable {
+    func end() {}
+}
+private final class ConsentNotice1253: CaptureTextNoticePort, @unchecked Sendable {
+    private let lock = NSLock()
+    private var state: CaptureTextNoticeState?
+    func beginAsking(nonce: UUID, remaining: TimeInterval) -> (any CaptureTextNoticeLease)? {
+        lock.withLock { state = .asking(remaining: remaining) }
+        return ConsentLease1253()
+    }
+    func noticeState(nonce: UUID) -> CaptureTextNoticeState? { lock.withLock { state } }
+    func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool {
+        lock.withLock { state = .resumed(createdAt: createdAt, deadline: deadline) }
+        return true
+    }
+    func noticeOwnerAlive() -> Bool { true }
+    func clearNotice(nonce: UUID) { lock.withLock { state = nil } }
+}
+private final class ConsentClock1253: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: TimeInterval = 100
+    func advance() { lock.withLock { value += 300 } }
+    func seconds() -> TimeInterval { lock.withLock { value } }
+    func date() -> Date { Date(timeIntervalSince1970: 1_800_000_000 + seconds() - 100) }
+}
+private actor ConsentGate1253 {
+    private var entered = false
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var answer: CheckedContinuation<CaptureConsentChoice, Never>?
+    func present() async -> CaptureConsentChoice {
+        entered = true; waiter?.resume(); waiter = nil
+        return await withCheckedContinuation { answer = $0 }
+    }
+    func waitPresented() async {
+        if entered { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+    func choose(_ value: CaptureConsentChoice) { answer?.resume(returning: value); answer = nil }
+}
+private final class Withdrawal1253: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    func get() -> Bool { lock.withLock { value } }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253ConsentDecisionCasesKeepViewerAndPauseTime() async {
+    for choice in [CaptureConsentChoice.agree, .decline, .dismiss] {
+        let preferences = ConsentPreferences1253()
+        let before = await preferences.consentRecord()
+        let notice = ConsentNotice1253()
+        let clock = ConsentClock1253()
+        let gate = ConsentGate1253()
+        let coordinator = CaptureConsentCoordinator(preferences: preferences, credentials: ConsentKeys1253(),
+            notice: notice, now: { clock.date() }, continuousTime: { clock.seconds() },
+            present: { _ in await gate.present() }, didChange: {}, isWithdrawn: { _ in false })
+        let request = CaptureTextRequest(createdAt: clock.date(), deadline: 107, png: Data([1]))
+        let result = Task { await coordinator.prepare(request) }
+        await gate.waitPresented()
+        clock.advance()
+        await gate.choose(choice)
+        let decision = await result.value
+        switch choice {
+        case .agree:
+            guard case .ready(let resumed) = decision else { Issue.record("agreement was refused"); continue }
+            #expect(resumed.deadline == 407)
+            #expect(resumed.createdAt == clock.date())
+            #expect(await preferences.captureConsentAnswer() == .included)
+        case .decline:
+            guard case .refused = decision else { Issue.record("decline did not refuse"); continue }
+            #expect(await preferences.captureConsentAnswer() == .declined)
+        case .dismiss:
+            guard case .refused = decision else { Issue.record("dismiss did not refuse"); continue }
+            #expect(await preferences.captureConsentAnswer() == .notAsked)
+        }
+        #expect(await preferences.consentRecord() == before)
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253AnswerAfterWithdrawalStoresNothing() async {
+    let preferences = ConsentPreferences1253()
+    let clock = ConsentClock1253()
+    let gate = ConsentGate1253()
+    let withdrawn = Withdrawal1253()
+    let coordinator = CaptureConsentCoordinator(preferences: preferences, credentials: ConsentKeys1253(),
+        notice: ConsentNotice1253(), now: { clock.date() }, continuousTime: { clock.seconds() },
+        present: { _ in await gate.present() }, didChange: {}, isWithdrawn: { _ in withdrawn.get() })
+    let request = CaptureTextRequest(createdAt: clock.date(), deadline: 107, png: Data([1]))
+    let result = Task { await coordinator.prepare(request) }
+    await gate.waitPresented()
+    withdrawn.set()
+    await gate.choose(.agree)
+    guard case .refused = await result.value else { Issue.record("withdrawal did not refuse"); return }
+    #expect(await preferences.captureConsentAnswer() == .notAsked)
+}
