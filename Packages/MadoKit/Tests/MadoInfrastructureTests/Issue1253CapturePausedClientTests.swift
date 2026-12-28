@@ -14,6 +14,7 @@ private actor PausedGate1253 {
     private var entered = false
     private var entrant: CheckedContinuation<Void, Never>?
     private var observed = false
+    private var askingPolls = 0
     private var observer: CheckedContinuation<Void, Never>?
     private var release: CheckedContinuation<Void, Never>?
     func signal() { entered = true; entrant?.resume(); entrant = nil }
@@ -21,7 +22,11 @@ private actor PausedGate1253 {
         if entered { return }
         await withCheckedContinuation { entrant = $0 }
     }
-    func signalObserved() { observed = true; observer?.resume(); observer = nil }
+    func noteAskingPoll() {
+        askingPolls += 1
+        guard askingPolls >= 2 else { return }
+        observed = true; observer?.resume(); observer = nil
+    }
     func waitObserved() async {
         if observed { return }
         await withCheckedContinuation { observer = $0 }
@@ -32,7 +37,9 @@ private actor PausedGate1253 {
 private final class LeaseHolder1253: @unchecked Sendable {
     private let lock = NSLock()
     private var lease: (any CaptureTextNoticeLease)?
-    func hold(_ value: any CaptureTextNoticeLease) { lock.withLock { lease = value } }
+    private var nonce: UUID?
+    func hold(_ value: any CaptureTextNoticeLease, nonce: UUID) { lock.withLock { lease = value; self.nonce = nonce } }
+    func currentNonce() -> UUID? { lock.withLock { nonce } }
     func release() { lock.withLock { let value = lease; lease = nil; return value }?.end() }
 }
 
@@ -46,7 +53,7 @@ private final class LeaseHolder1253: @unchecked Sendable {
     let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {
         guard let request = store.takeRequest(now: clock.date(), continuousTime: clock.read()),
               let lease = store.beginAsking(nonce: request.nonce, remaining: request.deadline - clock.read()) else { return }
-        holder.hold(lease)
+        holder.hold(lease, nonce: request.nonce)
         await gate.signal()
         await gate.waitRelease()
         let resumedAt = clock.date()
@@ -56,7 +63,12 @@ private final class LeaseHolder1253: @unchecked Sendable {
                                      outcome: .text("cloud"))
         _ = store.writeReply(reply, now: clock.date(), continuousTime: clock.read())
     }, postRequest: {}, postWithdraw: {}, now: { clock.date() }, continuousTime: { clock.read() },
-       poll: { await gate.signalObserved(); await Task.yield() })
+       poll: {
+           if let nonce = holder.currentNonce(), case .asking = store.noticeState(nonce: nonce) {
+               await gate.noteAskingPoll()
+           }
+           await Task.yield()
+       })
     let result = Task { await client.recognise(Data([1]), selectedAt: 100) }
     await gate.waitEntered()
     await gate.waitObserved()
@@ -74,10 +86,15 @@ private final class LeaseHolder1253: @unchecked Sendable {
     let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {
         guard let request = store.takeRequest(now: clock.date(), continuousTime: clock.read()),
               let lease = store.beginAsking(nonce: request.nonce, remaining: 7) else { return }
-        holder.hold(lease)
+        holder.hold(lease, nonce: request.nonce)
         await gate.signal()
     }, postRequest: {}, postWithdraw: {}, now: { clock.date() }, continuousTime: { clock.read() },
-       poll: { await gate.signalObserved(); await Task.yield() })
+       poll: {
+           if let nonce = holder.currentNonce(), case .asking = store.noticeState(nonce: nonce) {
+               await gate.noteAskingPoll()
+           }
+           await Task.yield()
+       })
     let result = Task { await client.recognise(Data([1]), selectedAt: 100) }
     await gate.waitEntered()
     await gate.waitObserved()
