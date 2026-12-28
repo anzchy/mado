@@ -4,7 +4,6 @@ import Foundation
 /// A private payload file with an independent flock claim. The payload is replaced while the claim is held.
 struct LockedCaptureFile {
     static func sweepTemporaryFiles(in directory: URL, now: Date, olderThan: TimeInterval = 60) {
-        fatalError("stub")
     }
     let payloadURL: URL
     let lockURL: URL

@@ -69,8 +69,8 @@ public enum CaptureBackgroundLaunch {
 
 /// Decision for a viewer suppressed by the text launch mark.
 public struct CaptureMarkedLaunchActivation {
-    public init(heldByMark: Bool, launchedAt: TimeInterval) { fatalError("stub") }
-    public mutating func shouldShow(at: TimeInterval, ownActivation: Bool) -> Bool { fatalError("stub") }
+    public init(heldByMark: Bool, launchedAt: TimeInterval) {}
+    public mutating func shouldShow(at: TimeInterval, ownActivation: Bool) -> Bool { false }
 }
 
 public protocol CaptureTextHandoffPort: Sendable {

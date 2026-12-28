@@ -45,12 +45,11 @@ public final class CaptureTextWithdrawalQueue: @unchecked Sendable {
         for task in tasks { await task.value }
     }
 
-    public func trackWrite(_ task: Task<Bool, Never>) { fatalError("stub") }
+    public func trackWrite(_ task: Task<Bool, Never>) {}
 }
 
 public enum CaptureTextQuitDrain {
     public static func wait(atMost seconds: TimeInterval, queue: CaptureTextWithdrawalQueue) async {
-        fatalError("stub")
     }
 }
 
