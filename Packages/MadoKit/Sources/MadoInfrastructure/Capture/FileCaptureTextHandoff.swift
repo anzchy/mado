@@ -107,6 +107,9 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         return record.items
     }
     private func isWithdrawnLocked(_ nonce: UUID) -> Bool { cancellationsLocked().contains { $0.nonce == nonce } }
+    private func noticeNonceLocked() -> UUID? {
+        notice.read().flatMap(readNotice)?.nonce
+    }
 
     @discardableResult public func writeRequest(_ value: CaptureTextRequest) -> Bool {
         guard prepare(), let data = try? JSONEncoder().encode(RequestRecord(value)) else { return false }
@@ -135,8 +138,10 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         guard prepare() else { return }
         _ = request.claim { () -> Bool? in
             if let data = request.read(), requestValue(data)?.nonce == nonce { _ = request.empty() }
+            let noticeNonce = noticeNonceLocked()
             let kept = cancellationsLocked().filter {
-                $0.nonce != nonce && now.timeIntervalSince($0.at) >= 0 && now.timeIntervalSince($0.at) <= CaptureTextHandoff.freshness
+                $0.nonce != nonce && ($0.nonce == noticeNonce ||
+                    (now.timeIntervalSince($0.at) >= 0 && now.timeIntervalSince($0.at) <= CaptureTextHandoff.freshness))
             }
             let record = CancellationRecord(version: 1, items: Array(kept.suffix(31)) + [Cancellation(nonce: nonce, at: now)])
             if let data = try? JSONEncoder().encode(record) { _ = cancelled.replace(data) }
@@ -180,8 +185,10 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
                 let age = value.map { now.timeIntervalSince($0.createdAt) }
                 if age == nil || age! < 0 || age! > CaptureTextHandoff.freshness { _ = request.empty() }
             }
+            let noticeNonce = noticeNonceLocked()
             let kept = cancellationsLocked().filter {
-                now.timeIntervalSince($0.at) >= 0 && now.timeIntervalSince($0.at) <= CaptureTextHandoff.freshness
+                $0.nonce == noticeNonce ||
+                    (now.timeIntervalSince($0.at) >= 0 && now.timeIntervalSince($0.at) <= CaptureTextHandoff.freshness)
             }
             if let data = try? JSONEncoder().encode(CancellationRecord(version: 1, items: kept)) { _ = cancelled.replace(data) }
             return reply.claim { () -> Bool? in
@@ -196,7 +203,10 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         guard prepare() else { return }
         LockedCaptureFile.sweepTemporaryFiles(in: directory, now: Date())
         _ = request.claim { () -> Bool? in
-            let kept = cancellationsLocked().filter { Date().timeIntervalSince($0.at) <= CaptureTextHandoff.freshness }
+            let noticeNonce = noticeNonceLocked()
+            let kept = cancellationsLocked().filter {
+                $0.nonce == noticeNonce || Date().timeIntervalSince($0.at) <= CaptureTextHandoff.freshness
+            }
             guard let marks = try? JSONEncoder().encode(CancellationRecord(version: 1, items: kept)) else { return false }
             let cleared = request.empty() && cancelled.replace(marks)
             return reply.claim { reply.empty() } == true && cleared
