@@ -19,7 +19,8 @@ struct CaptureTextSender: Sendable {
     @MainActor static func live(mado: CaptureMadoLauncher) -> CaptureTextSender {
         let store = FileCaptureTextHandoff.shared()
         let availability = UserDefaultsCaptureCloudAvailability.shared()
-        let client = CaptureCloudTextClient(store: store, mayUseCloud: { availability?.state() != .off },
+        let client = CaptureCloudTextClient(store: store,
+            mayUseCloud: { CaptureCloudAvailability.shouldHandoff(availability?.state()) },
             wake: { try await mado.deliverTextRequest() },
             postRequest: { post(CaptureBarIdentity.textRequestNotification) },
             postWithdraw: { post(CaptureBarIdentity.textWithdrawNotification) },
