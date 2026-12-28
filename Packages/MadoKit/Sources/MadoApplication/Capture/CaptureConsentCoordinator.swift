@@ -67,7 +67,7 @@ public struct CaptureConsentCoordinator: Sendable {
             }
             return .refused
         }
-        guard answer == .included else { return .refused }
+        guard choice == .agree, answer == .included else { return .refused }
         let resumedAt = now()
         let deadline = continuousTime() + remaining
         guard deadline.isFinite, CaptureTextHandoff.isCurrent(createdAt: resumedAt, deadline: deadline,
