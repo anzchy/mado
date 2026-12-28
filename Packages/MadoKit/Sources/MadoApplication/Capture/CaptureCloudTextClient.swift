@@ -92,6 +92,7 @@ public struct CaptureCloudTextClient: Sendable {
     private let postWithdraw: @Sendable () -> Void
     private let now: @Sendable () -> Date
     private let continuousTime: @Sendable () -> TimeInterval
+    private let suspendingTime: @Sendable () -> TimeInterval
     private let poll: @Sendable () async -> Void
 
     public init(store: (any CaptureTextHandoffPort)?, mayUseCloud: @escaping @Sendable () -> Bool,
@@ -100,10 +101,12 @@ public struct CaptureCloudTextClient: Sendable {
                 postWithdraw: @escaping @Sendable () -> Void,
                 now: @escaping @Sendable () -> Date,
                 continuousTime: @escaping @Sendable () -> TimeInterval,
+                suspendingTime: @escaping @Sendable () -> TimeInterval = { 0 },
                 poll: @escaping @Sendable () async -> Void) {
         self.store = store; self.mayUseCloud = mayUseCloud; self.wake = wake
         self.postRequest = postRequest; self.postWithdraw = postWithdraw
-        self.now = now; self.continuousTime = continuousTime; self.poll = poll
+        self.now = now; self.continuousTime = continuousTime; self.suspendingTime = suspendingTime
+        self.poll = poll
     }
 
     private actor LaunchStatus {
