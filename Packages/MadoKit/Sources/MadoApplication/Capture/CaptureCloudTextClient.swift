@@ -53,6 +53,10 @@ public struct CaptureCloudTextClient: Sendable {
         }
         return await withTaskCancellationHandler {
             if Task.isCancelled { withdraw(); return .onDevice(nil) }
+            let afterWrite = continuousTime()
+            if !afterWrite.isFinite || afterWrite < selectedAt || afterWrite >= deadline {
+                withdraw(); return .onDevice(.timeout)
+            }
             postRequest()
             let launch = LaunchStatus()
             let waking = Task {
@@ -66,16 +70,26 @@ public struct CaptureCloudTextClient: Sendable {
                 if !time.isFinite || time < selectedAt || time >= deadline {
                     withdraw(); return .onDevice(.timeout)
                 }
-                if let reply = await Task.detached(operation: {
+                let reply = await Task.detached(operation: {
                     store.takeReply(nonce: request.nonce, now: now(), continuousTime: time)
-                }).value {
+                }).value
+                if Task.isCancelled { withdraw(); return .onDevice(nil) }
+                let afterTake = continuousTime()
+                if !afterTake.isFinite || afterTake < selectedAt || afterTake >= deadline {
+                    withdraw(); return .onDevice(.timeout)
+                }
+                if let reply {
                     switch reply.outcome {
                     case .text(let text): return .cloud(text)
                     case .failure(let reason): return .onDevice(reason)
                     case .refused: return .onDevice(nil)
                     }
                 }
-                if await launch.failed { withdraw(); return .onDevice(.failure) }
+                if await launch.failed {
+                    if Task.isCancelled { withdraw(); return .onDevice(nil) }
+                    if continuousTime() >= deadline { withdraw(); return .onDevice(.timeout) }
+                    withdraw(); return .onDevice(.failure)
+                }
                 await poll()
             }
         } onCancel: { withdraw() }

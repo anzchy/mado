@@ -16,6 +16,35 @@ private final class Capture1252Count: @unchecked Sendable {
     func read() -> Int { lock.lock(); defer { lock.unlock() }; return value }
 }
 private let capture1252ClientNow = Date(timeIntervalSince1970: 1_800_000_000)
+private final class DelayedReply1252: CaptureTextHandoffPort, @unchecked Sendable {
+    let clock: Capture1252Clock
+    private var request: CaptureTextRequest?
+    private let lock = NSLock()
+    private(set) var withdrawals = 0
+    init(clock: Capture1252Clock) { self.clock = clock }
+    func writeRequest(_ value: CaptureTextRequest) -> Bool { lock.withLock { request = value }; return true }
+    func takeRequest(now: Date, continuousTime: TimeInterval) -> CaptureTextRequest? { nil }
+    func withdraw(_ nonce: UUID, now: Date) { lock.withLock { withdrawals += 1 } }
+    func isWithdrawn(_ nonce: UUID) -> Bool { false }
+    func writeReply(_ reply: CaptureTextReply, now: Date, continuousTime: TimeInterval) -> Bool { false }
+    func takeReply(nonce: UUID, now: Date, continuousTime: TimeInterval) -> CaptureTextReply? {
+        clock.advance(11)
+        return lock.withLock { request.map {
+            CaptureTextReply(nonce: $0.nonce, createdAt: $0.createdAt, deadline: $0.deadline, outcome: .text("late"))
+        } }
+    }
+    func sweep(now: Date) {}
+    func clearOnHelperLaunch() {}
+    func withdrawalCount() -> Int { lock.withLock { withdrawals } }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1252Fix2ReplyClaimCrossingDeadlineTimesOut() async {
+    let clock = Capture1252Clock()
+    let store = DelayedReply1252(clock: clock)
+    let client = capture1252Client(store: store, available: true, clock: clock, wake: {})
+    #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(.timeout))
+    #expect(store.withdrawalCount() > 0)
+}
 private func capture1252Client(store: (any CaptureTextHandoffPort)?, available: Bool,
                                clock: Capture1252Clock, wake: @escaping @Sendable () async throws -> Void,
                                posts: Capture1252Count = Capture1252Count(),

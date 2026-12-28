@@ -6,8 +6,8 @@ public actor CaptureCloudAvailabilityRefresher {
                 consent: @escaping @Sendable () async -> CloudRecognitionConsentRecord?,
                 hasKeys: @escaping @Sendable () async -> Bool,
                 publish: @escaping @Sendable (Bool) -> Void) {
-        fatalError("Stub for i1252-fix2-availability")
+        // Stub for the RED test.
     }
 
-    public func refresh() async { fatalError("Stub for i1252-fix2-availability") }
+    public func refresh() async {}
 }
