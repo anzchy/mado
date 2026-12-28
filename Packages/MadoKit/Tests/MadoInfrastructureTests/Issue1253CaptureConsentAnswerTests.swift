@@ -3,6 +3,23 @@ import Testing
 import MadoApplication
 import MadoInfrastructure
 
+private actor CountedCloud1253: CloudTextRecognitionProviding {
+    private var calls = 0
+    func count() -> Int { calls }
+    func recognise(_ image: Data, credentials: CloudCredentials) async throws(TextRecognitionError) -> String {
+        calls += 1
+        return "cloud"
+    }
+}
+
+private actor Keys1253: CloudCredentialStore {
+    func credentials() async -> CloudCredentials? { .init(apiKey: "fixture", secretKey: "fixture") }
+}
+
+private actor Online1253: NetworkReachabilityPort {
+    func isOnline() async -> Bool { true }
+}
+
 @Test func issue1253CaptureAnswerKeepsViewerConsentAndSurvivesSwitchAndKeyRemoval() async throws {
     let suite = "capture-answer-\(UUID())"
     let defaults = try #require(UserDefaults(suiteName: suite))
@@ -32,4 +49,22 @@ import MadoInfrastructure
     #expect(await preferences.captureConsentAnswer() == .notAsked)
     await preferences.setConsentRecord(.init(granted: true, date: Date(), includesCaptures: true))
     #expect(await preferences.captureConsentAnswer() == .included)
+}
+
+@Test func issue1253CaptureDeclinePreventsNetworkEvenWithOldIncludedRecord() async throws {
+    let suite = "capture-decline-guard-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = UserDefaultsCloudRecognitionPreferences(defaults: defaults)
+    await preferences.setEnabled(true)
+    await preferences.setConsentRecord(.init(granted: true, date: Date(), includesCaptures: true))
+    await preferences.setCaptureConsentAnswer(.declined)
+    let cloud = CountedCloud1253()
+    let instant = Date(timeIntervalSince1970: 1_800_000_000)
+    let policy = CaptureCloudTextPolicy(preferences: preferences, credentials: Keys1253(),
+        reachability: Online1253(), cloud: cloud, now: { instant }, continuousTime: { 100 },
+        isWithdrawn: { _ in false })
+    let request = CaptureTextRequest(createdAt: instant, deadline: 110, png: Data([1]))
+    #expect(await policy.recognise(request) == .refused)
+    #expect(await cloud.count() == 0)
 }
