@@ -21,10 +21,10 @@ public struct CaptureTextRunState: Sendable {
         acceptsResult && currentChangeCount == clipboardChangeCount
     }
 
-    public mutating func elapsed(at now: TimeInterval) { fatalError("Stub for i1254-WI-A") }
-    public mutating func asking() { fatalError("Stub for i1254-WI-A") }
-    public mutating func answered(at now: TimeInterval) { fatalError("Stub for i1254-WI-A") }
-    public mutating func result() { fatalError("Stub for i1254-WI-A") }
-    public mutating func cancel() { fatalError("Stub for i1254-WI-A") }
-    public mutating func supersede() { fatalError("Stub for i1254-WI-A") }
+    public mutating func elapsed(at now: TimeInterval) {}
+    public mutating func asking() {}
+    public mutating func answered(at now: TimeInterval) {}
+    public mutating func result() {}
+    public mutating func cancel() {}
+    public mutating func supersede() {}
 }
