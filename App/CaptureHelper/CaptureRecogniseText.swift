@@ -145,6 +145,7 @@ struct CaptureRecogniseTextStrings {
     /// The image of the run on screen, kept only while its result can still open the panel.
     private(set) var tableImage: Data?
     private var workingView: CaptureWorkingNoticeView?
+    private var pendingState: CaptureTextRunState?
 
     init(recognise: @escaping Recognise = CaptureRecogniseTextPresenter.onDevice,
          pasteboard: any TextPasteboardWriting = NativeTextPasteboard(.general),
@@ -188,12 +189,14 @@ struct CaptureRecogniseTextStrings {
 
     /// Recognises `png` and copies its text; the notice goes to `visibleFrame`'s bottom-right corner.
     @discardableResult func present(png: Data, visibleFrame: NSRect, useCloud: Bool = true,
-                                    selectedAt: TimeInterval? = nil, clipboardCount: Int? = nil) -> Task<Void, Never> {
+                                    selectedAt: TimeInterval? = nil, clipboardCount: Int? = nil,
+                                    initialState: CaptureTextRunState? = nil) -> Task<Void, Never> {
         let selectedAt = selectedAt ?? continuousTime()
         run = UUID()
         let thisRun = run
         model?.close()
         hide()
+        pendingState = nil
         self.visibleFrame = visibleFrame
         tableImage = recogniseTable == nil ? nil : png
         let progress: @Sendable (Bool) async -> Void = { [weak self] asking in
@@ -210,7 +213,8 @@ struct CaptureRecogniseTextStrings {
         let model = RecogniseTextModel(recognise: selectedRecognise, pasteboard: pasteboard,
             isCurrent: { [weak self] identity in self?.run == identity },
             onChange: { [weak self] in self?.render(thisRun) },
-            captureSelectedAt: selectedAt, captureClipboardCount: clipboardCount ?? pasteboard.changeCount,
+            captureSelectedAt: selectedAt, captureInitialState: initialState,
+            captureClipboardCount: clipboardCount ?? pasteboard.changeCount,
             continuousTime: continuousTime, scheduleWorking: scheduleWorking,
             scheduleConfirmationReset: scheduleConfirmationReset)
         self.model = model
@@ -226,7 +230,19 @@ struct CaptureRecogniseTextStrings {
 
     /// A ticket for the operation whose selection just completed; take it before any `Task` starts.
     func ticket(visibleFrame: NSRect? = nil) -> Ticket {
-        Ticket(generation: generation, selectedAt: continuousTime(), clipboardCount: pasteboard.changeCount)
+        let selectedAt = continuousTime()
+        let clipboardCount = pasteboard.changeCount
+        let ticket = Ticket(generation: generation, selectedAt: selectedAt, clipboardCount: clipboardCount)
+        pendingState = CaptureTextRunState(selectedAt: selectedAt, clipboardChangeCount: clipboardCount)
+        if let visibleFrame {
+            self.visibleFrame = visibleFrame
+            scheduleWorking(0.5) { [weak self] in
+                guard let self, self.generation == ticket.generation else { return }
+                self.pendingState?.elapsed(at: self.continuousTime())
+                if self.pendingState?.showsWorking == true { self.showWorking() }
+            }
+        }
+        return ticket
     }
 
     /// 截图并识别文字's read, then `present`, unless a Capture, another selection or quitting called `dismiss()` after
@@ -241,18 +257,24 @@ struct CaptureRecogniseTextStrings {
             (png, frame) = try await read()
         } catch {
             guard ticket.generation == generation else { return nil }
+            pendingState = nil
+            hide()
             throw error
         }
         guard ticket.generation == generation else { return nil }
         willPresent()
+        let initialState = pendingState
         return present(png: png, visibleFrame: frame, useCloud: useCloud,
-                       selectedAt: ticket.selectedAt, clipboardCount: ticket.clipboardCount)
+                       selectedAt: ticket.selectedAt, clipboardCount: ticket.clipboardCount,
+                       initialState: initialState)
     }
 
     /// Ends the run (a late result never copies), makes any pending `recognise` read stale, and takes the notice or
     /// panel away.
     func dismiss() {
         generation &+= 1
+        pendingState?.supersede()
+        pendingState = nil
         run = UUID()
         tableImage = nil
         model?.close()
@@ -263,19 +285,7 @@ struct CaptureRecogniseTextStrings {
     private func render(_ thisRun: UUID) {
         guard thisRun == run, let model else { return }
         if model.isWorking {
-            guard workingView == nil else { return }
-            overlay.clear()
-            let view = CaptureWorkingNoticeView(message: strings.working, cancel: strings.cancel) { [weak self] in
-                self?.tableImage = nil
-                self?.model?.cancelCapture()
-            }
-            workingView = view
-            overlay.addSubview(view)
-            place(surface: view.intrinsicContentSize)
-            let size = view.intrinsicContentSize
-            view.frame = NSRect(x: overlay.bounds.maxX - size.width - 20, y: 20,
-                                width: size.width, height: size.height)
-            panel.orderFrontRegardless()
+            showWorking()
             return
         }
         workingView?.removeFromSuperview()
@@ -358,6 +368,29 @@ struct CaptureRecogniseTextStrings {
         if overlay.noticeView != nil || overlay.panelView != nil { overlay.clear() }
         _ = panel.makeFirstResponder(nil)
         panel.orderOut(nil)
+    }
+
+    private func showWorking() {
+        guard workingView == nil else { return }
+        overlay.clear()
+        let view = CaptureWorkingNoticeView(message: strings.working, cancel: strings.cancel) { [weak self] in
+            guard let self else { return }
+            self.tableImage = nil
+            if let model = self.model { model.cancelCapture() }
+            else {
+                self.generation &+= 1
+                self.pendingState?.cancel()
+                self.pendingState = nil
+                self.hide()
+            }
+        }
+        workingView = view
+        overlay.addSubview(view)
+        place(surface: view.intrinsicContentSize)
+        let size = view.intrinsicContentSize
+        view.frame = NSRect(x: overlay.bounds.maxX - size.width - 20, y: 20,
+                            width: size.width, height: size.height)
+        panel.orderFrontRegardless()
     }
 }
 

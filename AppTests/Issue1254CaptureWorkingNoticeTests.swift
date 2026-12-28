@@ -59,6 +59,76 @@ import MadoApplication
     func copy(_ text: String) -> Bool { self.text = text; changeCount += 1; return true }
 }
 
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1254SelectionTicketShowsWorkingDuringSlowRead() throws {
+    _ = NSApplication.shared
+    let frame = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    var now: TimeInterval = 10
+    var tick: (@MainActor () -> Void)?
+    let presenter = CaptureRecogniseTextPresenter(recognise: { _ in
+        TextRecognitionResult(text: "late", characterCount: 4, engine: .onDevice, isEmpty: false)
+    }, pasteboard: Capture1254NoticeBoard(), scheduleWorking: { _, action in tick = action },
+        announce: { _ in })
+    presenter.continuousTime = { now }
+    _ = presenter.ticket(visibleFrame: frame)
+    now = 10.5
+    tick?()
+    let notice = try #require(presenter.overlay.subviews.first {
+        $0.identifier?.rawValue == "capture-text.working"
+    })
+    #expect(presenter.panel.isVisible)
+    #expect(abs(notice.frame.maxX - (presenter.overlay.bounds.maxX - 20)) <= 1)
+    presenter.dismiss()
+    #expect(!presenter.panel.isVisible)
+}
+
+private actor Capture1254ReadGate {
+    private var entered = false
+    private var observer: CheckedContinuation<Void, Never>?
+    private var release: CheckedContinuation<Void, Never>?
+    func read() async {
+        entered = true
+        observer?.resume(); observer = nil
+        await withCheckedContinuation { release = $0 }
+    }
+    func waitEntered() async {
+        if entered { return }
+        await withCheckedContinuation { observer = $0 }
+    }
+    func open() { release?.resume(); release = nil }
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1254CancelDuringSlowReadDropsItsLateImage() async throws {
+    _ = NSApplication.shared
+    let frame = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let gate = Capture1254ReadGate()
+    let board = Capture1254NoticeBoard()
+    var now: TimeInterval = 10
+    var tick: (@MainActor () -> Void)?
+    let presenter = CaptureRecogniseTextPresenter(recognise: { _ in
+        TextRecognitionResult(text: "late", characterCount: 4, engine: .onDevice, isEmpty: false)
+    }, pasteboard: board, scheduleWorking: { _, action in tick = action }, announce: { _ in })
+    presenter.continuousTime = { now }
+    let ticket = presenter.ticket(visibleFrame: frame)
+    let operation = Task {
+        try await presenter.recognise(ticket: ticket, read: {
+            await gate.read()
+            return (Data([1]), frame)
+        })
+    }
+    await gate.waitEntered()
+    now = 10.5
+    tick?()
+    let notice = try #require(presenter.overlay.subviews.first {
+        $0.identifier?.rawValue == "capture-text.working"
+    })
+    let button = try #require(notice.subviews.compactMap { $0 as? NSButton }.first)
+    button.performClick(nil)
+    #expect(!presenter.panel.isVisible)
+    await gate.open()
+    #expect(try await operation.value == nil)
+    #expect(board.text == nil)
+}
+
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1254NotCopiedNoticeAndPanelFitWithFallbackReasons() async throws {
     _ = NSApplication.shared
     let frame = NSRect(x: 0, y: 0, width: 1440, height: 900)

@@ -47,6 +47,7 @@ final class RecogniseTextModel {
     private let onChange: @MainActor () -> Void
     private let scheduleConfirmationReset: (@escaping @MainActor () -> Void) -> Void
     private let captureSelectedAt: TimeInterval?
+    private let captureInitialState: CaptureTextRunState?
     private let captureClipboardCount: Int?
     private let continuousTime: () -> TimeInterval
     private let scheduleWorking: (TimeInterval, @escaping @MainActor () -> Void) -> Void
@@ -58,6 +59,7 @@ final class RecogniseTextModel {
          isCurrent: @escaping @MainActor (UUID) -> Bool,
          onChange: @escaping @MainActor () -> Void = {},
          captureSelectedAt: TimeInterval? = nil,
+         captureInitialState: CaptureTextRunState? = nil,
          captureClipboardCount: Int? = nil,
          continuousTime: @escaping () -> TimeInterval = { Date.timeIntervalSinceReferenceDate },
          scheduleWorking: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, action in
@@ -71,6 +73,7 @@ final class RecogniseTextModel {
         self.isCurrent = isCurrent
         self.onChange = onChange
         self.captureSelectedAt = captureSelectedAt
+        self.captureInitialState = captureInitialState
         self.captureClipboardCount = captureClipboardCount
         self.continuousTime = continuousTime
         self.scheduleWorking = scheduleWorking
@@ -129,7 +132,7 @@ final class RecogniseTextModel {
         fallbackReason = nil
         copiedConfirmation = false
         confirmationGeneration = UUID()
-        captureState = captureSelectedAt.map {
+        captureState = captureInitialState ?? captureSelectedAt.map {
             CaptureTextRunState(selectedAt: $0, clipboardChangeCount: captureClipboardCount ?? pasteboard.changeCount)
         }
         isRunning = true

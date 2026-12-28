@@ -445,7 +445,8 @@ import MadoMacUI
                                keepingAlive overlays: [NSWindow]) {
         guard let collapse, let admission = collapse.admitCapture() else { return }  // as capture(request:…)
         // Taken now, on the selection's completion: a Capture, selection or quit before the Task runs makes it stale.
-        let ticket = textPresenter.ticket()
+        let ticket = textPresenter.ticket(visibleFrame: CaptureThumbnailPlacement.visibleFrame(
+            displayID: selectedDisplay, screens: CaptureThumbnailPlacement.screens()))
         Task { [weak self] in
             defer { admission.end() }
             guard let self else { return }
@@ -517,7 +518,7 @@ import MadoMacUI
     private func recogniseTableRegionText(notification: String) {
         tableSender.performTextOnly(notification: notification, claims: tableTextOnlyClaim) { [weak self] region in
             guard let self else { return }
-            let ticket = textPresenter.ticket()
+            let ticket = textPresenter.ticket(visibleFrame: region.visibleFrame)
             Task { [weak self] in
                 guard let self else { return }
                 _ = try? await textPresenter.recognise(ticket: ticket, read: { region },
