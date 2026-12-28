@@ -43,18 +43,23 @@ private actor LegacyAnswerPort1253: CloudRecognitionPreferencePort {
     #expect(!notice.advanceNoticeBeat(nonce: UUID()))
 }
 private final class ConsentLease1253: CaptureTextNoticeLease, @unchecked Sendable {
-    func end() {}
+    private let lock = NSLock()
+    private var held = true
+    func end() { lock.withLock { held = false } }
+    func isHeld() -> Bool { lock.withLock { held } }
 }
 private final class ConsentNotice1253: CaptureTextNoticePort, @unchecked Sendable {
     private let lock = NSLock()
     private var state: CaptureTextNoticeState?
+    private let lease = ConsentLease1253()
     private let onResume: @Sendable () -> Bool
     init(onResume: @escaping @Sendable () -> Bool = { true }) { self.onResume = onResume }
     func beginAsking(nonce: UUID, remaining: TimeInterval) -> (any CaptureTextNoticeLease)? {
         lock.withLock { state = .asking(remaining: remaining) }
-        return ConsentLease1253()
+        return lease
     }
     func noticeState(nonce: UUID) -> CaptureTextNoticeState? { lock.withLock { state } }
+    func hasLease() -> Bool { lease.isHeld() }
     func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool {
         guard onResume() else { return false }
         lock.withLock { state = .resumed(createdAt: createdAt, deadline: deadline) }
@@ -62,6 +67,25 @@ private final class ConsentNotice1253: CaptureTextNoticePort, @unchecked Sendabl
     }
     func noticeOwnerAlive() -> Bool { true }
     func clearNotice(nonce: UUID) { lock.withLock { state = nil } }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253Fix4QuitDismissalLeavesNoAnswerOrLease() async {
+    let preferences = ConsentPreferences1253()
+    let clock = ConsentClock1253()
+    let gate = ConsentGate1253()
+    let notice = ConsentNotice1253()
+    let coordinator = CaptureConsentCoordinator(preferences: preferences, credentials: ConsentKeys1253(),
+        notice: notice, now: { clock.date() }, continuousTime: { clock.seconds() },
+        present: { _ in await gate.present() }, didChange: {}, isWithdrawn: { _ in false })
+    let request = CaptureTextRequest(createdAt: clock.date(), deadline: 107, png: Data([1]))
+    let result = Task { await coordinator.prepare(request) }
+    await gate.waitPresented()
+    #expect(notice.hasLease())
+    await gate.choose(.dismiss)
+    guard case .refused = await result.value else { Issue.record("quit dismissal continued"); return }
+    #expect(await preferences.captureConsentAnswer() == .notAsked)
+    #expect(notice.noticeState(nonce: request.nonce) == nil)
+    #expect(!notice.hasLease())
 }
 
 @Test(.timeLimit(.minutes(2))) func issue1253WithdrawalDuringAnswerCommitClearsTheTentativeAnswer() async {

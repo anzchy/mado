@@ -186,13 +186,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updates.start()
     }
 
-    #if DEBUG && PICSEE_UI_TEST_FIXTURE
     func applicationWillTerminate(_ notification: Notification) {
+        CaptureTextReceiver.shared.stopForTermination()
+        #if DEBUG && PICSEE_UI_TEST_FIXTURE
         guard let uiTestFixtureRoot else { return }
         do { try UITestFixtureLaunch.removeRun(folder: uiTestFixtureRoot) }
         catch { logger.error("UI fixture cleanup failed: \(String(describing: error), privacy: .private)") }
+        #endif
     }
-    #endif
 
     /// Returning to the foreground reconciles every watched folder (events may have been coalesced or lost),
     /// and a window whose watch failed rescans and subscribes again.

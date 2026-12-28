@@ -21,6 +21,7 @@ import MadoApplication
     static func makeHost() -> NSWindow {
         let host = CaptureDialogHostWindow()
         host.isReleasedWhenClosed = false
+        host.preventsApplicationTerminationWhenModal = false
         return host
     }
 
@@ -64,6 +65,7 @@ import MadoApplication
                 host.alphaValue = 0.01
                 host.center()
                 let alert = Self.alert(localize: { String(localized: String.LocalizationValue($0)) })
+                alert.window.preventsApplicationTerminationWhenModal = false
                 let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                     guard let shown = self?.showing,
                           event.window === shown.host || event.window === shown.alert.window else { return event }
@@ -78,6 +80,8 @@ import MadoApplication
                 }
                 NotificationCenter.default.addObserver(self, selector: #selector(sheetWillBegin(_:)),
                     name: NSWindow.willBeginSheetNotification, object: nil)
+                NotificationCenter.default.addObserver(self, selector: #selector(applicationWillTerminate(_:)),
+                    name: NSApplication.willTerminateNotification, object: NSApp)
                 let timer = beat.map { beat in
                     Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                         MainActor.assumeIsolated {
@@ -107,6 +111,10 @@ import MadoApplication
 
     func dismissCurrent() {
         if let showing { dismiss(nonce: showing.nonce) }
+    }
+
+    @objc private func applicationWillTerminate(_ notification: Notification) {
+        dismissCurrent()
     }
 
     @objc private func sheetWillBegin(_ notification: Notification) {
@@ -140,6 +148,7 @@ import MadoApplication
         if let monitor = current.monitor { NSEvent.removeMonitor(monitor) }
         current.timer?.invalidate()
         NotificationCenter.default.removeObserver(self, name: NSWindow.willBeginSheetNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSApplication.willTerminateNotification, object: NSApp)
         current.host.orderOut(nil)
         current.host.close()
         if let back {

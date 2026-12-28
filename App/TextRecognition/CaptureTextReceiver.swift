@@ -136,6 +136,17 @@ import os
         CaptureConsentNotice.shared.dismiss(nonce: nonce)
     }
 
+    func stopForTermination() {
+        let nonces = Array(running.keys)
+        for nonce in nonces {
+            running[nonce]?.cancel()
+            timers.removeValue(forKey: nonce)?.cancel()
+            (store as? any CaptureTextNoticePort)?.clearNotice(nonce: nonce)
+            CaptureConsentNotice.shared.dismiss(nonce: nonce)
+        }
+        running.removeAll()
+    }
+
     func cancelWithdrawn() {
         guard let store else { return }
         let nonces = Array(running.keys)

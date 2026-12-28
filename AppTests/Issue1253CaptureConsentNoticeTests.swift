@@ -24,6 +24,28 @@ func issue1253CaptureNoticeMatchesPinnedCopyAndButtonOrder(_ locale: String) thr
     #expect(CaptureConsentNotice.choice(for: .abort) == .dismiss)
 }
 
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix4NoticeAllowsQuitAndCleansUp() async throws {
+    _ = NSApplication.shared
+    let notice = CaptureConsentNotice()
+    let nonce = UUID()
+    let beats = Fix1CloseCount()
+    let result = Task { await notice.present(nonce: nonce, beat: { beats.add() }) }
+    for _ in 0..<100 where !notice.isShowing { await Task.yield() }
+    let host = try #require(NSApp.windows.first { $0 is CaptureDialogHostWindow && $0.attachedSheet != nil })
+    let sheet = try #require(host.attachedSheet)
+    #expect(!host.preventsApplicationTerminationWhenModal)
+    #expect(!sheet.preventsApplicationTerminationWhenModal)
+    NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: NSApp)
+    for _ in 0..<100 where notice.isShowing { await Task.yield() }
+    let stoppedOnQuit = !notice.isShowing && host.attachedSheet == nil && !host.isVisible
+    if !stoppedOnQuit { notice.dismiss(nonce: nonce) }
+    #expect(await result.value == .dismiss)
+    #expect(stoppedOnQuit)
+    let count = beats.read()
+    try await Task.sleep(for: .seconds(1.2))
+    #expect(beats.read() == count)
+}
+
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix1NoticeUsesNonactivatingKeyFloatingHost() {
     let host = CaptureConsentNotice.makeHost()
     defer { host.close() }
