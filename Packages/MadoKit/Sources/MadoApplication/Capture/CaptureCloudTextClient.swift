@@ -161,7 +161,12 @@ public struct CaptureCloudTextClient: Sendable {
                 case .asking:
                     sawAsking = true
                     let alive = await Task.detached(operation: { notice?.noticeOwnerAlive() == true }).value
-                    if !alive { await withdraw().value; return .onDevice(nil) }
+                    if !alive {
+                        let latest = await Task.detached(operation: { notice?.noticeState(nonce: request.nonce) }).value
+                        if case .resumed = latest { continue }
+                        await withdraw().value
+                        return .onDevice(nil)
+                    }
                     await poll()
                     continue
                 case .resumed(let createdAt, let newDeadline):
