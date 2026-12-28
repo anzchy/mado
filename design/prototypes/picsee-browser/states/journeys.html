@@ -57,7 +57,7 @@
   .flow { display: flex; align-items: flex-start; margin-top: 18px; overflow-x: auto; padding-bottom: 6px; }
   .col { display: flex; flex-direction: column; align-items: center; flex: none; }
   .branch { display: flex; flex-direction: column; align-items: center; width: 256px; }
-  .branch .down { height: 46px; display: flex; align-items: center; justify-content: center; position: relative; width: 100%; }
+  .branch .down { min-height: 46px; box-sizing: border-box; padding: 4px 0; display: flex; align-items: center; justify-content: center; position: relative; width: 100%; }
   .branch .down::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: 50%; border-left: 2px dashed var(--color-muted); }
   .branch .down span { position: relative; z-index: 1; background: var(--color-bg); padding: 1px 6px; font-size: var(--font-size-ui-sm); color: var(--color-muted); max-width: 240px; text-align: center; }
   .branch.loop .down::before { border-left-color: var(--color-accent); }
