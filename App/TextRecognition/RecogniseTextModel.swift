@@ -107,8 +107,6 @@ final class RecogniseTextModel {
     }
 
     private func armWorking() {
-        // Stub-For: i1254-WI-B receipt refresh.
-        if captureSelectedAt != nil { return }
         guard let captureState, captureState.phase == .selected else { return }
         workingGeneration = UUID()
         let generation = workingGeneration
@@ -156,7 +154,7 @@ final class RecogniseTextModel {
                     self.recognisedText = result.text
                     self.engine = result.engine
                     self.fallbackReason = result.engine == .onDevice ? result.fallbackReason : nil
-                    if false {
+                    if self.captureState?.mayCopy(currentChangeCount: self.pasteboard.changeCount) == false {
                         self.captureState?.result()
                         self.notice = .notCopied(count: result.text.count, engine: result.engine)
                         return
