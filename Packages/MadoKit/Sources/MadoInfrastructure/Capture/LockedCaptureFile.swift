@@ -5,7 +5,8 @@ import Foundation
 struct LockedCaptureFile {
     static func sweepTemporaryFiles(in directory: URL, now: Date, olderThan: TimeInterval = 60) {
         guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
-        for url in urls where url.lastPathComponent.hasPrefix(".capture-") {
+        for url in urls {
+            guard url.lastPathComponent.hasPrefix(".capture-") else { continue }
             var info = stat()
             guard lstat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { continue }
             let modified = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)

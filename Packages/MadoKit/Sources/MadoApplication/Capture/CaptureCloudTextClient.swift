@@ -47,34 +47,37 @@ public final class CaptureTextWithdrawalQueue: @unchecked Sendable {
 
     public func trackWrite(_ task: Task<Bool, Never>) {
         let id = UUID()
-        let ready = StartGate()
-        let waiter = Task.detached(priority: .utility) { [weak self] in
-            await ready.wait()
+        lock.lock()
+        let waiter = Task.detached(priority: .high) { [weak self] in
             _ = await task.value
             self?.complete(id)
         }
-        lock.withLock { pending[id] = waiter }
-        Task { await ready.open() }
+        pending[id] = waiter
+        lock.unlock()
     }
 }
 
 public enum CaptureTextQuitDrain {
-    private actor FinishGate {
+    private final class FinishGate: @unchecked Sendable {
+        private let lock = NSLock()
         private var continuation: CheckedContinuation<Void, Never>?
         init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
         func finish() {
-            continuation?.resume()
-            continuation = nil
+            let finished = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                let value = continuation
+                continuation = nil
+                return value
+            }
+            finished?.resume()
         }
     }
 
     public static func wait(atMost seconds: TimeInterval, queue: CaptureTextWithdrawalQueue) async {
         await withCheckedContinuation { continuation in
             let gate = FinishGate(continuation)
-            Task.detached { await queue.drain(); await gate.finish() }
-            Task.detached {
-                try? await Task.sleep(for: .seconds(seconds))
-                await gate.finish()
+            Task.detached(priority: .high) { await queue.drain(); gate.finish() }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds) {
+                gate.finish()
             }
         }
     }
