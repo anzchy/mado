@@ -142,12 +142,15 @@ struct CaptureRecogniseTextStrings {
     var recogniseTable: ((Data, NSRect) -> Void)?
     /// The image of the run on screen, kept only while its result can still open the panel.
     private(set) var tableImage: Data?
+    private var workingView: CaptureWorkingNoticeView?
 
     init(recognise: @escaping Recognise = CaptureRecogniseTextPresenter.onDevice,
          pasteboard: any TextPasteboardWriting = NativeTextPasteboard(.general),
          strings: CaptureRecogniseTextStrings = .localized,
          scheduleDismiss: ((TimeInterval, @escaping @MainActor () -> Void) -> Void)? = nil,
-         scheduleWorking: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = { _, _ in },
+         scheduleWorking: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, action in
+             Task { @MainActor in try? await Task.sleep(for: .seconds(delay)); action() }
+         },
          scheduleConfirmationReset: ((@escaping @MainActor () -> Void) -> Void)? = nil,
          announce: ((String) -> Void)? = nil) {
         self.recognise = recognise
@@ -183,7 +186,7 @@ struct CaptureRecogniseTextStrings {
 
     /// Recognises `png` and copies its text; the notice goes to `visibleFrame`'s bottom-right corner.
     @discardableResult func present(png: Data, visibleFrame: NSRect, useCloud: Bool = true,
-                                    selectedAt: TimeInterval? = nil) -> Task<Void, Never> {
+                                    selectedAt: TimeInterval? = nil, clipboardCount: Int? = nil) -> Task<Void, Never> {
         let selectedAt = selectedAt ?? continuousTime()
         run = UUID()
         let thisRun = run
@@ -197,16 +200,24 @@ struct CaptureRecogniseTextStrings {
         let model = RecogniseTextModel(recognise: selectedRecognise, pasteboard: pasteboard,
             isCurrent: { [weak self] identity in self?.run == identity },
             onChange: { [weak self] in self?.render(thisRun) },
+            captureSelectedAt: selectedAt, captureClipboardCount: clipboardCount ?? pasteboard.changeCount,
+            continuousTime: continuousTime, scheduleWorking: scheduleWorking,
             scheduleConfirmationReset: scheduleConfirmationReset)
         self.model = model
         return model.start(png, identity: thisRun)
     }
 
     /// One 截图并识别文字 operation, taken when its selection completes.
-    struct Ticket: Equatable { fileprivate let generation: UInt64; fileprivate let selectedAt: TimeInterval }
+    struct Ticket: Equatable {
+        fileprivate let generation: UInt64
+        fileprivate let selectedAt: TimeInterval
+        fileprivate let clipboardCount: Int
+    }
 
     /// A ticket for the operation whose selection just completed; take it before any `Task` starts.
-    func ticket() -> Ticket { Ticket(generation: generation, selectedAt: continuousTime()) }
+    func ticket() -> Ticket {
+        Ticket(generation: generation, selectedAt: continuousTime(), clipboardCount: pasteboard.changeCount)
+    }
 
     /// 截图并识别文字's read, then `present`, unless a Capture, another selection or quitting called `dismiss()` after
     /// `ticket` was taken: before the read starts (#687c fix r2 F1b), the read never runs; while it runs (fix r1 F1),
@@ -224,7 +235,8 @@ struct CaptureRecogniseTextStrings {
         }
         guard ticket.generation == generation else { return nil }
         willPresent()
-        return present(png: png, visibleFrame: frame, useCloud: useCloud, selectedAt: ticket.selectedAt)
+        return present(png: png, visibleFrame: frame, useCloud: useCloud,
+                       selectedAt: ticket.selectedAt, clipboardCount: ticket.clipboardCount)
     }
 
     /// Ends the run (a late result never copies), makes any pending `recognise` read stale, and takes the notice or
@@ -240,6 +252,24 @@ struct CaptureRecogniseTextStrings {
 
     private func render(_ thisRun: UUID) {
         guard thisRun == run, let model else { return }
+        if model.isWorking {
+            guard workingView == nil else { return }
+            overlay.clear()
+            let view = CaptureWorkingNoticeView(message: strings.working, cancel: strings.cancel) { [weak self] in
+                self?.tableImage = nil
+                self?.model?.cancelCapture()
+            }
+            workingView = view
+            overlay.addSubview(view)
+            place(surface: view.intrinsicContentSize)
+            let size = view.intrinsicContentSize
+            view.frame = NSRect(x: overlay.bounds.maxX - size.width - 20, y: 20,
+                                width: size.width, height: size.height)
+            panel.orderFrontRegardless()
+            return
+        }
+        workingView?.removeFromSuperview()
+        workingView = nil
         if let text = model.panelText, let engine = model.engine {
             if overlay.panelView == nil {
                 // #879: 按表格重新识别 sends this run's own image; the text and the clipboard stay as they are.
@@ -276,7 +306,7 @@ struct CaptureRecogniseTextStrings {
                                reason: strings.reason(model.fallbackReason), kind: .success,
                                onOpen: { [weak self] in self?.model?.openPanel() })
         case .notCopied(let count, let engine):
-            overlay.showNotice(message: strings.copied(count), engine: strings.engine(engine),
+            overlay.showNotice(message: strings.notCopied(count), engine: strings.engine(engine),
                                reason: strings.reason(model.fallbackReason), kind: .success,
                                onOpen: { [weak self] in self?.model?.openPanel() })
         case .noText:
@@ -310,6 +340,8 @@ struct CaptureRecogniseTextStrings {
     }
 
     private func hide() {
+        workingView?.removeFromSuperview()
+        workingView = nil
         if overlay.noticeView != nil || overlay.panelView != nil { overlay.clear() }
         _ = panel.makeFirstResponder(nil)
         panel.orderOut(nil)

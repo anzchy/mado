@@ -4,6 +4,64 @@ import MadoMacUI
 
 enum RecogniseTextNoticeKind { case success, warning }
 
+@MainActor final class CaptureWorkingCancelButton: NSButton {
+    override var acceptsFirstResponder: Bool { false }
+    override var canBecomeKeyView: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Capture's nonactivating progress surface; its button works on the first mouse click.
+@MainActor final class CaptureWorkingNoticeView: NSView {
+    let label = NSTextField(labelWithString: "")
+    let cancelButton = CaptureWorkingCancelButton(title: "", target: nil, action: nil)
+    var onCancel: (() -> Void)?
+
+    init(message: String, cancel: String, onCancel: @escaping () -> Void) {
+        self.onCancel = onCancel
+        super.init(frame: .zero)
+        identifier = NSUserInterfaceItemIdentifier("capture-text.working")
+        label.stringValue = message
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = DesignColor.textPrimary.nsColor
+        cancelButton.title = cancel
+        cancelButton.font = .systemFont(ofSize: 12)
+        cancelButton.isBordered = false
+        cancelButton.wantsLayer = true
+        cancelButton.layer?.cornerRadius = 6
+        cancelButton.target = self
+        cancelButton.action = #selector(cancelPressed)
+        cancelButton.setAccessibilityLabel(cancel)
+        floatSurface(self, radius: 17)
+        addSubview(label)
+        addSubview(cancelButton)
+        frame.size = intrinsicContentSize
+        layoutSubtreeIfNeeded()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    @objc private func cancelPressed() { onCancel?() }
+    override var intrinsicContentSize: NSSize {
+        let font = NSFont.systemFont(ofSize: 12)
+        let labelWidth = ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width) + 4
+        let buttonWidth = ceil((cancelButton.title as NSString).size(withAttributes: [.font: font]).width) + 18
+        return NSSize(width: 14 + labelWidth + 8 + buttonWidth + 14, height: 34)
+    }
+    override func layout() {
+        super.layout()
+        let buttonWidth = ceil((cancelButton.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width) + 18
+        label.frame = NSRect(x: 14, y: 9, width: bounds.width - 14 - 8 - buttonWidth - 14, height: 16)
+        cancelButton.frame = NSRect(x: bounds.width - 14 - buttonWidth, y: 5, width: buttonWidth, height: 24)
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshFloatSurface(self)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            label.textColor = DesignColor.textPrimary.nsColor
+            cancelButton.contentTintColor = DesignColor.textPrimary.nsColor
+            cancelButton.layer?.backgroundColor = DesignColor.hoverBackground.nsColor.cgColor
+        }
+    }
+}
+
 enum RecogniseTextEngineLabel {
     static func reason(_ reason: CloudFallbackReason?) -> String? {
         guard let reason else { return nil }
