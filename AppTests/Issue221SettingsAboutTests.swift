@@ -289,3 +289,13 @@ private func issue221CatalogValue(_ key: String, _ language: String) throws -> S
         }
     }
 }
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1253AboutNamesCaptureSelectionsInBothLanguages() throws {
+    for language in ["en", "zh-Hans"] {
+        let localized: (String) -> String = { key in (try? issue221CatalogValue(key, language)) ?? key }
+        let panel = issue221Panel(localized: localized)
+        defer { panel.window.close() }
+        let views = try issue221AboutViews(in: panel, localized: localized)
+        #expect(views.privacy.stringValue.contains(language == "en" ? "Capture Bar" : "截图工具条"))
+    }
+}
