@@ -47,17 +47,22 @@ final class RecogniseTextModel {
     private let onChange: @MainActor () -> Void
     private let scheduleConfirmationReset: (@escaping @MainActor () -> Void) -> Void
     private let captureSelectedAt: TimeInterval?
+    private let captureClipboardCount: Int?
     private let continuousTime: () -> TimeInterval
     private let scheduleWorking: (TimeInterval, @escaping @MainActor () -> Void) -> Void
     private(set) var captureState: CaptureTextRunState?
+    private var workingGeneration = UUID()
 
     init(recognise: @escaping @Sendable (Data) async throws -> TextRecognitionResult,
          pasteboard: TextPasteboardWriting,
          isCurrent: @escaping @MainActor (UUID) -> Bool,
          onChange: @escaping @MainActor () -> Void = {},
          captureSelectedAt: TimeInterval? = nil,
+         captureClipboardCount: Int? = nil,
          continuousTime: @escaping () -> TimeInterval = { Date.timeIntervalSinceReferenceDate },
-         scheduleWorking: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = { _, _ in },
+         scheduleWorking: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, action in
+             Task { @MainActor in try? await Task.sleep(for: .seconds(delay)); action() }
+         },
          scheduleConfirmationReset: @escaping (@escaping @MainActor () -> Void) -> Void = { action in
              Task { try? await Task.sleep(for: .seconds(2)); action() }
          }) {
@@ -66,14 +71,50 @@ final class RecogniseTextModel {
         self.isCurrent = isCurrent
         self.onChange = onChange
         self.captureSelectedAt = captureSelectedAt
+        self.captureClipboardCount = captureClipboardCount
         self.continuousTime = continuousTime
         self.scheduleWorking = scheduleWorking
         self.scheduleConfirmationReset = scheduleConfirmationReset
     }
 
     var isWorking: Bool { captureState?.showsWorking == true }
-    func setAsking(_ asking: Bool) {}
-    func cancelCapture() {}
+    func setAsking(_ asking: Bool) {
+        guard var captureState else { return }
+        if asking {
+            captureState.asking()
+            workingGeneration = UUID()
+        } else {
+            captureState.answered(at: continuousTime())
+        }
+        self.captureState = captureState
+        onChange()
+        if !asking, captureState.phase == .selected { armWorking() }
+    }
+    func cancelCapture() {
+        captureState?.cancel()
+        closed = true
+        runID = UUID()
+        workingGeneration = UUID()
+        task?.cancel(); task = nil
+        isRunning = false
+        notice = nil
+        panelText = nil
+        recognisedText = nil
+        engine = nil
+        fallbackReason = nil
+        onChange()
+    }
+
+    private func armWorking() {
+        guard let captureState, captureState.phase == .selected else { return }
+        workingGeneration = UUID()
+        let generation = workingGeneration
+        scheduleWorking(max(0, captureState.workingSince + 0.5 - continuousTime())) { [weak self] in
+            guard let self, self.workingGeneration == generation else { return }
+            self.captureState?.elapsed(at: self.continuousTime())
+            self.onChange()
+        }
+    }
 
     @discardableResult func start(_ image: Data, identity: UUID) -> Task<Void, Never> {
         task?.cancel()
@@ -87,8 +128,12 @@ final class RecogniseTextModel {
         fallbackReason = nil
         copiedConfirmation = false
         confirmationGeneration = UUID()
+        captureState = captureSelectedAt.map {
+            CaptureTextRunState(selectedAt: $0, clipboardChangeCount: captureClipboardCount ?? pasteboard.changeCount)
+        }
         isRunning = true
         onChange()
+        armWorking()
         let recognise = self.recognise
         let next = Task { [weak self] in
             defer {
@@ -102,15 +147,27 @@ final class RecogniseTextModel {
                 guard let self, !Task.isCancelled, !self.closed,
                       self.runID == thisRun, self.isCurrent(identity) else { return }
                 if result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.captureState?.result()
                     self.notice = .noText
                 } else {
-                    switch self.pasteboard.copyText(result.text) {
+                    self.recognisedText = result.text
+                    self.engine = result.engine
+                    self.fallbackReason = result.engine == .onDevice ? result.fallbackReason : nil
+                    if self.captureState?.mayCopy(currentChangeCount: self.pasteboard.changeCount) == false {
+                        self.captureState?.result()
+                        self.notice = .notCopied(count: result.text.count, engine: result.engine)
+                        return
+                    }
+                    // The comparison and write stay on the MainActor without suspension.
+                    let copied = self.pasteboard.copyText(result.text)
+                    self.captureState?.result()
+                    switch copied {
                     case .copied:
-                        self.recognisedText = result.text
-                        self.engine = result.engine
-                        self.fallbackReason = result.engine == .onDevice ? result.fallbackReason : nil
                         self.notice = .copied(count: result.text.count, engine: result.engine)
                     case .failed(let clipboardIntact):
+                        self.recognisedText = nil
+                        self.engine = nil
+                        self.fallbackReason = nil
                         self.notice = clipboardIntact ? .failed : .clipboardMayHaveChanged
                     }
                 }
@@ -129,8 +186,10 @@ final class RecogniseTextModel {
     }
 
     func close() {
+        captureState?.supersede()
         closed = true
         runID = UUID()
+        workingGeneration = UUID()
         task?.cancel(); task = nil
         isRunning = false
         notice = nil
@@ -142,7 +201,11 @@ final class RecogniseTextModel {
         onChange()
     }
     func openPanel() {
-        guard case .copied = notice, let recognisedText else { return }
+        guard let recognisedText else { return }
+        switch notice {
+        case .copied, .notCopied: break
+        default: return
+        }
         panelText = recognisedText
         notice = nil
         onChange()
