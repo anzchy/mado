@@ -33,7 +33,7 @@ private final class HeldWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
             return ready
         }
         ready?.resume()
-        _ = release.wait(timeout: .now() + 2)
+        release.wait()
         lock.withLock { finished = true }
         return true
     }
@@ -111,19 +111,36 @@ private final class ExpiredWrite1252: CaptureTextHandoffPort, @unchecked Sendabl
     #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(.timeout))
 }
 private final class SlowWithdrawal1252: CaptureTextHandoffPort, @unchecked Sendable {
+    private let lock = NSLock()
+    private let releaseWithdrawal = NSCondition()
+    private var withdrawalOpened = false
+    private var withdrawalFinished = false
     func writeRequest(_ request: CaptureTextRequest) -> Bool { true }
     func takeRequest(now: Date, continuousTime: TimeInterval) -> CaptureTextRequest? { nil }
-    func withdraw(_ nonce: UUID, now: Date) { Thread.sleep(forTimeInterval: 0.4) }
+    func withdraw(_ nonce: UUID, now: Date) {
+        releaseWithdrawal.lock()
+        while !withdrawalOpened { releaseWithdrawal.wait() }
+        releaseWithdrawal.unlock()
+        lock.withLock { withdrawalFinished = true }
+    }
     func isWithdrawn(_ nonce: UUID) -> Bool { false }
     func writeReply(_ reply: CaptureTextReply, now: Date, continuousTime: TimeInterval) -> Bool { false }
     func takeReply(nonce: UUID, now: Date, continuousTime: TimeInterval) -> CaptureTextReply? { nil }
     func sweep(now: Date) {}
     func clearOnHelperLaunch() {}
+    func didFinishWithdrawal() -> Bool { lock.withLock { withdrawalFinished } }
+    func unblockWithdrawal() {
+        releaseWithdrawal.lock()
+        withdrawalOpened = true
+        releaseWithdrawal.broadcast()
+        releaseWithdrawal.unlock()
+    }
 }
 
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1252Fix2CancellationDoesNotWaitForRequestLockOnMainActor() async {
     let posted = Capture1252Count()
-    let client = CaptureCloudTextClient(store: SlowWithdrawal1252(), mayUseCloud: { true }, wake: {},
+    let store = SlowWithdrawal1252()
+    let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {},
         postRequest: { posted.add() }, postWithdraw: {}, now: { capture1252ClientNow },
         continuousTime: { 100 }, poll: { try? await Task.sleep(for: .milliseconds(10)) })
     let run = Task { await client.recognise(Data([1]), selectedAt: 100) }
@@ -131,10 +148,12 @@ private final class SlowWithdrawal1252: CaptureTextHandoffPort, @unchecked Senda
         if posted.read() > 0 { break }
         await Task.yield()
     }
-    let start = ContinuousClock.now
     run.cancel()
-    #expect(start.duration(to: .now) < .milliseconds(200))
+    #expect(!store.didFinishWithdrawal())
+    store.unblockWithdrawal()
     _ = await run.value
+    await CaptureTextWithdrawalQueue.shared.drain()
+    #expect(store.didFinishWithdrawal())
 }
 private final class DelayedReply1252: CaptureTextHandoffPort, @unchecked Sendable {
     let clock: Capture1252Clock

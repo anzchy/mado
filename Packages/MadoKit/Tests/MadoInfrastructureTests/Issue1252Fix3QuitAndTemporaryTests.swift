@@ -14,11 +14,13 @@ import MadoInfrastructure
     #expect(flock(fd, LOCK_EX) == 0)
     let queue = CaptureTextWithdrawalQueue()
     let store = FileCaptureTextHandoff(directory: directory)
-    queue.enqueue { store.withdraw(UUID(), now: Date()) }
-    let start = ContinuousClock.now
-    await CaptureTextQuitDrain.wait(atMost: 2, queue: queue)
-    #expect(start.duration(to: .now) >= .seconds(2))
-    #expect(start.duration(to: .now) < .seconds(2.5))
+    let completed = ManagedAtomicQuitFlag()
+    queue.enqueue {
+        store.withdraw(UUID(), now: Date())
+        completed.set()
+    }
+    await CaptureTextQuitDrain.wait(atMost: 0.05, queue: queue)
+    #expect(!completed.read())
     flock(fd, LOCK_UN)
     close(fd)
     await queue.drain()
@@ -26,25 +28,35 @@ import MadoInfrastructure
 
 @Test(.timeLimit(.minutes(2))) func issue1252Fix3QuitWaitsForWriteWithoutHeldLock() async {
     let queue = CaptureTextWithdrawalQueue()
+    let release = QuitSignal()
+    let completed = ManagedAtomicQuitFlag()
     let write = Task.detached { () -> Bool in
-        try? await Task.sleep(for: .milliseconds(120))
+        await release.wait()
+        completed.set()
         return true
     }
     queue.trackWrite(write)
-    let start = ContinuousClock.now
-    await CaptureTextQuitDrain.wait(atMost: 2, queue: queue)
-    #expect(start.duration(to: .now) >= .milliseconds(100))
-    #expect(start.duration(to: .now) < .seconds(2))
+    Task.detached {
+        try? await Task.sleep(for: .milliseconds(100))
+        await release.signal()
+    }
+    await CaptureTextQuitDrain.wait(atMost: 60, queue: queue)
+    #expect(completed.read())
 }
 
 @Test(.timeLimit(.minutes(2))) func issue1252Fix3QuitWaitsForWithdrawalWithoutHeldLock() async {
     let queue = CaptureTextWithdrawalQueue()
+    let release = DispatchSemaphore(value: 0)
     let completed = ManagedAtomicQuitFlag()
     queue.enqueue {
-        Thread.sleep(forTimeInterval: 0.12)
+        release.wait()
         completed.set()
     }
-    await CaptureTextQuitDrain.wait(atMost: 2, queue: queue)
+    Task.detached {
+        try? await Task.sleep(for: .milliseconds(100))
+        release.signal()
+    }
+    await CaptureTextQuitDrain.wait(atMost: 60, queue: queue)
     #expect(completed.read())
 }
 
@@ -53,6 +65,20 @@ private final class ManagedAtomicQuitFlag: @unchecked Sendable {
     private var value = false
     func set() { lock.withLock { value = true } }
     func read() -> Bool { lock.withLock { value } }
+}
+
+private actor QuitSignal {
+    private var opened = false
+    private var waiter: CheckedContinuation<Void, Never>?
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+    func signal() {
+        opened = true
+        waiter?.resume()
+        waiter = nil
+    }
 }
 
 @Test(.timeLimit(.minutes(2))) func issue1252Fix3SweepsOnlyOldRegularCaptureTemporaries() throws {
