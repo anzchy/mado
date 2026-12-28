@@ -115,7 +115,8 @@ public struct CaptureCloudTextClient: Sendable {
     }
 
     public func recognise(_ png: Data, selectedAt: TimeInterval,
-                          frontApp: CaptureTableRequest.FrontApp? = nil) async -> CaptureCloudTextAttempt {
+                          frontApp: CaptureTableRequest.FrontApp? = nil,
+                          observeAsking: @escaping @Sendable (Bool) async -> Void = { _ in }) async -> CaptureCloudTextAttempt {
         guard mayUseCloud() else { return .onDevice(nil) }
         guard let store, !png.isEmpty else { return .onDevice(.failure) }
         let current = continuousTime()
