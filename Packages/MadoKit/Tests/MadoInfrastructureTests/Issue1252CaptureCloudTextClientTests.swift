@@ -19,9 +19,16 @@ private let capture1252ClientNow = Date(timeIntervalSince1970: 1_800_000_000)
 private final class HeldWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
     private let lock = NSLock()
     private var entered = false
+    private var waiter: CheckedContinuation<Void, Never>?
     private var withdrawn = false
     func writeRequest(_ request: CaptureTextRequest) -> Bool {
-        lock.withLock { entered = true }
+        let ready = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            entered = true
+            let ready = waiter
+            waiter = nil
+            return ready
+        }
+        ready?.resume()
         Thread.sleep(forTimeInterval: 0.4)
         return true
     }
@@ -32,7 +39,16 @@ private final class HeldWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
     func takeReply(nonce: UUID, now: Date, continuousTime: TimeInterval) -> CaptureTextReply? { nil }
     func sweep(now: Date) {}
     func clearOnHelperLaunch() {}
-    func didEnter() -> Bool { lock.withLock { entered } }
+    func waitUntilEntered() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock { () -> Bool in
+                if entered { return true }
+                waiter = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
     func didWithdraw() -> Bool { lock.withLock { withdrawn } }
 }
 
@@ -42,10 +58,7 @@ private final class HeldWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
         postRequest: {}, postWithdraw: {}, now: { capture1252ClientNow },
         continuousTime: { 100 }, poll: { await Task.yield() })
     let run = Task { await client.recognise(Data([1]), selectedAt: 100) }
-    for _ in 0..<10_000 {
-        if store.didEnter() { break }
-        await Task.yield()
-    }
+    await store.waitUntilEntered()
     run.cancel()
     await CaptureTextWithdrawalQueue.shared.drain()
     #expect(store.didWithdraw())
