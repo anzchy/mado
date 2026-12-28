@@ -33,3 +33,56 @@ func issue1253CaptureNoticeMatchesPinnedCopyAndButtonOrder(_ locale: String) thr
     #expect(ViewerRecogniseTableAdapter.hostActivatesMado(frontmost: .other) == false)
     #expect(ViewerRecogniseTableAdapter.hostActivatesMado(frontmost: .captureHelper) == false)
 }
+
+private final class Fix1DialogCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func add() { lock.withLock { value += 1 } }
+    func read() -> Int { lock.withLock { value } }
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix1ExistingTableSheetPreventsNotice() async {
+    let host = CaptureTableHostWindow()
+    host.makeKeyAndOrderFront(nil)
+    let table = NSAlert()
+    table.addButton(withTitle: "Cancel")
+    table.beginSheetModal(for: host) { _ in }
+    #expect(host.attachedSheet != nil)
+    let notice = CaptureConsentNotice()
+    let nonce = UUID()
+    let extraSheets = Fix1DialogCount()
+    let observer = NotificationCenter.default.addObserver(forName: NSWindow.didBeginSheetNotification,
+        object: nil, queue: nil) { event in
+        guard let parent = event.object as? NSWindow, parent !== host else { return }
+        extraSheets.add()
+        Task { @MainActor in notice.dismiss(nonce: nonce) }
+    }
+    let result = await notice.present(nonce: nonce)
+    NotificationCenter.default.removeObserver(observer)
+    host.endSheet(table.window, returnCode: .abort)
+    host.orderOut(nil)
+    host.close()
+    #expect(result == .dismiss)
+    #expect(extraSheets.read() == 0)
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix1TableSheetStartingDismissesNotice() async {
+    let notice = CaptureConsentNotice()
+    let nonce = UUID()
+    let result = Task { await notice.present(nonce: nonce) }
+    for _ in 0..<100 where !notice.isShowing { await Task.yield() }
+    #expect(notice.isShowing)
+    let host = CaptureTableHostWindow()
+    host.makeKeyAndOrderFront(nil)
+    let table = NSAlert()
+    table.addButton(withTitle: "Cancel")
+    table.beginSheetModal(for: host) { _ in }
+    await Task.yield()
+    let dismissed = !notice.isShowing
+    if !dismissed { notice.dismiss(nonce: nonce) }
+    #expect(await result.value == .dismiss)
+    #expect(dismissed)
+    host.endSheet(table.window, returnCode: .abort)
+    host.orderOut(nil)
+    host.close()
+}
