@@ -16,3 +16,9 @@ func issue1253CaptureNoticeMatchesPinnedCopyAndButtonOrder(_ locale: String) thr
     #expect(alert.buttons.first?.keyEquivalent == "\r")
     #expect(alert.buttons.last?.keyEquivalent != "\u{1b}")
 }
+
+@MainActor @Test func issue1253NoticeEscapeIsUnansweredNotDeclined() {
+    #expect(CaptureConsentNotice.choice(for: .alertFirstButtonReturn) == .agree)
+    #expect(CaptureConsentNotice.choice(for: .alertSecondButtonReturn) == .decline)
+    #expect(CaptureConsentNotice.choice(for: .abort) == .dismiss)
+}
