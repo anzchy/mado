@@ -109,9 +109,11 @@ public actor CloudRecognitionSettingsModel {
         let credentials = await keys.credentials()
         let consent = CloudRecognitionConsent(await preferences.consentRecord())
         let enabled = await preferences.isEnabled()
+        let captureAnswer = await preferences.captureConsentAnswer()
         return CloudRecognitionSettingsState(isOn: enabled && credentials != nil && consent == .granted,
                                              hasKeys: credentials != nil, consent: consent,
                                              maskedAPIKey: credentials.map { CloudKeyMask.masked($0.apiKey) },
+                                             captureAnswer: captureAnswer,
                                              test: testStatus)
     }
 
@@ -158,7 +160,11 @@ public actor CloudRecognitionSettingsModel {
     /// Settings closed: a running Test reports nothing and the last result is gone.
     public func cancelTest() { invalidateTest() }
 
-    public func allowCaptureUpload() async {}
+    public func allowCaptureUpload() async {
+        invalidateTest()
+        await preferences.setCaptureConsentAnswer(.included)
+        await didChange()
+    }
 
     public func requestEnable() async -> CloudRecognitionEnableResult {
         invalidateTest()
