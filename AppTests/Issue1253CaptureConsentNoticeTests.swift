@@ -80,6 +80,59 @@ func issue1253CaptureNoticeMatchesPinnedCopyAndButtonOrder(_ locale: String) thr
     host.close()
 }
 
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix2UnrelatedSheetDoesNotBlockOrDismissNotice() async {
+    _ = NSApplication.shared
+    let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300),
+                         styleMask: [.titled], backing: .buffered, defer: false)
+    other.isReleasedWhenClosed = false
+    other.makeKeyAndOrderFront(nil)
+    let unrelated = NSAlert()
+    unrelated.addButton(withTitle: "Close")
+    unrelated.beginSheetModal(for: other) { _ in }
+    #expect(other.attachedSheet != nil)
+
+    let notice = CaptureConsentNotice()
+    let nonce = UUID()
+    let result = Task { await notice.present(nonce: nonce) }
+    for _ in 0..<100 where !notice.isShowing { await Task.yield() }
+    let showedWithOtherSheet = notice.isShowing
+
+    other.endSheet(unrelated.window, returnCode: .abort)
+    other.orderOut(nil)
+    other.close()
+    await Task.yield()
+    let remainedAfterOtherSheet = notice.isShowing
+    notice.dismiss(nonce: nonce)
+    #expect(await result.value == .dismiss)
+    #expect(showedWithOtherSheet)
+    #expect(remainedAfterOtherSheet)
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix2UnrelatedSheetBeginningDoesNotDismissNotice() async {
+    _ = NSApplication.shared
+    let notice = CaptureConsentNotice()
+    let nonce = UUID()
+    let result = Task { await notice.present(nonce: nonce) }
+    for _ in 0..<100 where !notice.isShowing { await Task.yield() }
+    let started = notice.isShowing
+
+    let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300),
+                         styleMask: [.titled], backing: .buffered, defer: false)
+    other.isReleasedWhenClosed = false
+    other.makeKeyAndOrderFront(nil)
+    let unrelated = NSAlert()
+    unrelated.addButton(withTitle: "Close")
+    unrelated.beginSheetModal(for: other) { _ in }
+    let remained = notice.isShowing
+    other.endSheet(unrelated.window, returnCode: .abort)
+    other.orderOut(nil)
+    other.close()
+    notice.dismiss(nonce: nonce)
+    #expect(await result.value == .dismiss)
+    #expect(started)
+    #expect(remained)
+}
+
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix1ExistingFullConsentSheetPreventsNotice() async {
     _ = NSApplication.shared
     let settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300),
@@ -118,6 +171,104 @@ func issue1253CaptureNoticeMatchesPinnedCopyAndButtonOrder(_ locale: String) thr
     settings.endSheet(full.window, returnCode: .abort)
     settings.orderOut(nil)
     settings.close()
+}
+
+@MainActor @Test(.timeLimit(.minutes(2)), arguments: ["consent", "setup", "working"])
+func issue1253Fix2ViewerTableDialogsExcludeNoticeOnlyWhileOpen(_ kind: String) async {
+    _ = NSApplication.shared
+    let viewer = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    viewer.isReleasedWhenClosed = false
+    viewer.makeKeyAndOrderFront(nil)
+    let table: NSAlert
+    switch kind {
+    case "consent": table = ViewerRecogniseTableAdapter.consentAlert(host: "example.com")
+    case "setup": table = ViewerRecogniseTableAdapter.setupAlert(.connectService, waiting: false)
+    default: table = ViewerRecogniseTableAdapter.workingAlert()
+    }
+    table.beginSheetModal(for: viewer) { _ in }
+    let blocked = CaptureConsentNotice()
+    let blockedChoice = await blocked.present(nonce: UUID())
+    #expect(blockedChoice == .dismiss && !blocked.isShowing)
+
+    viewer.endSheet(table.window, returnCode: .abort)
+    viewer.orderOut(nil)
+    viewer.close()
+    let next = CaptureConsentNotice()
+    let nonce = UUID()
+    let nextChoice = Task { await next.present(nonce: nonce) }
+    for _ in 0..<100 where !next.isShowing { await Task.yield() }
+    let showedAfterEnd = next.isShowing
+    next.dismiss(nonce: nonce)
+    #expect(await nextChoice.value == .dismiss)
+    #expect(showedAfterEnd)
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix2ViewerTableDialogStartingDismissesNotice() async {
+    _ = NSApplication.shared
+    let notice = CaptureConsentNotice()
+    let nonce = UUID()
+    let result = Task { await notice.present(nonce: nonce) }
+    for _ in 0..<100 where !notice.isShowing { await Task.yield() }
+    let started = notice.isShowing
+    let viewer = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    viewer.isReleasedWhenClosed = false
+    viewer.makeKeyAndOrderFront(nil)
+    let table = ViewerRecogniseTableAdapter.consentAlert(host: "example.com")
+    table.beginSheetModal(for: viewer) { _ in }
+    await Task.yield()
+    let dismissed = !notice.isShowing
+    if !dismissed { notice.dismiss(nonce: nonce) }
+    #expect(await result.value == .dismiss)
+    #expect(started && dismissed)
+    viewer.endSheet(table.window, returnCode: .abort)
+    viewer.orderOut(nil)
+    viewer.close()
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix2TableRequestWithoutDialogLeavesNoticeUp() async {
+    _ = NSApplication.shared
+    let notice = CaptureConsentNotice.shared
+    let nonce = UUID()
+    let result = Task { await notice.present(nonce: nonce) }
+    for _ in 0..<100 where !notice.isShowing { await Task.yield() }
+    let started = notice.isShowing
+    let store = Store878()
+    let host = CaptureTableHostWindow()
+    let receiver = CaptureTableReceiver(store: store, host: host)
+    receiver.setupStep = { nil }
+    store.write(CaptureTableRequest(kind: .setup, createdAt: Date()), image: nil)
+    receiver.receive()
+    await receiver.setupTask?.value
+    let remained = notice.isShowing
+    notice.dismiss(nonce: nonce)
+    #expect(await result.value == .dismiss)
+    #expect(started && remained)
+    host.close()
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix2SettingsCaptureAnswerSheetLeavesNoticeUp() async {
+    _ = NSApplication.shared
+    let notice = CaptureConsentNotice.shared
+    let nonce = UUID()
+    let result = Task { await notice.present(nonce: nonce) }
+    for _ in 0..<100 where !notice.isShowing { await Task.yield() }
+    let started = notice.isShowing
+    let settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+    settings.isReleasedWhenClosed = false
+    settings.makeKeyAndOrderFront(nil)
+    let captureAnswer = CaptureConsentNotice.alert(localize: { $0 })
+    CloudRecognitionSettingsEnvironment.live.presentConsent(settings, captureAnswer) { _ in }
+    await Task.yield()
+    let remained = notice.isShowing
+    settings.endSheet(captureAnswer.window, returnCode: .abort)
+    settings.orderOut(nil)
+    settings.close()
+    notice.dismiss(nonce: nonce)
+    #expect(await result.value == .dismiss)
+    #expect(started && remained)
 }
 
 private final class Fix1CloseCount: @unchecked Sendable {

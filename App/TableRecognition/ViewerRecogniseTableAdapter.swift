@@ -570,6 +570,7 @@ import MadoInfrastructure
     /// State 41 `consent`. Wording marked owner confirm in the grilling record (decision 3), shipped as written.
     static func consentAlert(host: String) -> NSAlert {
         let alert = NSAlert()
+        alert.window.identifier = CaptureConsentNotice.recognitionSheetIdentifier
         alert.alertStyle = .informational
         alert.messageText = String(format: String(localized: "Send this image to %@ to recognise the table?"), host)
         alert.informativeText = String(localized: "The image leaves your Mac, is processed by that service, and its privacy policy applies. You can turn off Cloud Recognition in Settings at any time.")
@@ -585,6 +586,7 @@ import MadoInfrastructure
     static func setupAlert(_ step: TableRecognitionSetupStep, waiting: Bool,
                            localize: (String) -> String = { String(localized: String.LocalizationValue($0)) }) -> NSAlert {
         let alert = NSAlert()
+        alert.window.identifier = CaptureConsentNotice.recognitionSheetIdentifier
         switch step {
         case .connectService:
             alert.alertStyle = .informational
@@ -637,6 +639,7 @@ import MadoInfrastructure
     /// indeterminate bar, and Cancel. The line has its room from the start, so the sheet does not change size.
     static func workingAlert() -> NSAlert {
         let alert = NSAlert()
+        alert.window.identifier = CaptureConsentNotice.recognitionSheetIdentifier
         alert.alertStyle = .informational
         alert.messageText = String(localized: "Recognising table…")
         alert.informativeText = ""
@@ -712,6 +715,7 @@ import MadoInfrastructure
             actions.append(String(localized: "Cancel"))
         }
         let alert = NSAlert()
+        alert.window.identifier = CaptureConsentNotice.recognitionSheetIdentifier
         alert.alertStyle = .warning
         alert.messageText = message
         alert.informativeText = detail

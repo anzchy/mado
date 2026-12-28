@@ -3,6 +3,7 @@ import MadoApplication
 
 @MainActor final class CaptureConsentNotice {
     static let shared = CaptureConsentNotice()
+    static let recognitionSheetIdentifier = NSUserInterfaceItemIdentifier("recognition.dialog.sheet")
     private struct Showing {
         let nonce: UUID
         let host: NSWindow
@@ -35,8 +36,9 @@ import MadoApplication
             await withCheckedContinuation { continuation in
                 if Task.isCancelled { continuation.resume(returning: .dismiss); return }
                 if let old = showing { dismiss(nonce: old.nonce) }
+                // An app-modal alert prevents a sheet on our host from taking events.
                 guard NSApp.modalWindow == nil,
-                      !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else {
+                      !NSApp.windows.contains(where: Self.hasConflictingRecognitionSheet) else {
                     continuation.resume(returning: .dismiss)
                     return
                 }
@@ -100,7 +102,20 @@ import MadoApplication
     @objc private func sheetWillBegin(_ notification: Notification) {
         guard let current = showing, let parent = notification.object as? NSWindow,
               parent !== current.host else { return }
-        dismiss(nonce: current.nonce)
+        // At willBegin, AppKit has not attached the sheet yet. Inspect it on the next main-queue turn.
+        DispatchQueue.main.async { [weak self, weak parent] in
+            MainActor.assumeIsolated {
+                guard let self, let parent, self.showing?.nonce == current.nonce,
+                      Self.hasConflictingRecognitionSheet(parent) else { return }
+                self.dismiss(nonce: current.nonce)
+            }
+        }
+    }
+
+    private static func hasConflictingRecognitionSheet(_ parent: NSWindow) -> Bool {
+        guard parent.isVisible, let sheet = parent.attachedSheet else { return false }
+        return parent is CaptureDialogHostWindow || parent is RecognisedTablePanel ||
+            sheet.identifier == recognitionSheetIdentifier
     }
 
     private func finish(nonce: UUID, response: NSApplication.ModalResponse) {
