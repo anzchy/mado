@@ -76,3 +76,38 @@ private final class LeaseHolder1253: @unchecked Sendable {
     holder.release() // As when Mado is killed, the kernel drops its flock.
     #expect(await result.value == .onDevice(nil))
 }
+
+private final class ResumeRace1253: CaptureTextHandoffPort, CaptureTextNoticePort, @unchecked Sendable {
+    private let lock = NSLock()
+    private var request: CaptureTextRequest?
+    private var reads = 0
+    func writeRequest(_ value: CaptureTextRequest) -> Bool { lock.withLock { request = value }; return true }
+    func takeRequest(now: Date, continuousTime: TimeInterval) -> CaptureTextRequest? { nil }
+    func withdraw(_ nonce: UUID, now: Date) {}
+    func isWithdrawn(_ nonce: UUID) -> Bool { false }
+    func writeReply(_ reply: CaptureTextReply, now: Date, continuousTime: TimeInterval) -> Bool { false }
+    func takeReply(nonce: UUID, now: Date, continuousTime: TimeInterval) -> CaptureTextReply? {
+        lock.withLock { request.map {
+            CaptureTextReply(nonce: $0.nonce, createdAt: now, deadline: 107, outcome: .text("cloud"))
+        } }
+    }
+    func sweep(now: Date) {}
+    func clearOnHelperLaunch() {}
+    func beginAsking(nonce: UUID, remaining: TimeInterval) -> (any CaptureTextNoticeLease)? { nil }
+    func noticeState(nonce: UUID) -> CaptureTextNoticeState? {
+        let read = lock.withLock { reads += 1; return reads }
+        return read == 1 ? .asking(remaining: 7) : .resumed(createdAt: capture1253RaceDate, deadline: 107)
+    }
+    func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool { false }
+    func noticeOwnerAlive() -> Bool { false }
+    func clearNotice(nonce: UUID) {}
+}
+private let capture1253RaceDate = Date(timeIntervalSince1970: 1_800_000_000)
+
+@Test(.timeLimit(.minutes(2))) func issue1253ResumeBetweenStateAndLeaseCheckDoesNotRefuse() async {
+    let store = ResumeRace1253()
+    let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {},
+        postRequest: {}, postWithdraw: {}, now: { capture1253RaceDate },
+        continuousTime: { 100 }, poll: { await Task.yield() })
+    #expect(await client.recognise(Data([1]), selectedAt: 100) == .cloud("cloud"))
+}
