@@ -102,7 +102,7 @@ struct CaptureRecogniseTextStrings {
     static var localized: CaptureRecogniseTextStrings {
         CaptureRecogniseTextStrings(
             copied: { String(localized: "Copied \(Int64($0)) characters") },
-            noText: String(localized: "No text found"),
+            noText: String(localized: "No text found · Clipboard unchanged"),
             failed: String(localized: "Unable to recognise text"),
             clipboardMayHaveChanged: String(localized: "Couldn't copy the text · The clipboard may have changed"),
             engine: RecogniseTextEngineLabel.engineName)
