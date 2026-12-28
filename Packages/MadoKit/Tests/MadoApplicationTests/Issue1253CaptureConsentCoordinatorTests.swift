@@ -127,3 +127,37 @@ private final class Withdrawal1253: @unchecked Sendable {
     guard case .refused = await result.value else { Issue.record("explicit decline uploaded"); return }
     #expect(await preferences.captureConsentAnswer() == .included)
 }
+
+private final class ContendedNotice1253: CaptureTextNoticePort, @unchecked Sendable {
+    private let lock = NSLock()
+    private var attempts = 0
+    func count() -> Int { lock.withLock { attempts } }
+    func beginAsking(nonce: UUID, remaining: TimeInterval) -> (any CaptureTextNoticeLease)? {
+        let number = lock.withLock { attempts += 1; return attempts }
+        return number == 1 ? nil : ConsentLease1253()
+    }
+    func noticeState(nonce: UUID) -> CaptureTextNoticeState? { nil }
+    func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool { true }
+    func noticeOwnerAlive() -> Bool { true }
+    func clearNotice(nonce: UUID) {}
+}
+private final class PresentationCount1253: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func add() { lock.withLock { value += 1 } }
+    func read() -> Int { lock.withLock { value } }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253NewCaptureRetriesNoticeAfterOldCopyReleasesLease() async {
+    let preferences = ConsentPreferences1253()
+    let clock = ConsentClock1253()
+    let notice = ContendedNotice1253()
+    let shown = PresentationCount1253()
+    let coordinator = CaptureConsentCoordinator(preferences: preferences, credentials: ConsentKeys1253(),
+        notice: notice, now: { clock.date() }, continuousTime: { clock.seconds() },
+        present: { _ in shown.add(); return .dismiss }, didChange: {}, isWithdrawn: { _ in false })
+    let request = CaptureTextRequest(createdAt: clock.date(), deadline: 107, png: Data([1]))
+    guard case .refused = await coordinator.prepare(request) else { Issue.record("dismiss did not refuse"); return }
+    #expect(notice.count() == 2)
+    #expect(shown.read() == 1)
+}
