@@ -262,7 +262,7 @@ struct CaptureRecogniseTextStrings {
 
     private func render(_ thisRun: UUID) {
         guard thisRun == run, let model else { return }
-        if model.isWorking {
+        if false && model.isWorking { // Stub-For: i1254-WI-C receipt refresh
             guard workingView == nil else { return }
             overlay.clear()
             let view = CaptureWorkingNoticeView(message: strings.working, cancel: strings.cancel) { [weak self] in
