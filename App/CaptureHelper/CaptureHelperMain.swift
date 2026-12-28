@@ -521,7 +521,7 @@ import MadoMacUI
             let ticket = textPresenter.ticket(visibleFrame: region.visibleFrame)
             Task { [weak self] in
                 guard let self else { return }
-                _ = try? await textPresenter.recognise(ticket: ticket, read: { region },
+                _ = try? await textPresenter.recognise(ticket: ticket, read: { (region.png, region.visibleFrame) },
                                                        willPresent: { [statusPanel] in statusPanel?.orderOut(nil) },
                                                        useCloud: false)
             }
