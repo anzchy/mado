@@ -49,3 +49,17 @@ private actor HeldKeyRead1252 {
     await old.value
     #expect(state.values().last == false)
 }
+
+@Test(.timeLimit(.minutes(2))) func issue1252Fix3HeldKeyReadRechecksSwitchBeforePublish() async {
+    let state = RefreshState1252()
+    let held = HeldKeyRead1252()
+    let refresher = CaptureCloudAvailabilityRefresher(isEnabled: { state.read() },
+        consent: { CloudRecognitionConsentRecord(granted: true, date: Date(), includesCaptures: true) },
+        hasKeys: { await held.read() }, publish: { state.publish($0) })
+    let run = Task { await refresher.refresh() }
+    await held.waitUntilEntered()
+    state.disable()
+    await held.resume()
+    await run.value
+    #expect(state.values() == [false])
+}
