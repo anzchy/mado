@@ -1,0 +1,33 @@
+import Foundation
+import Testing
+import MadoApplication
+import MadoInfrastructure
+
+@Test func issue1253NoticeLeasePausesForFiveMinutesAndResumesRemainingTime() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-notice-\(UUID())")
+    let store = FileCaptureTextHandoff(directory: directory)
+    let notice: any CaptureTextNoticePort = store
+    let nonce = UUID()
+    let lease = try #require(notice.beginAsking(nonce: nonce, remaining: 7))
+    #expect(notice.noticeState(nonce: nonce) == .asking(remaining: 7))
+    #expect(notice.noticeOwnerAlive())
+    let fiveMinutesLater = Date(timeIntervalSince1970: 1_800_000_300)
+    #expect(notice.resume(nonce: nonce, createdAt: fiveMinutesLater, deadline: 407))
+    #expect(notice.noticeState(nonce: nonce) == .resumed(createdAt: fiveMinutesLater, deadline: 407))
+    lease.end()
+    #expect(!notice.noticeOwnerAlive())
+    notice.clearNotice(nonce: nonce)
+    #expect(notice.noticeState(nonce: nonce) == nil)
+}
+
+@Test func issue1253UnknownNoticeContentFailsClosed() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-notice-bad-\(UUID())")
+    let store = FileCaptureTextHandoff(directory: directory)
+    let notice: any CaptureTextNoticePort = store
+    let nonce = UUID()
+    let lease = try #require(notice.beginAsking(nonce: nonce, remaining: 5))
+    let file = directory.appendingPathComponent("captureTextNotice.json")
+    try Data(#"{"version":99,"nonce":"00000000-0000-0000-0000-000000000000","state":"asking","remaining":5}"#.utf8).write(to: file)
+    #expect(notice.noticeState(nonce: nonce) == nil)
+    lease.end()
+}
