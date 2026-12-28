@@ -274,7 +274,7 @@ private func capture687ChineseStrings() throws -> CaptureRecogniseTextStrings {
     #expect(harness.snapshot == before)
     #expect(harness.pasteboard.changeCount == changes)
     let notice = try #require(harness.notice)
-    #expect(notice.messageLabel.stringValue == String(localized: "No text found · Clipboard unchanged"))
+    #expect(notice.messageLabel.stringValue == String(localized: "No text found"))
     #expect(notice.engineTag.isHidden)
     #expect(notice.onOpen == nil)
 }
@@ -555,7 +555,7 @@ private actor Capture687Files: CaptureFilePort {
     }
     #expect(harness.announcements == expected)
     #expect(expected[0] == String(localized: "Copied \(Int64(1)) characters") + " · " + String(localized: "On-device Recognition"))
-    #expect(expected[2] == String(localized: "No text found · Clipboard unchanged"))
+    #expect(expected[2] == String(localized: "No text found"))
     #expect(try await harness.run(png("v3"), text: "ccc"))
     let count = harness.announcements.count
     try harness.click(try #require(harness.notice))
@@ -576,7 +576,7 @@ private actor Capture687Files: CaptureFilePort {
     let deadline = ContinuousClock.now + .seconds(60)
     while !done, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
     #expect(done)
-    #expect(harness.notice?.messageLabel.stringValue == String(localized: "No text found · Clipboard unchanged"))
+    #expect(harness.notice?.messageLabel.stringValue == String(localized: "No text found"))
     #expect(harness.pasteboard.string(forType: .string) == "before")
 }
 
