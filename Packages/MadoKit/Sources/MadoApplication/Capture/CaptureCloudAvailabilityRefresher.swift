@@ -10,6 +10,8 @@ public actor CaptureCloudAvailabilityRefresher {
     private let consent: @Sendable () async -> CloudRecognitionConsentRecord?
     private let hasKeys: @Sendable () async -> Bool
     private let publish: @Sendable (Bool) -> Void
+    private let captureAnswer: (@Sendable () async -> CaptureConsentAnswer)?
+    private let publishState: (@Sendable (CaptureCloudAvailability) -> Void)?
     private var generation = 0
 
     public init(isEnabled: @escaping @Sendable () async -> Bool,
@@ -20,6 +22,8 @@ public actor CaptureCloudAvailabilityRefresher {
         self.consent = consent
         self.hasKeys = hasKeys
         self.publish = publish
+        self.captureAnswer = nil
+        self.publishState = nil
     }
 
     public init(isEnabled: @escaping @Sendable () async -> Bool,
@@ -27,14 +31,45 @@ public actor CaptureCloudAvailabilityRefresher {
                 captureAnswer: @escaping @Sendable () async -> CaptureConsentAnswer,
                 hasKeys: @escaping @Sendable () async -> Bool,
                 publishState: @escaping @Sendable (CaptureCloudAvailability) -> Void) {
-        self.init(isEnabled: isEnabled, consent: consent, hasKeys: hasKeys, publish: { _ in
-            publishState(.off)
-        })
+        self.isEnabled = isEnabled
+        self.consent = consent
+        self.hasKeys = hasKeys
+        self.publish = { _ in }
+        self.captureAnswer = captureAnswer
+        self.publishState = publishState
     }
 
     public func refresh() async {
         generation += 1
         let current = generation
+        if let captureAnswer, let publishState {
+            var state: CaptureCloudAvailability = .off
+            if await isEnabled(), let record = await consent(), record.granted, await hasKeys() {
+                state = switch await captureAnswer() {
+                case .included: .allowed
+                case .notAsked: .ask
+                case .declined: .off
+                }
+            }
+            if state != .off {
+                // An older refresh must not restore permission after any setting changed while it waited.
+                let enabledNow = await isEnabled()
+                let consentNow = await consent()
+                let keysNow = await hasKeys()
+                if !enabledNow || consentNow?.granted != true || !keysNow {
+                    state = .off
+                } else {
+                    state = switch await captureAnswer() {
+                    case .included: .allowed
+                    case .notAsked: .ask
+                    case .declined: .off
+                    }
+                }
+            }
+            guard current == generation else { return }
+            publishState(state)
+            return
+        }
         var allowed: Bool
         if await isEnabled(), let record = await consent(), record.granted, record.includesCaptures {
             allowed = await hasKeys()
