@@ -269,6 +269,10 @@ struct CaptureRecogniseTextStrings {
             overlay.showNotice(message: strings.copied(count), engine: strings.engine(engine),
                                reason: strings.reason(model.fallbackReason), kind: .success,
                                onOpen: { [weak self] in self?.model?.openPanel() })
+        case .notCopied(let count, let engine):
+            overlay.showNotice(message: strings.copied(count), engine: strings.engine(engine),
+                               reason: strings.reason(model.fallbackReason), kind: .success,
+                               onOpen: { [weak self] in self?.model?.openPanel() })
         case .noText:
             overlay.showNotice(message: strings.noText, engine: nil, kind: .warning, onOpen: nil)
         case .failed:
