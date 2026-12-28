@@ -22,3 +22,17 @@ func issue1253CaptureNoticeMatchesPinnedCopyAndButtonOrder(_ locale: String) thr
     #expect(CaptureConsentNotice.choice(for: .alertSecondButtonReturn) == .decline)
     #expect(CaptureConsentNotice.choice(for: .abort) == .dismiss)
 }
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix1NoticeUsesNonactivatingKeyFloatingHost() {
+    let host = CaptureConsentNotice.makeHost()
+    defer { host.close() }
+    #expect(host is NSPanel)
+    #expect(host.styleMask.contains(.nonactivatingPanel))
+    #expect(host.level == .floating)
+    #expect(host.canBecomeKey)
+    #expect(!host.canBecomeMain)
+    #expect(!host.hidesOnDeactivate)
+    #expect(ViewerRecogniseTableAdapter.hostActivatesMado(frontmost: .mado))
+    #expect(ViewerRecogniseTableAdapter.hostActivatesMado(frontmost: .other) == false)
+    #expect(ViewerRecogniseTableAdapter.hostActivatesMado(frontmost: .captureHelper) == false)
+}
