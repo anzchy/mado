@@ -199,3 +199,11 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         }
     }
 }
+
+extension FileCaptureTextHandoff: CaptureTextNoticePort {
+    public func beginAsking(nonce: UUID, remaining: TimeInterval) -> (any CaptureTextNoticeLease)? { nil }
+    public func noticeState(nonce: UUID) -> CaptureTextNoticeState? { nil }
+    public func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool { false }
+    public func noticeOwnerAlive() -> Bool { false }
+    public func clearNotice(nonce: UUID) {}
+}
