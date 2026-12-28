@@ -47,11 +47,13 @@ private final class Fix1Store: CaptureTextHandoffPort, CaptureTextNoticePort, @u
     func clearNotice(nonce: UUID) { lock.withLock { state = nil } }
     func currentNonce() -> UUID? { lock.withLock { nonce } }
     func hideBeat() { lock.withLock { beat = nil } }
+    func forceStop() { lock.withLock { state = nil } }
 }
 
 @Test(.timeLimit(.minutes(2))) func issue1253Fix1FrozenOrUnreadableBeatWithdrawsAndRejectsLateReply() async throws {
     for unreadable in [false, true] {
         let store = Fix1Store(), clock = Fix1Clock()
+        let polls = Fix1PollCount()
         let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {
             if let nonce = store.currentNonce() {
                 _ = store.beginAsking(nonce: nonce, remaining: 7)
@@ -59,8 +61,12 @@ private final class Fix1Store: CaptureTextHandoffPort, CaptureTextNoticePort, @u
             }
         }, postRequest: {}, postWithdraw: {}, now: { clock.date() },
             continuousTime: { clock.times().0 }, suspendingTime: { clock.times().1 },
-            poll: { clock.tick() })
+            poll: {
+                clock.tick()
+                if polls.next() == 25 { store.forceStop() }
+            })
         #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(nil))
+        #expect(polls.read() < 25)
         let nonce = try #require(store.currentNonce())
         #expect(store.isWithdrawn(nonce))
         #expect(!store.writeReply(CaptureTextReply(nonce: nonce, createdAt: clock.date(),
