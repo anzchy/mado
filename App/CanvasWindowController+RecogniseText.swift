@@ -282,6 +282,11 @@ import MadoMacUI
             overlay.showNotice(message: message, engine: RecogniseTextEngineLabel.engineName(engine),
                 reason: RecogniseTextEngineLabel.reason(model.fallbackReason), kind: .success,
                 onOpen: { [weak self] in self?.model?.openPanel() })
+        case .notCopied(let count, let engine):
+            overlay.showNotice(message: String(localized: "Recognised \(Int64(count)) characters · Not copied"),
+                engine: RecogniseTextEngineLabel.engineName(engine),
+                reason: RecogniseTextEngineLabel.reason(model.fallbackReason), kind: .success,
+                onOpen: { [weak self] in self?.model?.openPanel() })
         case .noText:
             overlay.showNotice(message: String(localized: "No text found · Clipboard unchanged"),
                 engine: nil, kind: .warning, onOpen: nil)
