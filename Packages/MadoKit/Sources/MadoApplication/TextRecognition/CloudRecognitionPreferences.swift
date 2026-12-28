@@ -24,6 +24,8 @@ public protocol CloudRecognitionPreferencePort: Sendable {
     func setConsentRecord(_ record: CloudRecognitionConsentRecord) async
     func captureConsentAnswer() async -> CaptureConsentAnswer
     func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer) async
+    func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer, ownedBy owner: UUID) async
+    func restoreCaptureConsentAnswer(ifOwnedBy owner: UUID) async -> Bool
 }
 
 public extension CloudRecognitionPreferencePort {

@@ -20,6 +20,21 @@ private actor Online1253: NetworkReachabilityPort {
     func isOnline() async -> Bool { true }
 }
 
+@Test(.timeLimit(.minutes(2))) func issue1253Fix1OwnedAnswerNeverRollsBackLaterSettingsWrite() async throws {
+    for later in [CaptureConsentAnswer.included, .declined] {
+        let suite = "capture-owned-answer-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = UserDefaultsCloudRecognitionPreferences(defaults: defaults)
+        let owner = UUID()
+        await preferences.setCaptureConsentAnswer(.included, ownedBy: owner)
+        #expect(await preferences.captureConsentAnswer() == .included)
+        await preferences.setCaptureConsentAnswer(later)
+        #expect(!(await preferences.restoreCaptureConsentAnswer(ifOwnedBy: owner)))
+        #expect(await preferences.captureConsentAnswer() == later)
+    }
+}
+
 @Test(.timeLimit(.minutes(2))) func issue1253CaptureAnswerKeepsViewerConsentAndSurvivesSwitchAndKeyRemoval() async throws {
     let suite = "capture-answer-\(UUID())"
     let defaults = try #require(UserDefaults(suiteName: suite))

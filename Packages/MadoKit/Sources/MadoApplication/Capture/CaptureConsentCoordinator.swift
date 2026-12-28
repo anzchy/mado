@@ -60,17 +60,17 @@ public struct CaptureConsentCoordinator: Sendable {
               await credentials.credentials() != nil else { return .refused }
         let latest = await preferences.captureConsentAnswer()
         let answer: CaptureConsentAnswer
+        let owner = UUID()
         if latest == .notAsked {
             answer = choice == .agree ? .included : .declined
-            await preferences.setCaptureConsentAnswer(answer)
+            await preferences.setCaptureConsentAnswer(answer, ownedBy: owner)
             await didChange()
         } else {
             answer = latest // Settings changed while the notice was visible.
         }
         if Task.isCancelled || isWithdrawn(request.nonce) {
             if latest == .notAsked {
-                await preferences.setCaptureConsentAnswer(.notAsked)
-                await didChange()
+                if await preferences.restoreCaptureConsentAnswer(ifOwnedBy: owner) { await didChange() }
             }
             return .refused
         }
@@ -81,15 +81,13 @@ public struct CaptureConsentCoordinator: Sendable {
                                                                now: now(), continuousTime: continuousTime()),
               notice.resume(nonce: request.nonce, createdAt: resumedAt, deadline: deadline) else {
             if latest == .notAsked {
-                await preferences.setCaptureConsentAnswer(.notAsked)
-                await didChange()
+                if await preferences.restoreCaptureConsentAnswer(ifOwnedBy: owner) { await didChange() }
             }
             return .refused
         }
         if Task.isCancelled || isWithdrawn(request.nonce) {
             if latest == .notAsked {
-                await preferences.setCaptureConsentAnswer(.notAsked)
-                await didChange()
+                if await preferences.restoreCaptureConsentAnswer(ifOwnedBy: owner) { await didChange() }
             }
             return .refused
         }

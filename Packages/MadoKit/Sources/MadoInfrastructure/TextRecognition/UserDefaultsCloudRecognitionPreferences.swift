@@ -10,6 +10,7 @@ public final class UserDefaultsCloudRecognitionPreferences: CloudRecognitionPref
     static let captureAnswerKey = "cloudRecognition.captureAnswer.v1"
 
     private let defaults: UserDefaults
+    private let answerLock = NSLock()
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -32,12 +33,15 @@ public final class UserDefaultsCloudRecognitionPreferences: CloudRecognitionPref
         defaults.set(record.date, forKey: Self.consentDateKey)
         defaults.set(record.includesCaptures, forKey: Self.consentCapturesKey)
         if record.granted && record.includesCaptures {
-            defaults.set(CaptureConsentAnswer.included.rawValue, forKey: Self.captureAnswerKey)
+            answerLock.withLock {
+                defaults.set(CaptureConsentAnswer.included.rawValue, forKey: Self.captureAnswerKey)
+            }
         }
     }
 
     public func captureConsentAnswer() async -> CaptureConsentAnswer {
-        if let raw = defaults.object(forKey: Self.captureAnswerKey) as? String {
+        if let raw = answerLock.withLock({ defaults.object(forKey: Self.captureAnswerKey) as? String ??
+            (defaults.dictionary(forKey: Self.captureAnswerKey)?["answer"] as? String) }) {
             return CaptureConsentAnswer(rawValue: raw) ?? .notAsked
         }
         // The v1 mark was set only by the full consent alert, after its copy named Captures.
@@ -45,14 +49,22 @@ public final class UserDefaultsCloudRecognitionPreferences: CloudRecognitionPref
     }
 
     public func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer) async {
-        defaults.set(answer.rawValue, forKey: Self.captureAnswerKey)
+        answerLock.withLock { defaults.set(answer.rawValue, forKey: Self.captureAnswerKey) }
     }
 
     public func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer, ownedBy owner: UUID) async {
-        fatalError("Stub-For: i1253-FIX1-WI-3")
+        answerLock.withLock {
+            defaults.set(["answer": answer.rawValue, "owner": owner.uuidString], forKey: Self.captureAnswerKey)
+        }
     }
 
     public func restoreCaptureConsentAnswer(ifOwnedBy owner: UUID) async -> Bool {
-        fatalError("Stub-For: i1253-FIX1-WI-3")
+        answerLock.withLock {
+            guard defaults.dictionary(forKey: Self.captureAnswerKey)?["owner"] as? String == owner.uuidString else {
+                return false
+            }
+            defaults.set(CaptureConsentAnswer.notAsked.rawValue, forKey: Self.captureAnswerKey)
+            return true
+        }
     }
 }
