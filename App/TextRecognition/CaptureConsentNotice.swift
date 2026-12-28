@@ -13,6 +13,11 @@ import MadoApplication
     }
     private var showing: Showing?
 
+    static func makeHost() -> NSWindow {
+        NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 1),
+                 styleMask: [.titled], backing: .buffered, defer: false)
+    }
+
     static func choice(for response: NSApplication.ModalResponse) -> CaptureConsentChoice {
         switch response {
         case .alertFirstButtonReturn: .agree
