@@ -12,6 +12,7 @@ import MadoApplication
         let continuation: CheckedContinuation<CaptureConsentChoice, Never>
     }
     private var showing: Showing?
+    var isShowing: Bool { showing != nil }
 
     static func makeHost() -> NSWindow {
         NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 1),
