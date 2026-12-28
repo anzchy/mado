@@ -1,5 +1,10 @@
 import Foundation
 
+/// The separate answer to uploading a Capture selection. Older viewer consent has no Capture answer.
+public enum CaptureConsentAnswer: String, Sendable, Equatable {
+    case notAsked, included, declined
+}
+
 /// The user's answer to the Cloud Recognition consent dialog, and when they gave it (ADR-0019, grilling 1.2).
 public struct CloudRecognitionConsentRecord: Equatable, Sendable {
     public let granted: Bool
@@ -17,6 +22,13 @@ public protocol CloudRecognitionPreferencePort: Sendable {
     func setEnabled(_ enabled: Bool) async
     func consentRecord() async -> CloudRecognitionConsentRecord?
     func setConsentRecord(_ record: CloudRecognitionConsentRecord) async
+    func captureConsentAnswer() async -> CaptureConsentAnswer
+    func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer) async
+}
+
+public extension CloudRecognitionPreferencePort {
+    func captureConsentAnswer() async -> CaptureConsentAnswer { .notAsked }
+    func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer) async {}
 }
 
 extension CloudRecognitionConsent: Equatable {
