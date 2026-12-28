@@ -28,5 +28,8 @@ public struct CaptureConsentCoordinator: Sendable {
         self.didChange = didChange; self.isWithdrawn = isWithdrawn
     }
 
-    public func prepare(_ request: CaptureTextRequest) async -> CaptureConsentDecision { .refused }
+    public func prepare(_ request: CaptureTextRequest) async -> CaptureConsentDecision {
+        _ = await present(request.nonce)
+        return .refused
+    }
 }
