@@ -39,9 +39,16 @@ public struct CaptureConsentCoordinator: Sendable {
         case .declined: return .refused
         case .notAsked: break
         }
-        let remaining = request.deadline - continuousTime()
-        guard remaining > 0, remaining <= CaptureTextHandoff.timeout,
-              let lease = notice.beginAsking(nonce: request.nonce, remaining: remaining) else { return .refused }
+        var remaining = request.deadline - continuousTime()
+        var acquired: (any CaptureTextNoticeLease)?
+        while remaining > 0 && remaining <= CaptureTextHandoff.timeout &&
+                !Task.isCancelled && !isWithdrawn(request.nonce) {
+            acquired = notice.beginAsking(nonce: request.nonce, remaining: remaining)
+            if acquired != nil { break }
+            try? await Task.sleep(for: .milliseconds(25))
+            remaining = request.deadline - continuousTime()
+        }
+        guard let lease = acquired else { return .refused }
         var clear = true
         defer {
             if clear { notice.clearNotice(nonce: request.nonce) }
