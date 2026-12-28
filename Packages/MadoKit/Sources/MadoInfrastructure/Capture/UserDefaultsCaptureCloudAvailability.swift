@@ -11,4 +11,6 @@ public struct UserDefaultsCaptureCloudAvailability: @unchecked Sendable {
     }
     public func mayUseCloud() -> Bool { defaults.object(forKey: Self.key) as? Bool == true }
     public func setMayUseCloud(_ allowed: Bool) { defaults.set(allowed, forKey: Self.key) }
+    public func state() -> CaptureCloudAvailability { .off }
+    public func setState(_ state: CaptureCloudAvailability) {}
 }
