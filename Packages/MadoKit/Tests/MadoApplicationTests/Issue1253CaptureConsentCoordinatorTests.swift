@@ -6,12 +6,20 @@ private actor ConsentPreferences1253: CloudRecognitionPreferencePort {
     var enabled = true
     var record = CloudRecognitionConsentRecord(granted: true, date: Date(timeIntervalSince1970: 1_700_000_000))
     var answer: CaptureConsentAnswer = .notAsked
+    var owner: UUID?
     func isEnabled() async -> Bool { enabled }
     func setEnabled(_ value: Bool) async { enabled = value }
     func consentRecord() async -> CloudRecognitionConsentRecord? { record }
     func setConsentRecord(_ value: CloudRecognitionConsentRecord) async { record = value }
     func captureConsentAnswer() async -> CaptureConsentAnswer { answer }
-    func setCaptureConsentAnswer(_ value: CaptureConsentAnswer) async { answer = value }
+    func setCaptureConsentAnswer(_ value: CaptureConsentAnswer) async { answer = value; owner = nil }
+    func setCaptureConsentAnswer(_ value: CaptureConsentAnswer, ownedBy token: UUID) async {
+        answer = value; owner = token
+    }
+    func restoreCaptureConsentAnswer(ifOwnedBy token: UUID) async -> Bool {
+        guard owner == token else { return false }
+        answer = .notAsked; owner = nil; return true
+    }
 }
 private actor ConsentKeys1253: CloudCredentialStore {
     func credentials() async -> CloudCredentials? { .init(apiKey: "fixture", secretKey: "fixture") }
@@ -100,6 +108,40 @@ private final class Withdrawal1253: @unchecked Sendable {
     private var value = false
     func set() { lock.withLock { value = true } }
     func get() -> Bool { lock.withLock { value } }
+}
+
+private actor Fix1ChangeGate {
+    private var entered: CheckedContinuation<Void, Never>?
+    private var pending: CheckedContinuation<Void, Never>?
+    private var didEnter = false
+    func waitInside() async {
+        didEnter = true; entered?.resume(); entered = nil
+        await withCheckedContinuation { pending = $0 }
+    }
+    func waitEntered() async {
+        if didEnter { return }
+        await withCheckedContinuation { entered = $0 }
+    }
+    func open() { pending?.resume(); pending = nil }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253Fix1SettingsAnswerSurvivesWithdrawalDuringRefresh() async {
+    for settingsAnswer in [CaptureConsentAnswer.included, .declined] {
+        let preferences = ConsentPreferences1253(), clock = ConsentClock1253()
+        let withdrawn = Withdrawal1253(), gate = Fix1ChangeGate()
+        let coordinator = CaptureConsentCoordinator(preferences: preferences, credentials: ConsentKeys1253(),
+            notice: ConsentNotice1253(), now: { clock.date() }, continuousTime: { clock.seconds() },
+            present: { _ in .agree }, didChange: { await gate.waitInside() },
+            isWithdrawn: { _ in withdrawn.get() })
+        let request = CaptureTextRequest(createdAt: clock.date(), deadline: 107, png: Data([1]))
+        let task = Task { await coordinator.prepare(request) }
+        await gate.waitEntered()
+        await preferences.setCaptureConsentAnswer(settingsAnswer)
+        withdrawn.set()
+        await gate.open()
+        guard case .refused = await task.value else { Issue.record("withdrawal continued"); continue }
+        #expect(await preferences.captureConsentAnswer() == settingsAnswer)
+    }
 }
 
 @Test(.timeLimit(.minutes(2))) func issue1253ConsentDecisionCasesKeepViewerAndPauseTime() async {
