@@ -16,6 +16,59 @@ private final class Capture1252Count: @unchecked Sendable {
     func read() -> Int { lock.lock(); defer { lock.unlock() }; return value }
 }
 private let capture1252ClientNow = Date(timeIntervalSince1970: 1_800_000_000)
+private final class HeldWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
+    private let lock = NSLock()
+    private var entered = false
+    private var withdrawn = false
+    func writeRequest(_ request: CaptureTextRequest) -> Bool {
+        lock.withLock { entered = true }
+        Thread.sleep(forTimeInterval: 0.4)
+        return true
+    }
+    func takeRequest(now: Date, continuousTime: TimeInterval) -> CaptureTextRequest? { nil }
+    func withdraw(_ nonce: UUID, now: Date) { lock.withLock { withdrawn = true } }
+    func isWithdrawn(_ nonce: UUID) -> Bool { lock.withLock { withdrawn } }
+    func writeReply(_ reply: CaptureTextReply, now: Date, continuousTime: TimeInterval) -> Bool { false }
+    func takeReply(nonce: UUID, now: Date, continuousTime: TimeInterval) -> CaptureTextReply? { nil }
+    func sweep(now: Date) {}
+    func clearOnHelperLaunch() {}
+    func didEnter() -> Bool { lock.withLock { entered } }
+    func didWithdraw() -> Bool { lock.withLock { withdrawn } }
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1252Fix2QuitDrainWaitsForWithdrawalDuringWrite() async {
+    let store = HeldWrite1252()
+    let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {},
+        postRequest: {}, postWithdraw: {}, now: { capture1252ClientNow },
+        continuousTime: { 100 }, poll: { await Task.yield() })
+    let run = Task { await client.recognise(Data([1]), selectedAt: 100) }
+    for _ in 0..<10_000 {
+        if store.didEnter() { break }
+        await Task.yield()
+    }
+    run.cancel()
+    await CaptureTextWithdrawalQueue.shared.drain()
+    #expect(store.didWithdraw())
+    _ = await run.value
+}
+private final class ExpiredWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
+    let clock: Capture1252Clock
+    init(clock: Capture1252Clock) { self.clock = clock }
+    func writeRequest(_ request: CaptureTextRequest) -> Bool { clock.advance(11); return false }
+    func takeRequest(now: Date, continuousTime: TimeInterval) -> CaptureTextRequest? { nil }
+    func withdraw(_ nonce: UUID, now: Date) {}
+    func isWithdrawn(_ nonce: UUID) -> Bool { false }
+    func writeReply(_ reply: CaptureTextReply, now: Date, continuousTime: TimeInterval) -> Bool { false }
+    func takeReply(nonce: UUID, now: Date, continuousTime: TimeInterval) -> CaptureTextReply? { nil }
+    func sweep(now: Date) {}
+    func clearOnHelperLaunch() {}
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1252Fix2FailedWriteAfterDeadlineReportsTimeout() async {
+    let clock = Capture1252Clock()
+    let client = capture1252Client(store: ExpiredWrite1252(clock: clock), available: true, clock: clock, wake: {})
+    #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(.timeout))
+}
 private final class SlowWithdrawal1252: CaptureTextHandoffPort, @unchecked Sendable {
     func writeRequest(_ request: CaptureTextRequest) -> Bool { true }
     func takeRequest(now: Date, continuousTime: TimeInterval) -> CaptureTextRequest? { nil }

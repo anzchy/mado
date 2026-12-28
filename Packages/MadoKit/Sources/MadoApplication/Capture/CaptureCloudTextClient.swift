@@ -85,24 +85,27 @@ public struct CaptureCloudTextClient: Sendable {
         let deadline = selectedAt + CaptureTextHandoff.timeout
         guard current < deadline else { return .onDevice(.timeout) }
         let request = CaptureTextRequest(createdAt: now(), deadline: deadline, png: png)
-        let written = await Task.detached { store.writeRequest(request) }.value
-        guard written else { return .onDevice(.failure) }
-        Task.detached(priority: .utility) {
-            try? await Task.sleep(for: .seconds(CaptureTextHandoff.freshness))
-            store.sweep(now: now())
-        }
         let withdraw: @Sendable () -> Task<Void, Never> = {
             CaptureTextWithdrawalQueue.shared.enqueue {
                 store.withdraw(request.nonce, now: now())
                 postWithdraw()
             }
         }
+        let written = await withTaskCancellationHandler {
+            await Task.detached { store.writeRequest(request) }.value
+        } onCancel: { _ = withdraw() }
+        if Task.isCancelled { await withdraw().value; return .onDevice(nil) }
+        let afterWrite = continuousTime()
+        if !afterWrite.isFinite || afterWrite < selectedAt || afterWrite >= deadline {
+            await withdraw().value; return .onDevice(.timeout)
+        }
+        guard written else { return .onDevice(.failure) }
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .seconds(CaptureTextHandoff.freshness))
+            store.sweep(now: now())
+        }
         return await withTaskCancellationHandler {
             if Task.isCancelled { await withdraw().value; return .onDevice(nil) }
-            let afterWrite = continuousTime()
-            if !afterWrite.isFinite || afterWrite < selectedAt || afterWrite >= deadline {
-                await withdraw().value; return .onDevice(.timeout)
-            }
             postRequest()
             let launch = LaunchStatus()
             let waking = Task {
