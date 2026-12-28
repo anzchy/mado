@@ -89,17 +89,15 @@ enum CloudRecognitionAppServices {
     }
 
     static let captureAvailability = UserDefaultsCaptureCloudAvailability.shared()
+    private static let captureRefresher = CaptureCloudAvailabilityRefresher(
+        isEnabled: { await preferences.isEnabled() },
+        consent: { await preferences.consentRecord() },
+        hasKeys: { await keys.hasKeys() },
+        publish: { captureAvailability?.setMayUseCloud($0) })
 
     /// Only an advisory Boolean crosses to the helper. Mado checks these inputs again before upload.
     static func refreshCaptureAvailability() async {
-        guard let captureAvailability else { return }
-        guard await preferences.isEnabled(),
-              let consent = await preferences.consentRecord(), consent.granted, consent.includesCaptures,
-              await keys.hasKeys() else {
-            captureAvailability.setMayUseCloud(false)
-            return
-        }
-        captureAvailability.setMayUseCloud(true)
+        await captureRefresher.refresh()
     }
 
     /// #871: Table Recognition shares the global switch (`preferences`) but keeps its own per-host consent, its own
