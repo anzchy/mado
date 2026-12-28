@@ -51,14 +51,17 @@ public struct CloudRecognitionSettingsState: Equatable, Sendable {
     public let isOn: Bool
     public let hasKeys: Bool
     public let consent: CloudRecognitionConsent
+    public let captureAnswer: CaptureConsentAnswer
     public let maskedAPIKey: String?
     /// The last Test's status (#1185); nil when none ran since the last change, or it was cancelled.
     public let test: CloudRecognitionTestStatus?
     /// Saved keys: Test is enabled (it tests only what is saved).
     public var canTest: Bool { hasKeys }
     public init(isOn: Bool, hasKeys: Bool, consent: CloudRecognitionConsent, maskedAPIKey: String?,
+                captureAnswer: CaptureConsentAnswer = .notAsked,
                 test: CloudRecognitionTestStatus? = nil) {
         self.isOn = isOn; self.hasKeys = hasKeys; self.consent = consent; self.maskedAPIKey = maskedAPIKey
+        self.captureAnswer = captureAnswer
         self.test = test
     }
 }
@@ -154,6 +157,8 @@ public actor CloudRecognitionSettingsModel {
 
     /// Settings closed: a running Test reports nothing and the last result is gone.
     public func cancelTest() { invalidateTest() }
+
+    public func allowCaptureUpload() async {}
 
     public func requestEnable() async -> CloudRecognitionEnableResult {
         invalidateTest()
