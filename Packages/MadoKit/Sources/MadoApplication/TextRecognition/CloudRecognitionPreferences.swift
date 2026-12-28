@@ -27,7 +27,9 @@ public protocol CloudRecognitionPreferencePort: Sendable {
 }
 
 public extension CloudRecognitionPreferencePort {
-    func captureConsentAnswer() async -> CaptureConsentAnswer { .notAsked }
+    func captureConsentAnswer() async -> CaptureConsentAnswer {
+        await consentRecord()?.includesCaptures == true ? .included : .notAsked
+    }
     func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer) async {}
 }
 

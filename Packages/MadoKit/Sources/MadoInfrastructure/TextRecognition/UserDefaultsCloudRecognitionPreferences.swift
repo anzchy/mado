@@ -7,6 +7,7 @@ public final class UserDefaultsCloudRecognitionPreferences: CloudRecognitionPref
     static let consentGrantedKey = "cloudRecognition.consentGranted.v1"
     static let consentDateKey = "cloudRecognition.consentDate.v1"
     static let consentCapturesKey = "cloudRecognition.consentCaptures.v1"
+    static let captureAnswerKey = "cloudRecognition.captureAnswer.v1"
 
     private let defaults: UserDefaults
 
@@ -30,5 +31,20 @@ public final class UserDefaultsCloudRecognitionPreferences: CloudRecognitionPref
         defaults.set(record.granted, forKey: Self.consentGrantedKey)
         defaults.set(record.date, forKey: Self.consentDateKey)
         defaults.set(record.includesCaptures, forKey: Self.consentCapturesKey)
+        if record.granted && record.includesCaptures {
+            defaults.set(CaptureConsentAnswer.included.rawValue, forKey: Self.captureAnswerKey)
+        }
+    }
+
+    public func captureConsentAnswer() async -> CaptureConsentAnswer {
+        if let raw = defaults.object(forKey: Self.captureAnswerKey) as? String {
+            return CaptureConsentAnswer(rawValue: raw) ?? .notAsked
+        }
+        // The v1 mark was set only by the full consent alert, after its copy named Captures.
+        return defaults.object(forKey: Self.consentCapturesKey) as? Bool == true ? .included : .notAsked
+    }
+
+    public func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer) async {
+        defaults.set(answer.rawValue, forKey: Self.captureAnswerKey)
     }
 }
