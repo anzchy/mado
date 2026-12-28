@@ -103,6 +103,15 @@ import MadoMacUI
         textPresenter.dismiss()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        textPresenter.dismiss()
+        Task {
+            await CaptureTextWithdrawalQueue.shared.drain()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     /// The shared switch as this launch finds it.
     private static func barEnabled() -> Bool {
         UserDefaults(suiteName: CaptureBarIdentity.appGroupID)?.bool(forKey: CaptureBarIdentity.enabledKey) == true

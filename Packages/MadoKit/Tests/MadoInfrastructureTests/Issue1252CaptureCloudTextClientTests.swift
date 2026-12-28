@@ -16,6 +16,32 @@ private final class Capture1252Count: @unchecked Sendable {
     func read() -> Int { lock.lock(); defer { lock.unlock() }; return value }
 }
 private let capture1252ClientNow = Date(timeIntervalSince1970: 1_800_000_000)
+private final class SlowWithdrawal1252: CaptureTextHandoffPort, @unchecked Sendable {
+    func writeRequest(_ request: CaptureTextRequest) -> Bool { true }
+    func takeRequest(now: Date, continuousTime: TimeInterval) -> CaptureTextRequest? { nil }
+    func withdraw(_ nonce: UUID, now: Date) { Thread.sleep(forTimeInterval: 0.4) }
+    func isWithdrawn(_ nonce: UUID) -> Bool { false }
+    func writeReply(_ reply: CaptureTextReply, now: Date, continuousTime: TimeInterval) -> Bool { false }
+    func takeReply(nonce: UUID, now: Date, continuousTime: TimeInterval) -> CaptureTextReply? { nil }
+    func sweep(now: Date) {}
+    func clearOnHelperLaunch() {}
+}
+
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1252Fix2CancellationDoesNotWaitForRequestLockOnMainActor() async {
+    let posted = Capture1252Count()
+    let client = CaptureCloudTextClient(store: SlowWithdrawal1252(), mayUseCloud: { true }, wake: {},
+        postRequest: { posted.add() }, postWithdraw: {}, now: { capture1252ClientNow },
+        continuousTime: { 100 }, poll: { try? await Task.sleep(for: .milliseconds(10)) })
+    let run = Task { await client.recognise(Data([1]), selectedAt: 100) }
+    for _ in 0..<10_000 {
+        if posted.read() > 0 { break }
+        await Task.yield()
+    }
+    let start = ContinuousClock.now
+    run.cancel()
+    #expect(start.duration(to: .now) < .milliseconds(200))
+    _ = await run.value
+}
 private final class DelayedReply1252: CaptureTextHandoffPort, @unchecked Sendable {
     let clock: Capture1252Clock
     private var request: CaptureTextRequest?
