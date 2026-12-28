@@ -229,7 +229,8 @@ struct CaptureRecogniseTextStrings {
     }
 
     /// A ticket for the operation whose selection just completed; take it before any `Task` starts.
-    func ticket(visibleFrame: NSRect? = nil) -> Ticket {
+    func ticket(visibleFrame: NSRect? = nil, clipboardCount ignoredClipboardCount: Int? = nil) -> Ticket {
+        _ = ignoredClipboardCount // Stub-For: i1254-WI-H-table-count
         let selectedAt = continuousTime()
         let clipboardCount = pasteboard.changeCount
         let ticket = Ticket(generation: generation, selectedAt: selectedAt, clipboardCount: clipboardCount)
