@@ -194,8 +194,6 @@ private final class LockedLogLines: @unchecked Sendable {
     let store = try #require(FileCaptureTextHandoff.shared(container: directory))
     #expect(FileCaptureTextHandoff.shared(container: nil) == nil)
     let now = Date(timeIntervalSince1970: 1_800_000_000)
-    #expect(CaptureTextHandoff.isHandoffLaunch(["Mado", CaptureTextHandoff.launchArgument]))
-    #expect(!CaptureTextHandoff.isHandoffLaunch(["Mado"]))
     let first = CaptureContinuousClock.seconds()
     #expect(CaptureContinuousClock.seconds() >= first)
     for outcome in [CaptureTextReplyOutcome.refused, .failure(.quota), .failure(.auth),

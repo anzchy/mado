@@ -54,12 +54,29 @@ func issue1252CaptureNoticeAndPanelShowAllFallbackReasonsAtScreenCorner() async 
     }
 }
 
-@MainActor @Test(.timeLimit(.minutes(2))) func issue1252CaptureTextLaunchUsesBackgroundArgument() {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1252CaptureTextLaunchUsesBackgroundMarkWithoutArgument() {
     let configuration = CaptureMadoLauncher.textBackgroundConfiguration()
     #expect(!configuration.activates)
-    #expect(configuration.arguments == [CaptureTextHandoff.launchArgument])
-    #expect(CaptureTextHandoff.isHandoffLaunch(["Mado", CaptureTextHandoff.launchArgument]))
-    #expect(!CaptureTextHandoff.isHandoffLaunch(["Mado"]))
+    #expect(configuration.arguments.isEmpty)
+}
+
+private final class Capture1252LaunchMark: CaptureBackgroundLaunchMarkPort, @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func write(now: Date) -> Bool { lock.withLock { value = true }; return true }
+    func take(now: Date) -> Bool { lock.withLock { let old = value; value = false; return old } }
+    func clear() { lock.withLock { value = false } }
+}
+
+private struct Capture1252OpenFailure: Error {}
+@Test(.timeLimit(.minutes(2))) func issue1252Fix2OpenFailureClearsOneShotMark() async {
+    let mark = Capture1252LaunchMark()
+    let launcher = CaptureMadoLauncher(
+        helperBundle: URL(fileURLWithPath: "/Applications/Mado.app/Contents/Library/LoginItems/MadoCaptureHelper.app"),
+        openTextInBackground: { _ in throw Capture1252OpenFailure() },
+        textLaunchMark: mark, isRunning: { _ in false }, log: { _ in })
+    await #expect(throws: Capture1252OpenFailure.self) { try await launcher.deliverTextRequest() }
+    #expect(!mark.take(now: Date()))
 }
 
 private final class Capture1252Calls: @unchecked Sendable {

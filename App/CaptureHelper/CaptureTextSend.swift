@@ -52,5 +52,8 @@ struct CaptureTextSender: Sendable {
         switch value { case .quota: "quota"; case .auth: "auth"; case .offline: "offline"; case .timeout: "timeout"; case .failure: "failure" }
     }
 
-    static func clearOnHelperLaunch() { FileCaptureTextHandoff.shared()?.clearOnHelperLaunch() }
+    static func clearOnHelperLaunch() {
+        FileCaptureTextHandoff.shared()?.clearOnHelperLaunch()
+        FileCaptureBackgroundLaunchMark.shared()?.clear()
+    }
 }

@@ -195,13 +195,14 @@ struct FileManagerCaptureTrash: CaptureTrashPort {
 /// `Contents/Library/LoginItems` bundle, never looked up by bundle id (which could pick another installed copy).
 /// Opening the file through Launch Services gives Mado a File Grant for it; Mado needs no new entitlement.
 struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
-    enum Failure: Error, Equatable { case madoNotFound }
+    enum Failure: Error, Equatable { case madoNotFound, launchMarkUnavailable }
     let mado: URL?
     private let openFile: @Sendable (URL, URL) async throws -> Void
     private let openApp: @Sendable (URL) async throws -> Void
     /// Launches Mado without bringing it forward, for a table hand-off (#878 fix1 WI-3).
     private let openInBackground: @Sendable (URL) async throws -> Void
     private let openTextInBackground: @Sendable (URL) async throws -> Void
+    private let textLaunchMark: (any CaptureBackgroundLaunchMarkPort)?
     /// Whether this Mado is running now.
     private let isRunning: @Sendable (URL) -> Bool
     private let log: @Sendable (String) -> Void
@@ -222,6 +223,7 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
              _ = try await NSWorkspace.shared.openApplication(at: app,
                                                               configuration: CaptureMadoLauncher.textBackgroundConfiguration())
          },
+         textLaunchMark: (any CaptureBackgroundLaunchMarkPort)? = FileCaptureBackgroundLaunchMark.shared(),
          isRunning: @escaping @Sendable (URL) -> Bool = { app in
              NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == app.standardizedFileURL }
          },
@@ -231,6 +233,7 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
         self.openApp = openApp
         self.openInBackground = openInBackground
         self.openTextInBackground = openTextInBackground
+        self.textLaunchMark = textLaunchMark
         self.isRunning = isRunning
         self.log = log
     }
@@ -254,7 +257,6 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
     static func textBackgroundConfiguration() -> NSWorkspace.OpenConfiguration {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
-        configuration.arguments = [CaptureTextHandoff.launchArgument]
         return configuration
     }
 
@@ -275,7 +277,11 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
     func deliverTextRequest() async throws {
         try await logged("text") {
             guard let mado else { throw Failure.madoNotFound }
-            if !isRunning(mado) { try await openTextInBackground(mado) }
+            if !isRunning(mado) {
+                guard textLaunchMark?.write(now: Date()) == true else { throw Failure.launchMarkUnavailable }
+                do { try await openTextInBackground(mado) }
+                catch { textLaunchMark?.clear(); throw error }
+            }
         }
     }
 

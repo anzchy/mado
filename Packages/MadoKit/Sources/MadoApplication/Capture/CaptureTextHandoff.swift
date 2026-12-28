@@ -61,7 +61,10 @@ public protocol CaptureBackgroundLaunchMarkPort: Sendable {
 
 public enum CaptureBackgroundLaunch {
     public static func shouldDeferViewer(tableHandoff: Bool, mark: (any CaptureBackgroundLaunchMarkPort)?,
-                                         now: Date) -> Bool { false }
+                                         now: Date) -> Bool {
+        let textHandoff = mark?.take(now: now) == true
+        return tableHandoff || textHandoff
+    }
 }
 
 public protocol CaptureTextHandoffPort: Sendable {

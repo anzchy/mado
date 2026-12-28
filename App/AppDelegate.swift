@@ -120,8 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   openDiagnostics: { [weak self] in self?.showDiagnostics() },
                                   openShortcuts: { [weak self] in self?.showShortcuts() })
         // #878 fix1 WI-3: launched for a table hand-off, Mado stays behind the content the user will select.
-        deferredViewer = CaptureTableHandoff.isHandoffLaunch(launchArguments)
-            || CaptureTextHandoff.isHandoffLaunch(launchArguments)
+        deferredViewer = CaptureBackgroundLaunch.shouldDeferViewer(
+            tableHandoff: CaptureTableHandoff.isHandoffLaunch(launchArguments),
+            mark: FileCaptureBackgroundLaunchMark.shared(), now: Date())
         if !deferredViewer { viewer().showWindow(nil) }
         viewer().refreshRecents()
         #if DEBUG && PICSEE_UI_TEST_FIXTURE
