@@ -1,6 +1,6 @@
 import Foundation
 
-public enum CaptureConsentChoice: Sendable { case agree, decline, dismiss }
+public enum CaptureConsentChoice: Sendable, Equatable { case agree, decline, dismiss }
 public enum CaptureConsentDecision: Sendable {
     case ready(CaptureTextRequest)
     case refused
@@ -29,7 +29,65 @@ public struct CaptureConsentCoordinator: Sendable {
     }
 
     public func prepare(_ request: CaptureTextRequest) async -> CaptureConsentDecision {
-        _ = await present(request.nonce)
-        return .refused
+        guard !Task.isCancelled, !isWithdrawn(request.nonce),
+              CaptureTextHandoff.isCurrent(createdAt: request.createdAt, deadline: request.deadline,
+                                           now: now(), continuousTime: continuousTime()),
+              await preferences.isEnabled(), await preferences.consentRecord()?.granted == true,
+              await credentials.credentials() != nil else { return .refused }
+        switch await preferences.captureConsentAnswer() {
+        case .included: return .ready(request)
+        case .declined: return .refused
+        case .notAsked: break
+        }
+        let remaining = request.deadline - continuousTime()
+        guard remaining > 0, remaining <= CaptureTextHandoff.timeout,
+              let lease = notice.beginAsking(nonce: request.nonce, remaining: remaining) else { return .refused }
+        var clear = true
+        defer {
+            if clear { notice.clearNotice(nonce: request.nonce) }
+            lease.end()
+        }
+        let choice = await present(request.nonce)
+        guard !Task.isCancelled, !isWithdrawn(request.nonce), choice != .dismiss,
+              await preferences.isEnabled(), await preferences.consentRecord()?.granted == true,
+              await credentials.credentials() != nil else { return .refused }
+        let latest = await preferences.captureConsentAnswer()
+        let answer: CaptureConsentAnswer
+        if latest == .notAsked {
+            answer = choice == .agree ? .included : .declined
+            await preferences.setCaptureConsentAnswer(answer)
+            await didChange()
+        } else {
+            answer = latest // Settings changed while the notice was visible.
+        }
+        if Task.isCancelled || isWithdrawn(request.nonce) {
+            if latest == .notAsked {
+                await preferences.setCaptureConsentAnswer(.notAsked)
+                await didChange()
+            }
+            return .refused
+        }
+        guard answer == .included else { return .refused }
+        let resumedAt = now()
+        let deadline = continuousTime() + remaining
+        guard deadline.isFinite, CaptureTextHandoff.isCurrent(createdAt: resumedAt, deadline: deadline,
+                                                               now: now(), continuousTime: continuousTime()),
+              notice.resume(nonce: request.nonce, createdAt: resumedAt, deadline: deadline) else {
+            if latest == .notAsked {
+                await preferences.setCaptureConsentAnswer(.notAsked)
+                await didChange()
+            }
+            return .refused
+        }
+        if Task.isCancelled || isWithdrawn(request.nonce) {
+            if latest == .notAsked {
+                await preferences.setCaptureConsentAnswer(.notAsked)
+                await didChange()
+            }
+            return .refused
+        }
+        clear = false // The helper must observe resumed before it takes the final reply.
+        return .ready(CaptureTextRequest(nonce: request.nonce, createdAt: resumedAt,
+                                         deadline: deadline, png: request.png))
     }
 }
