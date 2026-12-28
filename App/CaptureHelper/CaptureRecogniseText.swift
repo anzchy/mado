@@ -95,6 +95,9 @@ struct CaptureRecogniseTextStrings {
     var clipboardMayHaveChanged: String
     var engine: (TextRecognitionEngine) -> String
     var reason: (CloudFallbackReason?) -> String? = RecogniseTextEngineLabel.reason
+    var notCopied: (Int) -> String = { String(localized: "Recognised \(Int64($0)) characters · Not copied") }
+    var working: String = String(localized: "Recognising text…")
+    var cancel: String = String(localized: "Cancel")
 
     static var localized: CaptureRecogniseTextStrings {
         CaptureRecogniseTextStrings(
@@ -126,6 +129,7 @@ struct CaptureRecogniseTextStrings {
     private let pasteboard: any TextPasteboardWriting
     private let strings: CaptureRecogniseTextStrings
     private let scheduleConfirmationReset: (@escaping @MainActor () -> Void) -> Void
+    private let scheduleWorking: (TimeInterval, @escaping @MainActor () -> Void) -> Void
     private let announce: (String) -> Void
     private var model: RecogniseTextModel?
     private var run = UUID()
@@ -143,12 +147,14 @@ struct CaptureRecogniseTextStrings {
          pasteboard: any TextPasteboardWriting = NativeTextPasteboard(.general),
          strings: CaptureRecogniseTextStrings = .localized,
          scheduleDismiss: ((TimeInterval, @escaping @MainActor () -> Void) -> Void)? = nil,
+         scheduleWorking: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = { _, _ in },
          scheduleConfirmationReset: ((@escaping @MainActor () -> Void) -> Void)? = nil,
          announce: ((String) -> Void)? = nil) {
         self.recognise = recognise
         self.pasteboard = pasteboard
         self.strings = strings
         self.scheduleConfirmationReset = scheduleConfirmationReset ?? Self.resetAfterTwoSeconds
+        self.scheduleWorking = scheduleWorking
         self.announce = announce ?? { message in
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                  userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
