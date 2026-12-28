@@ -2,7 +2,7 @@ import AppKit
 import Testing
 import MadoApplication
 
-@MainActor @Test func issue1254WorkingNoticeAndCancelFollowPinnedLayout() async throws {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1254WorkingNoticeAndCancelFollowPinnedLayout() async throws {
     _ = NSApplication.shared
     let frame = NSRect(x: 0, y: 0, width: 1440, height: 900)
     for locale in ["zh-Hans", "en"] {
@@ -59,7 +59,7 @@ import MadoApplication
     func copy(_ text: String) -> Bool { self.text = text; changeCount += 1; return true }
 }
 
-@MainActor @Test func issue1254NotCopiedNoticeAndPanelFitWithFallbackReasons() async throws {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1254NotCopiedNoticeAndPanelFitWithFallbackReasons() async throws {
     _ = NSApplication.shared
     let frame = NSRect(x: 0, y: 0, width: 1440, height: 900)
     for locale in ["zh-Hans", "en"] {

@@ -12,7 +12,7 @@ import MadoApplication
     }
 }
 
-@MainActor @Test func issue1254ChangedClipboardKeepsResultForManualCopy() async {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1254ChangedClipboardKeepsResultForManualCopy() async {
     let board = Capture1254Board()
     let model = RecogniseTextModel(recognise: { _ in
         TextRecognitionResult(text: "sample", characterCount: 6, engine: .onDevice, isEmpty: false)
@@ -28,7 +28,7 @@ import MadoApplication
     #expect(board.text == "sample")
 }
 
-@MainActor @Test func issue1254WorkingClockAndCancelLeaveClipboardAlone() async {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1254WorkingClockAndCancelLeaveClipboardAlone() async {
     let board = Capture1254Board()
     var now: TimeInterval = 10
     var tick: (@MainActor () -> Void)?
@@ -69,7 +69,7 @@ private actor Capture1254FallbackCalls {
     func read() -> Int { count }
 }
 
-@Test func issue1254CancelBeforeFallbackNeverStartsOnDevice() async {
+@Test(.timeLimit(.minutes(2))) func issue1254CancelBeforeFallbackNeverStartsOnDevice() async {
     let gate = Capture1254FallbackGate()
     let calls = Capture1254FallbackCalls()
     let client = CaptureCloudTextClient(store: nil, mayUseCloud: { false }, wake: {},
