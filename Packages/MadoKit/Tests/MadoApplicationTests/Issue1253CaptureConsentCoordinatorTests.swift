@@ -111,3 +111,19 @@ private final class Withdrawal1253: @unchecked Sendable {
     guard case .refused = await result.value else { Issue.record("withdrawal did not refuse"); return }
     #expect(await preferences.captureConsentAnswer() == .notAsked)
 }
+
+@Test(.timeLimit(.minutes(2))) func issue1253DeclineNeverUploadsEvenIfSettingsAgreedDuringNotice() async {
+    let preferences = ConsentPreferences1253()
+    let clock = ConsentClock1253()
+    let gate = ConsentGate1253()
+    let coordinator = CaptureConsentCoordinator(preferences: preferences, credentials: ConsentKeys1253(),
+        notice: ConsentNotice1253(), now: { clock.date() }, continuousTime: { clock.seconds() },
+        present: { _ in await gate.present() }, didChange: {}, isWithdrawn: { _ in false })
+    let request = CaptureTextRequest(createdAt: clock.date(), deadline: 107, png: Data([1]))
+    let result = Task { await coordinator.prepare(request) }
+    await gate.waitPresented()
+    await preferences.setCaptureConsentAnswer(.included)
+    await gate.choose(.decline)
+    guard case .refused = await result.value else { Issue.record("explicit decline uploaded"); return }
+    #expect(await preferences.captureConsentAnswer() == .included)
+}
