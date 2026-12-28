@@ -8,6 +8,9 @@ import MadoInfrastructure
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let storage = UserDefaultsCaptureCloudAvailability(defaults: defaults)
+    #expect(storage.state() == .off)
+    defaults.set(true, forKey: UserDefaultsCaptureCloudAvailability.key)
+    #expect(storage.state() == .allowed)
     storage.setState(.ask)
     #expect(storage.state() == .ask)
     #expect(storage.mayUseCloud() == false)

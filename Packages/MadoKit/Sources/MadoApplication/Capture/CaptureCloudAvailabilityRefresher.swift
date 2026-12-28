@@ -17,7 +17,7 @@ public actor CaptureCloudAvailabilityRefresher {
     private let isEnabled: @Sendable () async -> Bool
     private let consent: @Sendable () async -> CloudRecognitionConsentRecord?
     private let hasKeys: @Sendable () async -> Bool
-    private let publish: @Sendable (Bool) -> Void
+    private let publish: (@Sendable (Bool) -> Void)?
     private let captureAnswer: (@Sendable () async -> CaptureConsentAnswer)?
     private let publishState: (@Sendable (CaptureCloudAvailability) -> Void)?
     private var generation = 0
@@ -42,7 +42,7 @@ public actor CaptureCloudAvailabilityRefresher {
         self.isEnabled = isEnabled
         self.consent = consent
         self.hasKeys = hasKeys
-        self.publish = { _ in }
+        self.publish = nil
         self.captureAnswer = captureAnswer
         self.publishState = publishState
     }
@@ -90,6 +90,6 @@ public actor CaptureCloudAvailabilityRefresher {
             allowed = enabledNow && consentNow?.granted == true && consentNow?.includesCaptures == true
         }
         guard current == generation else { return }
-        publish(allowed)
+        publish?(allowed)
     }
 }

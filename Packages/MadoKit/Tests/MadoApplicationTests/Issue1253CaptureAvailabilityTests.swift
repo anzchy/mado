@@ -9,6 +9,21 @@ private final class Availability1253Output: @unchecked Sendable {
     func get() -> CaptureCloudAvailability? { lock.withLock { value } }
 }
 
+private actor Availability1253Switch {
+    private var reads = 0
+    func enabled() -> Bool { reads += 1; return reads == 1 }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253RefresherDoesNotPublishAskAfterSwitchTurnsOff() async {
+    let output = Availability1253Output()
+    let toggle = Availability1253Switch()
+    let refresher = CaptureCloudAvailabilityRefresher(isEnabled: { await toggle.enabled() },
+        consent: { .init(granted: true, date: Date()) }, captureAnswer: { .notAsked },
+        hasKeys: { true }, publishState: { output.set($0) })
+    await refresher.refresh()
+    #expect(output.get() == .off)
+}
+
 @Test(.timeLimit(.minutes(2))) func issue1253CaptureAvailabilityDecisionTable() async {
     let viewer: [(String, CloudRecognitionConsentRecord?)] = [
         ("none", nil),

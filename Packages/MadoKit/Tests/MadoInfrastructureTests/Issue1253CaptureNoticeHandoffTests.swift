@@ -3,6 +3,20 @@ import Testing
 import MadoApplication
 import MadoInfrastructure
 
+@Test(.timeLimit(.minutes(2))) func issue1253WithdrawnNonceCannotBeginOrResumeNotice() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-notice-guard-\(UUID())")
+    let store = FileCaptureTextHandoff(directory: directory)
+    let first = UUID()
+    let second = UUID()
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    store.withdraw(first, now: now)
+    #expect(store.beginAsking(nonce: first, remaining: 7) == nil)
+    let lease = try #require(store.beginAsking(nonce: second, remaining: 7))
+    defer { lease.end() }
+    store.withdraw(second, now: now)
+    #expect(!store.resume(nonce: second, createdAt: now, deadline: 107))
+}
+
 @Test func issue1253NoticeLeasePausesForFiveMinutesAndResumesRemainingTime() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-notice-\(UUID())")
     let store = FileCaptureTextHandoff(directory: directory)

@@ -22,17 +22,57 @@ private final class ConsentLease1253: CaptureTextNoticeLease, @unchecked Sendabl
 private final class ConsentNotice1253: CaptureTextNoticePort, @unchecked Sendable {
     private let lock = NSLock()
     private var state: CaptureTextNoticeState?
+    private let onResume: @Sendable () -> Bool
+    init(onResume: @escaping @Sendable () -> Bool = { true }) { self.onResume = onResume }
     func beginAsking(nonce: UUID, remaining: TimeInterval) -> (any CaptureTextNoticeLease)? {
         lock.withLock { state = .asking(remaining: remaining) }
         return ConsentLease1253()
     }
     func noticeState(nonce: UUID) -> CaptureTextNoticeState? { lock.withLock { state } }
     func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool {
+        guard onResume() else { return false }
         lock.withLock { state = .resumed(createdAt: createdAt, deadline: deadline) }
         return true
     }
     func noticeOwnerAlive() -> Bool { true }
     func clearNotice(nonce: UUID) { lock.withLock { state = nil } }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253WithdrawalDuringAnswerCommitClearsTheTentativeAnswer() async {
+    let preferences = ConsentPreferences1253()
+    let clock = ConsentClock1253()
+    let withdrawn = Withdrawal1253()
+    let coordinator = CaptureConsentCoordinator(preferences: preferences, credentials: ConsentKeys1253(),
+        notice: ConsentNotice1253(), now: { clock.date() }, continuousTime: { clock.seconds() },
+        present: { _ in .agree }, didChange: { withdrawn.set() }, isWithdrawn: { _ in withdrawn.get() })
+    let request = CaptureTextRequest(createdAt: clock.date(), deadline: 107, png: Data([1]))
+    guard case .refused = await coordinator.prepare(request) else { Issue.record("withdrawn answer continued"); return }
+    #expect(await preferences.captureConsentAnswer() == .notAsked)
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253ResumeFailureClearsTentativeAnswer() async {
+    let preferences = ConsentPreferences1253()
+    let clock = ConsentClock1253()
+    let coordinator = CaptureConsentCoordinator(preferences: preferences, credentials: ConsentKeys1253(),
+        notice: ConsentNotice1253(onResume: { false }), now: { clock.date() },
+        continuousTime: { clock.seconds() }, present: { _ in .agree }, didChange: {},
+        isWithdrawn: { _ in false })
+    let request = CaptureTextRequest(createdAt: clock.date(), deadline: 107, png: Data([1]))
+    guard case .refused = await coordinator.prepare(request) else { Issue.record("failed resume continued"); return }
+    #expect(await preferences.captureConsentAnswer() == .notAsked)
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253WithdrawalDuringResumeClearsTentativeAnswer() async {
+    let preferences = ConsentPreferences1253()
+    let clock = ConsentClock1253()
+    let withdrawn = Withdrawal1253()
+    let coordinator = CaptureConsentCoordinator(preferences: preferences, credentials: ConsentKeys1253(),
+        notice: ConsentNotice1253(onResume: { withdrawn.set(); return true }), now: { clock.date() },
+        continuousTime: { clock.seconds() }, present: { _ in .agree }, didChange: {},
+        isWithdrawn: { _ in withdrawn.get() })
+    let request = CaptureTextRequest(createdAt: clock.date(), deadline: 107, png: Data([1]))
+    guard case .refused = await coordinator.prepare(request) else { Issue.record("withdrawn resume continued"); return }
+    #expect(await preferences.captureConsentAnswer() == .notAsked)
 }
 private final class ConsentClock1253: @unchecked Sendable {
     private let lock = NSLock()

@@ -24,6 +24,8 @@ private func settingsModel() -> (CloudRecognitionSettingsModel, MemoryCloudRecog
 @Test(.timeLimit(.minutes(2)))
 func issue689SwitchTurnsOnOnlyAfterKeysAndConsent() async throws {
     let (model, preferences, _) = settingsModel()
+    await preferences.setCaptureConsentAnswer(.declined)
+    #expect(await preferences.captureConsentAnswer() == .notAsked)
     #expect(await model.state() == CloudRecognitionSettingsState(isOn: false, hasKeys: false, consent: .notAsked, maskedAPIKey: nil))
     // No keys: the switch cannot turn on, and nobody is asked for consent yet.
     #expect(await model.requestEnable() == .needsKeys)
