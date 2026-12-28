@@ -145,7 +145,9 @@ Medium/High work; keep each pane on one item at a time. Never touch mdpro or its
 4. **Audit** — before dispatch, run `node .agents/skills/mado-verify/scripts/evidence.mjs check --head <sha> --issue <n> --worktree <wt>`
    for the handoff's final head and the brief's issue, and confirm the printed comment URL is the one in the handoff; the
    script does not fetch the comment, so open the comment by hand and check it names that head. A failure returns the item to
-   the implementer. A `WARNING apptests NOT VERIFIED` line (Codex panes have no key window) means your own owner-gates
+   the implementer. **Fix round (#1275, owner 2026-12-28):** the implementer hands off with the precheck and the affected tests only.
+   Review the diff, run the full `owner-gates.sh --role delegator` on that head beside the hosted run, then post, record and check
+   the evidence yourself; this record is the one for the audit and the merge. A `WARNING apptests NOT VERIFIED` line (Codex panes have no key window) means your own owner-gates
    `apptests=` result below is the binding App test evidence.
    **Hosted App before audit** (#912, owner 2026-11-27: hosted run = `workflow_dispatch` of `ci.yml` on the verified
    head, not a draft PR). PR #909 passed every local gate and both audits, then failed on the hosted runner only.

@@ -31,13 +31,14 @@ Pattern sweep (#916): for each finding, before handoff grep the whole change (`g
 file the branch touches, both languages) for the same pattern, fix every instance, and list each grep command with its
 hit count and the instances fixed in the handoff. Why: PR #909's fix-round briefs fixed one instance, not the pattern.
 
-Gates as before. RED receipts / pasted RED per behavioural fix (ids <item>-FIX<k>-WI-n), each recorded on a clean
+Gates in a fix round (#1275): `git diff --check`, the precheck, the App tests <named filter> and `npm run design:check` <or: n/a>.
+No full owner-gates run: the delegator runs it on your final head. RED receipts / pasted RED per behavioural fix (ids <item>-FIX<k>-WI-n), each recorded on a clean
 committed tree (stubs in their own `Stub-For:` commit; the `tdd-separation=` line in the handoff). Commit per fix with Refs #<n>
-and Implemented-by: <implementer>. Rerun mado-verify (Claude `/mado-verify`, Codex `.agents/skills/mado-verify/SKILL.md`)
-on the final fix head and post a new evidence comment. <For a hosted-only failure: the hosted run's `.build/layout-evidence/`
+and Implemented-by: <implementer>. Rerun mado-verify in its fix-round form (Claude `/mado-verify`, Codex `.agents/skills/mado-verify/SKILL.md`,
+"Fix rounds") on the final fix head; the delegator posts the new evidence and its comment URL. <For a hosted-only failure: the hosted run's `.build/layout-evidence/`
 record and the `layout-metrics-fingerprint:` line are in the brief; a fix for a hosted-only failure is not audit-ready
-until the delegator's `hosted-preaudit.mjs dispatch` on the fix head prints GREEN with `retried=no`; a local pass is not its RED/GREEN.> Update the handoff with "Fix round <k>", the new comment URL
-and the head SHA it covers. Do not push.
+until the delegator's `hosted-preaudit.mjs dispatch` on the fix head prints GREEN with `retried=no`; a local pass is not its RED/GREEN.> Update the handoff with "Fix round <k>", what you ran,
+`full gates: delegator` and the full head SHA. Do not push.
 ```
 
 # Confirm request template

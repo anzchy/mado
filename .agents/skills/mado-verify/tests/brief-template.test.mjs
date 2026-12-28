@@ -47,6 +47,23 @@ test('fix brief template asks for a new mado-verify run on the fix head', () => 
   assert.match(fixBrief, /comment URL/);
 });
 
+test('#1275 fix rounds: the implementer runs the short form and the delegator the only full run', () => {
+  const skill = read('.agents/skills/mado-verify/SKILL.md');
+  const fixRounds = section(skill, '### Fix rounds').split('### Narrow rebase reuse')[0];
+  assert.match(fixRounds, /precheck/);
+  assert.match(fixRounds, /app-lane\.mjs/);
+  assert.match(fixRounds, /design:check/);
+  assert.match(fixRounds, /owner-gates\.sh --role delegator/);
+  assert.match(fixRounds, /never reported as a full run/);
+  assert.match(fixRounds, /Every mandatory gate is still required/);
+  const fix = read(`${templates}/confirm-and-fix-templates.md`);
+  for (const text of [section(read(`${templates}/brief-template.md`), '## Verify (mado-verify)'), fix.slice(0, fix.indexOf('# Confirm request template'))]) {
+    assert.match(text, /precheck/);
+    assert.match(text, /full gates: delegator/);
+  }
+  assert.match(read('.agents/skills/mado-delegator/SKILL.md'), /Fix round \(#1275[^]*?owner-gates\.sh --role delegator/);
+});
+
 test('delegator loop: briefs keep the Verify section; record check before audit and before merge', () => {
   const skill = read('.agents/skills/mado-delegator/SKILL.md');
   const step = n => skill.slice(skill.indexOf(`\n${n}. **`), skill.indexOf(`\n${n + 1}. **`));

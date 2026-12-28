@@ -111,9 +111,11 @@ the heavy job itself goes under `scripts/heavy-lock.sh`, one command per call, i
 
 ## Verify (mado-verify) — mandatory, keep this section in every brief
 - Claude runs `/mado-verify`; Codex and Kimi follow `.agents/skills/mado-verify/SKILL.md` step by step.
-- Run it on the final head of the first handoff **and on the final head of every fix round**; a new commit needs a new
-  evidence comment and record (`.build/mado-verify/<head>.json`).
-- The handoff names the evidence comment URL and the full head SHA it covers. The delegator checks both with
+- Run it on the final head of the first handoff **and, in its shorter form, on the final head of every fix round**; a new
+  commit needs a new evidence comment and record (`.build/mado-verify/<head>.json`). In a fix round (#1275) you run
+  `git diff --check`, the precheck, the affected App tests and `design:check` when it applies; the delegator runs the full
+  owner-gates on that head and writes the comment and record. Name what you ran and write `full gates: delegator`.
+- The first handoff names the evidence comment URL and the full head SHA it covers; a fix-round handoff names the head SHA. The delegator checks both with
   `node .agents/skills/mado-verify/scripts/evidence.mjs check --head <sha> --issue <n> --worktree <wt>` before audit and before
   merge; a failed check returns the item to you.
 

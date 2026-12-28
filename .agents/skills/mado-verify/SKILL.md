@@ -5,13 +5,21 @@ description: Verify an implementation before handoff with Mado's gate ladder, te
 
 # mado-verify
 
-Run before an implementer handoff, on the final head of the first handoff and again on the final head of every fix round. Claude invokes `/mado-verify`; Codex follows this file. There is no hook: the brief requires this skill (the `## Verify (mado-verify)` section of the brief template), and the delegator checks the record and the issue comment for the final head before audit and before merge with the manual check below.
+Run before an implementer handoff, on the final head of the first handoff and again, in the shorter form below, on the final head of every fix round. Claude invokes `/mado-verify`; Codex follows this file. There is no hook: the brief requires this skill (the `## Verify (mado-verify)` section of the brief template), and the delegator checks the record and the issue comment for the final head before audit and before merge with the manual check below.
 
 ```sh
 node .agents/skills/mado-verify/scripts/evidence.mjs check --head <sha> --issue <n> [--worktree <wt>]
 ```
 
 It exits 0 and prints `OK head=… issue=… comment=…` only when `.build/mado-verify/<head>.json` exists for that head, the record's issue is `<n>`, every mandatory gate passed, and `commentUrl` is `https://github.com/anzchy/mado/issues/<n>#issuecomment-<digits>` (the canonical repo name; no other repository is accepted). It first prints which case applied: `case=at-head` when the worktree HEAD is `<sha>` (the worktree must then also be clean of tracked changes), or `case=head-moved` when the worktree has moved on, for example after a rebase (the record is still checked; the clean-tree check is not). Anything else (no record, wrong issue, failed or missing gate, missing or foreign comment) exits 1 with the reason. The check does not fetch the comment; the delegator opens it by hand.
+
+### Fix rounds (#1275, owner 2026-12-28)
+
+The first handoff runs everything in this file. In a fix round the delegator's run is the only full local run, because two full runs on one commit prove the same thing twice at 17 to 18 minutes each.
+
+- **Implementer, on the final fix head:** `git diff --check`, the precheck of step 1, the App tests that cover the changed behaviour or the changed test files (`node scripts/tdd/app-lane.mjs '<filter>'`), and `npm run design:check` when the round touches `design/`, `scripts/design/`, `App/Resources/` or UI text. Steps 2 and 3 apply to the fix diff. No full owner-gates run, no evidence comment, no record: the handoff lists each command, its result and the full head SHA, and says `full gates: delegator`. A precheck is never reported as a full run.
+- **Delegator, on the same head, before the audit or, without one, before the PR:** the full `owner-gates.sh --role delegator`, then `evidence.mjs post`, `record` and `check` with `role: delegator`. A failed lane goes back to the implementer with its log.
+- Every mandatory gate is still required in the record; `evidence.mjs check` is unchanged. A brief may ask the implementer for a full run, with the reason.
 
 ### Narrow rebase reuse (#772)
 
