@@ -275,6 +275,17 @@ test('issue 1250 fix1 global consent retains the app catalogue disclosure and co
   assert.ok(key);
   const translated = (key, lang) => catalogue[key].localizations[lang].stringUnit.value;
   const html = readFileSync(new URL('../../design/prototypes/picsee-browser/states/settings.html', import.meta.url), 'utf8');
+  const swift = readFileSync(new URL('../../App/UI/CloudRecognitionSettingsGroup.swift', import.meta.url), 'utf8');
+  const dialog = swift.split('static func consentAlert(')[1]?.split('private let environment:')[0];
+  assert.ok(dialog, 'read the actual consentAlert body');
+  assert.ok(dialog.includes(`alert.informativeText = localize(${JSON.stringify(key)})`),
+    'page 35 must follow the disclosure key used by consentAlert');
+  assert.ok(dialog.includes('TermsLinkButton(title: localize("Baidu Terms of Service"), open: { openURL(termsURL) })'),
+    'page 35 must follow the terms control used by consentAlert');
+  const termsURL = swift.match(/static let termsURL = URL\(string: "([^"]+)"\)!/)?.[1];
+  assert.ok(termsURL, 'consentAlert termsURL');
+  assert.ok(html.includes(`id="cloud-consent-terms" href="${termsURL}"`),
+    'page 35 terms link differs from consentAlert');
   const first = {
     'zh-Hans': '只有你同意向这个服务主机上传并选择「识别文字」后，才会把你要识别的那张图片，或你在截图工具条用「识别文字」框选的区域，发送给百度。',
     en: 'Only the image you ask to recognise, or the area you select with Recognise Text in the Capture Bar, is sent to Baidu after you agree for this service host and choose Recognise Text.'

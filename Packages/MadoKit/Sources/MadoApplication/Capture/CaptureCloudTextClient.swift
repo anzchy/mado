@@ -157,6 +157,7 @@ public struct CaptureCloudTextClient: Sendable {
             let notice = store as? any CaptureTextNoticePort
             var activeDeadline = deadline
             var sawAsking = false
+            var reportingAsking = false
             var lastBeat: UInt64?
             var lastProgressAt: TimeInterval?
             while true {
@@ -166,6 +167,10 @@ public struct CaptureCloudTextClient: Sendable {
                 switch progress {
                 case .asking:
                     sawAsking = true
+                    if !reportingAsking {
+                        reportingAsking = true
+                        await observeAsking(true)
+                    }
                     let beat = await Task.detached(operation: { notice?.noticeBeat(nonce: request.nonce) }).value
                     let awake = suspendingTime()
                     guard awake.isFinite, awake >= 0 else {
@@ -189,19 +194,28 @@ public struct CaptureCloudTextClient: Sendable {
                     if !alive {
                         let latest = await Task.detached(operation: { notice?.noticeState(nonce: request.nonce) }).value
                         if case .resumed = latest { continue }
+                        await observeAsking(false)
                         await withdraw().value
                         return .onDevice(nil)
                     }
                     await poll()
                     continue
                 case .resumed(let createdAt, let newDeadline):
+                    if reportingAsking {
+                        reportingAsking = false
+                        await observeAsking(false)
+                    }
                     guard CaptureTextHandoff.isCurrent(createdAt: createdAt, deadline: newDeadline,
                                                        now: now(), continuousTime: time) else {
                         await withdraw().value; return .onDevice(.timeout)
                     }
                     activeDeadline = newDeadline
                 case nil:
-                    if sawAsking { await withdraw().value; return .onDevice(nil) }
+                    if sawAsking {
+                        if reportingAsking { await observeAsking(false) }
+                        await withdraw().value
+                        return .onDevice(nil)
+                    }
                 }
                 if !time.isFinite || time < selectedAt || time >= activeDeadline {
                     await withdraw().value; return .onDevice(.timeout)

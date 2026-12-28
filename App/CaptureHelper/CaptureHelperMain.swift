@@ -123,9 +123,10 @@ import MadoMacUI
     /// Only after `CaptureHelperStartup.launch` found the switch on.
     private func start() {
         CaptureTextSender.clearOnHelperLaunch()
-        textPresenter.cloudRecognise = { [textSender, weak self] png, selectedAt in
+        textPresenter.cloudRecogniseWithProgress = { [textSender, weak self] png, selectedAt, observeAsking in
             let front = await MainActor.run { self?.frontNote.atCapture }
-            return try await textSender.recognise(png, selectedAt: selectedAt, frontApp: front)
+            return try await textSender.recognise(png, selectedAt: selectedAt, frontApp: front,
+                                                  observeAsking: observeAsking)
         }
         let bar = CaptureBarView(captureAction: { [weak self] in self?.capture() },
                                  regionAction: { [weak self] in self?.startSelection(.region) },

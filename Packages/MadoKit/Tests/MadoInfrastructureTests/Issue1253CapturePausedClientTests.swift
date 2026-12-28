@@ -152,6 +152,23 @@ private final class ResumeRace1253: CaptureTextHandoffPort, CaptureTextNoticePor
 }
 private let capture1253RaceDate = Date(timeIntervalSince1970: 1_800_000_000)
 
+private actor Capture1254PhaseNotes {
+    private var values: [Bool] = []
+    func add(_ value: Bool) { values.append(value) }
+    func read() -> [Bool] { values }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1254AskingHidesAndRestartsWorkingClock() async {
+    let store = ResumeRace1253(liveAsking: true)
+    let notes = Capture1254PhaseNotes()
+    let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {},
+        postRequest: {}, postWithdraw: {}, now: { capture1253RaceDate },
+        continuousTime: { 100 }, poll: { await Task.yield() })
+    #expect(await client.recognise(Data([1]), selectedAt: 100,
+        observeAsking: { await notes.add($0) }) == .cloud("cloud"))
+    #expect(await notes.read() == [true, false])
+}
+
 @Test(.timeLimit(.minutes(2))) func issue1253ResumeBetweenStateAndLeaseCheckDoesNotRefuse() async {
     let store = ResumeRace1253()
     let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {},

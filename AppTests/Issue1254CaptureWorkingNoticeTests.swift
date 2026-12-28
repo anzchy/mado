@@ -52,3 +52,53 @@ import MadoApplication
     var text: String?
     func copy(_ text: String) -> Bool { self.text = text; return true }
 }
+
+@MainActor private final class Capture1254ChangedBoard: TextPasteboardWriting {
+    var changeCount = 1
+    var text: String?
+    func copy(_ text: String) -> Bool { self.text = text; changeCount += 1; return true }
+}
+
+@MainActor @Test func issue1254NotCopiedNoticeAndPanelFitWithFallbackReasons() async throws {
+    _ = NSApplication.shared
+    let frame = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    for locale in ["zh-Hans", "en"] {
+        let catalog = try captureCatalog(locale)
+        let template = catalog["Recognised %lld characters · Not copied"] ?? "Recognised %lld characters · Not copied"
+        for (reason, key) in [(CloudFallbackReason.quota, "Baidu quota used up"),
+                              (.auth, "Baidu keys not valid"), (.offline, "No network"),
+                              (.timeout, "Baidu timed out"), (.failure, "Baidu failed")] {
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                var strings = CaptureRecogniseTextStrings(copied: { "\($0)" }, noText: "none",
+                    failed: "failed", clipboardMayHaveChanged: "changed", engine: { _ in
+                        catalog["On-device Recognition"] ?? "On-device Recognition"
+                    }, reason: { _ in catalog[key] ?? key })
+                strings.notCopied = { template.replacingOccurrences(of: "%lld", with: String($0)) }
+                let board = Capture1254ChangedBoard()
+                let presenter = CaptureRecogniseTextPresenter(recognise: { _ in
+                    TextRecognitionResult(text: "sample", characterCount: 6, engine: .onDevice,
+                                          isEmpty: false, fallbackReason: reason)
+                }, pasteboard: board, strings: strings, announce: { _ in })
+                presenter.panel.appearance = NSAppearance(named: appearance)
+                let task = presenter.present(png: Data([1]), visibleFrame: frame, useCloud: false)
+                board.changeCount = 2
+                await task.value
+                let notice = try #require(presenter.overlay.noticeView)
+                #expect(notice.messageLabel.stringValue == strings.notCopied(6))
+                #expect(board.text == nil)
+                for label in [notice.messageLabel, notice.engineTag, notice.reasonLabel] {
+                    let font = try #require(label.font)
+                    let textWidth = (label.stringValue as NSString).size(withAttributes: [.font: font]).width
+                    expectLayoutFits(layoutButtonMeasure(intrinsicWidth: textWidth, textWidth: textWidth,
+                        frame: label.frame.size), view: label, shown: label.stringValue, locale: locale,
+                        test: "issue1254NotCopied")
+                }
+                notice.onOpen?()
+                let panel = try #require(presenter.overlay.panelView)
+                #expect(panel.textView.string == "sample")
+                #expect(panel.reasonLabel.stringValue == "· " + (catalog[key] ?? key))
+                presenter.dismiss()
+            }
+        }
+    }
+}

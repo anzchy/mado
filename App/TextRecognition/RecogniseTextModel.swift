@@ -80,6 +80,7 @@ final class RecogniseTextModel {
     var isWorking: Bool { captureState?.showsWorking == true }
     func setAsking(_ asking: Bool) {
         guard var captureState else { return }
+        guard asking || captureState.phase == .asking else { return }
         if asking {
             captureState.asking()
             workingGeneration = UUID()

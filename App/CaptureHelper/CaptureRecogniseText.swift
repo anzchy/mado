@@ -102,7 +102,7 @@ struct CaptureRecogniseTextStrings {
     static var localized: CaptureRecogniseTextStrings {
         CaptureRecogniseTextStrings(
             copied: { String(localized: "Copied \(Int64($0)) characters") },
-            noText: String(localized: "No text found · Clipboard unchanged"),
+            noText: String(localized: "No text found"),
             failed: String(localized: "Unable to recognise text"),
             clipboardMayHaveChanged: String(localized: "Couldn't copy the text · The clipboard may have changed"),
             engine: RecogniseTextEngineLabel.engineName)
@@ -125,6 +125,8 @@ struct CaptureRecogniseTextStrings {
     private let recognise: Recognise
     /// Configured by the helper for Capture Bar runs; fixtures keep the injected on-device recogniser.
     var cloudRecognise: (@Sendable (Data, TimeInterval) async throws -> TextRecognitionResult)?
+    var cloudRecogniseWithProgress: (@Sendable (Data, TimeInterval, @escaping @Sendable (Bool) async -> Void)
+        async throws -> TextRecognitionResult)?
     var continuousTime: () -> TimeInterval = CaptureContinuousClock.seconds
     private let pasteboard: any TextPasteboardWriting
     private let strings: CaptureRecogniseTextStrings
@@ -194,7 +196,15 @@ struct CaptureRecogniseTextStrings {
         hide()
         self.visibleFrame = visibleFrame
         tableImage = recogniseTable == nil ? nil : png
-        let selectedRecognise: Recognise = if useCloud, let cloudRecognise {
+        let progress: @Sendable (Bool) async -> Void = { [weak self] asking in
+            await MainActor.run {
+                guard let self, self.run == thisRun else { return }
+                self.model?.setAsking(asking)
+            }
+        }
+        let selectedRecognise: Recognise = if useCloud, let cloudRecogniseWithProgress {
+            { png in try await cloudRecogniseWithProgress(png, selectedAt, progress) }
+        } else if useCloud, let cloudRecognise {
             { png in try await cloudRecognise(png, selectedAt) }
         } else { recognise }
         let model = RecogniseTextModel(recognise: selectedRecognise, pasteboard: pasteboard,
@@ -298,7 +308,10 @@ struct CaptureRecogniseTextStrings {
             hide()
             return
         }
-        if case .copied = notice {} else { tableImage = nil }
+        switch notice {
+        case .copied, .notCopied: break
+        default: tableImage = nil
+        }
         guard overlay.noticeView == nil else { return }
         switch notice {
         case .copied(let count, let engine):
