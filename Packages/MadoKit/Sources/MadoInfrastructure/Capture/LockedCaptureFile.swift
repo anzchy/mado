@@ -4,6 +4,15 @@ import Foundation
 /// A private payload file with an independent flock claim. The payload is replaced while the claim is held.
 struct LockedCaptureFile {
     static func sweepTemporaryFiles(in directory: URL, now: Date, olderThan: TimeInterval = 60) {
+        guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        for url in urls where url.lastPathComponent.hasPrefix(".capture-") {
+            var info = stat()
+            guard lstat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { continue }
+            let modified = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)
+                                + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000)
+            let age = now.timeIntervalSince(modified)
+            if age > olderThan { _ = unlink(url.path) }
+        }
     }
     let payloadURL: URL
     let lockURL: URL

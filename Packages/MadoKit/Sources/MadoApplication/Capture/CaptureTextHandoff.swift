@@ -69,8 +69,21 @@ public enum CaptureBackgroundLaunch {
 
 /// Decision for a viewer suppressed by the text launch mark.
 public struct CaptureMarkedLaunchActivation {
-    public init(heldByMark: Bool, launchedAt: TimeInterval) {}
-    public mutating func shouldShow(at: TimeInterval, ownActivation: Bool) -> Bool { false }
+    private let heldByMark: Bool
+    private let launchedAt: TimeInterval
+    private var revealed = false
+
+    public init(heldByMark: Bool, launchedAt: TimeInterval) {
+        self.heldByMark = heldByMark
+        self.launchedAt = launchedAt
+    }
+
+    public mutating func shouldShow(at: TimeInterval, ownActivation: Bool) -> Bool {
+        guard heldByMark, !revealed, !ownActivation, at.isFinite, launchedAt.isFinite,
+              at >= launchedAt, at - launchedAt <= 3 else { return false }
+        revealed = true
+        return true
+    }
 }
 
 public protocol CaptureTextHandoffPort: Sendable {

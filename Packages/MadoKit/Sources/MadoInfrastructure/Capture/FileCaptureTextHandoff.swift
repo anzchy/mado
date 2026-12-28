@@ -169,6 +169,7 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
     }
     public func sweep(now: Date) {
         guard prepare() else { return }
+        LockedCaptureFile.sweepTemporaryFiles(in: directory, now: now)
         _ = request.claim { () -> Bool? in
             if let data = request.read(), !data.isEmpty {
                 let value = requestValue(data)
@@ -189,6 +190,7 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
     }
     public func clearOnHelperLaunch() {
         guard prepare() else { return }
+        LockedCaptureFile.sweepTemporaryFiles(in: directory, now: Date())
         _ = request.claim { () -> Bool? in
             let kept = cancellationsLocked().filter { Date().timeIntervalSince($0.at) <= CaptureTextHandoff.freshness }
             guard let marks = try? JSONEncoder().encode(CancellationRecord(version: 1, items: kept)) else { return false }

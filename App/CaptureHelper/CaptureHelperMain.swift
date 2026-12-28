@@ -37,6 +37,7 @@ import MadoMacUI
     private var bar: CaptureBarView?
     private var folderPanel: NSOpenPanel?
     private var recordingGeneration = 0
+    private var terminationPending = false
     /// The app the user was in when the capture started (#973 fix2 r1, #977 fix1), named in every table request. It
     /// follows activations from launch, so a Capture started with the helper in front names that app.
     private let frontNote = CaptureFrontAppNote()
@@ -104,9 +105,11 @@ import MadoMacUI
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !terminationPending else { return .terminateLater }
+        terminationPending = true
         textPresenter.dismiss()
         Task {
-            await CaptureTextWithdrawalQueue.shared.drain()
+            await CaptureTextQuitDrain.wait(atMost: 2, queue: .shared)
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

@@ -45,11 +45,38 @@ public final class CaptureTextWithdrawalQueue: @unchecked Sendable {
         for task in tasks { await task.value }
     }
 
-    public func trackWrite(_ task: Task<Bool, Never>) {}
+    public func trackWrite(_ task: Task<Bool, Never>) {
+        let id = UUID()
+        let ready = StartGate()
+        let waiter = Task.detached(priority: .utility) { [weak self] in
+            await ready.wait()
+            _ = await task.value
+            self?.complete(id)
+        }
+        lock.withLock { pending[id] = waiter }
+        Task { await ready.open() }
+    }
 }
 
 public enum CaptureTextQuitDrain {
+    private actor FinishGate {
+        private var continuation: CheckedContinuation<Void, Never>?
+        init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+        func finish() {
+            continuation?.resume()
+            continuation = nil
+        }
+    }
+
     public static func wait(atMost seconds: TimeInterval, queue: CaptureTextWithdrawalQueue) async {
+        await withCheckedContinuation { continuation in
+            let gate = FinishGate(continuation)
+            Task.detached { await queue.drain(); await gate.finish() }
+            Task.detached {
+                try? await Task.sleep(for: .seconds(seconds))
+                await gate.finish()
+            }
+        }
     }
 }
 
@@ -95,8 +122,10 @@ public struct CaptureCloudTextClient: Sendable {
                 postWithdraw()
             }
         }
+        let writeTask = Task.detached { store.writeRequest(request) }
+        CaptureTextWithdrawalQueue.shared.trackWrite(writeTask)
         let written = await withTaskCancellationHandler {
-            await Task.detached { store.writeRequest(request) }.value
+            await writeTask.value
         } onCancel: { _ = withdraw() }
         if Task.isCancelled { await withdraw().value; return .onDevice(nil) }
         let afterWrite = continuousTime()

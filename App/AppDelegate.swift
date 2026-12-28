@@ -6,6 +6,16 @@ import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
 
+@MainActor enum CaptureOwnActivation {
+    private static var pendingUntil: TimeInterval = 0
+    static func note() { pendingUntil = CaptureContinuousClock.seconds() + 1 }
+    static func take() -> Bool {
+        let own = CaptureContinuousClock.seconds() <= pendingUntil
+        pendingUntil = 0
+        return own
+    }
+}
+
 #if DEBUG
 struct AppDelegateProbeHooks {
     enum ProductEvent {
@@ -120,10 +130,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   openDiagnostics: { [weak self] in self?.showDiagnostics() },
                                   openShortcuts: { [weak self] in self?.showShortcuts() })
         // #878 fix1 WI-3: launched for a table hand-off, Mado stays behind the content the user will select.
-        deferredViewer = CaptureBackgroundLaunch.shouldDeferViewer(
-            tableHandoff: CaptureTableHandoff.isHandoffLaunch(launchArguments),
-            mark: FileCaptureBackgroundLaunchMark.shared(container: FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID)), now: Date())
+        let tableLaunch = CaptureTableHandoff.isHandoffLaunch(launchArguments)
+        let markedLaunch = FileCaptureBackgroundLaunchMark.shared(container: FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID))?.take(now: Date()) == true
+        deferredViewer = tableLaunch || markedLaunch
+        launchActivation = CaptureMarkedLaunchActivation(heldByMark: markedLaunch && !tableLaunch,
+                                                         launchedAt: CaptureContinuousClock.seconds())
+        if NSApp.isActive, launchActivation?.shouldShow(at: CaptureContinuousClock.seconds(), ownActivation: false) == true {
+            deferredViewer = false
+        }
         if !deferredViewer { viewer().showWindow(nil) }
         viewer().refreshRecents()
         #if DEBUG && PICSEE_UI_TEST_FIXTURE
@@ -185,6 +200,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         if AccessProbeRunner.isRequested(arguments: launchArguments) { return }
         #endif
+        if launchActivation?.shouldShow(at: CaptureContinuousClock.seconds(),
+                                        ownActivation: CaptureOwnActivation.take()) == true {
+            showDeferredViewer()
+        }
         let services = accessServices
         Task { try? await services.value.watch.reconcileAll() }
         windowController?.session.folderScan?.reconcileUnwatched()
@@ -245,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var updatesStarted = false
     /// Launched for a table hand-off and not yet opened by the user (#878 fix1 WI-3).
     private var deferredViewer = false
+    private var launchActivation: CaptureMarkedLaunchActivation?
 
     #if DEBUG
     /// Test seam for a Launch Services table hand-off without starting app-wide receivers.

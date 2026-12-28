@@ -37,6 +37,24 @@ import MadoInfrastructure
     #expect(start.duration(to: .now) < .seconds(2))
 }
 
+@Test(.timeLimit(.minutes(2))) func issue1252Fix3QuitWaitsForWithdrawalWithoutHeldLock() async {
+    let queue = CaptureTextWithdrawalQueue()
+    let completed = ManagedAtomicQuitFlag()
+    queue.enqueue {
+        Thread.sleep(forTimeInterval: 0.12)
+        completed.set()
+    }
+    await CaptureTextQuitDrain.wait(atMost: 2, queue: queue)
+    #expect(completed.read())
+}
+
+private final class ManagedAtomicQuitFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    func read() -> Bool { lock.withLock { value } }
+}
+
 @Test(.timeLimit(.minutes(2))) func issue1252Fix3SweepsOnlyOldRegularCaptureTemporaries() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-temp-\(UUID())")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -58,4 +76,17 @@ import MadoInfrastructure
     #expect(FileManager.default.fileExists(atPath: other.path))
     #expect(FileManager.default.fileExists(atPath: target.path))
     #expect(FileManager.default.fileExists(atPath: link.path))
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1252Fix3HelperLaunchSweepsOnlyOldTemporaries() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-launch-temp-\(UUID())")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let old = directory.appendingPathComponent(".capture-old")
+    let fresh = directory.appendingPathComponent(".capture-fresh")
+    try Data([1]).write(to: old)
+    try Data([1]).write(to: fresh)
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-61)], ofItemAtPath: old.path)
+    FileCaptureTextHandoff(directory: directory).clearOnHelperLaunch()
+    #expect(!FileManager.default.fileExists(atPath: old.path))
+    #expect(FileManager.default.fileExists(atPath: fresh.path))
 }
