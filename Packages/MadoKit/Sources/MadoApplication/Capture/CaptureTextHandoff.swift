@@ -39,12 +39,8 @@ public struct CaptureTextReply: Equatable, Sendable {
 }
 
 public enum CaptureTextHandoff {
-    public static let launchArgument = "--mado-capture-text"
     public static let freshness: TimeInterval = 60
     public static let timeout: TimeInterval = 10
-    public static func isHandoffLaunch(_ arguments: [String]) -> Bool {
-        arguments.dropFirst().contains(launchArgument)
-    }
 
     /// A deadline from another boot cannot be more than one run ahead of this boot's continuous clock.
     public static func isCurrent(createdAt: Date, deadline: TimeInterval,
@@ -54,6 +50,18 @@ public enum CaptureTextHandoff {
         return age >= 0 && age <= freshness && deadline.isFinite && continuousTime.isFinite
             && continuousTime >= 0 && deadline > continuousTime && deadline - continuousTime <= timeout
     }
+}
+
+/// A one-shot signal that an app launch serves a Capture in the background, independent of request locks.
+public protocol CaptureBackgroundLaunchMarkPort: Sendable {
+    func write(now: Date) -> Bool
+    func take(now: Date) -> Bool
+    func clear()
+}
+
+public enum CaptureBackgroundLaunch {
+    public static func shouldDeferViewer(tableHandoff: Bool, mark: (any CaptureBackgroundLaunchMarkPort)?,
+                                         now: Date) -> Bool { false }
 }
 
 public protocol CaptureTextHandoffPort: Sendable {
