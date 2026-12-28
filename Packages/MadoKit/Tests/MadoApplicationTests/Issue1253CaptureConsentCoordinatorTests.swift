@@ -115,6 +115,7 @@ private actor Fix1ChangeGate {
     private var pending: CheckedContinuation<Void, Never>?
     private var didEnter = false
     func waitInside() async {
+        if didEnter { return }
         didEnter = true; entered?.resume(); entered = nil
         await withCheckedContinuation { pending = $0 }
     }
