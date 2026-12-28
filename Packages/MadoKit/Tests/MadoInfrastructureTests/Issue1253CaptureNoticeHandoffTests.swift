@@ -53,6 +53,23 @@ import MadoInfrastructure
     #expect(notice.noticeState(nonce: nonce) == nil)
 }
 
+@Test func issue1253Fix1NoticeBeatIsMonotoneOnlyForItsLiveNonce() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-beat-\(UUID())")
+    let store = FileCaptureTextHandoff(directory: directory)
+    let nonce = UUID()
+    let lease = try #require(store.beginAsking(nonce: nonce, remaining: 7))
+    defer { lease.end() }
+    #expect(store.noticeBeat(nonce: nonce) == 0)
+    #expect(!store.advanceNoticeBeat(nonce: UUID()))
+    #expect(store.advanceNoticeBeat(nonce: nonce))
+    #expect(store.noticeBeat(nonce: nonce) == 1)
+    #expect(store.advanceNoticeBeat(nonce: nonce))
+    #expect(store.noticeBeat(nonce: nonce) == 2)
+    #expect(store.resume(nonce: nonce, createdAt: Date(timeIntervalSince1970: 1_800_000_000), deadline: 107))
+    #expect(store.noticeBeat(nonce: nonce) == nil)
+    #expect(!store.advanceNoticeBeat(nonce: nonce))
+}
+
 @Test func issue1253UnknownNoticeContentFailsClosed() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-notice-bad-\(UUID())")
     let store = FileCaptureTextHandoff(directory: directory)

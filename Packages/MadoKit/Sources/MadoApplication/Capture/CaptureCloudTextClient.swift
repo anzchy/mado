@@ -101,7 +101,7 @@ public struct CaptureCloudTextClient: Sendable {
                 postWithdraw: @escaping @Sendable () -> Void,
                 now: @escaping @Sendable () -> Date,
                 continuousTime: @escaping @Sendable () -> TimeInterval,
-                suspendingTime: @escaping @Sendable () -> TimeInterval = { 0 },
+                suspendingTime: @escaping @Sendable () -> TimeInterval = CaptureSuspendingClock.seconds,
                 poll: @escaping @Sendable () async -> Void) {
         self.store = store; self.mayUseCloud = mayUseCloud; self.wake = wake
         self.postRequest = postRequest; self.postWithdraw = postWithdraw
@@ -156,6 +156,8 @@ public struct CaptureCloudTextClient: Sendable {
             let notice = store as? any CaptureTextNoticePort
             var activeDeadline = deadline
             var sawAsking = false
+            var lastBeat: UInt64?
+            var lastProgressAt: TimeInterval?
             while true {
                 if Task.isCancelled { await withdraw().value; return .onDevice(nil) }
                 let time = continuousTime()
@@ -163,6 +165,25 @@ public struct CaptureCloudTextClient: Sendable {
                 switch progress {
                 case .asking:
                     sawAsking = true
+                    let beat = await Task.detached(operation: { notice?.noticeBeat(nonce: request.nonce) }).value
+                    let awake = suspendingTime()
+                    guard awake.isFinite, awake >= 0 else {
+                        await withdraw().value; return .onDevice(nil)
+                    }
+                    if let previous = lastProgressAt {
+                        guard awake >= previous else {
+                            await withdraw().value; return .onDevice(nil)
+                        }
+                        if let beat, beat != lastBeat {
+                            lastBeat = beat
+                            lastProgressAt = awake
+                        } else if awake - previous >= CaptureTextHandoff.timeout {
+                            await withdraw().value; return .onDevice(nil)
+                        }
+                    } else {
+                        lastBeat = beat
+                        lastProgressAt = awake
+                    }
                     let alive = await Task.detached(operation: { notice?.noticeOwnerAlive() == true }).value
                     if !alive {
                         let latest = await Task.detached(operation: { notice?.noticeState(nonce: request.nonce) }).value

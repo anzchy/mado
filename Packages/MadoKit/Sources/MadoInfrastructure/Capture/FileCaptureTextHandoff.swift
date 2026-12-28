@@ -227,24 +227,29 @@ extension FileCaptureTextHandoff: CaptureTextNoticePort {
         let remaining: TimeInterval?
         let createdAt: Date?
         let deadline: TimeInterval?
+        let beat: UInt64?
         init(nonce: UUID, remaining: TimeInterval) {
-            version = 1; self.nonce = nonce; state = "asking"
-            self.remaining = remaining; createdAt = nil; deadline = nil
+            version = 2; self.nonce = nonce; state = "asking"
+            self.remaining = remaining; createdAt = nil; deadline = nil; beat = 0
+        }
+        init(nonce: UUID, remaining: TimeInterval, beat: UInt64) {
+            version = 2; self.nonce = nonce; state = "asking"
+            self.remaining = remaining; createdAt = nil; deadline = nil; self.beat = beat
         }
         init(nonce: UUID, createdAt: Date, deadline: TimeInterval) {
-            version = 1; self.nonce = nonce; state = "resumed"
-            remaining = nil; self.createdAt = createdAt; self.deadline = deadline
+            version = 2; self.nonce = nonce; state = "resumed"
+            remaining = nil; self.createdAt = createdAt; self.deadline = deadline; beat = nil
         }
         var value: CaptureTextNoticeState? {
             switch state {
             case "asking":
                 guard let remaining, remaining.isFinite, remaining > 0,
                       remaining <= CaptureTextHandoff.timeout,
-                      createdAt == nil, deadline == nil else { return nil }
+                      createdAt == nil, deadline == nil, beat != nil else { return nil }
                 return .asking(remaining: remaining)
             case "resumed":
                 guard let createdAt, let deadline, deadline.isFinite,
-                      remaining == nil else { return nil }
+                      remaining == nil, beat == nil else { return nil }
                 return .resumed(createdAt: createdAt, deadline: deadline)
             default: return nil
             }
@@ -253,10 +258,10 @@ extension FileCaptureTextHandoff: CaptureTextNoticePort {
 
     private func readNotice(_ data: Data) -> NoticeRecord? {
         let base = ["version", "nonce", "state"]
-        guard exactKeys(data, Set(base + ["remaining"])) ||
+        guard exactKeys(data, Set(base + ["remaining", "beat"])) ||
                 exactKeys(data, Set(base + ["createdAt", "deadline"])),
               let value = try? JSONDecoder().decode(NoticeRecord.self, from: data),
-              value.version == 1, value.value != nil else { return nil }
+              value.version == 2, value.value != nil else { return nil }
         return value
     }
 
@@ -303,10 +308,23 @@ extension FileCaptureTextHandoff: CaptureTextNoticePort {
         return errno == EWOULDBLOCK
     }
 
-    public func noticeBeat(nonce: UUID) -> UInt64? { fatalError("Stub-For: i1253-FIX1-WI-2") }
+    public func noticeBeat(nonce: UUID) -> UInt64? {
+        request.claim { () -> UInt64? in
+            guard let data = notice.read(), !data.isEmpty else { return nil }
+            guard let record = readNotice(data) else { _ = notice.empty(); return nil }
+            return record.nonce == nonce && record.state == "asking" ? record.beat : nil
+        } ?? nil
+    }
 
     @discardableResult public func advanceNoticeBeat(nonce: UUID) -> Bool {
-        fatalError("Stub-For: i1253-FIX1-WI-2")
+        request.claim { () -> Bool? in
+            guard !isWithdrawnLocked(nonce), let data = notice.read(), let record = readNotice(data),
+                  record.nonce == nonce, case .asking(let remaining) = record.value,
+                  let beat = record.beat, beat < UInt64.max,
+                  let next = try? JSONEncoder().encode(NoticeRecord(nonce: nonce, remaining: remaining,
+                                                                     beat: beat + 1)) else { return false }
+            return notice.replace(next)
+        } ?? false
     }
 
     public func clearNotice(nonce: UUID) {

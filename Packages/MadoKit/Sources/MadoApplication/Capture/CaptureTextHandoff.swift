@@ -54,6 +54,16 @@ public enum CaptureTextHandoff {
     }
 }
 
+/// The helper's local clock for notice liveness. Suspended time does not advance it.
+public enum CaptureSuspendingClock {
+    private static let clock = SuspendingClock()
+    private static let start = clock.now
+    public static func seconds() -> TimeInterval {
+        let elapsed = start.duration(to: clock.now).components
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1_000_000_000_000_000_000
+    }
+}
+
 /// No image or recognised text is stored with a paused notice.
 public enum CaptureTextNoticeState: Equatable, Sendable {
     case asking(remaining: TimeInterval)
