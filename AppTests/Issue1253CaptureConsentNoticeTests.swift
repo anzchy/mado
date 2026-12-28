@@ -34,13 +34,6 @@ func issue1253CaptureNoticeMatchesPinnedCopyAndButtonOrder(_ locale: String) thr
     #expect(ViewerRecogniseTableAdapter.hostActivatesMado(frontmost: .captureHelper) == false)
 }
 
-private final class Fix1DialogCount: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-    func add() { lock.withLock { value += 1 } }
-    func read() -> Int { lock.withLock { value } }
-}
-
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix1ExistingTableSheetPreventsNotice() async {
     let host = CaptureTableHostWindow()
     host.makeKeyAndOrderFront(nil)
@@ -50,20 +43,16 @@ private final class Fix1DialogCount: @unchecked Sendable {
     #expect(host.attachedSheet != nil)
     let notice = CaptureConsentNotice()
     let nonce = UUID()
-    let extraSheets = Fix1DialogCount()
-    let observer = NotificationCenter.default.addObserver(forName: Notification.Name("NSWindowDidBeginSheetNotification"),
-        object: nil, queue: nil) { event in
-        guard let parent = event.object as? NSWindow, parent !== host else { return }
-        extraSheets.add()
-        Task { @MainActor in notice.dismiss(nonce: nonce) }
-    }
-    let result = await notice.present(nonce: nonce)
-    NotificationCenter.default.removeObserver(observer)
+    let resultTask = Task { await notice.present(nonce: nonce) }
+    for _ in 0..<100 { await Task.yield() }
+    let showed = notice.isShowing
+    if showed { notice.dismiss(nonce: nonce) }
+    let result = await resultTask.value
     host.endSheet(table.window, returnCode: .abort)
     host.orderOut(nil)
     host.close()
     #expect(result == .dismiss)
-    #expect(extraSheets.read() == 0)
+    #expect(!showed)
 }
 
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix1TableSheetStartingDismissesNotice() async {
