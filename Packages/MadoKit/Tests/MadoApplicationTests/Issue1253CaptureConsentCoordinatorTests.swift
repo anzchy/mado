@@ -24,6 +24,24 @@ private actor ConsentPreferences1253: CloudRecognitionPreferencePort {
 private actor ConsentKeys1253: CloudCredentialStore {
     func credentials() async -> CloudCredentials? { .init(apiKey: "fixture", secretKey: "fixture") }
 }
+private actor LegacyAnswerPort1253: CloudRecognitionPreferencePort {
+    var answer: CaptureConsentAnswer = .notAsked
+    func isEnabled() async -> Bool { true }
+    func setEnabled(_ enabled: Bool) async {}
+    func consentRecord() async -> CloudRecognitionConsentRecord? { nil }
+    func setConsentRecord(_ record: CloudRecognitionConsentRecord) async {}
+    func captureConsentAnswer() async -> CaptureConsentAnswer { answer }
+    func setCaptureConsentAnswer(_ value: CaptureConsentAnswer) async { answer = value }
+}
+
+@Test func issue1253Fix1LegacyPreferencePortCannotClaimRollbackOwnership() async {
+    let port = LegacyAnswerPort1253()
+    await port.setCaptureConsentAnswer(.included, ownedBy: UUID())
+    #expect(await port.captureConsentAnswer() == .included)
+    #expect(!(await port.restoreCaptureConsentAnswer(ifOwnedBy: UUID())))
+    let notice: any CaptureTextNoticePort = ConsentNotice1253()
+    #expect(!notice.advanceNoticeBeat(nonce: UUID()))
+}
 private final class ConsentLease1253: CaptureTextNoticeLease, @unchecked Sendable {
     func end() {}
 }

@@ -24,6 +24,7 @@ import MadoInfrastructure
                                 withIntermediateDirectories: true)
     let first = FileCaptureTextHandoff(directory: blocked)
     #expect(first.beginAsking(nonce: UUID(), remaining: 7) == nil)
+    #expect(!first.advanceNoticeBeat(nonce: UUID()))
 
     let directory = manager.temporaryDirectory.appendingPathComponent("capture-notice-resume-lock-\(UUID())")
     let second = FileCaptureTextHandoff(directory: directory)

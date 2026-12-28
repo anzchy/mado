@@ -104,3 +104,32 @@ private final class Fix1PollCount: @unchecked Sendable {
     func next() -> Int { lock.withLock { value += 1; return value } }
     func read() -> Int { lock.withLock { value } }
 }
+
+private final class Fix1AwakeSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private let values: [TimeInterval]
+    private var index = 0
+    init(_ values: [TimeInterval]) { self.values = values }
+    func next() -> TimeInterval {
+        lock.withLock {
+            let result = values[min(index, values.count - 1)]
+            index += 1
+            return result
+        }
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253Fix1InvalidOrBackwardAwakeClockFailsClosed() async {
+    for values in [[TimeInterval.nan], [10, 9]] {
+        let store = Fix1Store()
+        let clock = Fix1Clock()
+        let awake = Fix1AwakeSequence(values)
+        let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {
+            if let nonce = store.currentNonce() { _ = store.beginAsking(nonce: nonce, remaining: 7) }
+        }, postRequest: {}, postWithdraw: {}, now: { clock.date() },
+            continuousTime: { clock.times().0 }, suspendingTime: { awake.next() },
+            poll: { await Task.yield() })
+        #expect(await client.recognise(Data([1]), selectedAt: 100) == .onDevice(nil))
+        if let nonce = store.currentNonce() { #expect(store.isWithdrawn(nonce)) }
+    }
+}

@@ -32,6 +32,10 @@ private actor Online1253: NetworkReachabilityPort {
         await preferences.setCaptureConsentAnswer(later)
         #expect(!(await preferences.restoreCaptureConsentAnswer(ifOwnedBy: owner)))
         #expect(await preferences.captureConsentAnswer() == later)
+        let secondOwner = UUID()
+        await preferences.setCaptureConsentAnswer(.declined, ownedBy: secondOwner)
+        #expect(await preferences.restoreCaptureConsentAnswer(ifOwnedBy: secondOwner))
+        #expect(await preferences.captureConsentAnswer() == .notAsked)
     }
 }
 
