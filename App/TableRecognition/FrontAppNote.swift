@@ -84,6 +84,23 @@ enum FrontAppRole: Equatable {
     /// How to give the front back to an app; tests replace it (#973 fix2 r1).
     static var give: @MainActor (NSRunningApplication) -> @MainActor () -> Void = ViewerRecogniseTableAdapter.giveFront
     static let note = FrontAppNote<NSRunningApplication> { FrontApps.role($0) }
+    /// Only the most recently ended capture dialog may reclaim a late Mado activation.
+    private static var pendingGiveBack: (id: UUID, cancel: @MainActor () -> Void)?
+
+    static func replacePendingGiveBack(id: UUID, cancel: @escaping @MainActor () -> Void) {
+        cancelPendingGiveBack()
+        pendingGiveBack = (id, cancel)
+    }
+
+    static func cancelPendingGiveBack() {
+        let old = pendingGiveBack
+        pendingGiveBack = nil
+        old?.cancel()
+    }
+
+    static func clearPendingGiveBack(id: UUID) {
+        if pendingGiveBack?.id == id { pendingGiveBack = nil }
+    }
     /// Whether launch started the note (#973 fix2 r1).
     private(set) static var started = false
 

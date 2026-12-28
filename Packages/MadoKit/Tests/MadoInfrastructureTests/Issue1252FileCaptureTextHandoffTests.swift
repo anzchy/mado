@@ -111,10 +111,23 @@ private final class LockedLogLines: @unchecked Sendable {
     #expect(try Data(contentsOf: url).isEmpty)
     #expect(store.writeRequest(request))
     object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    object["version"] = 2
+    object["version"] = 3
     try JSONSerialization.data(withJSONObject: object).write(to: url)
     #expect(store.takeRequest(now: now, continuousTime: 100) == nil)
     #expect(try Data(contentsOf: url).isEmpty)
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253TextHandoffStillReadsVersionOneRequest() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-text-v1-\(UUID())")
+    let store = FileCaptureTextHandoff(directory: directory)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let request = CaptureTextRequest(createdAt: now, deadline: 110, png: Data([1]))
+    #expect(store.writeRequest(request))
+    let url = directory.appendingPathComponent(FileCaptureTextHandoff.requestFileName)
+    var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    object["version"] = 1
+    try JSONSerialization.data(withJSONObject: object).write(to: url)
+    #expect(store.takeRequest(now: now, continuousTime: 100) == request)
 }
 
 @Test(.timeLimit(.minutes(2))) func issue1252TextHandoffSweepEmptiesStaleReplyAndRequest() {

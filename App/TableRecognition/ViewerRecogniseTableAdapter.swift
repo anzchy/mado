@@ -105,13 +105,14 @@ import MadoInfrastructure
     /// only when no other app is in front (#973 fix2 r1): the host is a non-activating panel and its sheet took Space
     /// and Esc with Warp active (device a1-w-warp-space), while a request honoured late left Mado in front after the
     /// give-back.
-    var showHost: @MainActor (NSWindow) -> Void = { host in
+    static func showCaptureHost(_ host: NSWindow) {
         host.center()
         host.makeKeyAndOrderFront(nil)
         let activates = hostActivatesMado(frontmost: FrontApps.frontmost().map(FrontApps.role))
         FrontApps.logLine("capture host shown activates=\(activates)")
         if activates { CaptureOwnActivation.note(); NSApp.activate() }
     }
+    var showHost: @MainActor (NSWindow) -> Void = ViewerRecogniseTableAdapter.showCaptureHost
     /// Brings Mado forward when the capture path's result panel appears (#967 fix1), so the panel is in front and
     /// takes the keyboard. The helper no longer activates a running Mado, and the cooperative `activate()` is
     /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined
@@ -244,6 +245,7 @@ import MadoInfrastructure
     /// Shows the capture host, first noting the app in front (#973).
     func presentCaptureHost() {
         guard let captureHost, !captureHostUp else { return }
+        FrontApps.cancelPendingGiveBack()
         stopGiveAgainWatch()
         captureHostUp = true
         giveFrontBack = rememberFrontmostApp(handedOffFront)
@@ -289,6 +291,7 @@ import MadoInfrastructure
             back()
         }
         giveAgainWatch = (id, stop)
+        FrontApps.replacePendingGiveBack(id: id) { [weak self] in self?.stopGiveAgainWatch() }
         afterDelay(Self.giveBackAgainWindow) { [weak self] in
             guard let self, self.giveAgainWatch?.id == id else { return }
             self.stopGiveAgainWatch()
@@ -298,6 +301,7 @@ import MadoInfrastructure
     private func stopGiveAgainWatch() {
         let watch = giveAgainWatch
         giveAgainWatch = nil
+        if let watch { FrontApps.clearPendingGiveBack(id: watch.id) }
         watch?.stop()
     }
 
@@ -569,6 +573,7 @@ import MadoInfrastructure
     /// State 41 `consent`. Wording marked owner confirm in the grilling record (decision 3), shipped as written.
     static func consentAlert(host: String) -> NSAlert {
         let alert = NSAlert()
+        alert.window.identifier = CaptureConsentNotice.recognitionSheetIdentifier
         alert.alertStyle = .informational
         alert.messageText = String(format: String(localized: "Send this image to %@ to recognise the table?"), host)
         alert.informativeText = String(localized: "The image leaves your Mac, is processed by that service, and its privacy policy applies. You can turn off Cloud Recognition in Settings at any time.")
@@ -584,6 +589,7 @@ import MadoInfrastructure
     static func setupAlert(_ step: TableRecognitionSetupStep, waiting: Bool,
                            localize: (String) -> String = { String(localized: String.LocalizationValue($0)) }) -> NSAlert {
         let alert = NSAlert()
+        alert.window.identifier = CaptureConsentNotice.recognitionSheetIdentifier
         switch step {
         case .connectService:
             alert.alertStyle = .informational
@@ -636,6 +642,7 @@ import MadoInfrastructure
     /// indeterminate bar, and Cancel. The line has its room from the start, so the sheet does not change size.
     static func workingAlert() -> NSAlert {
         let alert = NSAlert()
+        alert.window.identifier = CaptureConsentNotice.recognitionSheetIdentifier
         alert.alertStyle = .informational
         alert.messageText = String(localized: "Recognising table…")
         alert.informativeText = ""
@@ -711,6 +718,7 @@ import MadoInfrastructure
             actions.append(String(localized: "Cancel"))
         }
         let alert = NSAlert()
+        alert.window.identifier = CaptureConsentNotice.recognitionSheetIdentifier
         alert.alertStyle = .warning
         alert.messageText = message
         alert.informativeText = detail

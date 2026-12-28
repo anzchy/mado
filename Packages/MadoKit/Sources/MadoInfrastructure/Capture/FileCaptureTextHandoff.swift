@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import MadoApplication
 import os
 
@@ -38,12 +39,13 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         let createdAt: Date
         let deadline: TimeInterval
         let png: Data
+        let frontApp: CaptureTableRequest.FrontApp?
         init(_ request: CaptureTextRequest) {
-            version = 1; nonce = request.nonce; createdAt = request.createdAt
-            deadline = request.deadline; png = request.png
+            version = 2; nonce = request.nonce; createdAt = request.createdAt
+            deadline = request.deadline; png = request.png; frontApp = request.frontApp
         }
         var request: CaptureTextRequest { CaptureTextRequest(nonce: nonce, createdAt: createdAt, deadline: deadline,
-                                                            png: png) }
+                                                            png: png, frontApp: frontApp) }
     }
     private struct ReplyRecord: Codable {
         let version: Int
@@ -86,8 +88,10 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         return Set(object.keys) == expected
     }
     private func requestValue(_ data: Data) -> CaptureTextRequest? {
-        guard exactKeys(data, ["version", "nonce", "createdAt", "deadline", "png"]),
-              let record = try? JSONDecoder().decode(RequestRecord.self, from: data), record.version == 1,
+        let base: Set<String> = ["version", "nonce", "createdAt", "deadline", "png"]
+        guard let record = try? JSONDecoder().decode(RequestRecord.self, from: data),
+              (record.version == 1 && exactKeys(data, base)) ||
+                (record.version == 2 && (exactKeys(data, base) || exactKeys(data, base.union(["frontApp"])))),
               !record.png.isEmpty else { return nil }
         return record.request
     }
@@ -103,6 +107,9 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         return record.items
     }
     private func isWithdrawnLocked(_ nonce: UUID) -> Bool { cancellationsLocked().contains { $0.nonce == nonce } }
+    private func noticeNonceLocked() -> UUID? {
+        notice.read().flatMap(readNotice)?.nonce
+    }
 
     @discardableResult public func writeRequest(_ value: CaptureTextRequest) -> Bool {
         guard prepare(), let data = try? JSONEncoder().encode(RequestRecord(value)) else { return false }
@@ -131,8 +138,10 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         guard prepare() else { return }
         _ = request.claim { () -> Bool? in
             if let data = request.read(), requestValue(data)?.nonce == nonce { _ = request.empty() }
+            let noticeNonce = noticeNonceLocked()
             let kept = cancellationsLocked().filter {
-                $0.nonce != nonce && now.timeIntervalSince($0.at) >= 0 && now.timeIntervalSince($0.at) <= CaptureTextHandoff.freshness
+                $0.nonce != nonce && ($0.nonce == noticeNonce ||
+                    (now.timeIntervalSince($0.at) >= 0 && now.timeIntervalSince($0.at) <= CaptureTextHandoff.freshness))
             }
             let record = CancellationRecord(version: 1, items: Array(kept.suffix(31)) + [Cancellation(nonce: nonce, at: now)])
             if let data = try? JSONEncoder().encode(record) { _ = cancelled.replace(data) }
@@ -176,8 +185,10 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
                 let age = value.map { now.timeIntervalSince($0.createdAt) }
                 if age == nil || age! < 0 || age! > CaptureTextHandoff.freshness { _ = request.empty() }
             }
+            let noticeNonce = noticeNonceLocked()
             let kept = cancellationsLocked().filter {
-                now.timeIntervalSince($0.at) >= 0 && now.timeIntervalSince($0.at) <= CaptureTextHandoff.freshness
+                $0.nonce == noticeNonce ||
+                    (now.timeIntervalSince($0.at) >= 0 && now.timeIntervalSince($0.at) <= CaptureTextHandoff.freshness)
             }
             if let data = try? JSONEncoder().encode(CancellationRecord(version: 1, items: kept)) { _ = cancelled.replace(data) }
             return reply.claim { () -> Bool? in
@@ -192,10 +203,152 @@ public final class FileCaptureTextHandoff: CaptureTextHandoffPort, @unchecked Se
         guard prepare() else { return }
         LockedCaptureFile.sweepTemporaryFiles(in: directory, now: Date())
         _ = request.claim { () -> Bool? in
-            let kept = cancellationsLocked().filter { Date().timeIntervalSince($0.at) <= CaptureTextHandoff.freshness }
+            let noticeNonce = noticeNonceLocked()
+            let kept = cancellationsLocked().filter {
+                $0.nonce == noticeNonce || Date().timeIntervalSince($0.at) <= CaptureTextHandoff.freshness
+            }
             guard let marks = try? JSONEncoder().encode(CancellationRecord(version: 1, items: kept)) else { return false }
             let cleared = request.empty() && cancelled.replace(marks)
             return reply.claim { reply.empty() } == true && cleared
         }
     }
+}
+
+extension FileCaptureTextHandoff: CaptureTextNoticePort {
+    private static var noticeFileName: String { "captureTextNotice.json" }
+    private static var noticeLockFileName: String { "captureTextNotice.lock" }
+    private var notice: LockedCaptureFile { file(Self.noticeFileName, Self.requestLockFileName) }
+    private var noticeLockURL: URL { directory.appendingPathComponent(Self.noticeLockFileName) }
+
+    private struct NoticeRecord: Codable {
+        let version: Int
+        let nonce: UUID
+        let state: String
+        let remaining: TimeInterval?
+        let createdAt: Date?
+        let deadline: TimeInterval?
+        let beat: UInt64?
+        init(nonce: UUID, remaining: TimeInterval) {
+            version = 2; self.nonce = nonce; state = "asking"
+            self.remaining = remaining; createdAt = nil; deadline = nil; beat = 0
+        }
+        init(nonce: UUID, remaining: TimeInterval, beat: UInt64) {
+            version = 2; self.nonce = nonce; state = "asking"
+            self.remaining = remaining; createdAt = nil; deadline = nil; self.beat = beat
+        }
+        init(nonce: UUID, createdAt: Date, deadline: TimeInterval) {
+            version = 2; self.nonce = nonce; state = "resumed"
+            remaining = nil; self.createdAt = createdAt; self.deadline = deadline; beat = nil
+        }
+        var value: CaptureTextNoticeState? {
+            switch state {
+            case "asking":
+                guard let remaining, remaining.isFinite, remaining > 0,
+                      remaining <= CaptureTextHandoff.timeout,
+                      createdAt == nil, deadline == nil, beat != nil else { return nil }
+                return .asking(remaining: remaining)
+            case "resumed":
+                guard let createdAt, let deadline, deadline.isFinite,
+                      remaining == nil, beat == nil else { return nil }
+                return .resumed(createdAt: createdAt, deadline: deadline)
+            default: return nil
+            }
+        }
+    }
+
+    private func readNotice(_ data: Data) -> NoticeRecord? {
+        let base = ["version", "nonce", "state"]
+        guard exactKeys(data, Set(base + ["remaining", "beat"])) ||
+                exactKeys(data, Set(base + ["createdAt", "deadline"])),
+              let value = try? JSONDecoder().decode(NoticeRecord.self, from: data),
+              value.version == 2, value.value != nil else { return nil }
+        return value
+    }
+
+    public func beginAsking(nonce: UUID, remaining: TimeInterval) -> (any CaptureTextNoticeLease)? {
+        guard remaining.isFinite, remaining > 0, remaining <= CaptureTextHandoff.timeout,
+              prepare(), let lease = NoticeFileLease.acquire(noticeLockURL) else { return nil }
+        let saved = request.claim { () -> Bool? in
+            guard !isWithdrawnLocked(nonce),
+                  let data = try? JSONEncoder().encode(NoticeRecord(nonce: nonce, remaining: remaining)) else { return false }
+            return notice.replace(data)
+        } ?? false
+        if !saved { lease.end(); return nil }
+        return lease
+    }
+
+    public func noticeState(nonce: UUID) -> CaptureTextNoticeState? {
+        request.claim { () -> CaptureTextNoticeState? in
+            guard let data = notice.read(), !data.isEmpty else { return nil }
+            guard let record = readNotice(data) else { _ = notice.empty(); return nil }
+            return record.nonce == nonce ? record.value : nil
+        } ?? nil
+    }
+
+    public func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool {
+        guard deadline.isFinite, createdAt.timeIntervalSince1970.isFinite else { return false }
+        return request.claim { () -> Bool? in
+            guard !isWithdrawnLocked(nonce),
+                  let data = notice.read(), let record = readNotice(data), record.nonce == nonce,
+                  case .asking = record.value,
+                  let encoded = try? JSONEncoder().encode(NoticeRecord(nonce: nonce, createdAt: createdAt,
+                                                                          deadline: deadline)) else { return false }
+            return notice.replace(encoded)
+        } ?? false
+    }
+
+    public func noticeOwnerAlive() -> Bool {
+        let fd = Darwin.open(noticeLockURL.path, O_RDWR | O_CREAT, mode_t(S_IRUSR | S_IWUSR))
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            _ = flock(fd, LOCK_UN)
+            return false
+        }
+        return errno == EWOULDBLOCK
+    }
+
+    public func noticeBeat(nonce: UUID) -> UInt64? {
+        request.claim { () -> UInt64? in
+            guard let data = notice.read(), !data.isEmpty else { return nil }
+            guard let record = readNotice(data) else { _ = notice.empty(); return nil }
+            return record.nonce == nonce && record.state == "asking" ? record.beat : nil
+        } ?? nil
+    }
+
+    @discardableResult public func advanceNoticeBeat(nonce: UUID) -> Bool {
+        request.claim { () -> Bool? in
+            guard !isWithdrawnLocked(nonce), let data = notice.read(), let record = readNotice(data),
+                  record.nonce == nonce, case .asking(let remaining) = record.value,
+                  let beat = record.beat, beat < UInt64.max,
+                  let next = try? JSONEncoder().encode(NoticeRecord(nonce: nonce, remaining: remaining,
+                                                                     beat: beat + 1)) else { return false }
+            return notice.replace(next)
+        } ?? false
+    }
+
+    public func clearNotice(nonce: UUID) {
+        _ = request.claim { () -> Bool? in
+            guard let data = notice.read(), !data.isEmpty else { return true }
+            guard readNotice(data)?.nonce == nonce else { return false }
+            return notice.empty()
+        }
+    }
+}
+
+private final class NoticeFileLease: CaptureTextNoticeLease, @unchecked Sendable {
+    private let lock = NSLock()
+    private var fd: Int32
+    private init(fd: Int32) { self.fd = fd }
+    static func acquire(_ url: URL) -> NoticeFileLease? {
+        let fd = Darwin.open(url.path, O_RDWR | O_CREAT, mode_t(S_IRUSR | S_IWUSR))
+        guard fd >= 0 else { return nil }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { Darwin.close(fd); return nil }
+        return NoticeFileLease(fd: fd)
+    }
+    func end() {
+        let held = lock.withLock { () -> Int32 in let old = fd; fd = -1; return old }
+        if held >= 0 { _ = flock(held, LOCK_UN); Darwin.close(held) }
+    }
+    deinit { end() }
 }

@@ -92,10 +92,11 @@ enum CloudRecognitionAppServices {
     private static let captureRefresher = CaptureCloudAvailabilityRefresher(
         isEnabled: { await preferences.isEnabled() },
         consent: { await preferences.consentRecord() },
+        captureAnswer: { await preferences.captureConsentAnswer() },
         hasKeys: { await keys.hasKeys() },
-        publish: { captureAvailability?.setMayUseCloud($0) })
+        publishState: { captureAvailability?.setState($0) })
 
-    /// Only an advisory Boolean crosses to the helper. Mado checks these inputs again before upload.
+    /// Only an advisory state crosses to the helper. Mado checks these inputs again before upload.
     static func refreshCaptureAvailability() async {
         await captureRefresher.refresh()
     }

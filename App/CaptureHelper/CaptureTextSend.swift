@@ -19,7 +19,8 @@ struct CaptureTextSender: Sendable {
     @MainActor static func live(mado: CaptureMadoLauncher) -> CaptureTextSender {
         let store = FileCaptureTextHandoff.shared()
         let availability = UserDefaultsCaptureCloudAvailability.shared()
-        let client = CaptureCloudTextClient(store: store, mayUseCloud: { availability?.mayUseCloud() == true },
+        let client = CaptureCloudTextClient(store: store,
+            mayUseCloud: { CaptureCloudAvailability.shouldHandoff(availability?.state()) },
             wake: { try await mado.deliverTextRequest() },
             postRequest: { post(CaptureBarIdentity.textRequestNotification) },
             postWithdraw: { post(CaptureBarIdentity.textWithdrawNotification) },
@@ -33,8 +34,9 @@ struct CaptureTextSender: Sendable {
             CFNotificationName(name as CFString), nil, nil, true)
     }
 
-    func recognise(_ png: Data, selectedAt: TimeInterval) async throws -> TextRecognitionResult {
-        switch await client.recognise(png, selectedAt: selectedAt) {
+    func recognise(_ png: Data, selectedAt: TimeInterval,
+                   frontApp: CaptureTableRequest.FrontApp? = nil) async throws -> TextRecognitionResult {
+        switch await client.recognise(png, selectedAt: selectedAt, frontApp: frontApp) {
         case .cloud(let text):
             Self.logger.notice("capture text engine=cloud")
             return TextRecognitionResult(text: text, characterCount: text.count, engine: .cloud, isEmpty: text.isEmpty)

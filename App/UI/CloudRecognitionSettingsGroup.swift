@@ -14,6 +14,9 @@ struct CloudRecognitionSettingsEnvironment {
             if let window {
                 alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
             } else {
+                if alert.window.identifier == CaptureConsentNotice.recognitionSheetIdentifier {
+                    CaptureConsentNotice.shared.dismissCurrent()
+                }
                 answer(alert.runModal() == .alertFirstButtonReturn)
             }
         }
@@ -68,6 +71,7 @@ struct CloudRecognitionSettingsEnvironment {
     /// accessory. The first button agrees.
     static func consentAlert(localize: (String) -> String, openURL: @escaping (URL) -> Void) -> NSAlert {
         let alert = NSAlert()
+        alert.window.identifier = CaptureConsentNotice.recognitionSheetIdentifier
         alert.alertStyle = .informational
         alert.messageText = localize("Use Baidu to recognise text?")
         alert.informativeText = localize("Only the image you ask to recognise, or the area you select with Recognise Text in the Capture Bar, is sent to Baidu after you agree for this service host and choose Recognise Text. Selecting text directly on an image always uses on-device recognition only. Baidu’s terms apply. Baidu text recognition needs a Baidu account with real-name verification; its documentation lists only mainland Chinese ID documents. How long Baidu keeps images and whether its service works outside mainland China are unconfirmed.")
@@ -96,6 +100,10 @@ struct CloudRecognitionSettingsEnvironment {
     private var keysHint: NSTextField!
     private var keysLearn: NSButton!
     private var fallback: NSTextField!
+    private let captureLocal: NSTextField
+    private let captureAllow = NSButton()
+    var onHeightChange: ((CGFloat) -> Void)?
+    private var baseHeight: CGFloat = 0
     /// Test (#1185, state 35 `scroll=ocr`): left of 移除访问密钥 on the saved-keys row, disabled beside 保存到钥匙串 without
     /// keys; the result line (or the no-keys hint) goes under the keychain note.
     private var testButton: NSButton!
@@ -129,6 +137,7 @@ struct CloudRecognitionSettingsEnvironment {
         message = Self.text("")
         testStatus = Self.text("")
         testHint = Self.text("", muted: true)
+        captureLocal = Self.text("")
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 0))
         setAccessibilityIdentifier("settings.capture.ocr")
         build(width: width, labelWidth: labelWidth, valueX: valueX)
@@ -159,7 +168,8 @@ struct CloudRecognitionSettingsEnvironment {
         secretKey.nextKeyView = save
         save.nextKeyView = testButton
         testButton.nextKeyView = remove
-        remove.nextKeyView = after === serviceControl ? nil : after
+        remove.nextKeyView = captureAllow.isHidden ? (after === serviceControl ? nil : after) : captureAllow
+        captureAllow.nextKeyView = after === serviceControl ? nil : after
     }
 
     override func viewDidMoveToWindow() {
@@ -372,6 +382,19 @@ struct CloudRecognitionSettingsEnvironment {
         fallback.setAccessibilityIdentifier("settings.capture.ocr-fallback-hint")
         _ = measured(fallback, top: 0)
         self.fallback = fallback
+        captureLocal.stringValue = localize("Recognise Text in Captures uses on-device recognition only")
+        captureLocal.setAccessibilityIdentifier("settings.capture.ocr-capture-local")
+        captureLocal.isHidden = true
+        addSubview(captureLocal)
+        captureAllow.title = localize("Allow Upload…")
+        captureAllow.bezelStyle = .rounded
+        captureAllow.controlSize = .small
+        captureAllow.font = DesignMetrics.font("uiSmall")
+        captureAllow.target = self
+        captureAllow.action = #selector(allowCaptureUpload(_:))
+        captureAllow.setAccessibilityIdentifier("settings.capture.ocr-capture-allow")
+        captureAllow.isHidden = true
+        addSubview(captureAllow)
         // The group keeps the height of its tallest arrangement (移除密钥 under the key line, a two-line message);
         // the rows themselves move up when those are not shown, so any spare room is below the last note.
         let tallestKeys = max(keysRow.entryBottom, top + 26 + remove.frame.height) + 6
@@ -381,6 +404,7 @@ struct CloudRecognitionSettingsEnvironment {
         }.max()!
         frame.size.height = tallestKeys + max(keysHint.frame.height, 18) + 4 + resultSlot + 4 + 32 + 8
             + fallback.frame.height + 16
+        baseHeight = frame.height
         show(CloudRecognitionSettingsState(isOn: false, hasKeys: false, consent: .notAsked, maskedAPIKey: nil))
     }
 
@@ -432,7 +456,30 @@ struct CloudRecognitionSettingsEnvironment {
             message.frame = NSRect(x: row.valueX, y: top, width: row.valueWidth, height: min(height, 32))
             top = message.frame.maxY + 4
         }
+        if !captureLocal.isHidden {
+            let labelWidth = (captureLocal.stringValue as NSString).size(withAttributes: [.font: captureLocal.font!]).width.rounded(.up) + 4
+            let buttonWidth = captureAllow.intrinsicContentSize.width.rounded(.up) + 6
+            let inline = labelWidth + 8 + buttonWidth <= row.valueWidth
+            if inline {
+                captureLocal.frame = NSRect(x: row.valueX, y: top + 4, width: labelWidth, height: 18)
+                captureAllow.frame = NSRect(x: row.valueX + labelWidth + 8, y: top,
+                                            width: buttonWidth, height: 26)
+                top += 34
+            } else {
+                let height = SettingsHintFit.height(captureLocal, width: row.valueWidth)
+                captureLocal.frame = NSRect(x: row.valueX, y: top, width: row.valueWidth, height: height)
+                captureAllow.frame = NSRect(x: row.valueX, y: top + height + 4,
+                                            width: buttonWidth, height: 26)
+                top += height + 38
+            }
+        }
         fallback.frame.origin.y = top + 4
+        let height = max(baseHeight, fallback.frame.maxY + 16)
+        let delta = height - frame.height
+        if delta != 0 {
+            frame.size.height = height
+            onHeightChange?(delta)
+        }
     }
 
     private func setMessage(_ text: String) {
@@ -460,7 +507,10 @@ struct CloudRecognitionSettingsEnvironment {
             String(format: localize("API Key %1$@ · Secret Key %2$@"), $0, CloudKeyMask.hidden)
         } ?? ""
         self.state = state
+        captureLocal.isHidden = state.captureAnswer != .declined
+        captureAllow.isHidden = state.captureAnswer != .declined
         showTest()
+        connectCloudSwitchToService()
     }
 
     /// The Test button, spinner, result line and hint for the last state read and the running Test.
@@ -637,6 +687,15 @@ struct CloudRecognitionSettingsEnvironment {
         perform { [self] in
             do throws(CloudKeyError) { try await environment.model.removeKeys() }
             catch { setMessage(localize("The access keys could not be removed from the macOS Keychain.")) }
+        }
+    }
+
+    @objc private func allowCaptureUpload(_ sender: NSButton) {
+        let alert = CaptureConsentNotice.alert(localize: localize)
+        alert.buttons[1].title = localize("Cancel")
+        environment.presentConsent(window, alert) { [weak self] agreed in
+            guard let self, agreed else { return }
+            self.perform { [self] in await environment.model.allowCaptureUpload() }
         }
     }
 }

@@ -92,6 +92,7 @@ public struct CaptureCloudTextClient: Sendable {
     private let postWithdraw: @Sendable () -> Void
     private let now: @Sendable () -> Date
     private let continuousTime: @Sendable () -> TimeInterval
+    private let suspendingTime: @Sendable () -> TimeInterval
     private let poll: @Sendable () async -> Void
 
     public init(store: (any CaptureTextHandoffPort)?, mayUseCloud: @escaping @Sendable () -> Bool,
@@ -100,10 +101,12 @@ public struct CaptureCloudTextClient: Sendable {
                 postWithdraw: @escaping @Sendable () -> Void,
                 now: @escaping @Sendable () -> Date,
                 continuousTime: @escaping @Sendable () -> TimeInterval,
+                suspendingTime: @escaping @Sendable () -> TimeInterval = CaptureSuspendingClock.seconds,
                 poll: @escaping @Sendable () async -> Void) {
         self.store = store; self.mayUseCloud = mayUseCloud; self.wake = wake
         self.postRequest = postRequest; self.postWithdraw = postWithdraw
-        self.now = now; self.continuousTime = continuousTime; self.poll = poll
+        self.now = now; self.continuousTime = continuousTime; self.suspendingTime = suspendingTime
+        self.poll = poll
     }
 
     private actor LaunchStatus {
@@ -111,14 +114,15 @@ public struct CaptureCloudTextClient: Sendable {
         func markFailed() { failed = true }
     }
 
-    public func recognise(_ png: Data, selectedAt: TimeInterval) async -> CaptureCloudTextAttempt {
+    public func recognise(_ png: Data, selectedAt: TimeInterval,
+                          frontApp: CaptureTableRequest.FrontApp? = nil) async -> CaptureCloudTextAttempt {
         guard mayUseCloud() else { return .onDevice(nil) }
         guard let store, !png.isEmpty else { return .onDevice(.failure) }
         let current = continuousTime()
         guard selectedAt.isFinite, current.isFinite, current >= selectedAt else { return .onDevice(.timeout) }
         let deadline = selectedAt + CaptureTextHandoff.timeout
         guard current < deadline else { return .onDevice(.timeout) }
-        let request = CaptureTextRequest(createdAt: now(), deadline: deadline, png: png)
+        let request = CaptureTextRequest(createdAt: now(), deadline: deadline, png: png, frontApp: frontApp)
         let withdraw: @Sendable () -> Task<Void, Never> = {
             CaptureTextWithdrawalQueue.shared.enqueue {
                 store.withdraw(request.nonce, now: now())
@@ -149,10 +153,56 @@ public struct CaptureCloudTextClient: Sendable {
                 catch { await launch.markFailed() }
             }
             defer { waking.cancel() }
+            let notice = store as? any CaptureTextNoticePort
+            var activeDeadline = deadline
+            var sawAsking = false
+            var lastBeat: UInt64?
+            var lastProgressAt: TimeInterval?
             while true {
                 if Task.isCancelled { await withdraw().value; return .onDevice(nil) }
                 let time = continuousTime()
-                if !time.isFinite || time < selectedAt || time >= deadline {
+                let progress = await Task.detached(operation: { notice?.noticeState(nonce: request.nonce) }).value
+                switch progress {
+                case .asking:
+                    sawAsking = true
+                    let beat = await Task.detached(operation: { notice?.noticeBeat(nonce: request.nonce) }).value
+                    let awake = suspendingTime()
+                    guard awake.isFinite, awake >= 0 else {
+                        await withdraw().value; return .onDevice(nil)
+                    }
+                    if let previous = lastProgressAt {
+                        guard awake >= previous else {
+                            await withdraw().value; return .onDevice(nil)
+                        }
+                        if let beat, beat != lastBeat {
+                            lastBeat = beat
+                            lastProgressAt = awake
+                        } else if awake - previous >= CaptureTextHandoff.timeout {
+                            await withdraw().value; return .onDevice(nil)
+                        }
+                    } else {
+                        lastBeat = beat
+                        lastProgressAt = awake
+                    }
+                    let alive = await Task.detached(operation: { notice?.noticeOwnerAlive() == true }).value
+                    if !alive {
+                        let latest = await Task.detached(operation: { notice?.noticeState(nonce: request.nonce) }).value
+                        if case .resumed = latest { continue }
+                        await withdraw().value
+                        return .onDevice(nil)
+                    }
+                    await poll()
+                    continue
+                case .resumed(let createdAt, let newDeadline):
+                    guard CaptureTextHandoff.isCurrent(createdAt: createdAt, deadline: newDeadline,
+                                                       now: now(), continuousTime: time) else {
+                        await withdraw().value; return .onDevice(.timeout)
+                    }
+                    activeDeadline = newDeadline
+                case nil:
+                    if sawAsking { await withdraw().value; return .onDevice(nil) }
+                }
+                if !time.isFinite || time < selectedAt || time >= activeDeadline {
                     await withdraw().value; return .onDevice(.timeout)
                 }
                 let reply = await Task.detached(operation: {
@@ -160,7 +210,7 @@ public struct CaptureCloudTextClient: Sendable {
                 }).value
                 if Task.isCancelled { await withdraw().value; return .onDevice(nil) }
                 let afterTake = continuousTime()
-                if !afterTake.isFinite || afterTake < selectedAt || afterTake >= deadline {
+                if !afterTake.isFinite || afterTake < selectedAt || afterTake >= activeDeadline {
                     await withdraw().value; return .onDevice(.timeout)
                 }
                 if let reply {
@@ -172,7 +222,7 @@ public struct CaptureCloudTextClient: Sendable {
                 }
                 if await launch.failed {
                     if Task.isCancelled { await withdraw().value; return .onDevice(nil) }
-                    if continuousTime() >= deadline { await withdraw().value; return .onDevice(.timeout) }
+                    if continuousTime() >= activeDeadline { await withdraw().value; return .onDevice(.timeout) }
                     await withdraw().value; return .onDevice(.failure)
                 }
                 await poll()

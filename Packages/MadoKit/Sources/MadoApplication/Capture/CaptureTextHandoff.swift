@@ -6,13 +6,15 @@ public struct CaptureTextRequest: Equatable, Sendable {
     public let createdAt: Date
     public let deadline: TimeInterval
     public let png: Data
+    public let frontApp: CaptureTableRequest.FrontApp?
 
     public init(nonce: UUID = UUID(), createdAt: Date, deadline: TimeInterval,
-                png: Data) {
+                png: Data, frontApp: CaptureTableRequest.FrontApp? = nil) {
         self.nonce = nonce
         self.createdAt = createdAt
         self.deadline = deadline
         self.png = png
+        self.frontApp = frontApp
     }
 }
 
@@ -50,6 +52,41 @@ public enum CaptureTextHandoff {
         return age >= 0 && age <= freshness && deadline.isFinite && continuousTime.isFinite
             && continuousTime >= 0 && deadline > continuousTime && deadline - continuousTime <= timeout
     }
+}
+
+/// The helper's local clock for notice liveness. Suspended time does not advance it.
+public enum CaptureSuspendingClock {
+    private static let clock = SuspendingClock()
+    private static let start = clock.now
+    public static func seconds() -> TimeInterval {
+        let elapsed = start.duration(to: clock.now).components
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1_000_000_000_000_000_000
+    }
+}
+
+/// No image or recognised text is stored with a paused notice.
+public enum CaptureTextNoticeState: Equatable, Sendable {
+    case asking(remaining: TimeInterval)
+    case resumed(createdAt: Date, deadline: TimeInterval)
+}
+
+public protocol CaptureTextNoticeLease: Sendable {
+    func end()
+}
+
+public protocol CaptureTextNoticePort: Sendable {
+    func beginAsking(nonce: UUID, remaining: TimeInterval) -> (any CaptureTextNoticeLease)?
+    func noticeState(nonce: UUID) -> CaptureTextNoticeState?
+    func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool
+    func noticeOwnerAlive() -> Bool
+    func noticeBeat(nonce: UUID) -> UInt64?
+    @discardableResult func advanceNoticeBeat(nonce: UUID) -> Bool
+    func clearNotice(nonce: UUID)
+}
+
+public extension CaptureTextNoticePort {
+    func noticeBeat(nonce: UUID) -> UInt64? { nil }
+    @discardableResult func advanceNoticeBeat(nonce: UUID) -> Bool { false }
 }
 
 /// A one-shot signal that an app launch serves a Capture in the background, independent of request locks.

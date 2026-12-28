@@ -38,7 +38,7 @@ func issue218EveryButtonTitleFitsActualControlInBothLanguages(_ locale: String) 
     }
     let test = "issue218EveryButtonTitleFitsActualControlInBothLanguages-\(locale)"
     func inspect(_ view: NSView) {
-        if let button = view as? NSButton, !button.title.isEmpty {
+        if let button = view as? NSButton, !button.title.isEmpty, !button.isHiddenOrHasHiddenAncestor {
             let original = button.title
             let value = translated(original)
             button.title = value
@@ -52,7 +52,7 @@ func issue218EveryButtonTitleFitsActualControlInBothLanguages(_ locale: String) 
                 #expect(!button.frame.intersects(sibling.frame), "Button overlaps sibling: \(original)")
             }
         }
-        if let field = view as? NSTextField, !field.stringValue.isEmpty {
+        if let field = view as? NSTextField, !field.stringValue.isEmpty, !field.isHiddenOrHasHiddenAncestor {
             let value = translated(field.stringValue)
             expectLayoutFits(layoutLabelMeasure(value, font: field.font ?? NSFont.systemFont(ofSize: 13),
                                                 frame: field.bounds.size),

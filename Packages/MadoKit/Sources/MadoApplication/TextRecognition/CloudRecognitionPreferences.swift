@@ -1,5 +1,10 @@
 import Foundation
 
+/// The separate answer to uploading a Capture selection. Older viewer consent has no Capture answer.
+public enum CaptureConsentAnswer: String, Sendable, Equatable {
+    case notAsked, included, declined
+}
+
 /// The user's answer to the Cloud Recognition consent dialog, and when they gave it (ADR-0019, grilling 1.2).
 public struct CloudRecognitionConsentRecord: Equatable, Sendable {
     public let granted: Bool
@@ -17,6 +22,23 @@ public protocol CloudRecognitionPreferencePort: Sendable {
     func setEnabled(_ enabled: Bool) async
     func consentRecord() async -> CloudRecognitionConsentRecord?
     func setConsentRecord(_ record: CloudRecognitionConsentRecord) async
+    func captureConsentAnswer() async -> CaptureConsentAnswer
+    func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer) async
+    func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer, ownedBy owner: UUID) async
+    func restoreCaptureConsentAnswer(ifOwnedBy owner: UUID) async -> Bool
+}
+
+public extension CloudRecognitionPreferencePort {
+    func captureConsentAnswer() async -> CaptureConsentAnswer {
+        await consentRecord()?.includesCaptures == true ? .included : .notAsked
+    }
+    func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer) async {}
+    func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer, ownedBy owner: UUID) async {
+        await setCaptureConsentAnswer(answer)
+    }
+    func restoreCaptureConsentAnswer(ifOwnedBy owner: UUID) async -> Bool {
+        false
+    }
 }
 
 extension CloudRecognitionConsent: Equatable {
@@ -37,6 +59,7 @@ public struct CloudRecognitionSettingsState: Equatable, Sendable {
     public let isOn: Bool
     public let hasKeys: Bool
     public let consent: CloudRecognitionConsent
+    public let captureAnswer: CaptureConsentAnswer
     public let maskedAPIKey: String?
     /// The last Test's status (#1185); nil when none ran since the last change, or it was cancelled.
     public let test: CloudRecognitionTestStatus?
@@ -44,7 +67,13 @@ public struct CloudRecognitionSettingsState: Equatable, Sendable {
     public var canTest: Bool { hasKeys }
     public init(isOn: Bool, hasKeys: Bool, consent: CloudRecognitionConsent, maskedAPIKey: String?,
                 test: CloudRecognitionTestStatus? = nil) {
+        self.init(isOn: isOn, hasKeys: hasKeys, consent: consent, maskedAPIKey: maskedAPIKey,
+                  captureAnswer: .notAsked, test: test)
+    }
+    public init(isOn: Bool, hasKeys: Bool, consent: CloudRecognitionConsent, maskedAPIKey: String?,
+                captureAnswer: CaptureConsentAnswer, test: CloudRecognitionTestStatus? = nil) {
         self.isOn = isOn; self.hasKeys = hasKeys; self.consent = consent; self.maskedAPIKey = maskedAPIKey
+        self.captureAnswer = captureAnswer
         self.test = test
     }
 }
@@ -92,9 +121,11 @@ public actor CloudRecognitionSettingsModel {
         let credentials = await keys.credentials()
         let consent = CloudRecognitionConsent(await preferences.consentRecord())
         let enabled = await preferences.isEnabled()
+        let captureAnswer = await preferences.captureConsentAnswer()
         return CloudRecognitionSettingsState(isOn: enabled && credentials != nil && consent == .granted,
                                              hasKeys: credentials != nil, consent: consent,
                                              maskedAPIKey: credentials.map { CloudKeyMask.masked($0.apiKey) },
+                                             captureAnswer: captureAnswer,
                                              test: testStatus)
     }
 
@@ -140,6 +171,12 @@ public actor CloudRecognitionSettingsModel {
 
     /// Settings closed: a running Test reports nothing and the last result is gone.
     public func cancelTest() { invalidateTest() }
+
+    public func allowCaptureUpload() async {
+        invalidateTest()
+        await preferences.setCaptureConsentAnswer(.included)
+        await didChange()
+    }
 
     public func requestEnable() async -> CloudRecognitionEnableResult {
         invalidateTest()

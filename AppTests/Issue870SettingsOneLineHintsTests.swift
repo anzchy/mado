@@ -256,6 +256,14 @@ func issue870RemovedDetailLivesOnTheLinkedHelpPages() throws {
     }
 }
 
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1253Fix1HelpDistinguishesHostConsentFromCaptureNotice() throws {
+    let site = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("site/cloud-recognition.html")
+    let cloud = try String(contentsOf: site, encoding: .utf8)
+    #expect(cloud.contains("截图「识别文字」的额外告知写明接收方是百度") &&
+            cloud.contains("The extra Capture notice names Baidu as the recipient"))
+}
+
 /// AC 3: the consent dialog, where the user decides, still carries ADR-019's Baidu disclosure and terms link.
 @MainActor @Test(.timeLimit(.minutes(3)), arguments: ["zh-Hans", "en"])
 func issue870ConsentDialogStillCarriesTheBaiduDisclosure(_ locale: String) throws {

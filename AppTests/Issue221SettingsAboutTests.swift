@@ -51,7 +51,7 @@ private struct Issue221AboutViews {
     let icon = try #require(pane.subviews.compactMap { $0 as? NSImageView }.first)
     let name = try #require(fields.first { $0.stringValue == "Mado" })
     let version = try #require(fields.first { $0.stringValue.hasPrefix(localized("Version") + " ") })
-    let privacyKey = "A macOS image viewer for files on your disk. Mado collects no data. Images stay on your Mac. The only exception is Cloud Recognition, which is off until you turn it on with your own service key and agree; it then sends only the image you ask to recognise (text or table) to the service you chose. The sandbox reads only folders you choose."
+    let privacyKey = "A macOS image viewer for files on your disk. Mado collects no data. Images stay on your Mac. The only exception is Cloud Recognition, which is off until you turn it on with your own service key and agree; it then sends only the viewer image you ask to recognise (text or table), or the area you select with Recognise Text in the Capture Bar, to the service you chose. Before a Capture selection is uploaded for the first time, Mado asks once more. The sandbox reads only folders you choose."
     let privacy = try #require(fields.first { $0.stringValue == localized(privacyKey) })
     let licenceKey = "Mado is released under the MIT License.\nThird party: Sparkle (MIT) · Welcome sample images from Unsplash (Unsplash License)."
     let licences = try #require(fields.first { $0.stringValue == localized(licenceKey) })
@@ -177,7 +177,7 @@ private func issue221CatalogValue(_ key: String, _ language: String) throws -> S
 }
 
 @MainActor @Test(.timeLimit(.minutes(3))) func issue221LocalizedAboutControlsFitPaneInEnglishChineseLightAndDark() throws {
-    let privacyKey = "A macOS image viewer for files on your disk. Mado collects no data. Images stay on your Mac. The only exception is Cloud Recognition, which is off until you turn it on with your own service key and agree; it then sends only the image you ask to recognise (text or table) to the service you chose. The sandbox reads only folders you choose."
+    let privacyKey = "A macOS image viewer for files on your disk. Mado collects no data. Images stay on your Mac. The only exception is Cloud Recognition, which is off until you turn it on with your own service key and agree; it then sends only the viewer image you ask to recognise (text or table), or the area you select with Recognise Text in the Capture Bar, to the service you chose. Before a Capture selection is uploaded for the first time, Mado asks once more. The sandbox reads only folders you choose."
     let licenceKey = "Mado is released under the MIT License.\nThird party: Sparkle (MIT) · Welcome sample images from Unsplash (Unsplash License)."
     for language in ["en", "zh-Hans"] {
         let localized: (String) -> String = { key in
@@ -247,10 +247,10 @@ private func issue221CatalogValue(_ key: String, _ language: String) throws -> S
 // #849 (owner 2026-11-23, 「图片留在本机，云识别是例外」; ADR-019): the About privacy text names Cloud Recognition as the one
 // exception. The catalog holds the decided wording verbatim, and the old "uploads no images" key is gone.
 @MainActor @Test(.timeLimit(.minutes(3))) func issue849AboutPrivacyTextNamesTheCloudRecognitionException() throws {
-    let key = "A macOS image viewer for files on your disk. Mado collects no data. Images stay on your Mac. The only exception is Cloud Recognition, which is off until you turn it on with your own service key and agree; it then sends only the image you ask to recognise (text or table) to the service you chose. The sandbox reads only folders you choose."
+    let key = "A macOS image viewer for files on your disk. Mado collects no data. Images stay on your Mac. The only exception is Cloud Recognition, which is off until you turn it on with your own service key and agree; it then sends only the viewer image you ask to recognise (text or table), or the area you select with Recognise Text in the Capture Bar, to the service you chose. Before a Capture selection is uploaded for the first time, Mado asks once more. The sandbox reads only folders you choose."
     #expect(try issue221CatalogValue(key, "en") == key)
     #expect(try issue221CatalogValue(key, "zh-Hans")
-            == "一个直接浏览磁盘上图片的 macOS 看图应用。Mado 不收集数据，图片留在本机；唯一例外是云识别：需你主动开启、使用自己的服务密钥并同意，才会把你要识别的那张图片（文字或表格）发送给你选择的服务。沙盒开启，只读取你选择的文件夹。")
+            == "一个直接浏览磁盘上图片的 macOS 看图应用。Mado 不收集数据，图片留在本机；唯一例外是云识别：需你主动开启、使用自己的服务密钥并同意，才会把你在查看器要求识别的图片（文字或表格），或在截图工具条用「识别文字」框选的区域，发送给你选择的服务。第一次上传截图选区前，Mado 会再告知一次。沙盒开启，只读取你选择的文件夹。")
     let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("App/Resources/Localizable.xcstrings")
     let catalog = try String(contentsOf: file, encoding: .utf8)
@@ -266,7 +266,7 @@ private func issue221CatalogValue(_ key: String, _ language: String) throws -> S
 // cell (which wraps inside its own horizontal inset), not by the formula that sizes the box. The decided English text
 // needs more than the old fixed 54 pt, so a box left at 54 pt fails here.
 @MainActor @Test(.timeLimit(.minutes(3))) func issue849PrivacyBoxHoldsItsTextAsTheCellLaysItOut() throws {
-    let privacyKey = "A macOS image viewer for files on your disk. Mado collects no data. Images stay on your Mac. The only exception is Cloud Recognition, which is off until you turn it on with your own service key and agree; it then sends only the image you ask to recognise (text or table) to the service you chose. The sandbox reads only folders you choose."
+    let privacyKey = "A macOS image viewer for files on your disk. Mado collects no data. Images stay on your Mac. The only exception is Cloud Recognition, which is off until you turn it on with your own service key and agree; it then sends only the viewer image you ask to recognise (text or table), or the area you select with Recognise Text in the Capture Bar, to the service you chose. Before a Capture selection is uploaded for the first time, Mado asks once more. The sandbox reads only folders you choose."
     for language in ["en", "zh-Hans"] {
         let localized: (String) -> String = { key in (try? issue221CatalogValue(key, language)) ?? key }
         let panel = issue221Panel(localized: localized)
@@ -287,5 +287,15 @@ private func issue221CatalogValue(_ key: String, _ language: String) throws -> S
                     "\(language) \(appearance.rawValue): cell needs \(needed) pt, box is \(views.privacy.frame.height) pt")
             #expect(views.privacy.frame.minY >= views.links[0].frame.maxY, "\(language): links stay below the text")
         }
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1253AboutNamesCaptureSelectionsInBothLanguages() throws {
+    for language in ["en", "zh-Hans"] {
+        let localized: (String) -> String = { key in (try? issue221CatalogValue(key, language)) ?? key }
+        let panel = issue221Panel(localized: localized)
+        defer { panel.window.close() }
+        let views = try issue221AboutViews(in: panel, localized: localized)
+        #expect(views.privacy.stringValue.contains(language == "en" ? "Capture Bar" : "截图工具条"))
     }
 }

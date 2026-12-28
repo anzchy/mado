@@ -49,7 +49,7 @@ import MadoMacUI
     let root = try #require(panel.window.contentView)
     let content = try #require(settingsControl("settings.content", in: root))
     func inspect(_ view: NSView) {
-        if let field = view as? NSTextField, !field.stringValue.isEmpty {
+        if let field = view as? NSTextField, !field.stringValue.isEmpty, !field.isHiddenOrHasHiddenAncestor {
             let height = field.attributedStringValue.boundingRect(
                 with: NSSize(width: field.frame.width, height: 1000),
                 options: [.usesLineFragmentOrigin, .usesFontLeading]).height
