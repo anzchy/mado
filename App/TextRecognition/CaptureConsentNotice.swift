@@ -2,6 +2,7 @@ import AppKit
 import MadoApplication
 
 @MainActor final class CaptureConsentNotice {
+    static func choice(for response: NSApplication.ModalResponse) -> CaptureConsentChoice { .dismiss }
     static func alert(localize: (String) -> String) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .informational
