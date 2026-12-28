@@ -47,4 +47,12 @@ public final class UserDefaultsCloudRecognitionPreferences: CloudRecognitionPref
     public func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer) async {
         defaults.set(answer.rawValue, forKey: Self.captureAnswerKey)
     }
+
+    public func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer, ownedBy owner: UUID) async {
+        fatalError("Stub-For: i1253-FIX1-WI-3")
+    }
+
+    public func restoreCaptureConsentAnswer(ifOwnedBy owner: UUID) async -> Bool {
+        fatalError("Stub-For: i1253-FIX1-WI-3")
+    }
 }

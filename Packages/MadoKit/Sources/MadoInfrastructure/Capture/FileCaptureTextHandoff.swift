@@ -303,6 +303,12 @@ extension FileCaptureTextHandoff: CaptureTextNoticePort {
         return errno == EWOULDBLOCK
     }
 
+    public func noticeBeat(nonce: UUID) -> UInt64? { fatalError("Stub-For: i1253-FIX1-WI-2") }
+
+    @discardableResult public func advanceNoticeBeat(nonce: UUID) -> Bool {
+        fatalError("Stub-For: i1253-FIX1-WI-2")
+    }
+
     public func clearNotice(nonce: UUID) {
         _ = request.claim { () -> Bool? in
             guard let data = notice.read(), !data.isEmpty else { return true }

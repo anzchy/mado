@@ -69,7 +69,14 @@ public protocol CaptureTextNoticePort: Sendable {
     func noticeState(nonce: UUID) -> CaptureTextNoticeState?
     func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool
     func noticeOwnerAlive() -> Bool
+    func noticeBeat(nonce: UUID) -> UInt64?
+    @discardableResult func advanceNoticeBeat(nonce: UUID) -> Bool
     func clearNotice(nonce: UUID)
+}
+
+public extension CaptureTextNoticePort {
+    func noticeBeat(nonce: UUID) -> UInt64? { nil }
+    @discardableResult func advanceNoticeBeat(nonce: UUID) -> Bool { false }
 }
 
 /// A one-shot signal that an app launch serves a Capture in the background, independent of request locks.

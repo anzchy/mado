@@ -31,6 +31,12 @@ public extension CloudRecognitionPreferencePort {
         await consentRecord()?.includesCaptures == true ? .included : .notAsked
     }
     func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer) async {}
+    func setCaptureConsentAnswer(_ answer: CaptureConsentAnswer, ownedBy owner: UUID) async {
+        await setCaptureConsentAnswer(answer)
+    }
+    func restoreCaptureConsentAnswer(ifOwnedBy owner: UUID) async -> Bool {
+        false
+    }
 }
 
 extension CloudRecognitionConsent: Equatable {
