@@ -91,6 +91,17 @@ public extension OnDeviceTextRecognitionProviding {
 
 public protocol CloudTextRecognitionProviding: Sendable {
     func recognise(_ image: Data, credentials: CloudCredentials) async throws(TextRecognitionError) -> String
+    /// Capture calls this after the token wait and immediately before handing the image to the OCR transport.
+    func recogniseCapture(_ image: Data, credentials: CloudCredentials,
+                          beforeUpload: @escaping @Sendable () async -> Bool) async throws(TextRecognitionError) -> String?
+}
+
+public extension CloudTextRecognitionProviding {
+    func recogniseCapture(_ image: Data, credentials: CloudCredentials,
+                          beforeUpload: @escaping @Sendable () async -> Bool) async throws(TextRecognitionError) -> String? {
+        guard await beforeUpload() else { return nil }
+        return try await recognise(image, credentials: credentials)
+    }
 }
 
 public struct TextRecognitionService: Sendable {
@@ -133,13 +144,7 @@ public struct TextRecognitionService: Sendable {
                     return TextRecognitionResult(text: text, characterCount: text.count, engine: .cloud, isEmpty: text.isEmpty)
                 } catch {
                     if Task.isCancelled || error == .cancelled { throw TextRecognitionError.cancelled }
-                    let reason: CloudFallbackReason = switch error {
-                    case .cloudAuth: .auth
-                    case .cloudQuota: .quota
-                    case .cloudOffline: .offline
-                    case .cloudTimeout: .timeout
-                    default: .failure
-                    }
+                    let reason = CloudFallbackReason.from(error: error)
                     let text = try await onDevice.recognise(image)
                     if Task.isCancelled { throw TextRecognitionError.cancelled }
                     report?(.fallback(reason, error))

@@ -198,7 +198,12 @@ func issue684OutputPolicyFourCombinations(save: Bool, copy: Bool) async throws {
         for name in try FileManager.default.contentsOfDirectory(atPath: directory.path) where name.hasSuffix(".swift") {
             let text = try String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)
             #expect(!text.contains("removeItem"), "\(folder)/\(name)")
-            #expect(!text.contains("unlink("), "\(folder)/\(name)")
+            #expect(!text.contains("unlink(") || (name == "LockedCaptureFile.swift"
+                && text.components(separatedBy: "unlink(").count == 3
+                && text.contains("unlink(temporary.path)")
+                && text.contains("unlink(url.path)")
+                && text.contains("lstat(url.path")
+                && text.contains("mode_t(S_IFREG)")), "\(folder)/\(name)")
             scanned += 1
         }
     }

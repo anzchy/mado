@@ -37,6 +37,7 @@ import MadoMacUI
     private var bar: CaptureBarView?
     private var folderPanel: NSOpenPanel?
     private var recordingGeneration = 0
+    private var terminationPending = false
     /// The app the user was in when the capture started (#973 fix2 r1, #977 fix1), named in every table request. It
     /// follows activations from launch, so a Capture started with the helper in front names that app.
     private let frontNote = CaptureFrontAppNote()
@@ -57,6 +58,7 @@ import MadoMacUI
     private let instanceLock = FlockCaptureHelperInstanceLock.appGroup()
     /// The Mado that embeds this helper (#686).
     private let mado = CaptureMadoLauncher()
+    private lazy var textSender = CaptureTextSender.live(mado: mado)
     /// 截图并识别表格's requests to Mado (#878); its store is nil without the App Group container.
     private lazy var tableSender: CaptureTableSender = {
         let sender = CaptureTableSender(store: FileCaptureTableHandoff.shared(),
@@ -102,6 +104,17 @@ import MadoMacUI
         textPresenter.dismiss()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !terminationPending else { return .terminateLater }
+        terminationPending = true
+        textPresenter.dismiss()
+        Task {
+            await CaptureTextQuitDrain.wait(atMost: 2, queue: .shared)
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     /// The shared switch as this launch finds it.
     private static func barEnabled() -> Bool {
         UserDefaults(suiteName: CaptureBarIdentity.appGroupID)?.bool(forKey: CaptureBarIdentity.enabledKey) == true
@@ -109,6 +122,10 @@ import MadoMacUI
 
     /// Only after `CaptureHelperStartup.launch` found the switch on.
     private func start() {
+        CaptureTextSender.clearOnHelperLaunch()
+        textPresenter.cloudRecognise = { [textSender] png, selectedAt in
+            try await textSender.recognise(png, selectedAt: selectedAt)
+        }
         let bar = CaptureBarView(captureAction: { [weak self] in self?.capture() },
                                  regionAction: { [weak self] in self?.startSelection(.region) },
                                  windowAction: { [weak self] in self?.startSelection(.window) },
@@ -502,7 +519,8 @@ import MadoMacUI
             Task { [weak self] in
                 guard let self else { return }
                 _ = try? await textPresenter.recognise(ticket: ticket, read: { region },
-                                                       willPresent: { [statusPanel] in statusPanel?.orderOut(nil) })
+                                                       willPresent: { [statusPanel] in statusPanel?.orderOut(nil) },
+                                                       useCloud: false)
             }
         }
     }

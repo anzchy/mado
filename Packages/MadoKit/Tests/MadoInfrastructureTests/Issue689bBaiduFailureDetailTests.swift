@@ -59,6 +59,17 @@ private func run(_ replies: [Result<HTTPResponse, any Error>], credentials: Clou
     }
 }
 
+@Test(.timeLimit(.minutes(2))) func issue1252Fix1CaptureTokenErrorReportsOnlyClass() async throws {
+    let details = Details()
+    let provider = BaiduTextRecognitionProvider(transport: Replies([reply(#"{"error":"invalid_client"}"#, status: 401)]),
+                                                onFailure: { details.add($0) })
+    await #expect(throws: TextRecognitionError.cloudAuth) {
+        _ = try await provider.recogniseCapture(try pngImage(), credentials: pair, beforeUpload: { true })
+    }
+    #expect(details.all.count == 1)
+    #expect(details.all[0].stage == .token)
+}
+
 /// The hostile server text: image-like text, the raw key, its form-encoded variant, the secret, the token, quotes,
 /// a newline and length.
 private let hostile = "图像文字识别 a+bAKD2 a%2BbAKD2 SKD2\"q TOKEN-abc-123 \"quoted\"\nsecond line "

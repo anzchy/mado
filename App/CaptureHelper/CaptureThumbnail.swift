@@ -194,13 +194,15 @@ struct FileManagerCaptureTrash: CaptureTrashPort {
 /// Opens a Capture in the Mado that embeds this helper (#686). Mado is the app enclosing the helper's
 /// `Contents/Library/LoginItems` bundle, never looked up by bundle id (which could pick another installed copy).
 /// Opening the file through Launch Services gives Mado a File Grant for it; Mado needs no new entitlement.
-struct CaptureMadoLauncher: CaptureOpenPort {
-    enum Failure: Error, Equatable { case madoNotFound }
+struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
+    enum Failure: Error, Equatable { case madoNotFound, launchMarkUnavailable }
     let mado: URL?
     private let openFile: @Sendable (URL, URL) async throws -> Void
     private let openApp: @Sendable (URL) async throws -> Void
     /// Launches Mado without bringing it forward, for a table hand-off (#878 fix1 WI-3).
     private let openInBackground: @Sendable (URL) async throws -> Void
+    private let openTextInBackground: @Sendable (URL) async throws -> Void
+    private let textLaunchMark: (any CaptureBackgroundLaunchMarkPort)?
     /// Whether this Mado is running now.
     private let isRunning: @Sendable (URL) -> Bool
     private let log: @Sendable (String) -> Void
@@ -217,6 +219,12 @@ struct CaptureMadoLauncher: CaptureOpenPort {
              _ = try await NSWorkspace.shared.openApplication(at: app,
                                                               configuration: CaptureMadoLauncher.backgroundConfiguration())
          },
+         openTextInBackground: @escaping @Sendable (URL) async throws -> Void = { app in
+             _ = try await NSWorkspace.shared.openApplication(at: app,
+                                                              configuration: CaptureMadoLauncher.textBackgroundConfiguration())
+         },
+         textLaunchMark: (any CaptureBackgroundLaunchMarkPort)? = FileCaptureBackgroundLaunchMark.shared(
+            container: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID)),
          isRunning: @escaping @Sendable (URL) -> Bool = { app in
              NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == app.standardizedFileURL }
          },
@@ -225,6 +233,8 @@ struct CaptureMadoLauncher: CaptureOpenPort {
         self.openFile = openFile
         self.openApp = openApp
         self.openInBackground = openInBackground
+        self.openTextInBackground = openTextInBackground
+        self.textLaunchMark = textLaunchMark
         self.isRunning = isRunning
         self.log = log
     }
@@ -245,6 +255,12 @@ struct CaptureMadoLauncher: CaptureOpenPort {
         return configuration
     }
 
+    static func textBackgroundConfiguration() -> NSWorkspace.OpenConfiguration {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        return configuration
+    }
+
     /// Gets Mado to take a table request the helper has written and announced. A Mado that is not running is
     /// launched in the background with the hand-off argument: no viewer, no activation until it has a sheet to show
     /// (#878 fix1 WI-3; an `image` request from the thumbnail or the text panel can be the first contact, #879 fix1
@@ -256,6 +272,17 @@ struct CaptureMadoLauncher: CaptureOpenPort {
         try await logged("table") {
             guard let mado else { throw Failure.madoNotFound }
             if !isRunning(mado) { try await openInBackground(mado) }
+        }
+    }
+
+    func deliverTextRequest() async throws {
+        try await logged("text") {
+            guard let mado else { throw Failure.madoNotFound }
+            if !isRunning(mado) {
+                guard textLaunchMark?.write(now: Date()) == true else { throw Failure.launchMarkUnavailable }
+                do { try await openTextInBackground(mado) }
+                catch { textLaunchMark?.clear(); throw error }
+            }
         }
     }
 

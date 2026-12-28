@@ -38,7 +38,19 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
     public func recognise(_ image: Data, credentials: CloudCredentials) async throws(TextRecognitionError) -> String {
         let upload = try Self.preparedImage(image)
         do throws(Failure) {
-            return try await recognise(upload: upload, credentials: credentials)
+            guard let text = try await recognise(upload: upload, credentials: credentials) else { throw Failure(.cancelled) }
+            return text
+        } catch {
+            if let detail = error.detail { onFailure?(detail) }
+            throw error.error
+        }
+    }
+
+    public func recogniseCapture(_ image: Data, credentials: CloudCredentials,
+                                 beforeUpload: @escaping @Sendable () async -> Bool) async throws(TextRecognitionError) -> String? {
+        let upload = try Self.preparedImage(image)
+        do throws(Failure) {
+            return try await recognise(upload: upload, credentials: credentials, beforeUpload: beforeUpload)
         } catch {
             if let detail = error.detail { onFailure?(detail) }
             throw error.error
@@ -92,8 +104,11 @@ public actor BaiduTextRecognitionProvider: CloudTextRecognitionProviding, BaiduR
         }
     }
 
-    private func recognise(upload: Data, credentials: CloudCredentials) async throws(Failure) -> String {
+    private func recognise(upload: Data, credentials: CloudCredentials,
+                           beforeUpload: (@Sendable () async -> Bool)? = nil) async throws(Failure) -> String? {
         let accessToken = try await accessToken(for: credentials)
+        if Task.isCancelled { throw Failure(.cancelled) }
+        if let beforeUpload, !(await beforeUpload()) { return nil }
         if Task.isCancelled { throw Failure(.cancelled) }
         let response = try await send(Self.recognitionRequest(upload: upload, accessToken: accessToken))
         if Task.isCancelled { throw Failure(.cancelled) }

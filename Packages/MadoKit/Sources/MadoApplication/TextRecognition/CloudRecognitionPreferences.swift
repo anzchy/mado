@@ -4,7 +4,11 @@ import Foundation
 public struct CloudRecognitionConsentRecord: Equatable, Sendable {
     public let granted: Bool
     public let date: Date
-    public init(granted: Bool, date: Date) { self.granted = granted; self.date = date }
+    /// Missing in records written before Captures were disclosed; defaults to false.
+    public let includesCaptures: Bool
+    public init(granted: Bool, date: Date, includesCaptures: Bool = false) {
+        self.granted = granted; self.date = date; self.includesCaptures = includesCaptures
+    }
 }
 
 /// The global switch and the consent answer. Never the keys: those are in the keychain only.
@@ -54,6 +58,7 @@ public actor CloudRecognitionSettingsModel {
     private let keys: BaiduCloudCredentialStore
     private let now: @Sendable () -> Date
     private let testRunner: (any BaiduRecognitionTestRunning)?
+    private let didChange: @Sendable () async -> Void
 
     /// The last Test's status, and a counter that every key, switch or consent change (and closing Settings) moves
     /// on, so a Test still in flight cannot report on settings that are no longer there.
@@ -65,11 +70,13 @@ public actor CloudRecognitionSettingsModel {
 
     /// Without a test runner (fixtures built before #1185), Test sends nothing and reports 「测试未通过」.
     public init(preferences: any CloudRecognitionPreferencePort, keys: BaiduCloudCredentialStore,
-                testRunner: (any BaiduRecognitionTestRunning)? = nil, now: @escaping @Sendable () -> Date = Date.init) {
+                testRunner: (any BaiduRecognitionTestRunning)? = nil, now: @escaping @Sendable () -> Date = Date.init,
+                didChange: @escaping @Sendable () async -> Void = {}) {
         self.preferences = preferences
         self.keys = keys
         self.testRunner = testRunner
         self.now = now
+        self.didChange = didChange
     }
 
     /// Every change invalidates before it starts and again when it ends: a Test started in between read settings
@@ -139,10 +146,12 @@ public actor CloudRecognitionSettingsModel {
         defer { invalidateTest() }
         guard await keys.hasKeys() else {
             await preferences.setEnabled(false)
+            await didChange()
             return .needsKeys
         }
         guard CloudRecognitionConsent(await preferences.consentRecord()) == .granted else { return .needsConsent }
         await preferences.setEnabled(true)
+        await didChange()
         return .enabled
     }
 
@@ -150,14 +159,17 @@ public actor CloudRecognitionSettingsModel {
     public func answerConsent(granted: Bool) async -> CloudRecognitionEnableResult {
         invalidateTest()
         defer { invalidateTest() }
-        await preferences.setConsentRecord(CloudRecognitionConsentRecord(granted: granted, date: now()))
-        return granted ? await requestEnable() : .needsConsent
+        await preferences.setConsentRecord(CloudRecognitionConsentRecord(granted: granted, date: now(), includesCaptures: granted))
+        if granted { return await requestEnable() }
+        await didChange()
+        return .needsConsent
     }
 
     public func disable() async {
         invalidateTest()
         defer { invalidateTest() }
         await preferences.setEnabled(false)
+        await didChange()
     }
 
     public func saveKeys(apiKey: String, secretKey: String) async throws(CloudKeyError) {
@@ -165,6 +177,7 @@ public actor CloudRecognitionSettingsModel {
         // A Test started while the keychain was written read the old pair.
         defer { invalidateTest() }
         try await keys.save(CloudCredentials(apiKey: apiKey, secretKey: secretKey))
+        await didChange()
     }
 
     /// Turns the switch off first, so a failed keychain removal still stops cloud use.
@@ -172,7 +185,9 @@ public actor CloudRecognitionSettingsModel {
         invalidateTest()
         defer { invalidateTest() }
         await preferences.setEnabled(false)
+        await didChange()
         try await keys.remove()
+        await didChange()
     }
 }
 

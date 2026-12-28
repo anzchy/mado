@@ -110,13 +110,16 @@ import MadoInfrastructure
         host.makeKeyAndOrderFront(nil)
         let activates = hostActivatesMado(frontmost: FrontApps.frontmost().map(FrontApps.role))
         FrontApps.logLine("capture host shown activates=\(activates)")
-        if activates { NSApp.activate() }
+        if activates { CaptureOwnActivation.note(); NSApp.activate() }
     }
     /// Brings Mado forward when the capture path's result panel appears (#967 fix1), so the panel is in front and
     /// takes the keyboard. The helper no longer activates a running Mado, and the cooperative `activate()` is
     /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined
     /// consent or a dismissed failure never comes here. Tests record it.
-    var activateForResult: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+    var activateForResult: @MainActor () -> Void = {
+        CaptureOwnActivation.note()
+        NSApp.activate(ignoringOtherApps: true)
+    }
     /// Reports each time Mado itself becomes active; returns how to stop (#973 fix2 r1). Tests drive it.
     var madoActivations: @MainActor (@escaping @MainActor () -> Void) -> @MainActor () -> Void = FrontApps.madoActivations
     /// Runs `body` on the main actor after `delay` seconds (#973 fix2 r1). Tests drive it.

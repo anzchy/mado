@@ -91,7 +91,7 @@ Mado 现在实际有什么，以 [功能账簿](docs/feature-ledger.md) 为准�
 
 ## 隐私
 
-- Mado 不收集任何数据，图片和元数据留在本机；唯一例外是云识别：需你主动开启、使用自己的访问密钥并对服务主机同意，才会把你要识别的那张图片发送给你选择的服务（见 [ADR-0019](docs/adr/0019-cloud-text-recognition-with-user-key-and-consent.md) 和 [ADR-0023](docs/adr/0023-table-recognition-result-kind-and-per-host-consent.md)）。
+- Mado 不收集任何数据，图片和元数据留在本机；唯一例外是云识别：需你主动开启、使用自己的访问密钥并对服务主机同意，才会把你在查看器要求识别的图片，或在截图工具条用「识别文字」框选的区域，发送给相应服务。旧的文字识别同意记录没有包括截图，因此不会仅凭旧记录上传选区（见 [ADR-0019](docs/adr/0019-cloud-text-recognition-with-user-key-and-consent.md) 和 [ADR-0023](docs/adr/0023-table-recognition-result-kind-and-per-host-consent.md)）。
 - 本地诊断只留在这台 Mac 上，不记录图片、识别文字、访问密钥或含凭据的地址。访问密钥保存在 macOS 钥匙串中；外部服务如何保存图片及收费，依其政策而定。
 - 截图需要 macOS 的“屏幕录制”权限，只在你第一次截图时请求。
 - 沙盒保持开启。Mado 只读取你通过系统面板选的文件夹和文件，不修改它们。
