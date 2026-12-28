@@ -1,0 +1,18 @@
+import AppKit
+import Testing
+
+// Pinned page 38 d09ab1dc3e1ab6fdf70c7467fd5dc67acab8e227408fc45e74cd3d90c18bf51d.
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["zh-Hans", "en"])
+func issue1253CaptureNoticeMatchesPinnedCopyAndButtonOrder(_ locale: String) throws {
+    let catalog = try captureCatalog(locale)
+    let alert = CaptureConsentNotice.alert(localize: { catalog[$0] ?? $0 })
+    let chinese = locale == "zh-Hans"
+    #expect(alert.messageText == (chinese ? "截图也用百度识别文字？" : "Use Baidu for Captures too?"))
+    #expect(alert.informativeText == (chinese
+        ? "同意后，你在截图工具条用「识别文字」框选的区域会发送给百度，和查看器里一样。不同意时，截图只用本机识别。以后可以在设置里更改。"
+        : "If you agree, the area you select with Recognise Text in the Capture Bar is sent to Baidu, as in the viewer. If you don’t, Captures use on-device recognition only. You can change this later in Settings."))
+    #expect(alert.buttons.map(\.title) == (chinese
+        ? ["同意并上传", "只用本机识别"] : ["Agree and Upload", "On-device Only"]))
+    #expect(alert.buttons.first?.keyEquivalent == "\r")
+    #expect(alert.buttons.last?.keyEquivalent != "\u{1b}")
+}
