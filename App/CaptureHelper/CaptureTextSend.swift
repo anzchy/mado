@@ -54,6 +54,7 @@ struct CaptureTextSender: Sendable {
 
     static func clearOnHelperLaunch() {
         FileCaptureTextHandoff.shared()?.clearOnHelperLaunch()
-        FileCaptureBackgroundLaunchMark.shared()?.clear()
+        FileCaptureBackgroundLaunchMark.shared(container: FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID))?.clear()
     }
 }

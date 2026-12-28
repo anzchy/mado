@@ -15,8 +15,7 @@ public final class FileCaptureBackgroundLaunchMark: CaptureBackgroundLaunchMarkP
     }
 
     public init(directory: URL) { self.directory = directory }
-    public static func shared(container: URL? = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID)) -> FileCaptureBackgroundLaunchMark? {
+    public static func shared(container: URL?) -> FileCaptureBackgroundLaunchMark? {
         container.map(FileCaptureBackgroundLaunchMark.init(directory:))
     }
     private func prepare() -> Bool {

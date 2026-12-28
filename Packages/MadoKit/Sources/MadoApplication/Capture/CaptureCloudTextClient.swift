@@ -41,11 +41,8 @@ public final class CaptureTextWithdrawalQueue: @unchecked Sendable {
     private func complete(_ id: UUID) { lock.withLock { pending[id] = nil } }
 
     public func drain() async {
-        while true {
-            let tasks = lock.withLock { Array(pending.values) }
-            if tasks.isEmpty { return }
-            for task in tasks { await task.value }
-        }
+        let tasks = lock.withLock { Array(pending.values) }
+        for task in tasks { await task.value }
     }
 }
 

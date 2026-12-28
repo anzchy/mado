@@ -223,7 +223,8 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
              _ = try await NSWorkspace.shared.openApplication(at: app,
                                                               configuration: CaptureMadoLauncher.textBackgroundConfiguration())
          },
-         textLaunchMark: (any CaptureBackgroundLaunchMarkPort)? = FileCaptureBackgroundLaunchMark.shared(),
+         textLaunchMark: (any CaptureBackgroundLaunchMarkPort)? = FileCaptureBackgroundLaunchMark.shared(
+            container: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID)),
          isRunning: @escaping @Sendable (URL) -> Bool = { app in
              NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == app.standardizedFileURL }
          },

@@ -122,7 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // #878 fix1 WI-3: launched for a table hand-off, Mado stays behind the content the user will select.
         deferredViewer = CaptureBackgroundLaunch.shouldDeferViewer(
             tableHandoff: CaptureTableHandoff.isHandoffLaunch(launchArguments),
-            mark: FileCaptureBackgroundLaunchMark.shared(), now: Date())
+            mark: FileCaptureBackgroundLaunchMark.shared(container: FileManager.default.containerURL(
+                forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID)), now: Date())
         if !deferredViewer { viewer().showWindow(nil) }
         viewer().refreshRecents()
         #if DEBUG && PICSEE_UI_TEST_FIXTURE

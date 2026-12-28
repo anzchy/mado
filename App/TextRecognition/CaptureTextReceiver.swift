@@ -104,8 +104,8 @@ import os
         guard let store else { return }
         let nonces = Array(running.keys)
         Task.detached(priority: .utility) { [weak self] in
-            for nonce in nonces where store.isWithdrawn(nonce) {
-                await self?.cancel(nonce)
+            for nonce in nonces {
+                if store.isWithdrawn(nonce) { await self?.cancel(nonce) }
             }
         }
     }
