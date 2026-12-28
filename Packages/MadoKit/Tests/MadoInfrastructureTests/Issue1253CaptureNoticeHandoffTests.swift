@@ -31,3 +31,16 @@ import MadoInfrastructure
     #expect(notice.noticeState(nonce: nonce) == nil)
     lease.end()
 }
+
+@Test func issue1253WithdrawalMarkSurvivesLongNoticeSweep() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-notice-withdraw-\(UUID())")
+    let store = FileCaptureTextHandoff(directory: directory)
+    let nonce = UUID()
+    let old = Date(timeIntervalSince1970: 1_800_000_000)
+    let lease = try #require(store.beginAsking(nonce: nonce, remaining: 7))
+    defer { lease.end() }
+    store.withdraw(nonce, now: old)
+    store.sweep(now: old.addingTimeInterval(300))
+    #expect(store.isWithdrawn(nonce))
+    #expect(store.noticeState(nonce: nonce) == .asking(remaining: 7))
+}
