@@ -51,7 +51,7 @@ private final class Fix1DialogCount: @unchecked Sendable {
     let notice = CaptureConsentNotice()
     let nonce = UUID()
     let extraSheets = Fix1DialogCount()
-    let observer = NotificationCenter.default.addObserver(forName: NSWindow.didBeginSheetNotification,
+    let observer = NotificationCenter.default.addObserver(forName: Notification.Name("NSWindowDidBeginSheetNotification"),
         object: nil, queue: nil) { event in
         guard let parent = event.object as? NSWindow, parent !== host else { return }
         extraSheets.add()
