@@ -42,6 +42,7 @@ struct CaptureTextSender: Sendable {
         // A dead or withdrawn consent lease can end inside the asking branch. Resume the helper's timer before
         // on-device fallback, even when the client had no explicit resumed state to report.
         await observeAsking(false)
+        try Task.checkCancellation()
         switch attempt {
         case .cloud(let text):
             Self.logger.notice("capture text engine=cloud")
