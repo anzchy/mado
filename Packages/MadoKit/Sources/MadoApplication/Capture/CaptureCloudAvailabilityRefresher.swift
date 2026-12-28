@@ -2,6 +2,9 @@ import Foundation
 
 public enum CaptureCloudAvailability: String, Sendable, Equatable {
     case off, ask, allowed
+
+    /// The helper treats an unavailable shared store as off.
+    public static func shouldHandoff(_ state: CaptureCloudAvailability?) -> Bool { false }
 }
 
 /// Publishes the helper's advisory bit from Mado's current settings.
