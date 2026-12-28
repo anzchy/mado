@@ -18,9 +18,13 @@ private final class Capture1252Count: @unchecked Sendable {
 private let capture1252ClientNow = Date(timeIntervalSince1970: 1_800_000_000)
 private final class HeldWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
     private let lock = NSLock()
+    private let release = DispatchSemaphore(value: 0)
     private var entered = false
     private var waiter: CheckedContinuation<Void, Never>?
     private var withdrawn = false
+    private var withdrawalWaiter: CheckedContinuation<Void, Never>?
+    private var finished = false
+    private var withdrewDuringWrite = false
     func writeRequest(_ request: CaptureTextRequest) -> Bool {
         let ready = lock.withLock { () -> CheckedContinuation<Void, Never>? in
             entered = true
@@ -29,11 +33,22 @@ private final class HeldWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
             return ready
         }
         ready?.resume()
-        Thread.sleep(forTimeInterval: 0.4)
+        _ = release.wait(timeout: .now() + 2)
+        lock.withLock { finished = true }
         return true
     }
     func takeRequest(now: Date, continuousTime: TimeInterval) -> CaptureTextRequest? { nil }
-    func withdraw(_ nonce: UUID, now: Date) { lock.withLock { withdrawn = true } }
+    func withdraw(_ nonce: UUID, now: Date) {
+        let ready = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            withdrawn = true
+            withdrewDuringWrite = withdrewDuringWrite || !finished
+            let ready = withdrawalWaiter
+            withdrawalWaiter = nil
+            return ready
+        }
+        release.signal()
+        ready?.resume()
+    }
     func isWithdrawn(_ nonce: UUID) -> Bool { lock.withLock { withdrawn } }
     func writeReply(_ reply: CaptureTextReply, now: Date, continuousTime: TimeInterval) -> Bool { false }
     func takeReply(nonce: UUID, now: Date, continuousTime: TimeInterval) -> CaptureTextReply? { nil }
@@ -50,6 +65,17 @@ private final class HeldWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
         }
     }
     func didWithdraw() -> Bool { lock.withLock { withdrawn } }
+    func didWithdrawDuringWrite() -> Bool { lock.withLock { withdrewDuringWrite } }
+    func waitUntilWithdrawn() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock { () -> Bool in
+                if withdrawn { return true }
+                withdrawalWaiter = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
 }
 
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1252Fix2QuitDrainWaitsForWithdrawalDuringWrite() async {
@@ -60,8 +86,10 @@ private final class HeldWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
     let run = Task { await client.recognise(Data([1]), selectedAt: 100) }
     await store.waitUntilEntered()
     run.cancel()
+    await store.waitUntilWithdrawn()
     await CaptureTextWithdrawalQueue.shared.drain()
     #expect(store.didWithdraw())
+    #expect(store.didWithdrawDuringWrite())
     _ = await run.value
 }
 private final class ExpiredWrite1252: CaptureTextHandoffPort, @unchecked Sendable {
