@@ -21,10 +21,29 @@ public struct CaptureTextRunState: Sendable {
         acceptsResult && currentChangeCount == clipboardChangeCount
     }
 
-    public mutating func elapsed(at now: TimeInterval) {}
-    public mutating func asking() {}
-    public mutating func answered(at now: TimeInterval) {}
-    public mutating func result() {}
-    public mutating func cancel() {}
-    public mutating func supersede() {}
+    public mutating func elapsed(at now: TimeInterval) {
+        guard phase == .selected, now.isFinite, now - workingSince >= 0.5 else { return }
+        phase = .working
+    }
+    public mutating func asking() {
+        guard acceptsResult else { return }
+        phase = .asking
+    }
+    public mutating func answered(at now: TimeInterval) {
+        guard phase == .asking else { return }
+        workingSince = now
+        phase = .selected
+    }
+    public mutating func result() {
+        guard acceptsResult else { return }
+        phase = .result
+    }
+    public mutating func cancel() {
+        guard phase != .superseded, phase != .result else { return }
+        phase = .cancelled
+    }
+    public mutating func supersede() {
+        guard phase != .result else { return }
+        phase = .superseded
+    }
 }
