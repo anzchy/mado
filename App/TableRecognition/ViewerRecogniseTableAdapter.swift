@@ -245,6 +245,7 @@ import MadoInfrastructure
     /// Shows the capture host, first noting the app in front (#973).
     func presentCaptureHost() {
         guard let captureHost, !captureHostUp else { return }
+        FrontApps.cancelPendingGiveBack()
         stopGiveAgainWatch()
         captureHostUp = true
         giveFrontBack = rememberFrontmostApp(handedOffFront)
@@ -290,6 +291,7 @@ import MadoInfrastructure
             back()
         }
         giveAgainWatch = (id, stop)
+        FrontApps.replacePendingGiveBack(id: id) { [weak self] in self?.stopGiveAgainWatch() }
         afterDelay(Self.giveBackAgainWindow) { [weak self] in
             guard let self, self.giveAgainWatch?.id == id else { return }
             self.stopGiveAgainWatch()
@@ -299,6 +301,7 @@ import MadoInfrastructure
     private func stopGiveAgainWatch() {
         let watch = giveAgainWatch
         giveAgainWatch = nil
+        if let watch { FrontApps.clearPendingGiveBack(id: watch.id) }
         watch?.stop()
     }
 

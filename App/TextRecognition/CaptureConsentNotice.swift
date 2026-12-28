@@ -10,10 +10,12 @@ import MadoApplication
         let alert: NSAlert
         let monitor: Any?
         let timer: Timer?
-        let giveBack: (@MainActor () -> Void)?
         let continuation: CheckedContinuation<CaptureConsentChoice, Never>
     }
     private var showing: Showing?
+    private var giveBack: (@MainActor () -> Void)?
+    private var frontWatch: (id: UUID, stop: @MainActor () -> Void)?
+    private var giveAgainWatch: (id: UUID, stop: @MainActor () -> Void)?
     var isShowing: Bool { showing != nil }
 
     static func makeHost() -> NSWindow {
@@ -36,6 +38,7 @@ import MadoApplication
             await withCheckedContinuation { continuation in
                 if Task.isCancelled { continuation.resume(returning: .dismiss); return }
                 if let old = showing { dismiss(nonce: old.nonce) }
+                FrontApps.cancelPendingGiveBack()
                 // An app-modal alert prevents a sheet on our host from taking events.
                 guard NSApp.modalWindow == nil,
                       !NSApp.windows.contains(where: Self.hasConflictingRecognitionSheet) else {
@@ -44,7 +47,15 @@ import MadoApplication
                 }
                 let front = FrontApps.note.noteAtHostUp(frontmost: FrontApps.frontmost(),
                                                       handedOff: handedOffFront)
-                let giveBack = front.map(FrontApps.give)
+                giveBack = front.map(FrontApps.give)
+                let watchID = UUID()
+                let watch = ViewerRecogniseTableAdapter.watching(FrontApps.note,
+                    subscribe: FrontApps.workspaceActivations, give: { FrontApps.give($0) })
+                let stop = watch { [weak self] back in
+                    guard let self, self.frontWatch?.id == watchID else { return }
+                    self.giveBack = back
+                }
+                frontWatch = (watchID, stop)
                 let host = Self.makeHost()
                 host.title = ""
                 host.isReleasedWhenClosed = false
@@ -77,8 +88,7 @@ import MadoApplication
                 }
                 if let timer { RunLoop.main.add(timer, forMode: .common) }
                 showing = Showing(nonce: nonce, host: host, alert: alert, monitor: monitor,
-                                  timer: timer,
-                                  giveBack: giveBack, continuation: continuation)
+                                  timer: timer, continuation: continuation)
                 ViewerRecogniseTableAdapter.showCaptureHost(host)
                 alert.beginSheetModal(for: host) { [weak self] response in
                     self?.finish(nonce: nonce, response: response)
@@ -107,6 +117,8 @@ import MadoApplication
             MainActor.assumeIsolated {
                 guard let self, let parent, self.showing?.nonce == current.nonce,
                       Self.hasConflictingRecognitionSheet(parent) else { return }
+                // The new dialog owns the foreground now; the old notice cannot give it away.
+                self.giveBack = nil
                 self.dismiss(nonce: current.nonce)
             }
         }
@@ -121,13 +133,45 @@ import MadoApplication
     private func finish(nonce: UUID, response: NSApplication.ModalResponse) {
         guard let current = showing, current.nonce == nonce else { return }
         showing = nil
+        let back = giveBack
+        giveBack = nil
+        frontWatch?.stop()
+        frontWatch = nil
         if let monitor = current.monitor { NSEvent.removeMonitor(monitor) }
         current.timer?.invalidate()
         NotificationCenter.default.removeObserver(self, name: NSWindow.willBeginSheetNotification, object: nil)
         current.host.orderOut(nil)
         current.host.close()
-        if FrontApps.frontmost() == NSRunningApplication.current { current.giveBack?() }
+        if let back {
+            back()
+            giveBackAgainIfMadoActivates(back)
+        }
         current.continuation.resume(returning: Self.choice(for: response))
+    }
+
+    private func giveBackAgainIfMadoActivates(_ back: @escaping @MainActor () -> Void) {
+        stopGiveAgainWatch()
+        let id = UUID()
+        let stop = FrontApps.madoActivations { [weak self] in
+            guard let self, self.giveAgainWatch?.id == id else { return }
+            self.stopGiveAgainWatch()
+            back()
+        }
+        giveAgainWatch = (id, stop)
+        FrontApps.replacePendingGiveBack(id: id) { [weak self] in self?.stopGiveAgainWatch() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + ViewerRecogniseTableAdapter.giveBackAgainWindow) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.giveAgainWatch?.id == id else { return }
+                self.stopGiveAgainWatch()
+            }
+        }
+    }
+
+    private func stopGiveAgainWatch() {
+        let watch = giveAgainWatch
+        giveAgainWatch = nil
+        if let watch { FrontApps.clearPendingGiveBack(id: watch.id) }
+        watch?.stop()
     }
     static func alert(localize: (String) -> String) -> NSAlert {
         let alert = NSAlert()
