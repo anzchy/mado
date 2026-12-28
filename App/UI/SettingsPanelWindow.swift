@@ -663,6 +663,13 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         table.frame.origin = NSPoint(x: 26, y: ocr.frame.minY - table.frame.height)
         form.addSubview(table)
         tableRecognitionGroup = table
+        ocr.onHeightChange = { [weak form, weak ocr, weak table] delta in
+            guard let form, let ocr, let table else { return }
+            form.frame.size.height += delta
+            for view in form.subviews { view.frame.origin.y += delta }
+            ocr.frame.origin.y -= delta
+            table.frame.origin.y -= delta
+        }
         refreshCapture()
     }
 

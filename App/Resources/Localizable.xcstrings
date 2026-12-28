@@ -3987,7 +3987,9 @@
     "Use Baidu for Captures too?": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Use Baidu for Captures too?"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "截图也用百度识别文字？"}}}},
     "If you agree, the area you select with Recognise Text in the Capture Bar is sent to Baidu, as in the viewer. If you don’t, Captures use on-device recognition only. You can change this later in Settings.": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "If you agree, the area you select with Recognise Text in the Capture Bar is sent to Baidu, as in the viewer. If you don’t, Captures use on-device recognition only. You can change this later in Settings."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "同意后，你在截图工具条用「识别文字」框选的区域会发送给百度，和查看器里一样。不同意时，截图只用本机识别。以后可以在设置里更改。"}}}},
     "Agree and Upload": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agree and Upload"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "同意并上传"}}}},
-    "On-device Only": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "On-device Only"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "只用本机识别"}}}}
+    "On-device Only": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "On-device Only"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "只用本机识别"}}}},
+    "Recognise Text in Captures uses on-device recognition only": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Recognise Text in Captures uses on-device recognition only"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "截图识别文字只用本机识别"}}}},
+    "Allow Upload…": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Allow Upload…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "允许上传…"}}}}
   },
   "version": "1.0"
 }
