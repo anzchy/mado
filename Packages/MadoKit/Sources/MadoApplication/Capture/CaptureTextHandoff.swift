@@ -6,13 +6,15 @@ public struct CaptureTextRequest: Equatable, Sendable {
     public let createdAt: Date
     public let deadline: TimeInterval
     public let png: Data
+    public let frontApp: CaptureTableRequest.FrontApp?
 
     public init(nonce: UUID = UUID(), createdAt: Date, deadline: TimeInterval,
-                png: Data) {
+                png: Data, frontApp: CaptureTableRequest.FrontApp? = nil) {
         self.nonce = nonce
         self.createdAt = createdAt
         self.deadline = deadline
         self.png = png
+        self.frontApp = frontApp
     }
 }
 
