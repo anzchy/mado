@@ -1,0 +1,58 @@
+import Foundation
+import Testing
+import MadoApplication
+import MadoInfrastructure
+
+private final class PausedClock1253: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seconds: TimeInterval = 100
+    func read() -> TimeInterval { lock.withLock { seconds } }
+    func jumpFiveMinutes() { lock.withLock { seconds += 300 } }
+    func date() -> Date { Date(timeIntervalSince1970: 1_800_000_000 + read() - 100) }
+}
+private actor PausedGate1253 {
+    private var entered = false
+    private var entrant: CheckedContinuation<Void, Never>?
+    private var release: CheckedContinuation<Void, Never>?
+    func signal() { entered = true; entrant?.resume(); entrant = nil }
+    func waitEntered() async {
+        if entered { return }
+        await withCheckedContinuation { entrant = $0 }
+    }
+    func waitRelease() async { await withCheckedContinuation { release = $0 } }
+    func open() { release?.resume(); release = nil }
+}
+private final class LeaseHolder1253: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lease: (any CaptureTextNoticeLease)?
+    func hold(_ value: any CaptureTextNoticeLease) { lock.withLock { lease = value } }
+    func release() { lock.withLock { let value = lease; lease = nil; return value }?.end() }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1253ClientPausesTenSecondClockDuringLongNotice() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("capture-paused-client-\(UUID())")
+    let store = FileCaptureTextHandoff(directory: directory)
+    let clock = PausedClock1253()
+    let gate = PausedGate1253()
+    let holder = LeaseHolder1253()
+    defer { holder.release() }
+    let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {
+        guard let request = store.takeRequest(now: clock.date(), continuousTime: clock.read()),
+              let lease = store.beginAsking(nonce: request.nonce, remaining: request.deadline - clock.read()) else { return }
+        holder.hold(lease)
+        await gate.signal()
+        await gate.waitRelease()
+        let resumedAt = clock.date()
+        let deadline = clock.read() + 10
+        guard store.resume(nonce: request.nonce, createdAt: resumedAt, deadline: deadline) else { return }
+        let reply = CaptureTextReply(nonce: request.nonce, createdAt: resumedAt, deadline: deadline,
+                                     outcome: .text("cloud"))
+        _ = store.writeReply(reply, now: clock.date(), continuousTime: clock.read())
+    }, postRequest: {}, postWithdraw: {}, now: { clock.date() }, continuousTime: { clock.read() },
+       poll: { await Task.yield() })
+    let result = Task { await client.recognise(Data([1]), selectedAt: 100) }
+    await gate.waitEntered()
+    clock.jumpFiveMinutes()
+    await gate.open()
+    #expect(await result.value == .cloud("cloud"))
+}
