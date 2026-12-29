@@ -40,5 +40,13 @@ public final class FileCaptureBackgroundLaunchMark: CaptureBackgroundLaunchMarkP
         guard prepare() else { return }
         _ = file.claim { file.empty() }
     }
-    public func clear(writtenAt: Date) { clear() }
+    /// #1273 fix1 F2: the write's time is its identity, so the record keeps the key set a 0.0.4 Mado accepts.
+    public func clear(writtenAt: Date) {
+        guard prepare() else { return }
+        _ = file.claim { () -> Bool? in
+            guard let data = file.read(), let record = try? JSONDecoder().decode(Record.self, from: data),
+                  record.createdAt == writtenAt else { return false }
+            return file.empty()
+        }
+    }
 }

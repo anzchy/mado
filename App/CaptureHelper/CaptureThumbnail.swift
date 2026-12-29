@@ -194,6 +194,18 @@ struct FileManagerCaptureTrash: CaptureTrashPort {
 /// Opens a Capture in the Mado that embeds this helper (#686). Mado is the app enclosing the helper's
 /// `Contents/Library/LoginItems` bundle, never looked up by bundle id (which could pick another installed copy).
 /// Opening the file through Launch Services gives Mado a File Grant for it; Mado needs no new entitlement.
+/// The time a launch mark is written at, which is also its identity (#1273 fix1 F2): strictly increasing within the
+/// helper, the one process that writes the mark, so two requests never share one.
+enum CaptureLaunchStamp {
+    private static let last = OSAllocatedUnfairLock(initialState: Date.distantPast)
+    static func next(now: Date = Date()) -> Date {
+        last.withLock { last in
+            last = now > last ? now : last.addingTimeInterval(0.000_001)
+            return last
+        }
+    }
+}
+
 struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
     enum Failure: Error, Equatable { case madoNotFound, launchMarkUnavailable }
     let mado: URL?
@@ -276,12 +288,14 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
         }
     }
 
+    /// A failed open clears only the mark it wrote (#1273 fix1 F2): another request may have written its own since.
     private func launchInBackground(_ mado: URL, requiresMark: Bool,
                                     open: @Sendable (URL) async throws -> Void) async throws {
-        let marked = launchMark?.write(now: Date()) == true
+        let stamp = CaptureLaunchStamp.next()
+        let marked = launchMark?.write(now: stamp) == true
         guard marked || !requiresMark else { throw Failure.launchMarkUnavailable }
         do { try await open(mado) }
-        catch { if marked { launchMark?.clear() }; throw error }
+        catch { if marked { launchMark?.clear(writtenAt: stamp) }; throw error }
     }
 
     func openInMado(_ url: URL) async throws {

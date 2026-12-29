@@ -12,13 +12,21 @@ import MadoMacUI
     private let clock: @MainActor () -> TimeInterval
     private var pendingUntil: TimeInterval = 0
 
+    /// Table dialogs and result panels Mado has on screen; an activation while one is up is Mado's own.
+    private let dialogs = NSHashTable<AnyObject>.weakObjects()
+
     init(clock: @escaping @MainActor () -> TimeInterval = CaptureContinuousClock.seconds) { self.clock = clock }
 
-    func note(isActive: Bool) { pendingUntil = clock() + 1 }
-    func dialogShown(_ owner: AnyObject) {}
-    func dialogGone(_ owner: AnyObject) {}
+    /// Mado is about to activate itself. An active Mado gets no activation, so nothing is noted: a note left behind
+    /// would take the user's next activation for Mado's own.
+    func note(isActive: Bool) {
+        guard !isActive else { return }
+        pendingUntil = clock() + 1
+    }
+    func dialogShown(_ owner: AnyObject) { dialogs.add(owner) }
+    func dialogGone(_ owner: AnyObject) { dialogs.remove(owner) }
     func take() -> Bool {
-        let own = clock() <= pendingUntil
+        let own = clock() <= pendingUntil || !dialogs.allObjects.isEmpty
         pendingUntil = 0
         return own
     }
@@ -277,7 +285,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Whether this launch serves a Capture hand-off: the helper's one-shot App Group mark, taken once (#1252,
     /// #1273; a sandboxed helper cannot pass launch arguments).
-    static func launchIsMarked(_ mark: (any CaptureBackgroundLaunchMarkPort)?, now: Date) -> Bool { false }
+    static func launchIsMarked(_ mark: (any CaptureBackgroundLaunchMarkPort)?, now: Date) -> Bool {
+        mark?.take(now: now) == true
+    }
 
     /// A marked launch holds the viewer back until the user opens Mado.
     private func holdViewer(marked: Bool) {
