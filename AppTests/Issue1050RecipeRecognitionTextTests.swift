@@ -11,6 +11,58 @@ import MadoMacUI
     var onChange: (@MainActor () -> Void)?
 }
 
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue992TextServiceReceivesFullResolutionCutoutPixels() async throws {
+    _ = NSApplication.shared
+    let unavailable = Task<AccessServices, Error> { throw CancellationError() }
+    let controller = CanvasWindowController(pipeline: ImageIOPipeline(),
+        preferencesStore: InMemoryDisplayPreferencesStore(), accessServices: unavailable,
+        motionPolicy: MotionPolicy(source: RecipeTextMotion()))
+    let window = try #require(controller.window)
+    defer { window.close() }
+    var fullBytes: [UInt8] = []
+    for y in 0..<6 { for x in 0..<4 {
+        fullBytes.append(contentsOf: [UInt8(20 + x * 25), UInt8(30 + y * 20), UInt8(x + y), 255])
+    } }
+    let full = recipeTextImage(width: 4, height: 6, pixels: fullBytes)
+    let preview = recipeTextImage(width: 2, height: 3,
+        pixels: Array(repeating: [UInt8(90), 10, 20, 255], count: 6).flatMap { $0 })
+    let pipeline = RecipeTextFullPipeline(full: full, preview: preview)
+    let leases = RecipeTextLeases(), url = URL(fileURLWithPath: "/tmp/issue992-text.png")
+    controller.session.openImage(url, maximumPixelSize: 2) {
+        try await AccessImageSource.open(.fileGrant(url), access: leases, pipeline: pipeline)
+    }
+    for _ in 0..<200 {
+        if controller.session.imageLoader.phase == .settled { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(controller.session.imageLoader.phase == .settled)
+    let key = try #require(controller.session.imageLoader.presented?.key)
+    controller.installImage(DecodedImage(image: preview, sourcePixelSize: CGSize(width: 4, height: 6),
+        formatIdentifier: "public.png", revision: key.revision, itemID: key.itemID), fileURL: url)
+    _ = try controller.session.addCutout(top: 2, bottom: 4, sourceWidth: 4, sourceHeight: 6,
+                                          undoManager: window.undoManager, actionName: "Cut-out")
+    controller.canvas.refreshEditRecipe()
+    await controller.canvas.waitForRecipeRenders()
+    let payload = RecipeTextPayload()
+    controller.recogniseTextAdapter.recognise = { data, intent in
+        await payload.record(data, intent: intent)
+        return TextRecognitionResult(text: "joined", characterCount: 6, engine: .onDevice, isEmpty: false)
+    }
+    controller.recogniseText()
+    await controller.recogniseTextAdapter.recognitionTask?.value
+    let data = try #require(await payload.data)
+    #expect(await payload.intent == .explicit)
+    let decoded = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let sent = try #require(CGImageSourceCreateImageAtIndex(decoded, 0, nil))
+    #expect(sent.width == 4 && sent.height == 4)
+    var kept: [UInt8] = []
+    for y in [0, 1, 4, 5] { for x in 0..<4 {
+        kept.append(contentsOf: [UInt8(20 + x * 25), UInt8(30 + y * 20), UInt8(x + y), 255])
+    } }
+    #expect(recipeTextBytes(sent) == kept)
+}
+
 private actor RecipeTextLeases: AccessLeasing {
     func acquire(_ request: AccessRequest) -> AccessLease {
         switch request {
