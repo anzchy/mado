@@ -67,3 +67,17 @@ func issue992CutoutCountsAsUnsavedRecipeAndUndoClearsIt() throws {
     try session.send(.recipe(.identity))
     #expect(!session.snapshot.isDirty && session.unsavedParts.isEmpty)
 }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutPendingDraftTracksFlipAndNewBand() async throws {
+    let session = await cutoutShowingSession()
+    _ = try session.addCutout(top: 2, bottom: 4, sourceWidth: 4, sourceHeight: 10,
+                               undoManager: nil, actionName: nil)
+    #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 10))
+    #expect(session.setPendingCrop(fromX: 0, fromY: 1, toX: 4, toY: 3))
+    #expect(session.flip(.vertical, undoManager: nil) == nil)
+    #expect(session.pendingCrop?.y == 5 && session.pendingCrop?.height == 2)
+    _ = try session.addCutout(top: 0, bottom: 1, sourceWidth: 4, sourceHeight: 10,
+                               undoManager: nil, actionName: nil)
+    #expect(session.pendingCrop?.y == 4 && session.pendingCrop?.height == 2)
+}

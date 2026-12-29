@@ -44,6 +44,12 @@ extension ViewerSession {
         guard !isAnnotating, imageLoader.presented != nil, sourceWidth > 0, sourceHeight > 0 else {
             throw CutoutFailure.unavailable
         }
+        if let draft = pendingCrop {
+            var draftRecipe = editRecipe
+            draftRecipe.crop = draft
+            _ = try draftRecipe.addCutout(top: top, bottom: bottom, sourceWidth: sourceWidth,
+                                           sourceHeight: sourceHeight, id: id)
+        }
         var recipe = editRecipe
         let band = try recipe.addCutout(top: top, bottom: bottom, sourceWidth: sourceWidth,
                                         sourceHeight: sourceHeight, id: id)
@@ -207,9 +213,23 @@ extension ViewerSession {
         var draft = editRecipeState?.generation == generation ? editRecipeState?.pendingCrop : nil
         let width = editRecipeState?.generation == generation ? editRecipeState?.sourceWidth : nil
         let height = editRecipeState?.generation == generation ? editRecipeState?.sourceHeight : nil
-        if let rect = draft?.rect, let width, let height, previous.orientation != recipe.orientation {
-            draft?.rect = rect.transformed(from: previous.orientation, to: recipe.orientation,
-                                           sourceWidth: width, sourceHeight: height)
+        if let rect = draft?.rect, let width, let height {
+            var draftRecipe = previous
+            draftRecipe.crop = rect
+            if previous.orientation != recipe.orientation {
+                draft?.rect = try? draftRecipe.reorienting(to: recipe.orientation,
+                                                            sourceWidth: width, sourceHeight: height).crop
+            } else if previous.cutouts != recipe.cutouts {
+                let before = Set(previous.cutouts.map(\.id))
+                let after = Set(recipe.cutouts.map(\.id))
+                if let added = recipe.cutouts.first(where: { !before.contains($0.id) }) {
+                    _ = try? draftRecipe.addCutout(top: added.top, bottom: added.bottom,
+                                                    sourceWidth: width, sourceHeight: height, id: added.id)
+                } else if let removed = previous.cutouts.first(where: { !after.contains($0.id) }) {
+                    try? draftRecipe.removeCutout(id: removed.id, sourceWidth: width, sourceHeight: height)
+                }
+                draft?.rect = draftRecipe.crop
+            }
         }
         editRecipeState = EditRecipeState(generation: generation, recipe: recipe, pendingCrop: draft,
                                           sourceWidth: width, sourceHeight: height)
