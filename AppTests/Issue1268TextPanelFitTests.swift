@@ -34,6 +34,12 @@ import Testing
     return (overlay, panel)
 }
 
+@MainActor private func i1268CellMeasure(_ field: NSTextField) throws -> LayoutMeasure {
+    let cell = try #require(field.cell)
+    let drawingRect = cell.drawingRect(forBounds: NSRect(origin: .zero, size: field.frame.size))
+    return layoutLabelMeasure(field.stringValue, font: try #require(field.font), frame: drawingRect.size)
+}
+
 @MainActor @Test(.timeLimit(.minutes(3))) func issue1268EnglishHeaderFitsBeforeOldSwitch() throws {
     _ = NSApplication.shared
     let (_, panel) = try i1268Panel(width: 260, locale: "en", engine: "On-device Recognition")
@@ -88,7 +94,7 @@ import Testing
                             }
                             for (name, field) in [("title", panel.titleLabel), ("tag", panel.engineTag),
                                                    ("hint", panel.footerLabel)] + (reason == nil ? [] : [("reason", panel.reasonLabel)]) {
-                                let measure = layoutLabelMeasure(field.stringValue, font: try #require(field.font), frame: field.frame.size)
+                                let measure = try i1268CellMeasure(field)
                                 if !measure.fits { failures.append("\(name) clipped \(measure)") }
                             }
                             for (name, button) in [("copy", panel.copyButton)] {
@@ -101,6 +107,9 @@ import Testing
                             if panel.scrollView.frame.height != 150 { failures.append("editor height") }
                             if panel.frame.height != panel.verticalLayout(at: CGFloat(width)).height { failures.append("layout height") }
                             if panel.frame.height != restingHeight { failures.append("copy jump") }
+                            if width == 380 && panel.frame.height != (reason == nil ? 242 : 268) {
+                                failures.append("380 pt design height")
+                            }
                             if let failure = failures.first, firstFailure == nil { firstFailure = "\(label): \(failure)" }
                         }
                         overlay.clear()
@@ -109,6 +118,47 @@ import Testing
                     #expect(firstFailure == nil, "\(firstFailure ?? "")")
                 }
             }
+        }
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1268Fix1WindowReflowsWhilePanelOpen() async throws {
+    for locale in ["en", "zh-Hans"] {
+        for table in [false, true] {
+            let h = try await Fix5bHarness()
+            h.window.isReleasedWhenClosed = false
+            defer { h.close() }
+            h.window.setContentSize(NSSize(width: 900, height: 360))
+            try await h.reset(inspector: false)
+            let originalMinimum = h.window.contentMinSize
+            try await h.recognise()
+            let overlay = try #require(h.overlay)
+            let panel = try h.openPanel()
+            panel.titleLabel.stringValue = try I1268Catalog.text("Recognised Text", locale: locale)
+            panel.engineTag.stringValue = try I1268Catalog.text("On-device Recognition", locale: locale)
+            panel.footerLabel.stringValue = try I1268Catalog.text("You can edit before copying again", locale: locale)
+            panel.copyButton.title = try I1268Catalog.text("Copy", locale: locale)
+            panel.recogniseTableButton.title = try I1268Catalog.text("Recognise as Table", locale: locale)
+            panel.recogniseTableButton.isHidden = !table
+            panel.needsLayout = true
+            h.controller.recogniseTextAdapter.relayout()
+            let ownHeight: CGFloat = 360
+            for (width, inspector) in [(CGFloat(360), false), (360, true), (900, true), (900, false)] {
+                h.window.setContentSize(NSSize(width: width, height: ownHeight))
+                h.controller.session.setInspectorVisible(inspector)
+                h.controller.showInspector(inspector)
+                h.chrome.layoutSubtreeIfNeeded()
+                h.controller.recogniseTextAdapter.relayout()
+                let label = "\(locale) table=\(table) width=\(width) inspector=\(inspector)"
+                #expect(panel.frame.maxY <= overlay.bounds.maxY - 20, "\(label): panel remains in content")
+                #expect(panel.scrollView.frame.height > 0, "\(label): editor remains scrollable")
+                #expect(panel.frame.height == panel.verticalLayout(at: panel.frame.width).height, "\(label): planned height")
+                #expect(!h.windowFrame(panel).intersects(h.windowFrame(h.zoomPod)), "\(label): clear of zoom")
+            }
+            panel.closeButton.performClick(nil)
+            #expect(h.window.contentMinSize == originalMinimum, "\(locale) table=\(table): minimum restored")
+            #expect((h.window.contentView?.bounds.height ?? 0) >= ownHeight,
+                    "\(locale) table=\(table): user's window height is not shrunk")
         }
     }
 }
