@@ -56,7 +56,7 @@ func issue1252CaptureNoticeAndPanelShowAllFallbackReasonsAtScreenCorner() async 
 }
 
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1252CaptureTextLaunchUsesBackgroundMarkWithoutArgument() {
-    let configuration = CaptureMadoLauncher.textBackgroundConfiguration()
+    let configuration = CaptureMadoLauncher.backgroundConfiguration()
     #expect(!configuration.activates)
     #expect(configuration.arguments.isEmpty)
 }
@@ -67,6 +67,7 @@ private final class Capture1252LaunchMark: CaptureBackgroundLaunchMarkPort, @unc
     func write(now: Date) -> Bool { lock.withLock { value = true }; return true }
     func take(now: Date) -> Bool { lock.withLock { let old = value; value = false; return old } }
     func clear() { lock.withLock { value = false } }
+    func clear(writtenAt: Date) { clear() }
 }
 
 private struct Capture1252OpenFailure: Error {}

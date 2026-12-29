@@ -137,7 +137,7 @@ typealias CaptureTableHostWindow = CaptureDialogHostWindow
                 self.checkSetup()
             } else {
                 self.adapter.keepMadoInFront()
-                self.adapter.openSettings(step)
+                self.adapter.openSettingsForRun(step)
                 self.showSetup(step, waiting: true)
             }
         }

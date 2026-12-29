@@ -56,13 +56,6 @@ public enum CaptureTableHandoff {
     /// (Mado killed first) from starting a run much later.
     public static let freshness: TimeInterval = CaptureAnnotateHandoff.freshness
 
-    /// The argument the helper launches Mado with for a hand-off (#878 fix1 WI-3).
-    public static let launchArgument = "--mado-capture-table"
-
-    /// Mado was launched for a hand-off: it shows no viewer and does not activate until it has a sheet to show or
-    /// the user opens it.
-    public static func isHandoffLaunch(_ arguments: [String]) -> Bool { arguments.dropFirst().contains(launchArgument) }
-
     /// Why Mado dropped a request it took (#878 fix1 WI-5); logged by kind only.
     public enum Drop: String, Sendable { case stale, future, missingImage }
 
