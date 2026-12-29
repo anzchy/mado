@@ -106,6 +106,22 @@ func issue992CutoutPendingDraftUndoRedoRestoresEdgesAndKeepsLaterUserChange() as
 }
 
 @Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutRedoKeepsUserDraftWhenBandWouldEmptyIt() async throws {
+    let session = await cutoutShowingSession()
+    let undo = UndoManager()
+    undo.groupsByEvent = false
+    #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 10))
+    #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 8))
+    _ = try session.addCutout(top: 2, bottom: 3, sourceWidth: 4, sourceHeight: 10,
+                               undoManager: undo, actionName: "Cut-out")
+    undo.undo()
+    #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 3))
+    let userDraft = session.pendingCrop
+    undo.redo()
+    #expect(session.pendingCrop == userDraft)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
 func issue992CutoutSessionRefusesUnavailableActionsAndRestoresDraftOnRemove() async throws {
     let empty = ViewerSession()
     #expect(throws: CutoutFailure.unavailable) {

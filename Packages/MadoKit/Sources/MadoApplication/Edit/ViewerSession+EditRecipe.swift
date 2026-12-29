@@ -114,11 +114,9 @@ extension ViewerSession {
     @discardableResult public func confirmCrop(undoManager: UndoManager?, actionName: String? = nil) -> Bool {
         guard !isAnnotating, imageLoader.presented != nil,
               editRecipeState?.generation == imageLoader.generation,
-        let draft = editRecipeState?.pendingCrop, let rect = draft.rect else { return false }
+              let draft = editRecipeState?.pendingCrop, draft.rect != nil,
+              let recipe = draft.recipe else { return false }
         editRecipeState?.pendingCrop = nil
-        var recipe = draft.recipe ?? editRecipe
-        // The draft carries the source-row anchors from the moment its Crop was drawn.
-        if draft.recipe == nil { recipe.crop = rect }
         guard recipe != editRecipe else { return false }
         setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
         return true
@@ -201,9 +199,8 @@ extension ViewerSession {
         let height = editRecipeState?.generation == generation ? editRecipeState?.sourceHeight : nil
         if beforeDraft?.rect == expectedDraft?.rect, let expectedDraft {
             draft = restoreDraft
-        } else if let rect = draft?.rect, let width, let height {
-            var draftRecipe = draft?.recipe ?? previous
-            if draft?.recipe == nil { draftRecipe.crop = rect }
+        } else if let draftRecipeBefore = draft?.recipe, let width, let height {
+            var draftRecipe = draftRecipeBefore
             do {
                 if previous.orientation != recipe.orientation {
                     draftRecipe = try draftRecipe.reorienting(to: recipe.orientation,

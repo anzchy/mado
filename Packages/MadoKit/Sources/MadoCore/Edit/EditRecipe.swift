@@ -50,10 +50,10 @@ public struct Orientation: Hashable, Sendable, CaseIterable {
 public struct EditRecipe: Hashable, Sendable {
     public private(set) var orientation: Orientation
     /// Inclusive source-row anchors. They survive a band temporarily hiding either edge.
-    private var cropRows: ClosedRange<Int>?
+    private var cropRows: ClosedRange<Int>
     public var crop: CropRect? {
         didSet {
-            guard let crop else { cropRows = nil; return }
+            guard let crop else { cropRows = 0...0; return }
             let runs = cutoutRuns()
             let first = Self.sourceRow(atJoined: crop.y, runs: runs)
             let last = Self.sourceRow(atJoined: crop.y + crop.height - 1, runs: runs)
@@ -65,12 +65,13 @@ public struct EditRecipe: Hashable, Sendable {
     public init(orientation: Orientation = .up, crop: CropRect? = nil) {
         self.orientation = orientation
         self.crop = crop
-        self.cropRows = crop.map { $0.y...($0.y + $0.height - 1) }
+        self.cropRows = crop.map { $0.y...($0.y + $0.height - 1) } ?? 0...0
     }
 
     /// Source rows spanning the Crop before Cut-outs are applied, exclusive at the end.
     public var cropSourceRows: Range<Int>? {
-        cropRows.map { $0.lowerBound..<($0.upperBound + 1) }
+        guard crop != nil else { return nil }
+        return cropRows.lowerBound..<(cropRows.upperBound + 1)
     }
 
     @discardableResult
@@ -131,11 +132,9 @@ public struct EditRecipe: Hashable, Sendable {
                                     toX: flipX ? size.width - crop.x : crop.x + crop.width,
                                     toY: flipY ? joinedHeight - crop.y : crop.y + crop.height,
                                     imageWidth: size.width, imageHeight: joinedHeight)
-            if let cropRows {
-                updated.cropRows = flipY
-                    ? (size.height - cropRows.upperBound - 1)...(size.height - cropRows.lowerBound - 1)
-                    : cropRows
-            }
+            updated.cropRows = flipY
+                ? (size.height - cropRows.upperBound - 1)...(size.height - cropRows.lowerBound - 1)
+                : cropRows
         }
         return updated
     }
@@ -160,10 +159,9 @@ public struct EditRecipe: Hashable, Sendable {
 
     private mutating func mapCrop(from old: EditRecipe, orientedWidth: Int, orientedHeight: Int) throws {
         guard let crop = old.crop else { return }
-        let oldRuns = old.cutoutRuns()
         let newRuns = cutoutRuns()
-        let first = old.cropRows?.lowerBound ?? Self.sourceRow(atJoined: crop.y, runs: oldRuns)
-        let last = old.cropRows?.upperBound ?? Self.sourceRow(atJoined: crop.y + crop.height - 1, runs: oldRuns)
+        let first = old.cropRows.lowerBound
+        let last = old.cropRows.upperBound
         let start = Self.keptBefore(first, runs: newRuns)
         let end = Self.keptBefore(last + 1, runs: newRuns)
         guard end > start else { throw CutoutFailure.cropWouldBeEmpty }

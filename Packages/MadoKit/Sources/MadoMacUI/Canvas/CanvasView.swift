@@ -406,21 +406,13 @@ open class CanvasView: NSView {
         if let crop = recipe.crop {
             let (left, right) = edges(crop.x, crop.width, full: fullWidth, preview: previewWidth)
             let previewRuns = mapped.cutoutRuns()
-            func sourceRow(_ row: Int) -> Int {
-                var start = 0, joined = 0
-                for run in fullRuns {
-                    let length = run.top - start
-                    if row < joined + length { return start + row - joined }
-                    joined += length
-                    start = run.bottom
-                }
-                return start + row - joined
-            }
             func keptBefore(_ boundary: Int) -> Int {
                 boundary - previewRuns.reduce(0) { $0 + max(0, min(boundary, $1.bottom) - $1.top) }
             }
-            let sourceTop = recipe.cropSourceRows?.lowerBound ?? sourceRow(crop.y)
-            let sourceBottom = recipe.cropSourceRows?.upperBound ?? (sourceRow(crop.y + crop.height - 1) + 1)
+            // Every set Crop captures its source anchors, even when later bands hide an edge.
+            let sourceRows = recipe.cropSourceRows!
+            let sourceTop = sourceRows.lowerBound
+            let sourceBottom = sourceRows.upperBound
             let previewTop = Int((CGFloat(sourceTop) * scaleY).rounded(.down))
             let previewBottom = Int((CGFloat(sourceBottom) * scaleY).rounded(.up))
             let top = keptBefore(previewTop), bottom = keptBefore(previewBottom)
