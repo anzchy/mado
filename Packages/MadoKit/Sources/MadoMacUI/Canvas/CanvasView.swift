@@ -134,7 +134,7 @@ open class CanvasView: NSView {
     @discardableResult public func selectInternalCrop(from start: CGPoint, to end: CGPoint) throws -> Bool {
         guard cropOverlayIsCurrent, let delivered else { return false }
         let full = delivered.sourcePixelSize
-        let size = session.editRecipe.orientation.orientedSize(width: Int(full.width), height: Int(full.height))
+        let size = session.editRecipe.joinedSize(sourceWidth: Int(full.width), sourceHeight: Int(full.height))
         let rect = ViewerCropOverlay.rectangle(from: start, to: end, frame: backdropFrame,
             existing: session.editRecipe.crop, orientedSize: CGSize(width: size.width, height: size.height))
         let selected = session.setPendingCrop(fromX: rect.x, fromY: rect.y,
@@ -329,7 +329,7 @@ open class CanvasView: NSView {
         guard input.token == recipeRenderToken else { return }
         let render = renderRecipe, execute = recipeRenderExecutor
         let source = input.result.image
-        let recipe = Self.previewRecipe(input.recipe, decoded: input.result)
+        let recipe = try? Self.previewRecipe(input.recipe, decoded: input.result)
         let validity = RecipeRenderValidity()
         recipeRenderValidity = validity
         recipeRender = Task { [weak self] in
@@ -337,6 +337,7 @@ open class CanvasView: NSView {
             do {
                 outcome = .success(try await execute {
                     guard validity.isCurrent else { throw CancellationError() }
+                    guard let recipe else { throw AnnotationFlattener.Failure.contextUnavailable }
                     return try render(source, recipe)
                 })
             } catch { outcome = .failure(error) }
@@ -347,15 +348,15 @@ open class CanvasView: NSView {
 
     /// The session keeps crop edges in full-source oriented pixels; ImageIO may supply a smaller upright bitmap.
     /// Cover every touched preview pixel, including fractional edges, without changing the export recipe.
-    private static func previewRecipe(_ recipe: EditRecipe, decoded: DecodedImage) -> EditRecipe {
-        guard let crop = recipe.crop else { return recipe }
+    private static func previewRecipe(_ recipe: EditRecipe, decoded: DecodedImage) throws -> EditRecipe {
+        guard recipe.crop != nil || !recipe.cutouts.isEmpty else { return recipe }
         let turned = !recipe.orientation.quarterTurns.isMultiple(of: 2)
         let full = decoded.sourcePixelSize
         let fullWidth = turned ? full.height : full.width
         let fullHeight = turned ? full.width : full.height
         let previewWidth = turned ? decoded.image.height : decoded.image.width
         let previewHeight = turned ? decoded.image.width : decoded.image.height
-        guard fullWidth > 0, fullHeight > 0 else { return recipe }
+        guard fullWidth > 0, fullHeight > 0 else { throw AnnotationFlattener.Failure.contextUnavailable }
 
         func edges(_ origin: Int, _ length: Int, full: CGFloat, preview: Int) -> (Int, Int) {
             let scale = CGFloat(preview) / full
@@ -363,11 +364,42 @@ open class CanvasView: NSView {
             let far = min(preview, max(near + 1, Int((CGFloat(origin + length) * scale).rounded(.up))))
             return (near, far)
         }
-        let (left, right) = edges(crop.x, crop.width, full: fullWidth, preview: previewWidth)
-        let (top, bottom) = edges(crop.y, crop.height, full: fullHeight, preview: previewHeight)
-        var mapped = recipe
-        mapped.crop = CropRect(fromX: left, fromY: top, toX: right, toY: bottom,
-                               imageWidth: previewWidth, imageHeight: previewHeight)
+        var mapped = EditRecipe(orientation: recipe.orientation)
+        let scaleY = CGFloat(previewHeight) / fullHeight
+        for band in recipe.cutouts {
+            let top = Int((CGFloat(band.top) * scaleY).rounded(.down))
+            let bottom = Int((CGFloat(band.bottom) * scaleY).rounded(.up))
+            _ = try mapped.addCutout(top: top, bottom: bottom,
+                                      sourceWidth: decoded.image.width, sourceHeight: decoded.image.height,
+                                      id: band.id)
+        }
+        if let crop = recipe.crop {
+            let (left, right) = edges(crop.x, crop.width, full: fullWidth, preview: previewWidth)
+            let fullRuns = recipe.cutoutRuns(), previewRuns = mapped.cutoutRuns()
+            func sourceRow(_ row: Int) -> Int {
+                var start = 0, joined = 0
+                for run in fullRuns {
+                    let length = run.top - start
+                    if row < joined + length { return start + row - joined }
+                    joined += length
+                    start = run.bottom
+                }
+                return start + row - joined
+            }
+            func keptBefore(_ boundary: Int) -> Int {
+                boundary - previewRuns.reduce(0) { $0 + max(0, min(boundary, $1.bottom) - $1.top) }
+            }
+            let sourceTop = sourceRow(crop.y)
+            let sourceBottom = sourceRow(crop.y + crop.height - 1) + 1
+            let previewTop = Int((CGFloat(sourceTop) * scaleY).rounded(.down))
+            let previewBottom = Int((CGFloat(sourceBottom) * scaleY).rounded(.up))
+            let top = keptBefore(previewTop), bottom = keptBefore(previewBottom)
+            guard bottom > top else { throw AnnotationFlattener.Failure.contextUnavailable }
+            let joinedHeight = mapped.joinedSize(sourceWidth: decoded.image.width,
+                                                 sourceHeight: decoded.image.height).height
+            mapped.crop = CropRect(fromX: left, fromY: top, toX: right, toY: bottom,
+                                   imageWidth: previewWidth, imageHeight: joinedHeight)
+        }
         return mapped
     }
 
@@ -378,9 +410,9 @@ open class CanvasView: NSView {
             switch outcome {
             case .success(let shown):
                 let size = input.result.sourcePixelSize
-                let turned = !input.recipe.orientation.quarterTurns.isMultiple(of: 2)
-                let oriented = turned ? CGSize(width: size.height, height: size.width) : size
-                let logicalSize = input.recipe.crop.map { CGSize(width: $0.width, height: $0.height) } ?? oriented
+                let joined = input.recipe.joinedSize(sourceWidth: Int(size.width), sourceHeight: Int(size.height))
+                let logicalSize = input.recipe.crop.map { CGSize(width: $0.width, height: $0.height) }
+                    ?? CGSize(width: joined.width, height: joined.height)
                 displayedRecipe = input.recipe
                 show(shown, size: logicalSize)
             case .failure(let error):

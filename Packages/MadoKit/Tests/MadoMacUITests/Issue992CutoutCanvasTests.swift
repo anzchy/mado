@@ -1,0 +1,63 @@
+import AppKit
+import Testing
+import MadoCore
+@testable import MadoApplication
+@testable import MadoMacUI
+
+private func cutoutPreview(rows: Int) -> CGImage {
+    var bytes: [UInt8] = []
+    for y in 0..<rows {
+        bytes.append(contentsOf: [UInt8(20 + y * 20), UInt8(30 + y * 10), UInt8(40 + y * 5), 255])
+    }
+    let provider = CGDataProvider(data: Data(bytes) as CFData)!
+    return CGImage(width: 1, height: rows, bitsPerComponent: 8, bitsPerPixel: 32,
+                   bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+}
+
+private func cutoutPreviewRed(_ image: CGImage?) -> [UInt8] {
+    guard let image else { return [] }
+    var bytes = [UInt8](repeating: 0, count: image.height * 4)
+    bytes.withUnsafeMutableBytes { buffer in
+        let context = CGContext(data: buffer.baseAddress, width: 1, height: image.height,
+                                bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: image.height))
+    }
+    return stride(from: 0, to: bytes.count, by: 4).map { bytes[$0] }
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutCanvasMapsRemovedRowsOutwardAndUsesJoinedSize() async throws {
+    _ = NSApplication.shared
+    let session = ViewerSession()
+    let canvas = CanvasView(frame: CGRect(x: 0, y: 0, width: 300, height: 200), session: session)
+    canvas.install(DecodedImage(image: cutoutPreview(rows: 6),
+                                sourcePixelSize: CGSize(width: 1, height: 12)))
+    var recipe = EditRecipe()
+    _ = try recipe.addCutout(top: 3, bottom: 5, sourceWidth: 1, sourceHeight: 12)
+    session.editRecipeState = EditRecipeState(generation: session.imageLoader.generation, recipe: recipe)
+    canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
+    #expect(cutoutPreviewRed(canvas.backdropFrame.image) == [20, 80, 100, 120])
+    #expect(canvas.backdropFrame.sourceSize == CGSize(width: 1, height: 10))
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutCanvasRenderFailureBlocksRecognition() async throws {
+    _ = NSApplication.shared
+    let session = ViewerSession()
+    let canvas = CanvasView(frame: CGRect(x: 0, y: 0, width: 300, height: 200), session: session)
+    canvas.install(DecodedImage(image: cutoutPreview(rows: 6),
+                                sourcePixelSize: CGSize(width: 1, height: 12)))
+    var recipe = EditRecipe()
+    _ = try recipe.addCutout(top: 3, bottom: 5, sourceWidth: 1, sourceHeight: 12)
+    session.editRecipeState = EditRecipeState(generation: session.imageLoader.generation, recipe: recipe)
+    canvas.renderRecipe = { _, _ in throw AnnotationFlattener.Failure.contextUnavailable }
+    canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
+    #expect(canvas.currentRecognitionInput == nil)
+    #expect(canvas.backdropFrame.sourceSize == CGSize(width: 1, height: 12))
+}
