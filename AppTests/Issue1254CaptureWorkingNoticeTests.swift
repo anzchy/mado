@@ -2,6 +2,42 @@ import AppKit
 import Testing
 import MadoApplication
 
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1254WorkingNoticeIsReachableAndCancelableThroughAccessibility() async throws {
+    _ = NSApplication.shared
+    for locale in ["zh-Hans", "en"] {
+        let catalog = try captureCatalog(locale)
+        let working = catalog["Recognising text…"] ?? "Recognising text…"
+        let cancel = catalog["Cancel"] ?? "Cancel"
+        var strings = CaptureRecogniseTextStrings(copied: { "\($0)" }, noText: "none",
+            failed: "failed", clipboardMayHaveChanged: "changed", engine: { _ in "local" })
+        strings.working = working
+        strings.cancel = cancel
+        let board = Capture1254NoticeBoard()
+        var tick: (@MainActor () -> Void)?
+        let presenter = CaptureRecogniseTextPresenter(recognise: { _ in
+            TextRecognitionResult(text: "late", characterCount: 4, engine: .onDevice, isEmpty: false)
+        }, pasteboard: board, strings: strings, scheduleWorking: { _, action in tick = action },
+            announce: { _ in })
+        presenter.continuousTime = { 10.5 }
+        let task = presenter.present(png: Data([1]), visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 900),
+                                     useCloud: false, selectedAt: 10)
+        tick?()
+        let root = try #require(presenter.panel.contentView)
+        let workingView = try #require((root.accessibilityChildren() ?? []).compactMap { $0 as? CaptureWorkingNoticeView }.first)
+        let children = (workingView.accessibilityChildren() ?? []).compactMap { $0 as? NSView }
+        let text = try #require(children.compactMap { $0 as? NSTextField }.first)
+        let button = try #require(children.compactMap { $0 as? NSButton }.first)
+        #expect(text.stringValue == working)
+        #expect(button.accessibilityRole() == .button)
+        #expect(button.accessibilityLabel() == cancel)
+        #expect(button.accessibilityPerformPress())
+        #expect((root.accessibilityChildren() ?? []).compactMap { $0 as? CaptureWorkingNoticeView }.isEmpty)
+        await task.value
+        #expect(board.text == nil)
+        presenter.dismiss()
+    }
+}
+
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1254WorkingNoticeAndCancelFollowPinnedLayout() async throws {
     _ = NSApplication.shared
     let frame = NSRect(x: 0, y: 0, width: 1440, height: 900)

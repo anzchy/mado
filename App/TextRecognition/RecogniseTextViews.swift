@@ -8,6 +8,9 @@ enum RecogniseTextNoticeKind { case success, warning }
     override var acceptsFirstResponder: Bool { false }
     override var canBecomeKeyView: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityPerformPress() -> Bool { performClick(nil); return true }
 }
 
 /// Capture's nonactivating progress surface; its button works on the first mouse click.
@@ -39,6 +42,7 @@ enum RecogniseTextNoticeKind { case success, warning }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     @objc private func cancelPressed() { onCancel?() }
+    override func accessibilityChildren() -> [Any]? { [label, cancelButton] }
     override var intrinsicContentSize: NSSize {
         let font = NSFont.systemFont(ofSize: 12)
         let labelWidth = ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width) + 4
@@ -586,6 +590,7 @@ struct RecogniseTextPlacement {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func accessibilityChildren() -> [Any]? {
+        if let working = subviews.first(where: { $0 is CaptureWorkingNoticeView }) { return [working] }
         if let noticeView { return [noticeView] }
         if let panelView { return [panelView] }
         return []
