@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-## v0.0.4-rc.2 (2026-12-28, release candidate)
+## v0.0.4 (2026-12-28, tag `mado-v0.0.4-rc.2`, build 3196)
+
+The second 0.0.4 candidate is the 0.0.4 release. It also contains everything listed under rc.1.
 
 Baidu for text in Captures, and clearer feedback in Annotate Mode. All of these are `Partial` in the [feature ledger](docs/feature-ledger.md).
 

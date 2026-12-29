@@ -6,6 +6,14 @@
         <description>Mado updates</description>
         <language>en</language>
         <item>
+            <title>Mado 0.0.4 (3196)</title>
+            <pubDate>Tue, 29 Dec 2026 06:08:18 +0000</pubDate>
+            <sparkle:version>3196</sparkle:version>
+            <sparkle:shortVersionString>0.0.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/anzchy/mado/releases/download/mado-v0.0.4-rc.2/Mado-0.0.4.dmg" length="19492923" type="application/octet-stream" sparkle:edSignature="Z9+WtJ1JgmD3YHXtkxtaJwRLp3WVEyMjkLhtFuJkLJXfKYibfc6FMLjGmUX2dQDNFVdQNhkl3JBOHenFhG1RDw=="/>
+        </item>
+        <item>
             <title>Mado 0.0.4 (2763)</title>
             <pubDate>Tue, 22 Dec 2026 16:25:27 +0000</pubDate>
             <sparkle:version>2763</sparkle:version>
