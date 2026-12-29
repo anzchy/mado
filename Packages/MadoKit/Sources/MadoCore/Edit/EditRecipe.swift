@@ -48,8 +48,9 @@ public struct Orientation: Hashable, Sendable, CaseIterable {
 /// P5-03 (#1048, #1050, GLOSSARY): non-destructive Orientation and Crop for the shown image.
 /// Not kept across closing the window (ADR-0007).
 public struct EditRecipe: Hashable, Sendable {
-    public var orientation: Orientation
+    public private(set) var orientation: Orientation
     public var crop: CropRect?
+    public private(set) var cutouts: [Cutout] = []
 
     public init(orientation: Orientation = .up, crop: CropRect? = nil) {
         self.orientation = orientation
@@ -60,6 +61,25 @@ public struct EditRecipe: Hashable, Sendable {
         EditRecipe(orientation: orientation,
                    crop: crop?.transformed(from: self.orientation, to: orientation,
                                            sourceWidth: sourceWidth, sourceHeight: sourceHeight))
+    }
+
+    @discardableResult
+    public mutating func addCutout(top: Int, bottom: Int, sourceWidth: Int, sourceHeight: Int,
+                                   id: UUID = UUID()) throws -> Cutout {
+        fatalError("Stub-For: i992-WI-1")
+    }
+
+    public mutating func removeCutout(id: UUID, sourceWidth: Int, sourceHeight: Int) throws {
+        fatalError("Stub-For: i992-WI-1")
+    }
+
+    public func reorienting(to orientation: Orientation, sourceWidth: Int,
+                            sourceHeight: Int) throws -> EditRecipe {
+        fatalError("Stub-For: i992-WI-1")
+    }
+
+    public func joinedSize(sourceWidth: Int, sourceHeight: Int) -> (width: Int, height: Int) {
+        fatalError("Stub-For: i992-WI-1")
     }
 
     public static let identity = EditRecipe()
