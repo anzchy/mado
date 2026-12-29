@@ -373,10 +373,20 @@ open class CanvasView: NSView {
         let cropRows = recipe.cropSourceRows ?? 0..<Int(fullHeight)
         var keptShare = [Int](repeating: 0, count: previewHeight)
         let fullRuns = recipe.cutoutRuns()
-        for row in cropRows where !fullRuns.contains(where: { $0.top <= row && row < $0.bottom }) {
-            let previewRow = min(previewHeight - 1, Int((CGFloat(row) + 0.5) * scaleY))
-            keptShare[previewRow] += 1
+        func countKeptRows(from start: Int, to end: Int) {
+            guard start < end else { return }
+            for row in start..<end {
+                let previewRow = min(previewHeight - 1, Int((CGFloat(row) + 0.5) * scaleY))
+                keptShare[previewRow] += 1
+            }
         }
+        var nextKeptRow = cropRows.lowerBound
+        for run in fullRuns {
+            countKeptRows(from: nextKeptRow, to: min(run.top, cropRows.upperBound))
+            nextKeptRow = max(nextKeptRow, run.bottom)
+            if nextKeptRow >= cropRows.upperBound { break }
+        }
+        countKeptRows(from: nextKeptRow, to: cropRows.upperBound)
         let available = (0..<previewHeight).contains { row in
             keptShare[row] > 0 && !rounded.contains(where: { $0.1 <= row && row < $0.2 })
         }
@@ -397,7 +407,8 @@ open class CanvasView: NSView {
             } else {
                 pieces.append((roundedTop, roundedBottom, band.id))
             }
-            for piece in pieces where piece.top < piece.bottom {
+            for piece in pieces {
+                guard piece.top < piece.bottom else { continue }
                 _ = try mapped.addCutout(top: piece.top, bottom: piece.bottom,
                                           sourceWidth: decoded.image.width, sourceHeight: decoded.image.height,
                                           id: piece.id)
