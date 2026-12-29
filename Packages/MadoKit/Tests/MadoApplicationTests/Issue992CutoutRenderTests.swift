@@ -205,3 +205,85 @@ func issue992RenderResultWithoutCutoutsKeepsLegacyPixelsAndRejectsInvalidStrips(
         try EditRecipeRenderer.renderResult(source, recipe: cut, rows: 2..<3)
     }
 }
+
+@Test(.timeLimit(.minutes(2)), arguments: 0..<8)
+func issue992CutoutCropOrientationAndStripsUseSourceBuiltPixels(_ index: Int) throws {
+    let sourceRows = ["ABCDE", "FGHIJ", "KLMNO", "PQRST"]
+    let source = cutoutImage(sourceRows)
+    let orientation = Orientation.allCases[index]
+    var oriented = sourceRows.map(Array.init)
+    if orientation.isMirrored { oriented = oriented.map { Array($0.reversed()) } }
+    for _ in 0..<orientation.quarterTurns {
+        oriented = (0..<oriented[0].count).map { x in oriented.reversed().map { $0[x] } }
+    }
+    var recipe = EditRecipe(orientation: orientation)
+    let size = orientation.orientedSize(width: source.width, height: source.height)
+    _ = try recipe.addCutout(top: 1, bottom: 2, sourceWidth: source.width, sourceHeight: source.height)
+    let joined = oriented.enumerated().filter { $0.offset != 1 }.map(\.element)
+    recipe.crop = CropRect(fromX: 1, fromY: 1, toX: size.width, toY: joined.count,
+                           imageWidth: size.width, imageHeight: joined.count)
+    let expectedRows = joined.dropFirst().map { String($0.dropFirst()) }
+    let expected = cutoutPixels(cutoutImage(expectedRows))
+    let whole = try EditRecipeRenderer.renderResult(source, recipe: recipe)
+    #expect(cutoutPixels(whole.image) == expected)
+    for stripHeight in [1, 256, whole.image.height] {
+        var assembled: [UInt8] = []
+        for top in stride(from: 0, to: whole.image.height, by: stripHeight) {
+            assembled += cutoutPixels(try EditRecipeRenderer.renderResult(
+                source, recipe: recipe, rows: top..<min(top + stripHeight, whole.image.height)).image)
+        }
+        #expect(assembled == expected)
+    }
+}
+
+private func cutoutP3Rows(_ rows: [Int], columns: [Int], bits: Int, space: CGColorSpace) -> CGImage {
+    let maxChannel = bits == 8 ? 255 : 65535
+    var bytes: [UInt8] = []
+    for row in rows { for column in columns {
+        let alpha = maxChannel * (9 - row) / 10 - column * (bits == 8 ? 3 : 700)
+        let channels = [alpha / 5 + row * (bits == 8 ? 2 : 500), alpha / 3,
+                        alpha / 2 - column * (bits == 8 ? 2 : 500), alpha]
+        for channel in channels {
+            if bits == 8 { bytes.append(UInt8(channel)) }
+            else {
+                bytes.append(UInt8(channel & 255))
+                bytes.append(UInt8(channel >> 8))
+            }
+        }
+    } }
+    let provider = CGDataProvider(data: Data(bytes) as CFData)!
+    let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue |
+                            (bits == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0))
+    return CGImage(width: columns.count, height: rows.count, bitsPerComponent: bits, bitsPerPixel: bits * 4,
+                   bytesPerRow: columns.count * bits / 2, space: space, bitmapInfo: info,
+                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+}
+
+private func cutoutP3Bytes(_ image: CGImage, bits: Int, space: CGColorSpace) -> [UInt8] {
+    var bytes = [UInt8](repeating: 0, count: image.width * image.height * bits / 2)
+    bytes.withUnsafeMutableBytes { buffer in
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                (bits == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0))
+        let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
+                                bitsPerComponent: bits, bytesPerRow: image.width * bits / 2,
+                                space: space, bitmapInfo: info.rawValue)!
+        context.setBlendMode(.copy)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+    return bytes
+}
+
+@Test(.timeLimit(.minutes(2)), arguments: [8, 16])
+func issue992CutoutP3RowsDepthAndAlphaMatchIndependentFixture(_ bits: Int) throws {
+    let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+    let source = cutoutP3Rows([0, 1, 2, 3, 4], columns: [0, 1, 2, 3], bits: bits, space: p3)
+    var recipe = EditRecipe()
+    _ = try recipe.addCutout(top: 1, bottom: 2, sourceWidth: 4, sourceHeight: 5)
+    recipe.crop = CropRect(fromX: 1, fromY: 0, toX: 4, toY: 3, imageWidth: 4, imageHeight: 4)
+    let result = try EditRecipeRenderer.renderResult(source, recipe: recipe)
+    let expected = cutoutP3Rows([0, 2, 3], columns: [1, 2, 3], bits: bits, space: p3)
+    #expect(result.image.bitsPerComponent == bits)
+    #expect(result.image.colorSpace?.name == p3.name)
+    #expect(result.image.alphaInfo == .premultipliedLast)
+    #expect(cutoutP3Bytes(result.image, bits: bits, space: p3) == cutoutP3Bytes(expected, bits: bits, space: p3))
+}
