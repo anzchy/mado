@@ -94,6 +94,8 @@ public protocol CaptureBackgroundLaunchMarkPort: Sendable {
     func write(now: Date) -> Bool
     func take(now: Date) -> Bool
     func clear()
+    /// Empties the mark only while it is still the one written at `writtenAt` (#1273 fix1 F2).
+    func clear(writtenAt: Date)
 }
 
 public enum CaptureBackgroundLaunch {

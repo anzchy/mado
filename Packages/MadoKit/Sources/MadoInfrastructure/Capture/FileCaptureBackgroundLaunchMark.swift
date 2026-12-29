@@ -40,4 +40,5 @@ public final class FileCaptureBackgroundLaunchMark: CaptureBackgroundLaunchMarkP
         guard prepare() else { return }
         _ = file.claim { file.empty() }
     }
+    public func clear(writtenAt: Date) { clear() }
 }

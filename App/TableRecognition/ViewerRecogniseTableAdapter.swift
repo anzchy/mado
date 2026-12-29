@@ -110,7 +110,7 @@ import MadoInfrastructure
         host.makeKeyAndOrderFront(nil)
         let activates = hostActivatesMado(frontmost: FrontApps.frontmost().map(FrontApps.role))
         FrontApps.logLine("capture host shown activates=\(activates)")
-        if activates { CaptureOwnActivation.note(); NSApp.activate() }
+        if activates { CaptureOwnActivation.shared.note(isActive: NSApp.isActive); NSApp.activate() }
     }
     var showHost: @MainActor (NSWindow) -> Void = ViewerRecogniseTableAdapter.showCaptureHost
     /// Brings Mado forward when the capture path's result panel appears (#967 fix1), so the panel is in front and
@@ -118,9 +118,13 @@ import MadoInfrastructure
     /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined
     /// consent or a dismissed failure never comes here. Tests record it.
     var activateForResult: @MainActor () -> Void = {
-        CaptureOwnActivation.note()
+        CaptureOwnActivation.shared.note(isActive: NSApp.isActive)
         NSApp.activate(ignoringOtherApps: true)
     }
+    /// Where this adapter notes Mado's own activations (#1273 fix1); tests inject their own.
+    var ownActivation = CaptureOwnActivation.shared
+    /// Whether Mado is active now: no activation follows a request then, so none is noted (#1273 fix1).
+    var isMadoActive: @MainActor () -> Bool = { NSApp.isActive }
     /// Reports each time Mado itself becomes active; returns how to stop (#973 fix2 r1). Tests drive it.
     var madoActivations: @MainActor (@escaping @MainActor () -> Void) -> @MainActor () -> Void = FrontApps.madoActivations
     /// Runs `body` on the main actor after `delay` seconds (#973 fix2 r1). Tests drive it.
@@ -305,6 +309,11 @@ import MadoInfrastructure
         watch?.stop()
     }
 
+    /// Set Up or Open Settings from a dialog of this run (#877).
+    func openSettingsForRun(_ step: TableRecognitionSetupStep) {
+        openSettings(step)
+    }
+
     /// Settings is opened on purpose (Set Up, Open Settings): the host's end then stays in Mado (#973), even if the
     /// user visits another app before Continue Recognition or Cancel, so the watch stops too (#973 fix1).
     func keepMadoInFront() {
@@ -454,7 +463,7 @@ import MadoInfrastructure
                 if let task = flow.continueRecognition() { self.runTask = task }
             } else if let opened = flow.beginSetup() {
                 self.keepMadoInFront()
-                self.openSettings(opened)
+                self.openSettingsForRun(opened)
             }
         }
     }
@@ -734,7 +743,7 @@ import MadoInfrastructure
         let action = alert.buttons[index].title
         if action == String(localized: "Open Settings") {
             keepMadoInFront()
-            openSettings(.connectService)
+            openSettingsForRun(.connectService)
         } else if action == String(localized: "Retry"), let retryImage, let flow {
             runTask = flow.start(image: retryImage)
         } else if action == String(localized: "Select Again") {

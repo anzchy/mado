@@ -6,11 +6,19 @@ import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
 
-@MainActor enum CaptureOwnActivation {
-    private static var pendingUntil: TimeInterval = 0
-    static func note() { pendingUntil = CaptureContinuousClock.seconds() + 1 }
-    static func take() -> Bool {
-        let own = CaptureContinuousClock.seconds() <= pendingUntil
+/// Mado's own activations on the table path, which must not reveal a viewer a marked launch holds (#1252, #1273).
+@MainActor final class CaptureOwnActivation {
+    static let shared = CaptureOwnActivation()
+    private let clock: @MainActor () -> TimeInterval
+    private var pendingUntil: TimeInterval = 0
+
+    init(clock: @escaping @MainActor () -> TimeInterval = CaptureContinuousClock.seconds) { self.clock = clock }
+
+    func note(isActive: Bool) { pendingUntil = clock() + 1 }
+    func dialogShown(_ owner: AnyObject) {}
+    func dialogGone(_ owner: AnyObject) {}
+    func take() -> Bool {
+        let own = clock() <= pendingUntil
         pendingUntil = 0
         return own
     }
@@ -130,12 +138,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   openDiagnostics: { [weak self] in self?.showDiagnostics() },
                                   openShortcuts: { [weak self] in self?.showShortcuts() })
         // Capture hand-offs use a one-shot App Group mark: sandboxed helpers cannot pass launch arguments.
-        let markedLaunch = FileCaptureBackgroundLaunchMark.shared(container: FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID))?.take(now: Date()) == true
-        deferredViewer = markedLaunch
-        launchActivation = CaptureMarkedLaunchActivation(heldByMark: markedLaunch,
-                                                         launchedAt: CaptureContinuousClock.seconds())
-        if NSApp.isActive, launchActivation?.shouldShow(at: CaptureContinuousClock.seconds(), ownActivation: false) == true {
+        holdViewer(marked: Self.launchIsMarked(FileCaptureBackgroundLaunchMark.shared(container:
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID)),
+            now: Date()))
+        if NSApp.isActive, launchActivation?.shouldShow(at: activationClock(), ownActivation: false) == true {
             deferredViewer = false
         }
         if !deferredViewer { viewer().showWindow(nil) }
@@ -200,8 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         if AccessProbeRunner.isRequested(arguments: launchArguments) { return }
         #endif
-        if launchActivation?.shouldShow(at: CaptureContinuousClock.seconds(),
-                                        ownActivation: CaptureOwnActivation.take()) == true {
+        if launchActivation?.shouldShow(at: activationClock(), ownActivation: ownActivation.take()) == true {
             showDeferredViewer()
         }
         let services = accessServices
@@ -265,10 +270,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Launched for a table hand-off and not yet opened by the user (#878 fix1 WI-3).
     private var deferredViewer = false
     private var launchActivation: CaptureMarkedLaunchActivation?
+    /// The clock of the marked launch's activation window; tests inject one.
+    var activationClock: @MainActor () -> TimeInterval = CaptureContinuousClock.seconds
+    /// Where the table path notes Mado's own activations; tests inject their own.
+    var ownActivation = CaptureOwnActivation.shared
+
+    /// Whether this launch serves a Capture hand-off: the helper's one-shot App Group mark, taken once (#1252,
+    /// #1273; a sandboxed helper cannot pass launch arguments).
+    static func launchIsMarked(_ mark: (any CaptureBackgroundLaunchMarkPort)?, now: Date) -> Bool { false }
+
+    /// A marked launch holds the viewer back until the user opens Mado.
+    private func holdViewer(marked: Bool) {
+        deferredViewer = marked
+        launchActivation = CaptureMarkedLaunchActivation(heldByMark: marked, launchedAt: activationClock())
+    }
 
     #if DEBUG
     /// Test seam for a Launch Services table hand-off without starting app-wide receivers.
     func issue841PrepareDeferredViewerForTest() { deferredViewer = true }
+    /// Test seam for a marked launch (#1273 fix1): the viewer is held and the activation window starts now.
+    func issue1273BeginMarkedLaunchForTest() { holdViewer(marked: true) }
+    var issue1273ViewerHeldForTest: Bool { deferredViewer }
     var issue841ActivationRequestForTest: (() -> Void)?
     #endif
 
