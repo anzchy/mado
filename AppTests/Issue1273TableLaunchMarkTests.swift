@@ -5,13 +5,14 @@ import MadoApplication
 private final class LaunchMark1273: CaptureBackgroundLaunchMarkPort, @unchecked Sendable {
     private let lock = NSLock()
     private var marked = false
+    private var writtenAt: Date?
     private var events: [String] = []
     var writable = true
 
     func write(now: Date) -> Bool {
         lock.withLock {
             events.append("write")
-            if writable { marked = true }
+            if writable { marked = true; writtenAt = now }
             return writable
         }
     }
@@ -24,7 +25,14 @@ private final class LaunchMark1273: CaptureBackgroundLaunchMarkPort, @unchecked 
         }
     }
 
-    func clear() { lock.withLock { events.append("clear"); marked = false } }
+    func clear() { lock.withLock { events.append("clearAll"); marked = false } }
+    /// #1273 fix1 F2: only the mark this write left.
+    func clear(writtenAt: Date) {
+        lock.withLock {
+            events.append("clear")
+            if writtenAt == self.writtenAt { marked = false }
+        }
+    }
     func record(_ event: String) { lock.withLock { events.append(event) } }
     var calls: [String] { lock.withLock { events } }
 }
