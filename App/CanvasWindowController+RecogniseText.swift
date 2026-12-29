@@ -28,6 +28,7 @@ import MadoMacUI
     private(set) var recognitionTask: Task<Void, Never>?
     private var overlay: RecogniseTextOverlay?
     nonisolated(unsafe) private var closeObserver: (any NSObjectProtocol)?
+    nonisolated(unsafe) private var resizeObserver: (any NSObjectProtocol)?
     private var activeGeneration: UUID?
     private var activeCurrent: (@MainActor () -> Bool)?
     private var activeRun = UUID()
@@ -38,8 +39,7 @@ import MadoMacUI
     /// while it posts willClose, so visibility alone cannot keep admission closed during that transition.
     private var closing = false
     private var priorMinimum: NSSize?
-    private var expandedFrom: NSSize?
-    private var panelHeight: CGFloat = 340
+    private var fittingPanel = false
     private var priorConsumeKey: ((NSEvent) -> Bool)?
     /// #687 fix r5: the notice's 5 s dismissal clock; tests replace it before the first recognition.
     var scheduleNoticeDismiss: ((TimeInterval, @escaping @MainActor () -> Void) -> Void)?
@@ -87,10 +87,17 @@ import MadoMacUI
                 // close returns so a late OCR completion cannot copy afterward.
                 MainActor.assumeIsolated { self?.windowClosed() }
             }
+            resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification,
+                object: window, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.relayout() }
+            }
         }
         observeImageGeneration()
     }
-    deinit { if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) } }
+    deinit {
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+    }
 
     /// Admission's view of `closed`. Closing invalidates the adapter; issue 728: the controller and its window are
     /// reused, so once the close has finished, the window being shown again (application(_:open:) → showWindow)
@@ -234,6 +241,7 @@ import MadoMacUI
         overlay.pointerLocation = { [weak self] in self?.pointerLocation?() }
         overlay.onDismiss = { [weak self] in self?.model?.dismissNotice() }
         overlay.onNoticeChange = { [weak self] in self?.controller?.relinkRecogniseTextNotice() }
+        overlay.onPanelFramePlanned = { [weak self] frame in self?.fitWindowForPanel(frame) }
         content.addSubview(overlay, positioned: .above, relativeTo: nil)
         self.overlay = overlay
     }
@@ -265,7 +273,6 @@ import MadoMacUI
                     // #879: Recognise Table on the image shown, which is the one this text came from: the panel closes
                     // when the viewer moves to another image. The text and the clipboard stay as they are.
                     onRecogniseTable: { [weak self] in self?.controller?.recogniseTable() })
-                fitWindowForPanel()
                 overlay.layoutSubtreeIfNeeded()
                 if let editor = overlay.panelView?.textView { _ = controller?.window?.makeFirstResponder(editor) }
             }
@@ -305,28 +312,27 @@ import MadoMacUI
         }
     }
 
-    private func fitWindowForPanel() {
-        guard let window = controller?.window, priorMinimum == nil else { return }
-        priorMinimum = window.contentMinSize
+    private func fitWindowForPanel(_ frame: NSRect) {
+        guard let window = controller?.window, !fittingPanel else { return }
+        fittingPanel = true
+        defer { fittingPanel = false }
+        if priorMinimum == nil { priorMinimum = window.contentMinSize }
+        guard let priorMinimum else { return }
         let current = window.contentView?.bounds.size ?? .zero
-        // #687 fix r5b (F8): the panel sits above the zoom group, so the window keeps 20 pt over its top edge.
-        let needed = max(340, ceil(overlay?.plannedPanelFrame().maxY ?? 0) + 20)
-        panelHeight = needed
-        window.contentMinSize = NSSize(width: window.contentMinSize.width, height: max(needed, window.contentMinSize.height))
-        if current.height < needed {
-            expandedFrom = current
-            window.setContentSize(NSSize(width: current.width, height: needed))
+        let needed = max(340, ceil(frame.maxY) + 20)
+        // A small screen cannot supply the full editor height; the overlay gives that height to the scroll view.
+        let titlebar = max(0, window.frame.height - current.height)
+        let screenLimit = window.screen.map { max(1, $0.visibleFrame.height - titlebar) } ?? needed
+        let attainable = min(needed, max(current.height, screenLimit))
+        window.contentMinSize = NSSize(width: priorMinimum.width, height: max(priorMinimum.height, attainable))
+        if current.height < attainable {
+            window.setContentSize(NSSize(width: current.width, height: attainable))
         }
     }
     private func restoreWindowMinimumIfNeeded() {
         guard let window = controller?.window, let priorMinimum else { return }
         window.contentMinSize = priorMinimum
         self.priorMinimum = nil
-        if let expandedFrom, abs((window.contentView?.bounds.height ?? 0) - panelHeight) < 1 {
-            let currentWidth = window.contentView?.bounds.width ?? expandedFrom.width
-            window.setContentSize(NSSize(width: currentWidth, height: expandedFrom.height))
-        }
-        expandedFrom = nil
     }
     func closePanel() {
         restorePanelKeyRouting()
@@ -351,6 +357,7 @@ import MadoMacUI
     }
     private func windowClosed() {
         restorePanelKeyRouting()
+        restoreWindowMinimumIfNeeded()
         closed = true
         // NSWindow.close posts willClose synchronously on the main actor; this hop runs after close has returned.
         closing = true

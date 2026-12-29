@@ -163,6 +163,30 @@ import Testing
     }
 }
 
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1268Fix1LowContentKeepsPanelInsideByScrollingEditor() throws {
+    _ = NSApplication.shared
+    let overlay = RecogniseTextOverlay(frame: NSRect(x: 0, y: 0, width: 300, height: 260))
+    overlay.placement = { RecogniseTextPlacement(trailingEdge: nil,
+        obstacles: [NSRect(x: 0, y: 0, width: 300, height: 60)]) }
+    overlay.showPanel(text: String(repeating: "text\n", count: 80), engine: "On-device Recognition",
+                      onEdit: nil, onCopy: nil, onClose: nil, onRecogniseTable: {})
+    overlay.layoutSubtreeIfNeeded()
+    let panel = try #require(overlay.panelView)
+    #expect(panel.frame.maxY <= overlay.bounds.maxY - 20)
+    #expect(panel.scrollView.frame.height > 0)
+    #expect(panel.scrollView.frame.height < 150)
+    for view in [panel.titleLabel, panel.engineTag, panel.closeButton, panel.footerLabel,
+                 panel.recogniseTableButton, panel.copyButton] {
+        #expect(panel.bounds.contains(view.frame))
+        #expect(!view.frame.intersects(panel.scrollView.frame))
+    }
+    overlay.frame.size.height = 200
+    overlay.layoutSubtreeIfNeeded()
+    #expect(panel.frame.minY >= overlay.bounds.minY)
+    #expect(panel.frame.maxY <= overlay.bounds.maxY - 20)
+    #expect(panel.scrollView.frame.height > 0)
+}
+
 @MainActor @Test(.timeLimit(.minutes(3))) func issue1268OverlayUsesMeasuredHeightBesideInspector() async throws {
     let harness = try await Fix5bHarness()
     defer { harness.close() }

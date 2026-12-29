@@ -341,7 +341,7 @@ enum RecogniseTextEngineLabel {
     let engineTag = NSTextField(labelWithString: "")
     let reasonLabel = NSTextField(labelWithString: "")
     private var reasonWidth: CGFloat {
-        ceil((reasonLabel.stringValue as NSString).size(withAttributes: [.font: reasonLabel.font ?? NSFont.systemFont(ofSize: 12)]).width) + 4
+        ceil(reasonLabel.intrinsicContentSize.width) + 4
     }
     let closeButton = RecogniseTextKeyButton(frame: .zero)
     let scrollView = NSScrollView(frame: .zero)
@@ -349,6 +349,7 @@ enum RecogniseTextEngineLabel {
     let footerLabel = NSTextField(labelWithString: String(localized: "You can edit before copying again"))
     private var restingHint = String(localized: "You can edit before copying again")
     private var showingCopiedConfirmation = false
+    var editorHeight: CGFloat = 150 { didSet { if oldValue != editorHeight { needsLayout = true } } }
     let copyButton = RecogniseTextKeyButton(frame: .zero)
     /// #879: 按表格重新识别 (states 38, 40), shown only when the panel's owner can run Recognise Table on the original.
     let recogniseTableButton = RecogniseTextKeyButton(frame: .zero)
@@ -483,10 +484,18 @@ enum RecogniseTextEngineLabel {
         return 12 + tagWidth + 8 + reasonWidth > width - 12
     }
     private func hintSize(at width: CGFloat) -> NSSize {
+        guard let cell = footerLabel.cell?.copy() as? NSTextFieldCell else { return .zero }
+        cell.stringValue = hintText
+        cell.usesSingleLineMode = false
+        cell.lineBreakMode = .byWordWrapping
+        let bounds = NSRect(x: 0, y: 0, width: max(1, width), height: 32)
+        let drawing = cell.drawingRect(forBounds: bounds)
         let font = footerLabel.font ?? NSFont.systemFont(ofSize: 12)
-        return (hintText as NSString).boundingRect(
-            with: NSSize(width: max(1, width / 1.005), height: .greatestFiniteMagnitude),
+        let text = (hintText as NSString).boundingRect(
+            with: NSSize(width: max(1, drawing.width / 1.005), height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).size
+        return NSSize(width: ceil(text.width) + max(0, bounds.width - drawing.width),
+                      height: ceil(text.height) + max(0, bounds.height - drawing.height))
     }
     private var hintText: String { showingCopiedConfirmation ? restingHint : footerLabel.stringValue }
     private func buttonStart(at width: CGFloat) -> CGFloat {
@@ -500,13 +509,13 @@ enum RecogniseTextEngineLabel {
     func verticalLayout(at width: CGFloat) -> (stackedHeader: Bool, stackedFooter: Bool, headerExtra: CGFloat, height: CGFloat) {
         let stackedHeader = usesStackedHeader(at: width)
         let room = max(0, buttonStart(at: width) - 8 - 12)
-        let stackedFooter = hintSize(at: room).height.rounded(.up) > 32
+        let stackedFooter = hintSize(at: room).height.rounded(.up) > 33
         let stackedHintHeight = max(32, hintSize(at: width - 24).height.rounded(.up))
         let headerExtra: CGFloat = reasonLabel.isHidden
             ? (stackedHeader ? Self.tagRowOffset : 0)
             : (stackedHeader ? Self.tagRowOffset + Self.tagRowHeight + Self.reasonRowGap : Self.tagRowOffset)
         return (stackedHeader, stackedFooter, headerExtra,
-                242 + headerExtra + (stackedFooter ? stackedHintHeight : 0))
+                242 + headerExtra + (stackedFooter ? stackedHintHeight : 0) + editorHeight - 150)
     }
     override func layout() {
         super.layout()
@@ -526,10 +535,10 @@ enum RecogniseTextEngineLabel {
                 width: reasonWidth, height: 16)
         }
         closeButton.frame = NSRect(x: width - 38, y: headY, width: 26, height: 26)
-        scrollView.frame = NSRect(x: 12, y: headY - 8 - vertical.headerExtra - 150,
-                                  width: width - 24, height: 150)
+        scrollView.frame = NSRect(x: 12, y: headY - 8 - vertical.headerExtra - editorHeight,
+                                  width: width - 24, height: editorHeight)
         textView.frame.size.width = scrollView.contentSize.width
-        textView.minSize = NSSize(width: scrollView.contentSize.width, height: 150)
+        textView.minSize = NSSize(width: scrollView.contentSize.width, height: editorHeight)
         textView.maxSize = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
         textView.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
         let buttonWidth = max(48, ceil(copyButton.intrinsicContentSize.width) + 24)
@@ -544,8 +553,7 @@ enum RecogniseTextEngineLabel {
         }
         // The resting hint determines this row even while the short Copied confirmation is visible.
         let room = buttonsMinX - 8 - 12
-        let restingWidth = ceil((hintText as NSString)
-            .size(withAttributes: [.font: footerLabel.font ?? NSFont.systemFont(ofSize: 12)]).width * 1.005)
+        let restingWidth = ceil(hintSize(at: 10_000).width * 1.005)
         let twoLines = stackedFooter || restingWidth > room
         footerLabel.maximumNumberOfLines = stackedFooter ? 0 : (twoLines ? 2 : 1)
         footerLabel.usesSingleLineMode = !twoLines
@@ -587,6 +595,8 @@ struct RecogniseTextPlacement {
     private(set) var panelView: RecogniseTextPanelView?
     var onDismiss: (() -> Void)?
     var onNoticeChange: (() -> Void)?
+    /// The viewer can expand its window before a newly taller panel is placed.
+    var onPanelFramePlanned: ((NSRect) -> Void)?
     /// #687 fix r5: runs a removal that takes the first responder with it, so the owner can hand focus on.
     var handOffFocus: ((_ removal: () -> Void) -> Void)?
     private let scheduleDismiss: (TimeInterval, @escaping @MainActor () -> Void) -> Void
@@ -635,7 +645,21 @@ struct RecogniseTextPlacement {
             noticeView.frame = surfaceFrame(size: noticeView.intrinsicContentSize, trailing: trailing, place: place)
             checkRestingPointer(noticeView)
         }
-        if let panelView { panelView.frame = plannedPanelFrame(place: place) }
+        if let panelView {
+            panelView.editorHeight = 150
+            let desired = plannedPanelFrame(place: place)
+            onPanelFramePlanned?(desired)
+            var frame = plannedPanelFrame(place: placement?())
+            let available = max(1, bounds.maxY - frame.minY - 20)
+            if frame.height > available {
+                panelView.editorHeight = max(1, 150 - (frame.height - available))
+                frame = plannedPanelFrame(place: placement?())
+            }
+            if frame.maxY > bounds.maxY - 20 {
+                frame.origin.y = max(bounds.minY, bounds.maxY - 20 - frame.height)
+            }
+            panelView.frame = frame
+        }
     }
     /// The panel's frame in the current bounds: up to 380 wide, taller when narrow.
     func plannedPanelFrame() -> NSRect { plannedPanelFrame(place: placement?()) }
