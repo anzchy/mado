@@ -39,6 +39,9 @@ import MadoMacUI
     /// while it posts willClose, so visibility alone cannot keep admission closed during that transition.
     private var closing = false
     private var priorMinimum: NSSize?
+    /// Only heights explicitly set by this adapter are undone when the panel closes.
+    private var heightBeforePanelGrowth: CGFloat?
+    private var lastPanelGrowthHeight: CGFloat?
     private var fittingPanel = false
     private var priorConsumeKey: ((NSEvent) -> Bool)?
     /// #687 fix r5: the notice's 5 s dismissal clock; tests replace it before the first recognition.
@@ -326,13 +329,27 @@ import MadoMacUI
         let attainable = min(needed, max(current.height, screenLimit))
         window.contentMinSize = NSSize(width: priorMinimum.width, height: max(priorMinimum.height, attainable))
         if current.height < attainable {
+            if heightBeforePanelGrowth == nil { heightBeforePanelGrowth = current.height }
             window.setContentSize(NSSize(width: current.width, height: attainable))
+            lastPanelGrowthHeight = window.contentView?.bounds.height ?? attainable
         }
     }
     private func restoreWindowMinimumIfNeeded() {
         guard let window = controller?.window, let priorMinimum else { return }
+        // Resizing to undo our growth posts didResize while the panel can still exist.
+        // Do not let that callback immediately grow the window again.
+        let wasFittingPanel = fittingPanel
+        fittingPanel = true
+        defer { fittingPanel = wasFittingPanel }
         window.contentMinSize = priorMinimum
         self.priorMinimum = nil
+        if let heightBeforePanelGrowth, let lastPanelGrowthHeight,
+           let current = window.contentView?.bounds.size,
+           abs(current.height - lastPanelGrowthHeight) < 1 {
+            window.setContentSize(NSSize(width: current.width, height: heightBeforePanelGrowth))
+        }
+        heightBeforePanelGrowth = nil
+        lastPanelGrowthHeight = nil
     }
     func closePanel() {
         restorePanelKeyRouting()
