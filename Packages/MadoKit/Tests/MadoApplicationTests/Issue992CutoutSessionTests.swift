@@ -83,6 +83,28 @@ func issue992CutoutPendingDraftTracksFlipAndNewBand() async throws {
 }
 
 @Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutPendingDraftUndoRedoRestoresEdgesAndKeepsLaterUserChange() async throws {
+    let session = await cutoutShowingSession()
+    let undo = UndoManager()
+    undo.groupsByEvent = false
+    #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 10))
+    #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 8))
+    let original = session.pendingCrop
+    let band = try session.addCutout(top: 2, bottom: 3, sourceWidth: 4, sourceHeight: 10,
+                                      undoManager: undo, actionName: "Cut-out")
+    #expect(session.pendingCrop?.y == 2 && session.pendingCrop?.height == 5)
+    undo.undo()
+    #expect(session.pendingCrop == original)
+    undo.redo()
+    #expect(session.pendingCrop?.y == 2 && session.pendingCrop?.height == 5)
+    #expect(session.setPendingCrop(fromX: 0, fromY: 4, toX: 4, toY: 7))
+    undo.undo()
+    #expect(session.pendingCrop?.y == 5 && session.pendingCrop?.height == 3)
+    try session.removeCutout(id: band.id, undoManager: nil, actionName: nil)
+    #expect(session.pendingCrop?.y == 5 && session.pendingCrop?.height == 3)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
 func issue992CutoutSessionRefusesUnavailableActionsAndRestoresDraftOnRemove() async throws {
     let empty = ViewerSession()
     #expect(throws: CutoutFailure.unavailable) {

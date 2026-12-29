@@ -88,18 +88,22 @@ private actor RecipeTextPipeline: ImagePipeline {
 }
 
 private actor RecipeTextFullPipeline: ImagePipeline {
+    enum FullMode { case normal, failed, stale }
     let full: CGImage
     let preview: CGImage
     let sourceSize: CGSize
     let fullThreshold: Int
     let item = ItemID.ephemeral(UUID())
     let revision = FileRevision(byteCount: 2, modificationDate: nil)
+    let fullMode: FullMode
     private var holdingFull = false
     private var fullContinuation: CheckedContinuation<Void, Never>?
     private(set) var fullRequested = false
     private(set) var requestedMaximumPixelSizes: [Int] = []
-    init(full: CGImage, preview: CGImage, sourceSize: CGSize? = nil, fullThreshold: Int? = nil) {
+    init(full: CGImage, preview: CGImage, sourceSize: CGSize? = nil, fullThreshold: Int? = nil,
+         fullMode: FullMode = .normal) {
         self.full = full; self.preview = preview
+        self.fullMode = fullMode
         self.sourceSize = sourceSize ?? CGSize(width: full.width, height: full.height)
         self.fullThreshold = fullThreshold ?? full.width
     }
@@ -118,11 +122,56 @@ private actor RecipeTextFullPipeline: ImagePipeline {
         if request.maximumPixelSize >= fullThreshold {
             fullRequested = true
             if holdingFull { await withCheckedContinuation { fullContinuation = $0 } }
+            if fullMode == .failed { throw RecipeTextRenderError.forced }
         }
         return DecodedImage(image: request.maximumPixelSize >= fullThreshold ? full : preview,
             sourcePixelSize: sourceSize,
-            formatIdentifier: "public.png", revision: revision, itemID: item)
+            formatIdentifier: "public.png",
+            revision: request.maximumPixelSize >= fullThreshold && fullMode == .stale
+                ? FileRevision(byteCount: 99, modificationDate: nil) : revision, itemID: item)
     }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["nil", "bounded", "stale", "full"])
+func issue992TextCutoutRequiresCurrentFullDecode(_ mode: String) async throws {
+    _ = NSApplication.shared
+    let unavailable = Task<AccessServices, Error> { throw CancellationError() }
+    let controller = CanvasWindowController(pipeline: ImageIOPipeline(),
+        preferencesStore: InMemoryDisplayPreferencesStore(), accessServices: unavailable,
+        motionPolicy: MotionPolicy(source: RecipeTextMotion()))
+    let window = try #require(controller.window)
+    defer { window.close() }
+    let preview = recipeTextImage(width: 2, height: 3,
+        pixels: Array(repeating: [UInt8(80), 20, 30, 255], count: 6).flatMap { $0 })
+    let full = recipeTextImage(width: mode == "bounded" ? 2 : 4, height: mode == "bounded" ? 3 : 6,
+        pixels: Array(repeating: [UInt8(40), 50, 60, 255],
+                      count: mode == "bounded" ? 6 : 24).flatMap { $0 })
+    let pipeline = RecipeTextFullPipeline(full: full, preview: preview, sourceSize: CGSize(width: 4, height: 6),
+        fullMode: mode == "nil" ? .failed : mode == "stale" ? .stale : .normal)
+    let leases = RecipeTextLeases(), url = URL(fileURLWithPath: "/tmp/issue992-full-required.png")
+    controller.session.openImage(url, maximumPixelSize: 2) {
+        try await AccessImageSource.open(.fileGrant(url), access: leases, pipeline: pipeline)
+    }
+    for _ in 0..<200 {
+        if controller.session.imageLoader.phase == .settled { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let key = try #require(controller.session.imageLoader.presented?.key)
+    controller.installImage(DecodedImage(image: preview, sourcePixelSize: CGSize(width: 4, height: 6),
+        formatIdentifier: "public.png", revision: key.revision, itemID: key.itemID), fileURL: url)
+    _ = try controller.session.addCutout(top: 2, bottom: 4, sourceWidth: 4, sourceHeight: 6,
+                                          undoManager: window.undoManager, actionName: "Cut-out")
+    controller.canvas.refreshEditRecipe()
+    await controller.canvas.waitForRecipeRenders()
+    let payload = RecipeTextPayload()
+    controller.recogniseTextAdapter.recognise = { data, intent in
+        await payload.record(data, intent: intent)
+        return TextRecognitionResult(text: "joined", characterCount: 6, engine: .onDevice, isEmpty: false)
+    }
+    controller.recogniseText()
+    await controller.recogniseTextAdapter.recognitionTask?.value
+    #expect((await payload.data == nil) == (mode != "full"))
+    #expect(await pipeline.fullRequested)
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))

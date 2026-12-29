@@ -121,9 +121,34 @@ func issue992CutoutCropFollowsFlipsAndHalfTurn() throws {
 }
 
 @Test(.timeLimit(.minutes(2)))
-func issue992CutoutNonthrowingReorientationLeavesBandsValid() throws {
-    var recipe = EditRecipe()
-    _ = try recipe.addCutout(top: 1, bottom: 2, sourceWidth: 4, sourceHeight: 3)
-    let unchanged = recipe.reoriented(to: Orientation(quarterTurns: 1), sourceWidth: 4, sourceHeight: 3)
-    #expect(unchanged == recipe)
+func issue992CropEdgeAnchorsSurviveBandRemovalOrdersAndFlip() throws {
+    let original = EditRecipe(crop: CropRect(fromX: 1, fromY: 2, toX: 4, toY: 8,
+                                             imageWidth: 4, imageHeight: 10))
+    for bands in [[(2, 3)], [(7, 8)], [(1, 4)], [(6, 9)],
+                  [(0, 2)], [(8, 10)], [(1, 4), (6, 9), (2, 3)]] {
+        for order in [Array(bands.indices), Array(bands.indices.reversed())] {
+            var recipe = original
+            var ids: [UUID] = []
+            for (top, bottom) in bands {
+                ids.append(try recipe.addCutout(top: top, bottom: bottom,
+                                                 sourceWidth: 4, sourceHeight: 10).id)
+            }
+            for index in order {
+                try recipe.removeCutout(id: ids[index], sourceWidth: 4, sourceHeight: 10)
+            }
+            #expect(recipe == original)
+        }
+    }
+    var afterCutout = EditRecipe()
+    let band = try afterCutout.addCutout(top: 1, bottom: 3, sourceWidth: 4, sourceHeight: 10)
+    afterCutout.crop = CropRect(fromX: 0, fromY: 2, toX: 4, toY: 6,
+                                imageWidth: 4, imageHeight: 8)
+    let shown = afterCutout.crop
+    let flipped = try afterCutout.reorienting(to: afterCutout.orientation.flippedVertically(),
+                                              sourceWidth: 4, sourceHeight: 10)
+    var restored = try flipped.reorienting(to: .up, sourceWidth: 4, sourceHeight: 10)
+    #expect(restored == afterCutout)
+    try restored.removeCutout(id: band.id, sourceWidth: 4, sourceHeight: 10)
+    #expect(restored.crop?.y == 4)
+    #expect(restored.crop?.height == shown?.height)
 }

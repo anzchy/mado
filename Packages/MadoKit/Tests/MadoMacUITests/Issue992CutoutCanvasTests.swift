@@ -103,3 +103,41 @@ func issue992CutoutCanvasMapsCropAfterBandInJoinedCoordinates() async throws {
     #expect(cutoutPreviewRed(canvas.backdropFrame.image) == [80, 100])
     #expect(canvas.backdropFrame.sourceSize == CGSize(width: 1, height: 4))
 }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutPreviewRetainsBestRowWhenRoundingCoversAll() async throws {
+    _ = NSApplication.shared
+    for bands in [[(1, 99)], [(1, 49), (49, 99)], [(0, 80)], [(20, 100)]] {
+        let session = ViewerSession()
+        let canvas = CanvasView(frame: CGRect(x: 0, y: 0, width: 300, height: 200), session: session)
+        canvas.install(DecodedImage(image: cutoutPreview(rows: 2),
+                                    sourcePixelSize: CGSize(width: 1, height: 100)))
+        var recipe = EditRecipe()
+        for (top, bottom) in bands {
+            _ = try recipe.addCutout(top: top, bottom: bottom, sourceWidth: 1, sourceHeight: 100)
+        }
+        session.editRecipeState = EditRecipeState(generation: session.imageLoader.generation, recipe: recipe)
+        canvas.refreshEditRecipe()
+        await canvas.waitForRecipeRenders()
+        #expect(canvas.backdropFrame.image?.height == 1)
+        #expect(canvas.currentRecognitionInput == nil) // no presented source identity
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutPreviewRetainsThinCropRow() async throws {
+    _ = NSApplication.shared
+    let session = ViewerSession()
+    let canvas = CanvasView(frame: CGRect(x: 0, y: 0, width: 300, height: 200), session: session)
+    canvas.install(DecodedImage(image: cutoutPreview(rows: 2),
+                                sourcePixelSize: CGSize(width: 1, height: 100)))
+    var recipe = EditRecipe()
+    _ = try recipe.addCutout(top: 0, bottom: 49, sourceWidth: 1, sourceHeight: 100)
+    _ = try recipe.addCutout(top: 51, bottom: 100, sourceWidth: 1, sourceHeight: 100)
+    recipe.crop = CropRect(fromX: 0, fromY: 0, toX: 1, toY: 2,
+                           imageWidth: 1, imageHeight: 2)
+    session.editRecipeState = EditRecipeState(generation: session.imageLoader.generation, recipe: recipe)
+    canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
+    #expect(canvas.backdropFrame.image?.height == 1)
+}
