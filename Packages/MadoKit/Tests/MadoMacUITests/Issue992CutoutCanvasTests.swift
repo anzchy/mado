@@ -61,3 +61,27 @@ func issue992CutoutCanvasRenderFailureBlocksRecognition() async throws {
     #expect(canvas.currentRecognitionInput == nil)
     #expect(canvas.backdropFrame.sourceSize == CGSize(width: 1, height: 12))
 }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutRecognitionInputContainsOnlyJoinedPixels() async throws {
+    let scene = StatesScene(width: 400)
+    defer { scene.window.close() }
+    let pipeline = StatesPipeline(), leases = StatesLeases()
+    await scene.open(URL(fileURLWithPath: "/photos/A.png"), pipeline: pipeline, leases: leases)?.value
+    let key = try #require(scene.session.imageLoader.presented?.key)
+    let decoded = DecodedImage(image: cutoutPreview(rows: 6),
+                               sourcePixelSize: CGSize(width: 1, height: 12),
+                               formatIdentifier: "public.png", revision: key.revision, itemID: key.itemID)
+    scene.canvas.install(decoded)
+    var recipe = EditRecipe()
+    _ = try recipe.addCutout(top: 3, bottom: 5, sourceWidth: 1, sourceHeight: 12)
+    scene.session.editRecipeState = EditRecipeState(generation: scene.session.imageLoader.generation, recipe: recipe)
+    scene.canvas.refreshEditRecipe()
+    await scene.canvas.waitForRecipeRenders()
+    let input = try #require(scene.canvas.currentRecognitionInput)
+    #expect(cutoutPreviewRed(input.image) == [20, 80, 100, 120])
+    scene.canvas.renderRecipe = { _, _ in throw AnnotationFlattener.Failure.contextUnavailable }
+    scene.canvas.refreshEditRecipe()
+    await scene.canvas.waitForRecipeRenders()
+    #expect(scene.canvas.currentRecognitionInput == nil)
+}

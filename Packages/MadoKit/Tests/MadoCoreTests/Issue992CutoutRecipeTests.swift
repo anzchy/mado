@@ -78,3 +78,44 @@ func issue992CutoutOrientationRules() throws {
     }
     #expect(recipe.orientation == .up && recipe.cutouts == [band])
 }
+
+@Test(.timeLimit(.minutes(2)))
+func issue992CutoutNestedIdenticalAndOneRowLeft() throws {
+    var recipe = EditRecipe()
+    let outer = try recipe.addCutout(top: 1, bottom: 5, sourceWidth: 4, sourceHeight: 6)
+    let inner = try recipe.addCutout(top: 2, bottom: 4, sourceWidth: 4, sourceHeight: 6)
+    let identical = try recipe.addCutout(top: 1, bottom: 5, sourceWidth: 4, sourceHeight: 6)
+    #expect(recipe.cutoutRuns().count == 1 && recipe.cutoutRuns()[0].ids.count == 3)
+    try recipe.removeCutout(id: outer.id, sourceWidth: 4, sourceHeight: 6)
+    #expect(recipe.joinedSize(sourceWidth: 4, sourceHeight: 6).height == 2)
+    try recipe.removeCutout(id: identical.id, sourceWidth: 4, sourceHeight: 6)
+    #expect(recipe.joinedSize(sourceWidth: 4, sourceHeight: 6).height == 4)
+    try recipe.removeCutout(id: inner.id, sourceWidth: 4, sourceHeight: 6)
+    #expect(recipe.isIdentity)
+
+    let first = try recipe.addCutout(top: 0, bottom: 5, sourceWidth: 4, sourceHeight: 6)
+    #expect(recipe.joinedSize(sourceWidth: 4, sourceHeight: 6).height == 1)
+    #expect(throws: CutoutFailure.duplicateIdentity) {
+        try recipe.addCutout(top: 0, bottom: 1, sourceWidth: 4, sourceHeight: 6, id: first.id)
+    }
+    #expect(recipe.cutouts == [first])
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue992CutoutCropFollowsFlipsAndHalfTurn() throws {
+    var recipe = EditRecipe()
+    _ = try recipe.addCutout(top: 2, bottom: 4, sourceWidth: 4, sourceHeight: 10)
+    recipe.crop = CropRect(fromX: 1, fromY: 1, toX: 3, toY: 6,
+                           imageWidth: 4, imageHeight: 8)
+    let horizontal = try recipe.reorienting(to: recipe.orientation.flippedHorizontally(),
+                                            sourceWidth: 4, sourceHeight: 10)
+    #expect(horizontal.crop?.x == 1 && horizontal.crop?.y == 1 && horizontal.crop?.height == 5)
+    let vertical = try recipe.reorienting(to: recipe.orientation.flippedVertically(),
+                                          sourceWidth: 4, sourceHeight: 10)
+    #expect(vertical.cutouts[0].top == 6 && vertical.cutouts[0].bottom == 8)
+    #expect(vertical.crop?.x == 1 && vertical.crop?.y == 2 && vertical.crop?.height == 5)
+    let halfTurn = try recipe.reorienting(to: Orientation(quarterTurns: 2),
+                                          sourceWidth: 4, sourceHeight: 10)
+    #expect(halfTurn.crop == vertical.crop)
+    #expect(halfTurn.cutouts == vertical.cutouts)
+}

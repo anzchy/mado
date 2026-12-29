@@ -1,8 +1,11 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 import MadoCore
 @testable import MadoApplication
+import MadoInfrastructure
 
 private let cutoutSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 private let cutoutLetters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
@@ -117,5 +120,70 @@ func issue992CutoutRenderStripsMatchWholeBytes() throws {
             joined += cutoutPixels(strip.image)
         }
         #expect(joined == bytes)
+    }
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue992CutoutExportPreservesSourceFileAndOmitsRemovedRows() throws {
+    let source = cutoutImage(["ABCD", "EFGH", "IJKL", "MNOP"])
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mado-992-\(UUID())")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("source.png")
+    let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+    CGImageDestinationAddImage(destination, source, nil)
+    #expect(CGImageDestinationFinalize(destination))
+    let original = try Data(contentsOf: url)
+    var recipe = EditRecipe()
+    _ = try recipe.addCutout(top: 1, bottom: 3, sourceWidth: 4, sourceHeight: 4)
+    let encoded = try ExportEncoder().encode(source: url, recipe: recipe, options: ExportOptions(format: .png))
+    #expect(try Data(contentsOf: url) == original)
+    let reopened = try #require(CGImageSourceCreateWithData(encoded.data as CFData, nil))
+    let result = try #require(CGImageSourceCreateImageAtIndex(reopened, 0, nil))
+    #expect(cutoutRows(result) == ["ABCD", "MNOP"])
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue992CutoutRenderPreservesP3DepthAndAlpha() throws {
+    let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+    for bits in [8, 16] {
+        let bytesPerComponent = bits / 8
+        let bytesPerRow = 2 * 4 * bytesPerComponent
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                (bits == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0))
+        let context = try #require(CGContext(data: nil, width: 2, height: 4, bitsPerComponent: bits,
+                                             bytesPerRow: bytesPerRow, space: p3, bitmapInfo: info.rawValue))
+        context.setFillColor(CGColor(colorSpace: p3, components: [0.2, 0.4, 0.6, 0.5])!)
+        context.fill(CGRect(x: 0, y: 0, width: 2, height: 4))
+        let image = try #require(context.makeImage())
+        var recipe = EditRecipe()
+        _ = try recipe.addCutout(top: 1, bottom: 2, sourceWidth: 2, sourceHeight: 4)
+        let result = try EditRecipeRenderer.renderResult(image, recipe: recipe)
+        #expect(result.image.width == 2 && result.image.height == 3)
+        #expect(result.image.bitsPerComponent == bits)
+        #expect(result.image.colorSpace?.name == p3.name)
+        #expect(result.image.alphaInfo == .premultipliedLast)
+    }
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue992CutoutOddTwoXEdgesAndReal256RowStrips() throws {
+    let source = cutoutImage((0..<520).map { String(cutoutLetters[$0 % cutoutLetters.count]) })
+    var recipe = EditRecipe()
+    _ = try recipe.addCutout(top: 3, bottom: 7, sourceWidth: 1, sourceHeight: 520)
+    _ = try recipe.addCutout(top: 275, bottom: 279, sourceWidth: 1, sourceHeight: 520)
+    let whole = try EditRecipeRenderer.renderResult(source, recipe: recipe)
+    #expect(whole.image.height == 512)
+    let expectedRows = (0..<520).filter { !(3..<7).contains($0) && !(275..<279).contains($0) }
+        .map { String(cutoutLetters[$0 % cutoutLetters.count]) }
+    #expect(cutoutRows(whole.image) == expectedRows)
+    let bytes = cutoutPixels(whole.image)
+    for height in [1, 256, 512] {
+        var assembled: [UInt8] = []
+        for top in stride(from: 0, to: 512, by: height) {
+            assembled += cutoutPixels(try EditRecipeRenderer.renderResult(
+                source, recipe: recipe, rows: top..<min(top + height, 512)).image)
+        }
+        #expect(assembled == bytes)
     }
 }
