@@ -306,7 +306,11 @@ struct CaptureRecogniseTextStrings {
                     },
                     onClose: { [weak self] in self?.model?.closePanel() },
                     onRecogniseTable: table)
-                place(surface: overlay.panelView?.frame.size ?? .zero)
+                // #1268 M2: the window fits the panel's measured height (a fallback reason adds a row), so the overlay
+                // never has to shrink the editor to fit.
+                if let view = overlay.panelView {
+                    place(surface: NSSize(width: view.frame.width, height: view.verticalLayout(at: view.frame.width).height))
+                }
                 panel.makeKeyAndOrderFront(nil)
                 if let editor = overlay.panelView?.textView { _ = panel.makeFirstResponder(editor) }
             }

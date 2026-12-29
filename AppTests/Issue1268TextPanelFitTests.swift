@@ -290,6 +290,8 @@ import MadoApplication
             let engineName = catalog[engineKey] ?? engineKey
             for (reason, key) in reasons {
                 let shown = key.map { catalog[$0] ?? $0 }
+                // A reason means the on-device fallback ran; RecogniseTextModel keeps none for a cloud result.
+                if engine == .cloud, reason != nil { continue }
                 for table in [true, false] {
                     let label = "\(locale) \(engine) reason=\(key ?? "none") table=\(table)"
                     let strings = CaptureRecogniseTextStrings(
