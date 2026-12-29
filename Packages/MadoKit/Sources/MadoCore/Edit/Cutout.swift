@@ -20,6 +20,7 @@ public enum CutoutFailure: Error, Equatable, Sendable {
     case axesWouldSwap
     case unknownIdentity
     case duplicateIdentity
+    case unavailable
 }
 
 /// The union used for rendering. Entries retain their individual identities in the recipe.

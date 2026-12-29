@@ -38,6 +38,17 @@ struct PendingCrop {
 /// P5-03 (#1048, #1049): the viewer's EditRecipe. It belongs to the shown image: opening another image starts from
 /// the identity recipe, and it is dropped with the Session (ADR-0007). Each rotation or flip is one undo step.
 extension ViewerSession {
+    @discardableResult public func addCutout(top: Int, bottom: Int, sourceWidth: Int, sourceHeight: Int,
+                                               undoManager: UndoManager?, actionName: String?,
+                                               id: UUID = UUID()) throws -> Cutout {
+        // Stub-For: i992-WI-3
+        return Cutout(id: id, top: top, bottom: bottom)
+    }
+
+    public func removeCutout(id: UUID, undoManager: UndoManager?, actionName: String?) throws {
+        // Stub-For: i992-WI-3
+    }
+
     public var pendingCrop: CropRect? {
         guard editRecipeState?.generation == imageLoader.generation else { return nil }
         return editRecipeState?.pendingCrop?.rect
@@ -100,13 +111,16 @@ extension ViewerSession {
 
     /// Turns the shown image 90°; one undo step on `undoManager`, named `actionName` (Edit › Undo <name>). Nothing
     /// happens without a shown image or in Annotate Mode, which keeps its own crop and undo (EDIT-07).
-    public func rotate(_ direction: RotationDirection, undoManager: UndoManager?, actionName: String? = nil) {
-        guard !isAnnotating, imageLoader.presented != nil else { return }
+    @discardableResult public func rotate(_ direction: RotationDirection, undoManager: UndoManager?,
+                                           actionName: String? = nil) -> CutoutFailure? {
+        guard !isAnnotating, imageLoader.presented != nil else { return nil }
+        if !editRecipe.cutouts.isEmpty { return .axesWouldSwap }
         let orientation = editRecipe.orientation
         var recipe = editRecipe
         let next = direction == .right ? orientation.rotatedRight() : orientation.rotatedLeft()
         recipe = recipeChangingOrientation(to: next)
         setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
+        return nil
     }
 
     /// Flips the displayed image along `axis`; one undo step on the same window UndoManager used by rotation.
