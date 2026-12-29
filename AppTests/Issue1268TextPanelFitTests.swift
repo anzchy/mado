@@ -201,3 +201,68 @@ import Testing
     #expect(panel.frame == overlay.plannedPanelFrame())
     #expect(!harness.windowFrame(panel).intersects(harness.windowFrame(harness.zoomPod)))
 }
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1268Fix1bRestoresFirstHeightAfterAppGrowth() async throws {
+    for (name, startHeight, narrow) in [("opening", CGFloat(240), false),
+                                        ("narrow", 360, true), ("twice", 240, true)] {
+        let h = try await Fix5bHarness()
+        h.window.isReleasedWhenClosed = false
+        defer { h.close() }
+        let originalMinimum = NSSize(width: h.window.contentMinSize.width, height: 200)
+        h.window.contentMinSize = originalMinimum
+        h.window.setContentSize(NSSize(width: 900, height: startHeight))
+        #expect(abs((h.window.contentView?.bounds.height ?? 0) - startHeight) < 1, "\(name): starting height")
+        try await h.reset(inspector: false)
+        try await h.recognise()
+        let minimumBeforePanel = h.window.contentMinSize
+        let panel = try h.openPanel()
+        let first = try #require(h.window.contentView?.bounds.height)
+        if startHeight < 340 { #expect(first > startHeight, "\(name): growth on opening") }
+        var last = first
+        if narrow {
+            h.window.setContentSize(NSSize(width: 360, height: first))
+            h.controller.recogniseTextAdapter.relayout()
+            last = try #require(h.window.contentView?.bounds.height)
+            #expect(last > first, "\(name): later growth at 360 pt")
+        }
+        panel.closeButton.performClick(nil)
+        let closed = try #require(h.window.contentView?.bounds.height)
+        let expectedWidth: CGFloat = narrow ? 360 : 900
+        #expect(abs(closed - startHeight) < 1, "\(name): return to height before first Mado growth")
+        #expect(abs((h.window.contentView?.bounds.width ?? 0) - expectedWidth) < 1, "\(name): keep current width")
+        #expect(h.window.contentMinSize == minimumBeforePanel, "\(name): restore original minimum")
+        print("i1268-fix1b \(name): start=\(startHeight) first=\(first) last=\(last) closed=\(closed) width=\(expectedWidth)")
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1268Fix1bUserHeightAndOtherClosePaths() async throws {
+    for action in ["user-taller", "annotate", "window-close"] {
+        let h = try await Fix5bHarness()
+        h.window.isReleasedWhenClosed = false
+        defer { h.close() }
+        let originalMinimum = NSSize(width: h.window.contentMinSize.width, height: 200)
+        h.window.contentMinSize = originalMinimum
+        h.window.setContentSize(NSSize(width: 900, height: 240))
+        try await h.reset(inspector: false)
+        try await h.recognise()
+        let minimumBeforePanel = h.window.contentMinSize
+        let panel = try h.openPanel()
+        let grown = try #require(h.window.contentView?.bounds.height)
+        #expect(grown > 240)
+        var userHeight = grown
+        if action == "user-taller" {
+            userHeight = grown + 80
+            h.window.setContentSize(NSSize(width: 900, height: userHeight))
+            panel.closeButton.performClick(nil)
+        } else if action == "annotate" {
+            h.controller.recogniseTextAdapter.leaveForAnnotate()
+        } else {
+            h.window.close()
+        }
+        let closed = try #require(h.window.contentView?.bounds.height)
+        let expected: CGFloat = action == "user-taller" ? userHeight : 240
+        #expect(abs(closed - expected) < 1, "\(action): only Mado's growth is undone")
+        #expect(h.window.contentMinSize == minimumBeforePanel, "\(action): restore original minimum")
+        print("i1268-fix1b \(action): start=240 grown=\(grown) user=\(userHeight) closed=\(closed)")
+    }
+}
