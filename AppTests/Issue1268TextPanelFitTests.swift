@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import MadoApplication
 
 @MainActor private enum I1268Catalog {
     private static var cache: [String: String] = [:]
@@ -264,5 +265,69 @@ import Testing
         #expect(abs(closed - expected) < 1, "\(action): only Mado's growth is undone")
         #expect(h.window.contentMinSize == minimumBeforePanel, "\(action): restore original minimum")
         print("i1268-fix1b \(action): start=240 grown=\(grown) user=\(userHeight) closed=\(closed)")
+    }
+}
+
+// #1268 fix 2 (M2): the Capture helper sizes its window from the panel's measured height, so a fallback reason keeps
+// the 150 pt editor inside the window at the screen corner; without a reason nothing moves.
+@MainActor private final class I1268CapturePasteboard: TextPasteboardWriting {
+    var changeCount = 1
+    func copy(_ text: String) -> Bool { changeCount += 1; return true }
+    func copyText(_ text: String) -> TextCopyResult { copy(text) ? .copied : .failed(clipboardIntact: true) }
+}
+
+@MainActor @Test(.timeLimit(.minutes(5))) func issue1268Fix2CaptureReasonPanelKeepsEditorInWindow() async throws {
+    _ = NSApplication.shared
+    let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let reasons: [(CloudFallbackReason?, String?)] = [
+        (nil, nil), (.quota, "Baidu quota used up"), (.auth, "Baidu keys not valid"),
+        (.offline, "No network"), (.timeout, "Baidu timed out"), (.failure, "Baidu failed")
+    ]
+    for locale in ["en", "zh-Hans"] {
+        let catalog = try captureCatalog(locale)
+        for engine in [TextRecognitionEngine.onDevice, .cloud] {
+            let engineKey = engine == .onDevice ? "On-device Recognition" : "Baidu Cloud Recognition"
+            let engineName = catalog[engineKey] ?? engineKey
+            for (reason, key) in reasons {
+                let shown = key.map { catalog[$0] ?? $0 }
+                for table in [true, false] {
+                    let label = "\(locale) \(engine) reason=\(key ?? "none") table=\(table)"
+                    let strings = CaptureRecogniseTextStrings(
+                        copied: { "Copied \($0)" }, noText: "No text", failed: "Failed",
+                        clipboardMayHaveChanged: "Clipboard changed",
+                        engine: { _ in engineName }, reason: { $0 == nil ? nil : shown })
+                    let presenter = CaptureRecogniseTextPresenter(recognise: { _ in
+                        TextRecognitionResult(text: "sample text", characterCount: 11, engine: engine,
+                                              isEmpty: false, fallbackReason: reason)
+                    }, pasteboard: I1268CapturePasteboard(), strings: strings, announce: { _ in })
+                    if table { presenter.recogniseTable = { _, _ in } }
+                    await presenter.present(png: Data([1]), visibleFrame: visible).value
+                    try #require(presenter.overlay.noticeView).onOpen?()
+                    let panel = try #require(presenter.overlay.panelView, "\(label)")
+                    #expect(panel.recogniseTableButton.isHidden == !table, "\(label)")
+                    #expect(panel.reasonLabel.isHidden == (shown == nil), "\(label)")
+                    for copied in [false, true] {
+                        if copied {
+                            panel.copyButton.performClick(nil)
+                            presenter.overlay.layoutSubtreeIfNeeded()
+                        }
+                        let step = "\(label) copied=\(copied)"
+                        let measured = panel.verticalLayout(at: 380).height
+                        #expect(panel.scrollView.frame.height == 150, "\(step): editor keeps 150 pt")
+                        #expect(panel.frame.size == NSSize(width: 380, height: measured), "\(step): measured panel")
+                        if shown != nil { #expect(measured == 268, "\(step): reason panel is 268 pt") }
+                        else { #expect(measured == 242, "\(step): no-reason panel is 242 pt") }
+                        #expect(presenter.overlay.bounds.insetBy(dx: 20, dy: 20) == panel.frame,
+                                "\(step): 20 pt inside the Capture window")
+                        let onScreen = presenter.panel.convertToScreen(panel.convert(panel.bounds, to: nil))
+                        #expect(onScreen.maxX == visible.maxX - 20, "\(step): trailing inset")
+                        #expect(onScreen.minY == visible.minY + 20, "\(step): bottom inset")
+                        #expect(visible.contains(onScreen), "\(step): on the screen")
+                        #expect(presenter.panel.frame.size == NSSize(width: 420, height: measured + 40), "\(step)")
+                    }
+                    presenter.dismiss()
+                }
+            }
+        }
     }
 }
