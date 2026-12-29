@@ -18,6 +18,29 @@ import MadoApplication
     #expect(board.changeCount == 3)
 }
 
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue1254TableEntrySnapshotsBeforeReadAndAfterEarlierCopies() async throws {
+    for source in ["bar-selection", "thumbnail-action", "text-panel-action"] {
+        let rig = Rig878Run()
+        defer { rig.close() }
+        let sender = CaptureTableSender(store: rig.store, wake: { _ in })
+        sender.post = {}
+        sender.after = { _, _ in }
+        let board = Table1254Board()
+        if source == "thumbnail-action" { #expect(board.copy("thumbnail image")) }
+        if source == "text-panel-action" { #expect(board.copy("earlier recognised text")) }
+        // This is the synchronous selection-completed or table-action boundary used by the helper.
+        let entry = CaptureTableEntry { board.changeCount }
+        let expected = board.changeCount
+        await Task.yield() // The bar can still be reading the screen or Mado can still be processing the table.
+        board.userCopies("copied during table recognition")
+        let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        #expect(await entry.send(Data([1]), visibleFrame: frame, via: sender) == nil)
+        #expect(sender.heldImage?.clipboardCount == expected, "\(source) keeps the entry count")
+        #expect(board.changeCount == expected + 1)
+    }
+}
+
 // The count belongs to the image Mado received. The table callback may arrive after another copy or image.
 @MainActor @Test(.timeLimit(.minutes(3)))
 func issue1254TableTextOnlyKeepsEachEntrysOriginalClipboardCount() async throws {

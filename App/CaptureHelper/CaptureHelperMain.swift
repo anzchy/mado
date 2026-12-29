@@ -478,7 +478,7 @@ import MadoMacUI
     private func recogniseTable(request: @escaping @MainActor () -> CaptureRequest, selectedDisplay: UInt32?,
                                 keepingAlive overlays: [NSWindow]) {
         guard let collapse, let admission = collapse.admitCapture() else { return }  // as capture(request:…)
-        let clipboardCount = textPresenter.clipboardChangeCount
+        let entry = CaptureTableEntry { textPresenter.clipboardChangeCount }
         Task { [weak self] in
             defer { admission.end() }
             guard let self else { return }
@@ -490,8 +490,7 @@ import MadoMacUI
                 }
                 // Mado gets the request before the admission ends (fix2 F2): a Quit chosen meanwhile waits for it.
                 try await collapse.whileCapturing(admission, read, then: { region in
-                    await self.deliverTableImage(region.png, visibleFrame: region.visibleFrame,
-                                                 clipboardCount: clipboardCount)
+                    await self.deliverTableImage(region.png, visibleFrame: region.visibleFrame, entry: entry)
                 })
             } catch {
                 report(error)
@@ -505,15 +504,15 @@ import MadoMacUI
     /// request names it, not the note of an earlier Capture.
     private func sendTableImage(_ png: Data, visibleFrame: NSRect, capturedFrom: CaptureTableRequest.FrontApp? = nil) {
         frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: capturedFrom)
-        let clipboardCount = textPresenter.clipboardChangeCount
-        sendToMado { await $0.sendImage(png, visibleFrame: visibleFrame, clipboardCount: clipboardCount) }
+        let entry = CaptureTableEntry { textPresenter.clipboardChangeCount }
+        sendToMado { await entry.send(png, visibleFrame: visibleFrame, via: $0) }
     }
 
     /// A selected region for Recognise Table, as `sendTableImage`, returning once Mado has the request or the failure
     /// shows (fix2 F2): the region's admission lasts until then.
-    private func deliverTableImage(_ png: Data, visibleFrame: NSRect, clipboardCount: Int) async {
+    private func deliverTableImage(_ png: Data, visibleFrame: NSRect, entry: CaptureTableEntry) async {
         frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: nil)
-        await deliverToMado { await $0.sendImage(png, visibleFrame: visibleFrame, clipboardCount: clipboardCount) }
+        await deliverToMado { await entry.send(png, visibleFrame: visibleFrame, via: $0) }
     }
 
     /// Recognise Text Only from Mado's table result or failure: the image of the request Mado names, on this Mac

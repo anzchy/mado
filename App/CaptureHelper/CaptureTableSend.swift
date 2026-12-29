@@ -49,21 +49,19 @@ import MadoInfrastructure
     }
 }
 
-/// The helper's side of 截图并识别表格's hand-off (#878 fix1 WI-2). The request goes into the App Group, a running
-/// Mado is told, and Mado is woken (launched when it is not running). A captured region never stays behind: a request
-/// that could not be written tells nobody, one Mado cannot be reached for is discarded at once, and one Mado never
-/// takes is discarded when its minute is up. The store's file work runs off the main actor.
+/// Freeze the clipboard at the user action, before a selected region's asynchronous read or table handoff.
 @MainActor struct CaptureTableEntry {
     let clipboardCount: Int
-    init(changeCount: () -> Int) {
-        _ = changeCount // Stub-For: i1254-WI-J-table-entry
-        clipboardCount = 0
-    }
+    init(changeCount: () -> Int) { clipboardCount = changeCount() }
     func send(_ png: Data, visibleFrame: NSRect, via sender: CaptureTableSender) async -> CaptureTableSender.Failure? {
         await sender.sendImage(png, visibleFrame: visibleFrame, clipboardCount: clipboardCount)
     }
 }
 
+/// The helper's side of 截图并识别表格's hand-off (#878 fix1 WI-2). The request goes into the App Group, a running
+/// Mado is told, and Mado is woken (launched when it is not running). A captured region never stays behind: a request
+/// that could not be written tells nobody, one Mado cannot be reached for is discarded at once, and one Mado never
+/// takes is discarded when its minute is up. The store's file work runs off the main actor.
 @MainActor final class CaptureTableSender {
     /// Why a request did not reach Mado; the status line says so.
     enum Failure: Equatable { case noContainer, notWritten, madoUnreachable }
