@@ -124,9 +124,7 @@ extension ViewerSession {
         let recipe = editRecipe
         guard editRecipeState?.generation == imageLoader.generation,
               let width = editRecipeState?.sourceWidth, let height = editRecipeState?.sourceHeight else {
-            var updated = recipe
-            updated.orientation = orientation
-            return updated
+            return EditRecipe(orientation: orientation, crop: recipe.crop)
         }
         return recipe.reoriented(to: orientation, sourceWidth: width, sourceHeight: height)
     }
