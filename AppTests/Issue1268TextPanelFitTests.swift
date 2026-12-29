@@ -60,10 +60,15 @@ import Testing
                 let reason = try reasonKey.map { try I1268Catalog.text($0, locale: locale) }
                 for table in [false, true] {
                     var firstFailure: String?
+                    var lastRows: String?
+                    var switches: [String] = []
                     for width in 198...380 {
                         let (overlay, panel) = try i1268Panel(width: width, locale: locale, engine: engine,
                                                                reason: reason, table: table)
                         let restingHeight = panel.frame.height
+                        let vertical = panel.verticalLayout(at: CGFloat(width))
+                        let rows = "header=\(vertical.stackedHeader) footer=\(vertical.stackedFooter) height=\(Int(vertical.height))"
+                        if rows != lastRows { switches.append("\(width):\(rows)"); lastRows = rows }
                         for copiedState in [false, true] {
                             if copiedState { panel.showCopiedConfirmation(true); panel.footerLabel.stringValue = copied }
                             panel.layoutSubtreeIfNeeded()
@@ -100,9 +105,25 @@ import Testing
                         }
                         overlay.clear()
                     }
+                    print("i1268-switches \(locale) \(engine) \(reasonKey ?? "none") table=\(table): \(switches.joined(separator: ", "))")
                     #expect(firstFailure == nil, "\(firstFailure ?? "")")
                 }
             }
         }
     }
+}
+
+@MainActor @Test func issue1268OverlayUsesMeasuredHeightBesideInspector() async throws {
+    let harness = try await Fix5bHarness()
+    defer { harness.close() }
+    harness.window.setContentSize(NSSize(width: 540, height: 600))
+    try await harness.reset(inspector: true)
+    try await harness.recognise()
+    let overlay = try #require(harness.overlay)
+    let panel = try harness.openPanel()
+    overlay.layoutSubtreeIfNeeded()
+    #expect(panel.frame.width == 280)
+    #expect(panel.frame.height == panel.verticalLayout(at: panel.frame.width).height)
+    #expect(panel.frame == overlay.plannedPanelFrame())
+    #expect(!harness.windowFrame(panel).intersects(harness.windowFrame(harness.zoomPod)))
 }

@@ -347,6 +347,8 @@ enum RecogniseTextEngineLabel {
     let scrollView = NSScrollView(frame: .zero)
     let textView = RecogniseTextEditor(frame: .zero)
     let footerLabel = NSTextField(labelWithString: String(localized: "You can edit before copying again"))
+    private var restingHint = String(localized: "You can edit before copying again")
+    private var showingCopiedConfirmation = false
     let copyButton = RecogniseTextKeyButton(frame: .zero)
     /// #879: 按表格重新识别 (states 38, 40), shown only when the panel's owner can run Recognise Table on the original.
     let recogniseTableButton = RecogniseTextKeyButton(frame: .zero)
@@ -472,24 +474,45 @@ enum RecogniseTextEngineLabel {
         }
     }
     func usesStackedHeader(at width: CGFloat) -> Bool {
-        guard !reasonLabel.isHidden else { return width < 260 }
+        guard !reasonLabel.isHidden else {
+            let titleWidth = ceil(titleLabel.intrinsicContentSize.width) + 4
+            let tagWidth = ceil(engineTag.intrinsicContentSize.width) + 12
+            return 12 + titleWidth + 8 + tagWidth + 8 + 26 + 12 > width
+        }
         let tagWidth = ceil(engineTag.intrinsicContentSize.width) + 12
         return 12 + tagWidth + 8 + reasonWidth > width - 12
     }
+    private func hintSize(at width: CGFloat) -> NSSize {
+        let font = footerLabel.font ?? NSFont.systemFont(ofSize: 12)
+        return (hintText as NSString).boundingRect(
+            with: NSSize(width: max(1, width / 1.005), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]).size
+    }
+    private var hintText: String { showingCopiedConfirmation ? restingHint : footerLabel.stringValue }
+    private func buttonStart(at width: CGFloat) -> CGFloat {
+        let copyWidth = max(48, ceil(copyButton.intrinsicContentSize.width) + 24)
+        let copyX = width - 12 - copyWidth
+        guard !recogniseTableButton.isHidden else { return copyX }
+        let tableWidth = min(ceil(recogniseTableButton.intrinsicContentSize.width) + 24,
+                             max(0, copyX - 8 - 12))
+        return copyX - 8 - tableWidth
+    }
     func verticalLayout(at width: CGFloat) -> (stackedHeader: Bool, stackedFooter: Bool, headerExtra: CGFloat, height: CGFloat) {
         let stackedHeader = usesStackedHeader(at: width)
-        let stackedFooter = width < 260
+        let room = max(0, buttonStart(at: width) - 8 - 12)
+        let stackedFooter = hintSize(at: room).height.rounded(.up) > 32
+        let stackedHintHeight = max(32, hintSize(at: width - 24).height.rounded(.up))
         let headerExtra: CGFloat = reasonLabel.isHidden
             ? (stackedHeader ? Self.tagRowOffset : 0)
             : (stackedHeader ? Self.tagRowOffset + Self.tagRowHeight + Self.reasonRowGap : Self.tagRowOffset)
         return (stackedHeader, stackedFooter, headerExtra,
-                242 + headerExtra + (stackedFooter ? 32 : 0))
+                242 + headerExtra + (stackedFooter ? stackedHintHeight : 0))
     }
     override func layout() {
         super.layout()
         let width = bounds.width
         let vertical = verticalLayout(at: width)
-        let narrow = vertical.stackedFooter
+        let stackedFooter = vertical.stackedFooter
         let hasReason = !reasonLabel.isHidden
         let stackedHeader = vertical.stackedHeader
         let headY = bounds.height - 12 - 26
@@ -519,17 +542,18 @@ enum RecogniseTextEngineLabel {
             recogniseTableButton.frame = NSRect(x: buttonsMinX - 8 - tableWidth, y: 12, width: tableWidth, height: 26)
             buttonsMinX = recogniseTableButton.frame.minX
         }
-        // The hint takes the room left of the buttons, on two lines when one is too short (English beside both
-        // buttons); a narrow panel puts it above them.
+        // The resting hint determines this row even while the short Copied confirmation is visible.
         let room = buttonsMinX - 8 - 12
-        let hintWidth = ceil(footerLabel.intrinsicContentSize.width)
-        let twoLines = narrow || hintWidth > room
-        footerLabel.maximumNumberOfLines = twoLines ? 2 : 1
+        let restingWidth = ceil((hintText as NSString)
+            .size(withAttributes: [.font: footerLabel.font ?? NSFont.systemFont(ofSize: 12)]).width * 1.005)
+        let twoLines = stackedFooter || restingWidth > room
+        footerLabel.maximumNumberOfLines = stackedFooter ? 0 : (twoLines ? 2 : 1)
         footerLabel.usesSingleLineMode = !twoLines
         footerLabel.lineBreakMode = twoLines ? .byWordWrapping : .byClipping
-        footerLabel.frame = narrow ? NSRect(x: 12, y: 44, width: width - 24, height: 32)
+        footerLabel.frame = stackedFooter
+            ? NSRect(x: 12, y: 44, width: width - 24, height: max(32, hintSize(at: width - 24).height.rounded(.up)))
             : twoLines ? NSRect(x: 12, y: 9, width: max(0, room), height: 32)
-            : NSRect(x: 12, y: 17, width: hintWidth, height: 16)
+            : NSRect(x: 12, y: 17, width: restingWidth, height: 16)
     }
     @objc private func closePressed() { onClose?() }
     @objc private func copyPressed() { onCopy?() }
@@ -543,8 +567,9 @@ enum RecogniseTextEngineLabel {
         if window == nil { editorUndo.removeAllActions() }
     }
     func showCopiedConfirmation(_ copied: Bool) {
-        footerLabel.stringValue = copied
-            ? String(localized: "Copied") : String(localized: "You can edit before copying again")
+        if copied && !showingCopiedConfirmation { restingHint = footerLabel.stringValue }
+        showingCopiedConfirmation = copied
+        footerLabel.stringValue = copied ? String(localized: "Copied") : restingHint
         needsLayout = true
     }
 }
@@ -617,7 +642,7 @@ struct RecogniseTextPlacement {
     private func plannedPanelFrame(place: RecogniseTextPlacement?) -> NSRect {
         let trailing = place?.trailingEdge ?? bounds.maxX
         let width = max(0, min(380, trailing - bounds.minX - 40))
-        let height = panelView?.verticalLayout(at: width).height ?? (width < 260 ? 300 : 242)
+        let height = panelView?.verticalLayout(at: width).height ?? 242
         return surfaceFrame(size: NSSize(width: width, height: height), trailing: trailing, place: place)
     }
     /// 20 pt from the trailing edge; the bottom edge 20 pt up, or `obstacleGap` above the highest control under it.

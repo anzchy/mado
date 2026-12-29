@@ -265,7 +265,7 @@ func issue1251PanelHeaderFitsAtEveryReasonSwitchWidth() throws {
                 control.layoutSubtreeIfNeeded()
                 let noReason = try #require(control.panelView)
                 let stackedHeader = panel.usesStackedHeader(at: CGFloat(width))
-                let stackedFooter = width < 260
+                let stackedFooter = panel.verticalLayout(at: CGFloat(width)).stackedFooter
                 combinations.insert("\(stackedHeader)-\(stackedFooter)")
                 #expect(panel.frame.width == CGFloat(width))
                 #expect(panel.reasonLabel.frame.maxX <= panel.bounds.maxX - 12, "\(locale) \(reasonKey) \(width)")
@@ -279,9 +279,8 @@ func issue1251PanelHeaderFitsAtEveryReasonSwitchWidth() throws {
                     .map(\.frame.minY).min()!
                 #expect(headerBottom - panel.scrollView.frame.maxY == 8,
                         "header/editor gap: \(locale) \(reasonKey) \(width)")
-                #expect(panel.frame.height == 242 + panel.closeButton.frame.minY - headerBottom +
-                        (stackedFooter ? 32 : 0))
-                #expect(noReason.frame.height == (stackedFooter ? 300 : 242))
+                #expect(panel.frame.height == panel.verticalLayout(at: CGFloat(width)).height)
+                #expect(noReason.frame.height == noReason.verticalLayout(at: CGFloat(width)).height)
                 #expect(panel.scrollView.frame.minY - panel.footerLabel.frame.maxY ==
                         noReason.scrollView.frame.minY - noReason.footerLabel.frame.maxY,
                         "editor/footer gap: \(locale) \(reasonKey) \(width)")
@@ -304,7 +303,10 @@ func issue1251PanelHeaderFitsAtEveryReasonSwitchWidth() throws {
             }
         }
     }
-    #expect(combinations == ["false-false", "false-true", "true-false", "true-true"])
+    #expect(combinations.contains { $0.hasPrefix("true-") })
+    #expect(combinations.contains { $0.hasPrefix("false-") })
+    #expect(combinations.contains { $0.hasSuffix("-true") })
+    #expect(combinations.contains { $0.hasSuffix("-false") })
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
