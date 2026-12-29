@@ -152,3 +152,18 @@ func issue992CropEdgeAnchorsSurviveBandRemovalOrdersAndFlip() throws {
     #expect(restored.crop?.y == 4)
     #expect(restored.crop?.height == shown?.height)
 }
+
+@Test(.timeLimit(.minutes(2)))
+func issue992CropRestoresAfterEveryThreeBandRemovalOrder() throws {
+    let initial = EditRecipe(crop: CropRect(fromX: 1, fromY: 2, toX: 4, toY: 8,
+                                            imageWidth: 4, imageHeight: 10))
+    let bands = [(1, 4), (6, 9), (2, 3)]
+    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        var recipe = initial
+        let ids = try bands.map { top, bottom in
+            try recipe.addCutout(top: top, bottom: bottom, sourceWidth: 4, sourceHeight: 10).id
+        }
+        for index in order { try recipe.removeCutout(id: ids[index], sourceWidth: 4, sourceHeight: 10) }
+        #expect(recipe == initial)
+    }
+}
