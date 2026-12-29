@@ -34,14 +34,14 @@ import Testing
     return (overlay, panel)
 }
 
-@MainActor @Test func issue1268EnglishHeaderFitsBeforeOldSwitch() throws {
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1268EnglishHeaderFitsBeforeOldSwitch() throws {
     _ = NSApplication.shared
     let (_, panel) = try i1268Panel(width: 260, locale: "en", engine: "On-device Recognition")
     #expect(!panel.titleLabel.frame.intersects(panel.engineTag.frame))
     #expect(!panel.engineTag.frame.intersects(panel.closeButton.frame))
 }
 
-@MainActor @Test func issue1268EnglishHintFitsBesideTableButton() throws {
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1268EnglishHintFitsBesideTableButton() throws {
     _ = NSApplication.shared
     let (_, panel) = try i1268Panel(width: 300, locale: "en", engine: "On-device Recognition")
     let measure = layoutLabelMeasure(panel.footerLabel.stringValue, font: try #require(panel.footerLabel.font),
@@ -50,7 +50,7 @@ import Testing
                      locale: "en", test: "issue1268EnglishHint")
 }
 
-@MainActor @Test func issue1268EveryWidthFitsInBothLanguages() throws {
+@MainActor @Test(.timeLimit(.minutes(10))) func issue1268EveryWidthFitsInBothLanguages() throws {
     _ = NSApplication.shared
     let reasons = ["Baidu quota used up", "Baidu keys not valid", "No network", "Baidu timed out", "Baidu failed"]
     for locale in ["en", "zh-Hans"] {
@@ -113,7 +113,7 @@ import Testing
     }
 }
 
-@MainActor @Test func issue1268OverlayUsesMeasuredHeightBesideInspector() async throws {
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1268OverlayUsesMeasuredHeightBesideInspector() async throws {
     let harness = try await Fix5bHarness()
     defer { harness.close() }
     harness.window.setContentSize(NSSize(width: 540, height: 600))
