@@ -41,12 +41,33 @@ extension ViewerSession {
     @discardableResult public func addCutout(top: Int, bottom: Int, sourceWidth: Int, sourceHeight: Int,
                                                undoManager: UndoManager?, actionName: String?,
                                                id: UUID = UUID()) throws -> Cutout {
-        // Stub-For: i992-WI-3
-        return Cutout(id: id, top: top, bottom: bottom)
+        guard !isAnnotating, imageLoader.presented != nil, sourceWidth > 0, sourceHeight > 0 else {
+            throw CutoutFailure.unavailable
+        }
+        var recipe = editRecipe
+        let band = try recipe.addCutout(top: top, bottom: bottom, sourceWidth: sourceWidth,
+                                        sourceHeight: sourceHeight, id: id)
+        if editRecipeState?.generation == imageLoader.generation {
+            editRecipeState?.sourceWidth = sourceWidth
+            editRecipeState?.sourceHeight = sourceHeight
+        } else {
+            editRecipeState = EditRecipeState(generation: imageLoader.generation, recipe: .identity,
+                                              pendingCrop: nil, sourceWidth: sourceWidth,
+                                              sourceHeight: sourceHeight)
+        }
+        setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
+        return band
     }
 
     public func removeCutout(id: UUID, undoManager: UndoManager?, actionName: String?) throws {
-        // Stub-For: i992-WI-3
+        guard !isAnnotating, imageLoader.presented != nil,
+              editRecipeState?.generation == imageLoader.generation,
+              let width = editRecipeState?.sourceWidth, let height = editRecipeState?.sourceHeight else {
+            throw CutoutFailure.unavailable
+        }
+        var recipe = editRecipe
+        try recipe.removeCutout(id: id, sourceWidth: width, sourceHeight: height)
+        setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
     }
 
     public var pendingCrop: CropRect? {
@@ -73,7 +94,7 @@ extension ViewerSession {
         guard !isAnnotating, imageLoader.presented != nil,
               editRecipeState?.generation == imageLoader.generation,
               let draft = editRecipeState?.pendingCrop else { return false }
-        let size = editRecipe.orientation.orientedSize(width: draft.sourceWidth, height: draft.sourceHeight)
+        let size = editRecipe.joinedSize(sourceWidth: draft.sourceWidth, sourceHeight: draft.sourceHeight)
         editRecipeState?.pendingCrop?.rect = CropRect(fromX: fromX, fromY: fromY, toX: toX, toY: toY,
                                                       imageWidth: size.width, imageHeight: size.height)
         return true
@@ -114,33 +135,40 @@ extension ViewerSession {
     @discardableResult public func rotate(_ direction: RotationDirection, undoManager: UndoManager?,
                                            actionName: String? = nil) -> CutoutFailure? {
         guard !isAnnotating, imageLoader.presented != nil else { return nil }
-        if !editRecipe.cutouts.isEmpty { return .axesWouldSwap }
         let orientation = editRecipe.orientation
-        var recipe = editRecipe
         let next = direction == .right ? orientation.rotatedRight() : orientation.rotatedLeft()
-        recipe = recipeChangingOrientation(to: next)
-        setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
-        return nil
+        do {
+            let recipe = try recipeChangingOrientation(to: next)
+            setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
+            return nil
+        } catch let failure as CutoutFailure { return failure }
+        catch { return .unavailable }
     }
 
     /// Flips the displayed image along `axis`; one undo step on the same window UndoManager used by rotation.
-    public func flip(_ axis: FlipAxis, undoManager: UndoManager?, actionName: String? = nil) {
-        guard !isAnnotating, imageLoader.presented != nil else { return }
-        var recipe = editRecipe
+    @discardableResult public func flip(_ axis: FlipAxis, undoManager: UndoManager?,
+                                         actionName: String? = nil) -> CutoutFailure? {
+        guard !isAnnotating, imageLoader.presented != nil else { return nil }
+        let recipe = editRecipe
         let next = axis == .horizontal
             ? recipe.orientation.flippedHorizontally()
             : recipe.orientation.flippedVertically()
-        recipe = recipeChangingOrientation(to: next)
-        setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
+        do {
+            let updated = try recipeChangingOrientation(to: next)
+            setEditRecipe(updated, undoManager: undoManager, actionName: actionName)
+            return nil
+        } catch let failure as CutoutFailure { return failure }
+        catch { return .unavailable }
     }
 
-    private func recipeChangingOrientation(to orientation: Orientation) -> EditRecipe {
+    private func recipeChangingOrientation(to orientation: Orientation) throws -> EditRecipe {
         let recipe = editRecipe
         guard editRecipeState?.generation == imageLoader.generation,
               let width = editRecipeState?.sourceWidth, let height = editRecipeState?.sourceHeight else {
+            guard recipe.cutouts.isEmpty else { throw CutoutFailure.unavailable }
             return EditRecipe(orientation: orientation, crop: recipe.crop)
         }
-        return recipe.reoriented(to: orientation, sourceWidth: width, sourceHeight: height)
+        return try recipe.reorienting(to: orientation, sourceWidth: width, sourceHeight: height)
     }
 
     /// Forgets the recipe and its undo steps (the image changed or the window closes).
