@@ -110,17 +110,19 @@ import MadoInfrastructure
         host.makeKeyAndOrderFront(nil)
         let activates = hostActivatesMado(frontmost: FrontApps.frontmost().map(FrontApps.role))
         FrontApps.logLine("capture host shown activates=\(activates)")
-        if activates { CaptureOwnActivation.note(); NSApp.activate() }
+        // The host is held as Mado's own dialog before it is shown (#1273 fix1), which covers this activation.
+        if activates { NSApp.activate() }
     }
     var showHost: @MainActor (NSWindow) -> Void = ViewerRecogniseTableAdapter.showCaptureHost
     /// Brings Mado forward when the capture path's result panel appears (#967 fix1), so the panel is in front and
     /// takes the keyboard. The helper no longer activates a running Mado, and the cooperative `activate()` is
     /// declined while another app is frontmost (device c2), so this one asks outright; a cancelled dialog, a declined
     /// consent or a dismissed failure never comes here. Tests record it.
-    var activateForResult: @MainActor () -> Void = {
-        CaptureOwnActivation.note()
-        NSApp.activate(ignoringOtherApps: true)
-    }
+    var activateForResult: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+    /// Where this adapter notes Mado's own activations (#1273 fix1); tests inject their own.
+    var ownActivation = CaptureOwnActivation.shared
+    /// Whether Mado is active now: no activation follows a request then, so none is noted (#1273 fix1).
+    var isMadoActive: @MainActor () -> Bool = { NSApp.isActive }
     /// Reports each time Mado itself becomes active; returns how to stop (#973 fix2 r1). Tests drive it.
     var madoActivations: @MainActor (@escaping @MainActor () -> Void) -> @MainActor () -> Void = FrontApps.madoActivations
     /// Runs `body` on the main actor after `delay` seconds (#973 fix2 r1). Tests drive it.
@@ -255,6 +257,7 @@ import MadoInfrastructure
             self.giveFrontBack = back
         }
         frontWatch = (id, stop)
+        ownActivation.dialogShown(self)
         showHost(captureHost)
     }
 
@@ -267,6 +270,7 @@ import MadoInfrastructure
     /// Hides the capture host; unless Mado is to stay in front, the app noted when it came up gets the front back.
     func dismissCaptureHost(givingFrontBack: Bool) {
         captureHost?.orderOut(nil)
+        ownActivation.dialogGone(self)
         guard captureHostUp else { return }
         let back = giveFrontBack
         captureHostUp = false
@@ -303,6 +307,13 @@ import MadoInfrastructure
         giveAgainWatch = nil
         if let watch { FrontApps.clearPendingGiveBack(id: watch.id) }
         watch?.stop()
+    }
+
+    /// Set Up or Open Settings from a dialog of this run (#877). On the capture path, Settings' activation is Mado's
+    /// own (#1273 fix1): it is noted first, as the host may be gone when it arrives.
+    func openSettingsForRun(_ step: TableRecognitionSetupStep) {
+        if captureHost != nil { ownActivation.note(isActive: isMadoActive()) }
+        openSettings(step)
     }
 
     /// Settings is opened on purpose (Set Up, Open Settings): the host's end then stays in Mado (#973), even if the
@@ -454,7 +465,7 @@ import MadoInfrastructure
                 if let task = flow.continueRecognition() { self.runTask = task }
             } else if let opened = flow.beginSetup() {
                 self.keepMadoInFront()
-                self.openSettings(opened)
+                self.openSettingsForRun(opened)
             }
         }
     }
@@ -488,7 +499,12 @@ import MadoInfrastructure
         } else {
             panel.center()
         }
-        if captureHost != nil { activateForResult() }
+        if captureHost != nil {
+            // The result panel is Mado's own window, and so is the activation that brings it forward (#1273 fix1).
+            ownActivation.dialogShown(panel)
+            ownActivation.note(isActive: isMadoActive())
+            activateForResult()
+        }
         panel.makeKeyAndOrderFront(nil)
         _ = panel.makeFirstResponder(panel.copyButton)
     }
@@ -510,6 +526,7 @@ import MadoInfrastructure
     private func closePanel(returnFocus: Bool, preservingTextOnlyClaim: Bool = false) {
         if preservingTextOnlyClaim { capturedNonce = nil } else { endCapturedRun() }
         guard let panel else { return }
+        ownActivation.dialogGone(panel)
         self.panel = nil
         sourceImage = nil
         retryImage = nil
@@ -734,7 +751,7 @@ import MadoInfrastructure
         let action = alert.buttons[index].title
         if action == String(localized: "Open Settings") {
             keepMadoInFront()
-            openSettings(.connectService)
+            openSettingsForRun(.connectService)
         } else if action == String(localized: "Retry"), let retryImage, let flow {
             runTask = flow.start(image: retryImage)
         } else if action == String(localized: "Select Again") {
