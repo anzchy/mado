@@ -119,3 +119,11 @@ func issue992CutoutCropFollowsFlipsAndHalfTurn() throws {
     #expect(halfTurn.crop == vertical.crop)
     #expect(halfTurn.cutouts == vertical.cutouts)
 }
+
+@Test(.timeLimit(.minutes(2)))
+func issue992CutoutNonthrowingReorientationLeavesBandsValid() throws {
+    var recipe = EditRecipe()
+    _ = try recipe.addCutout(top: 1, bottom: 2, sourceWidth: 4, sourceHeight: 3)
+    let unchanged = recipe.reoriented(to: Orientation(quarterTurns: 1), sourceWidth: 4, sourceHeight: 3)
+    #expect(unchanged == recipe)
+}

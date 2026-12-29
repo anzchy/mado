@@ -187,3 +187,21 @@ func issue992CutoutOddTwoXEdgesAndReal256RowStrips() throws {
         #expect(assembled == bytes)
     }
 }
+
+@Test(.timeLimit(.minutes(2)))
+func issue992RenderResultWithoutCutoutsKeepsLegacyPixelsAndRejectsInvalidStrips() throws {
+    let source = cutoutImage(["ABCD", "EFGH", "IJKL"])
+    let identity = try EditRecipeRenderer.renderResult(source, recipe: .identity)
+    #expect(cutoutRows(identity.image) == ["ABCD", "EFGH", "IJKL"])
+    #expect(identity.seams.isEmpty)
+    let slice = try EditRecipeRenderer.renderResult(source, recipe: .identity, rows: 1..<3)
+    #expect(cutoutRows(slice.image) == ["EFGH", "IJKL"])
+    #expect(throws: AnnotationFlattener.Failure.contextUnavailable) {
+        try EditRecipeRenderer.renderResult(source, recipe: .identity, rows: 3..<4)
+    }
+    var cut = EditRecipe()
+    _ = try cut.addCutout(top: 1, bottom: 2, sourceWidth: 4, sourceHeight: 3)
+    #expect(throws: AnnotationFlattener.Failure.contextUnavailable) {
+        try EditRecipeRenderer.renderResult(source, recipe: cut, rows: 2..<3)
+    }
+}

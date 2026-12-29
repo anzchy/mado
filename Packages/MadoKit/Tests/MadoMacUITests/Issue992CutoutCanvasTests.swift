@@ -85,3 +85,21 @@ func issue992CutoutRecognitionInputContainsOnlyJoinedPixels() async throws {
     await scene.canvas.waitForRecipeRenders()
     #expect(scene.canvas.currentRecognitionInput == nil)
 }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutCanvasMapsCropAfterBandInJoinedCoordinates() async throws {
+    _ = NSApplication.shared
+    let session = ViewerSession()
+    let canvas = CanvasView(frame: CGRect(x: 0, y: 0, width: 300, height: 200), session: session)
+    canvas.install(DecodedImage(image: cutoutPreview(rows: 6),
+                                sourcePixelSize: CGSize(width: 1, height: 12)))
+    var recipe = EditRecipe()
+    _ = try recipe.addCutout(top: 3, bottom: 5, sourceWidth: 1, sourceHeight: 12)
+    recipe.crop = CropRect(fromX: 0, fromY: 4, toX: 1, toY: 8,
+                           imageWidth: 1, imageHeight: 10)
+    session.editRecipeState = EditRecipeState(generation: session.imageLoader.generation, recipe: recipe)
+    canvas.refreshEditRecipe()
+    await canvas.waitForRecipeRenders()
+    #expect(cutoutPreviewRed(canvas.backdropFrame.image) == [80, 100])
+    #expect(canvas.backdropFrame.sourceSize == CGSize(width: 1, height: 4))
+}

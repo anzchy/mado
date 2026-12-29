@@ -81,3 +81,22 @@ func issue992CutoutPendingDraftTracksFlipAndNewBand() async throws {
                                undoManager: nil, actionName: nil)
     #expect(session.pendingCrop?.y == 4 && session.pendingCrop?.height == 2)
 }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutSessionRefusesUnavailableActionsAndRestoresDraftOnRemove() async throws {
+    let empty = ViewerSession()
+    #expect(throws: CutoutFailure.unavailable) {
+        try empty.addCutout(top: 1, bottom: 2, sourceWidth: 4, sourceHeight: 10,
+                             undoManager: nil, actionName: nil)
+    }
+    #expect(throws: CutoutFailure.unavailable) {
+        try empty.removeCutout(id: UUID(), undoManager: nil, actionName: nil)
+    }
+    let session = await cutoutShowingSession()
+    let band = try session.addCutout(top: 2, bottom: 4, sourceWidth: 4, sourceHeight: 10,
+                                     undoManager: nil, actionName: nil)
+    #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 10))
+    #expect(session.setPendingCrop(fromX: 0, fromY: 1, toX: 4, toY: 4))
+    try session.removeCutout(id: band.id, undoManager: nil, actionName: nil)
+    #expect(session.pendingCrop?.y == 1 && session.pendingCrop?.height == 5)
+}
