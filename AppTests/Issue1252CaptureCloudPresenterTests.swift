@@ -56,7 +56,7 @@ func issue1252CaptureNoticeAndPanelShowAllFallbackReasonsAtScreenCorner() async 
 }
 
 @MainActor @Test(.timeLimit(.minutes(2))) func issue1252CaptureTextLaunchUsesBackgroundMarkWithoutArgument() {
-    let configuration = CaptureMadoLauncher.textBackgroundConfiguration()
+    let configuration = CaptureMadoLauncher.backgroundConfiguration()
     #expect(!configuration.activates)
     #expect(configuration.arguments.isEmpty)
 }

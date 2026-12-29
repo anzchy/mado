@@ -129,12 +129,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                   openSettings: { [weak self] in self?.showSettings() },
                                   openDiagnostics: { [weak self] in self?.showDiagnostics() },
                                   openShortcuts: { [weak self] in self?.showShortcuts() })
-        // #878 fix1 WI-3: launched for a table hand-off, Mado stays behind the content the user will select.
-        let tableLaunch = CaptureTableHandoff.isHandoffLaunch(launchArguments)
+        // Capture hand-offs use a one-shot App Group mark: sandboxed helpers cannot pass launch arguments.
         let markedLaunch = FileCaptureBackgroundLaunchMark.shared(container: FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID))?.take(now: Date()) == true
-        deferredViewer = tableLaunch || markedLaunch
-        launchActivation = CaptureMarkedLaunchActivation(heldByMark: markedLaunch && !tableLaunch,
+        deferredViewer = markedLaunch
+        launchActivation = CaptureMarkedLaunchActivation(heldByMark: markedLaunch,
                                                          launchedAt: CaptureContinuousClock.seconds())
         if NSApp.isActive, launchActivation?.shouldShow(at: CaptureContinuousClock.seconds(), ownActivation: false) == true {
             deferredViewer = false

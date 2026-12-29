@@ -22,7 +22,7 @@ private func launcher879L(running: Bool, calls: Calls879L) -> CaptureMadoLaunche
         openFile: { _, _ in calls.add("file") },
         openApp: { calls.add("forward \($0.path)") },
         openInBackground: { calls.add("background \($0.path)") },
-        isRunning: { _ in running }, log: { _ in })
+        textLaunchMark: nil, isRunning: { _ in running }, log: { _ in })
 }
 
 @Test(.timeLimit(.minutes(2))) func issue879ImageRequestLaunchesAMadoThatIsNotRunningInTheBackground() async throws {

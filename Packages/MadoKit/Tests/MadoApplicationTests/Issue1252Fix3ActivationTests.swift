@@ -24,3 +24,21 @@ import MadoApplication
     let activeUnmarked = unmarked.shouldShow(at: 101, ownActivation: false)
     #expect(!activeUnmarked)
 }
+
+@Test func issue1273OwnTableActivationDoesNotConsumeUserOpeningWindow() {
+    var marked = CaptureMarkedLaunchActivation(heldByMark: true, launchedAt: 100)
+    let own = marked.shouldShow(at: 100.5, ownActivation: true)
+    let user = marked.shouldShow(at: 102.9, ownActivation: false)
+    let again = marked.shouldShow(at: 103, ownActivation: false)
+    #expect(!own)
+    #expect(user)
+    #expect(!again)
+
+    var late = CaptureMarkedLaunchActivation(heldByMark: true, launchedAt: 100)
+    let lateUser = late.shouldShow(at: 103.1, ownActivation: false)
+    #expect(!lateUser)
+
+    var normal = CaptureMarkedLaunchActivation(heldByMark: false, launchedAt: 100)
+    let normalUser = normal.shouldShow(at: 100.5, ownActivation: false)
+    #expect(!normalUser)
+}

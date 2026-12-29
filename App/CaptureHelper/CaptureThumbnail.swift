@@ -199,10 +199,10 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
     let mado: URL?
     private let openFile: @Sendable (URL, URL) async throws -> Void
     private let openApp: @Sendable (URL) async throws -> Void
-    /// Launches Mado without bringing it forward, for a table hand-off (#878 fix1 WI-3).
+    /// Launches Mado without bringing it forward for a Capture hand-off.
     private let openInBackground: @Sendable (URL) async throws -> Void
     private let openTextInBackground: @Sendable (URL) async throws -> Void
-    private let textLaunchMark: (any CaptureBackgroundLaunchMarkPort)?
+    private let launchMark: (any CaptureBackgroundLaunchMarkPort)?
     /// Whether this Mado is running now.
     private let isRunning: @Sendable (URL) -> Bool
     private let log: @Sendable (String) -> Void
@@ -216,12 +216,10 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
              _ = try await NSWorkspace.shared.openApplication(at: app, configuration: CaptureMadoLauncher.configuration())
          },
          openInBackground: @escaping @Sendable (URL) async throws -> Void = { app in
-             _ = try await NSWorkspace.shared.openApplication(at: app,
-                                                              configuration: CaptureMadoLauncher.backgroundConfiguration())
+             try await CaptureMadoLauncher.systemBackgroundOpen(app)
          },
          openTextInBackground: @escaping @Sendable (URL) async throws -> Void = { app in
-             _ = try await NSWorkspace.shared.openApplication(at: app,
-                                                              configuration: CaptureMadoLauncher.textBackgroundConfiguration())
+             try await CaptureMadoLauncher.systemBackgroundOpen(app)
          },
          textLaunchMark: (any CaptureBackgroundLaunchMarkPort)? = FileCaptureBackgroundLaunchMark.shared(
             container: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: CaptureBarIdentity.appGroupID)),
@@ -234,7 +232,7 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
         self.openApp = openApp
         self.openInBackground = openInBackground
         self.openTextInBackground = openTextInBackground
-        self.textLaunchMark = textLaunchMark
+        self.launchMark = textLaunchMark
         self.isRunning = isRunning
         self.log = log
     }
@@ -246,23 +244,19 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
         return configuration
     }
 
-    /// A table hand-off's launch (#878 fix1 WI-3): Mado stays behind the user's content, and the argument tells it
-    /// to show no viewer and not to activate.
+    /// A Capture hand-off's launch: the one-shot App Group mark tells Mado to hold its viewer.
     static func backgroundConfiguration() -> NSWorkspace.OpenConfiguration {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
-        configuration.arguments = [CaptureTableHandoff.launchArgument]
         return configuration
     }
 
-    static func textBackgroundConfiguration() -> NSWorkspace.OpenConfiguration {
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = false
-        return configuration
+    private static func systemBackgroundOpen(_ app: URL) async throws {
+        _ = try await NSWorkspace.shared.openApplication(at: app, configuration: backgroundConfiguration())
     }
 
     /// Gets Mado to take a table request the helper has written and announced. A Mado that is not running is
-    /// launched in the background with the hand-off argument: no viewer, no activation until it has a sheet to show
+    /// launched in the background with the one-shot mark: no viewer, no activation until it has a sheet to show
     /// (#878 fix1 WI-3; an `image` request from the thumbnail or the text panel can be the first contact, #879 fix1
     /// WI-2). A running Mado has the notification alone, for either kind: its sheets go on its non-activating host
     /// panel, so a cancelled dialog leaves the user where they were, never with the viewer in front (#967); Mado
@@ -271,19 +265,23 @@ struct CaptureMadoLauncher: CaptureOpenPort, Sendable {
     func deliverTableRequest(_ kind: CaptureTableRequest.Kind) async throws {
         try await logged("table") {
             guard let mado else { throw Failure.madoNotFound }
-            if !isRunning(mado) { try await openInBackground(mado) }
+            if !isRunning(mado) { try await launchInBackground(mado, requiresMark: false, open: openInBackground) }
         }
     }
 
     func deliverTextRequest() async throws {
         try await logged("text") {
             guard let mado else { throw Failure.madoNotFound }
-            if !isRunning(mado) {
-                guard textLaunchMark?.write(now: Date()) == true else { throw Failure.launchMarkUnavailable }
-                do { try await openTextInBackground(mado) }
-                catch { textLaunchMark?.clear(); throw error }
-            }
+            if !isRunning(mado) { try await launchInBackground(mado, requiresMark: true, open: openTextInBackground) }
         }
+    }
+
+    private func launchInBackground(_ mado: URL, requiresMark: Bool,
+                                    open: @Sendable (URL) async throws -> Void) async throws {
+        let marked = launchMark?.write(now: Date()) == true
+        guard marked || !requiresMark else { throw Failure.launchMarkUnavailable }
+        do { try await open(mado) }
+        catch { if marked { launchMark?.clear() }; throw error }
     }
 
     func openInMado(_ url: URL) async throws {
