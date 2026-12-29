@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## v0.0.4-rc.2 (2026-12-28, release candidate)
+
+Baidu for text in Captures, and clearer feedback in Annotate Mode. All of these are `Partial` in the [feature ledger](docs/feature-ledger.md).
+
+### Added
+
+- **Recognise Text from the Capture Bar can use Baidu** when Cloud Recognition is on, your keys are saved and you agreed that Captures can be uploaded. Mado sends the selected area in the background, without opening a window. After 10 seconds, or when Baidu fails, your Mac recognises the text instead. If you agreed earlier for viewer images only, Mado asks once before the first Capture upload; if you decline, Captures stay on your Mac, and Settings › Screenshots lets you change that (EXT-05, EXT-04, PREF-01).
+- **Progress and Cancel**: when recognition from the Capture Bar takes longer than about half a second, a notice says so and can cancel it. If you copied something else meanwhile, it is not overwritten: the notice says "Not copied", and the panel lets you copy the text (EXT-05).
+- **The reason when Baidu wasn't used**: quota, keys, no network, timeout or another failure, in the notice and the text panel, in the viewer and for Captures (EXT-01, EXT-05).
+- **Annotate Mode feedback**: the tool strip shows hover, pressed and focused states; Copy and Save confirm on the image, Save names the file and offers Show in Finder; the button reads 存储… when a save panel will open (EDIT-07, EDIT-08).
+
+### Fixed
+
+- On-device Recognition that fails inside the app is tried once more in a separate process. On macOS 27 this recovers from a cleared recognition cache, and a Baidu failure no longer ends in "Unable to recognise text" for that reason (EXT-04, EXT-05).
+- The text tool in Annotate Mode shows its T icon in every language.
+- Settings keeps the open-at-login row in place while its switch is being changed.
+
+### Known limits
+
+- Not yet checked on a device: a successful Baidu answer for a Capture, and macOS 27 (#1255).
+- A table request from the Capture Bar opens Mado's viewer window when Mado wasn't running (#1273).
+- In a very narrow window the English engine label can overlap the text panel's close button (#1268).
+- The limits listed under rc.1 still apply.
+
 ## v0.0.4-rc.1 (2026-12-22, release candidate)
 
 Rotate, flip, save and export edited images. All of these are `Partial` in the [feature ledger](docs/feature-ledger.md): automated tests cover them, and the signed-build device checks are still open (#1052, #1062, #1068).
