@@ -19,4 +19,18 @@ public enum CutoutFailure: Error, Equatable, Sendable {
     case cropWouldBeEmpty
     case axesWouldSwap
     case unknownIdentity
+    case duplicateIdentity
+}
+
+/// The union used for rendering. Entries retain their individual identities in the recipe.
+public struct CutoutRun: Hashable, Sendable {
+    public let top: Int
+    public let bottom: Int
+    public let ids: [UUID]
+
+    public init(top: Int, bottom: Int, ids: [UUID]) {
+        self.top = top
+        self.bottom = bottom
+        self.ids = ids
+    }
 }
