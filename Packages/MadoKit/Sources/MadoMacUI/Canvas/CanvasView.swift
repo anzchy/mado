@@ -366,16 +366,43 @@ open class CanvasView: NSView {
         }
         var mapped = EditRecipe(orientation: recipe.orientation)
         let scaleY = CGFloat(previewHeight) / fullHeight
-        for band in recipe.cutouts {
-            let top = Int((CGFloat(band.top) * scaleY).rounded(.down))
-            let bottom = Int((CGFloat(band.bottom) * scaleY).rounded(.up))
+        let rounded = recipe.cutouts.map { band in
+            (band, Int((CGFloat(band.top) * scaleY).rounded(.down)),
+             Int((CGFloat(band.bottom) * scaleY).rounded(.up)))
+        }
+        let cropRows = recipe.cropSourceRows ?? 0..<Int(fullHeight)
+        var keptShare = [Int](repeating: 0, count: previewHeight)
+        let fullRuns = recipe.cutoutRuns()
+        for row in cropRows where !fullRuns.contains(where: { $0.top <= row && row < $0.bottom }) {
+            let previewRow = min(previewHeight - 1, Int((CGFloat(row) + 0.5) * scaleY))
+            keptShare[previewRow] += 1
+        }
+        let available = (0..<previewHeight).contains { row in
+            keptShare[row] > 0 && !rounded.contains(where: { $0.1 <= row && row < $0.2 })
+        }
+        let retainedRow = available ? nil : keptShare.indices.max { lhs, rhs in
+            keptShare[lhs] == keptShare[rhs] ? lhs > rhs : keptShare[lhs] < keptShare[rhs]
+        }
+        for (band, roundedTop, roundedBottom) in rounded {
+            let top: Int, bottom: Int
+            if let retainedRow, roundedTop <= retainedRow && retainedRow < roundedBottom {
+                // A reduced pixel can blend removed content. Preserve the best represented kept row on screen.
+                if band.top >= Int(CGFloat(retainedRow) / scaleY) {
+                    top = retainedRow + 1; bottom = roundedBottom
+                } else {
+                    top = roundedTop; bottom = retainedRow
+                }
+            } else {
+                top = roundedTop; bottom = roundedBottom
+            }
+            guard top < bottom else { continue }
             _ = try mapped.addCutout(top: top, bottom: bottom,
                                       sourceWidth: decoded.image.width, sourceHeight: decoded.image.height,
                                       id: band.id)
         }
         if let crop = recipe.crop {
             let (left, right) = edges(crop.x, crop.width, full: fullWidth, preview: previewWidth)
-            let fullRuns = recipe.cutoutRuns(), previewRuns = mapped.cutoutRuns()
+            let previewRuns = mapped.cutoutRuns()
             func sourceRow(_ row: Int) -> Int {
                 var start = 0, joined = 0
                 for run in fullRuns {
@@ -389,8 +416,8 @@ open class CanvasView: NSView {
             func keptBefore(_ boundary: Int) -> Int {
                 boundary - previewRuns.reduce(0) { $0 + max(0, min(boundary, $1.bottom) - $1.top) }
             }
-            let sourceTop = sourceRow(crop.y)
-            let sourceBottom = sourceRow(crop.y + crop.height - 1) + 1
+            let sourceTop = recipe.cropSourceRows?.lowerBound ?? sourceRow(crop.y)
+            let sourceBottom = recipe.cropSourceRows?.upperBound ?? (sourceRow(crop.y + crop.height - 1) + 1)
             let previewTop = Int((CGFloat(sourceTop) * scaleY).rounded(.down))
             let previewBottom = Int((CGFloat(sourceBottom) * scaleY).rounded(.up))
             let top = keptBefore(previewTop), bottom = keptBefore(previewBottom)

@@ -101,16 +101,16 @@ func issue1050CropLiteralOrientedPixels(_ index: Int) throws {
             let old = cropOracle[oldIndex].0, new = cropOracle[newIndex].0
             let moved = oracleRect(oldIndex).transformed(from: old, to: new, sourceWidth: 4, sourceHeight: 3)
             #expect(moved == oracleRect(newIndex), "\(oldIndex) -> \(newIndex)")
-            let recipe = EditRecipe(orientation: old, crop: oracleRect(oldIndex))
-                .reoriented(to: new, sourceWidth: 4, sourceHeight: 3)
+            let recipe = try EditRecipe(orientation: old, crop: oracleRect(oldIndex))
+                .reorienting(to: new, sourceWidth: 4, sourceHeight: 3)
             #expect(recipe.crop == oracleRect(newIndex))
             #expect(cropRows(try EditRecipeRenderer.render(cropImage(), recipe: recipe)) == cropOracle[newIndex].5)
             #expect(moved.transformed(from: new, to: old, sourceWidth: 4, sourceHeight: 3)
                     == oracleRect(oldIndex))
         }
     }
-    let rotated = EditRecipe(crop: base).reoriented(to: .init(quarterTurns: 1), sourceWidth: 4, sourceHeight: 3)
-    let flipped = rotated.reoriented(to: rotated.orientation.flippedHorizontally(), sourceWidth: 4, sourceHeight: 3)
+    let rotated = try EditRecipe(crop: base).reorienting(to: .init(quarterTurns: 1), sourceWidth: 4, sourceHeight: 3)
+    let flipped = try rotated.reorienting(to: rotated.orientation.flippedHorizontally(), sourceWidth: 4, sourceHeight: 3)
     #expect(rotated.crop == oracleRect(1))
     #expect(flipped.crop == oracleRect(7))
     #expect(cropRows(try EditRecipeRenderer.render(cropImage(), recipe: flipped)) == ["BF", "CG", "DH"])

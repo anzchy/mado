@@ -100,6 +100,7 @@ func issue992CutoutPendingDraftUndoRedoRestoresEdgesAndKeepsLaterUserChange() as
     #expect(session.setPendingCrop(fromX: 0, fromY: 4, toX: 4, toY: 7))
     undo.undo()
     #expect(session.pendingCrop?.y == 5 && session.pendingCrop?.height == 3)
+    undo.redo()
     try session.removeCutout(id: band.id, undoManager: nil, actionName: nil)
     #expect(session.pendingCrop?.y == 5 && session.pendingCrop?.height == 3)
 }

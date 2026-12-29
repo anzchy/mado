@@ -97,6 +97,7 @@ private actor RecipeTextFullPipeline: ImagePipeline {
     let revision = FileRevision(byteCount: 2, modificationDate: nil)
     let fullMode: FullMode
     private var holdingFull = false
+    private var fullRequestCount = 0
     private var fullContinuation: CheckedContinuation<Void, Never>?
     private(set) var fullRequested = false
     private(set) var requestedMaximumPixelSizes: [Int] = []
@@ -105,7 +106,7 @@ private actor RecipeTextFullPipeline: ImagePipeline {
         self.full = full; self.preview = preview
         self.fullMode = fullMode
         self.sourceSize = sourceSize ?? CGSize(width: full.width, height: full.height)
-        self.fullThreshold = fullThreshold ?? full.width
+        self.fullThreshold = fullThreshold ?? Int(max(self.sourceSize.width, self.sourceSize.height).rounded(.up))
     }
     func holdFullDecode() { holdingFull = true; fullRequested = false }
     func releaseFullDecode() {
@@ -121,17 +122,19 @@ private actor RecipeTextFullPipeline: ImagePipeline {
         requestedMaximumPixelSizes.append(request.maximumPixelSize)
         if request.maximumPixelSize >= fullThreshold {
             fullRequested = true
+            fullRequestCount += 1
             if holdingFull { await withCheckedContinuation { fullContinuation = $0 } }
-            if fullMode == .failed { throw RecipeTextRenderError.forced }
+            if fullRequestCount > 1 && fullMode == .failed { throw RecipeTextRenderError.forced }
         }
         return DecodedImage(image: request.maximumPixelSize >= fullThreshold ? full : preview,
             sourcePixelSize: sourceSize,
             formatIdentifier: "public.png",
-            revision: request.maximumPixelSize >= fullThreshold && fullMode == .stale
+            revision: fullRequestCount > 1 && request.maximumPixelSize >= fullThreshold && fullMode == .stale
                 ? FileRevision(byteCount: 99, modificationDate: nil) : revision, itemID: item)
     }
 }
 
+@Suite(.serialized) struct Issue992TextCutoutDecodeTests {
 @MainActor @Test(.timeLimit(.minutes(3)), arguments: ["nil", "bounded", "stale", "full"])
 func issue992TextCutoutRequiresCurrentFullDecode(_ mode: String) async throws {
     _ = NSApplication.shared
@@ -172,6 +175,7 @@ func issue992TextCutoutRequiresCurrentFullDecode(_ mode: String) async throws {
     await controller.recogniseTextAdapter.recognitionTask?.value
     #expect((await payload.data == nil) == (mode != "full"))
     #expect(await pipeline.fullRequested)
+}
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))

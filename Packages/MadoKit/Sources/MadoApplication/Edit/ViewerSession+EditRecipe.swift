@@ -33,6 +33,7 @@ struct PendingCrop {
     let sourceWidth: Int
     let sourceHeight: Int
     var rect: CropRect?
+    var recipe: EditRecipe?
 }
 
 /// P5-03 (#1048, #1049): the viewer's EditRecipe. It belongs to the shown image: opening another image starts from
@@ -83,7 +84,7 @@ extension ViewerSession {
 
     @discardableResult public func beginCrop(sourceWidth: Int, sourceHeight: Int) -> Bool {
         guard !isAnnotating, imageLoader.presented != nil, sourceWidth > 0, sourceHeight > 0 else { return false }
-        let draft = PendingCrop(sourceWidth: sourceWidth, sourceHeight: sourceHeight, rect: nil)
+        let draft = PendingCrop(sourceWidth: sourceWidth, sourceHeight: sourceHeight, rect: nil, recipe: nil)
         if editRecipeState?.generation == imageLoader.generation {
             editRecipeState?.pendingCrop = draft
             editRecipeState?.sourceWidth = sourceWidth
@@ -101,19 +102,24 @@ extension ViewerSession {
               editRecipeState?.generation == imageLoader.generation,
               let draft = editRecipeState?.pendingCrop else { return false }
         let size = editRecipe.joinedSize(sourceWidth: draft.sourceWidth, sourceHeight: draft.sourceHeight)
-        editRecipeState?.pendingCrop?.rect = CropRect(fromX: fromX, fromY: fromY, toX: toX, toY: toY,
-                                                      imageWidth: size.width, imageHeight: size.height)
+        let rect = CropRect(fromX: fromX, fromY: fromY, toX: toX, toY: toY,
+                            imageWidth: size.width, imageHeight: size.height)
+        var draftRecipe = editRecipe
+        draftRecipe.crop = rect
+        editRecipeState?.pendingCrop?.rect = rect
+        editRecipeState?.pendingCrop?.recipe = draftRecipe
         return true
     }
 
     @discardableResult public func confirmCrop(undoManager: UndoManager?, actionName: String? = nil) -> Bool {
         guard !isAnnotating, imageLoader.presented != nil,
               editRecipeState?.generation == imageLoader.generation,
-              let rect = editRecipeState?.pendingCrop?.rect else { return false }
+        let draft = editRecipeState?.pendingCrop, let rect = draft.rect else { return false }
         editRecipeState?.pendingCrop = nil
-        var recipe = editRecipe
-        guard recipe.crop != rect else { return false }
-        recipe.crop = rect
+        var recipe = draft.recipe ?? editRecipe
+        // The draft carries the source-row anchors from the moment its Crop was drawn.
+        if draft.recipe == nil { recipe.crop = rect }
+        guard recipe != editRecipe else { return false }
         setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
         return true
     }
@@ -186,8 +192,38 @@ extension ViewerSession {
     }
 
     /// Records `recipe` for the shown image; Undo puts back the recipe before it, and Redo this one again.
-    private func setEditRecipe(_ recipe: EditRecipe, undoManager: UndoManager?, actionName: String?) {
+    private func setEditRecipe(_ recipe: EditRecipe, undoManager: UndoManager?, actionName: String?,
+                               restoreDraft: PendingCrop? = nil, expectedDraft: PendingCrop? = nil) {
         let previous = editRecipe, generation = imageLoader.generation
+        let beforeDraft = editRecipeState?.generation == generation ? editRecipeState?.pendingCrop : nil
+        var draft = beforeDraft
+        let width = editRecipeState?.generation == generation ? editRecipeState?.sourceWidth : nil
+        let height = editRecipeState?.generation == generation ? editRecipeState?.sourceHeight : nil
+        if beforeDraft?.rect == expectedDraft?.rect, let expectedDraft {
+            draft = restoreDraft
+        } else if let rect = draft?.rect, let width, let height {
+            var draftRecipe = draft?.recipe ?? previous
+            if draft?.recipe == nil { draftRecipe.crop = rect }
+            do {
+                if previous.orientation != recipe.orientation {
+                    draftRecipe = try draftRecipe.reorienting(to: recipe.orientation,
+                                                                sourceWidth: width, sourceHeight: height)
+                } else if previous.cutouts != recipe.cutouts {
+                    let before = Set(previous.cutouts.map(\.id))
+                    let after = Set(recipe.cutouts.map(\.id))
+                    if let added = recipe.cutouts.first(where: { !before.contains($0.id) }) {
+                        _ = try draftRecipe.addCutout(top: added.top, bottom: added.bottom,
+                                                       sourceWidth: width, sourceHeight: height, id: added.id)
+                    } else if let removed = previous.cutouts.first(where: { !after.contains($0.id) }) {
+                        try draftRecipe.removeCutout(id: removed.id, sourceWidth: width, sourceHeight: height)
+                    }
+                }
+                draft?.rect = draftRecipe.crop
+                draft?.recipe = draftRecipe
+            } catch {
+                // A draft changed after the step may be incompatible with redo; keep that user draft.
+            }
+        }
         if let undoManager {
             // One step per change, whether or not a run-loop event groups it; Undo and Redo group their own. A window's
             // undo manager groups by event: opening a group there also opens the event's group, so two changes in one
@@ -202,33 +238,13 @@ extension ViewerSession {
             }
             undoManager.registerUndo(withTarget: self) { [weak undoManager] session in
                 guard session.imageLoader.generation == generation else { return }
-                session.setEditRecipe(previous, undoManager: undoManager, actionName: actionName)
+                session.setEditRecipe(previous, undoManager: undoManager, actionName: actionName,
+                                      restoreDraft: beforeDraft, expectedDraft: draft)
             }
             if let actionName { undoManager.setActionName(actionName) }
             if grouping {
                 undoManager.endUndoGrouping()
                 undoManager.groupsByEvent = byEvent
-            }
-        }
-        var draft = editRecipeState?.generation == generation ? editRecipeState?.pendingCrop : nil
-        let width = editRecipeState?.generation == generation ? editRecipeState?.sourceWidth : nil
-        let height = editRecipeState?.generation == generation ? editRecipeState?.sourceHeight : nil
-        if let rect = draft?.rect, let width, let height {
-            var draftRecipe = previous
-            draftRecipe.crop = rect
-            if previous.orientation != recipe.orientation {
-                draft?.rect = try? draftRecipe.reorienting(to: recipe.orientation,
-                                                            sourceWidth: width, sourceHeight: height).crop
-            } else if previous.cutouts != recipe.cutouts {
-                let before = Set(previous.cutouts.map(\.id))
-                let after = Set(recipe.cutouts.map(\.id))
-                if let added = recipe.cutouts.first(where: { !before.contains($0.id) }) {
-                    _ = try? draftRecipe.addCutout(top: added.top, bottom: added.bottom,
-                                                    sourceWidth: width, sourceHeight: height, id: added.id)
-                } else if let removed = previous.cutouts.first(where: { !after.contains($0.id) }) {
-                    try? draftRecipe.removeCutout(id: removed.id, sourceWidth: width, sourceHeight: height)
-                }
-                draft?.rect = draftRecipe.crop
             }
         }
         editRecipeState = EditRecipeState(generation: generation, recipe: recipe, pendingCrop: draft,

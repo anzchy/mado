@@ -104,6 +104,7 @@ func issue992CutoutCanvasMapsCropAfterBandInJoinedCoordinates() async throws {
     #expect(canvas.backdropFrame.sourceSize == CGSize(width: 1, height: 4))
 }
 
+@Suite(.serialized) struct Issue992CutoutPreviewRoundingTests {
 @Test(.timeLimit(.minutes(2))) @MainActor
 func issue992CutoutPreviewRetainsBestRowWhenRoundingCoversAll() async throws {
     _ = NSApplication.shared
@@ -140,4 +141,5 @@ func issue992CutoutPreviewRetainsThinCropRow() async throws {
     canvas.refreshEditRecipe()
     await canvas.waitForRecipeRenders()
     #expect(canvas.backdropFrame.image?.height == 1)
+}
 }
