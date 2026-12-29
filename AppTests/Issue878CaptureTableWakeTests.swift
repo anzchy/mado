@@ -52,7 +52,7 @@ private func launcher878W(running: Bool, calls: Calls878W, helper: URL = helper8
 
 // #1273: a sandboxed helper cannot pass launch arguments, so Mado knows a hand-off launch by the one-shot App Group
 // mark the helper writes before it starts Mado: recognised once, and a launch without the mark is a normal one.
-@MainActor @Test func issue878MadoRecognisesAHandoffLaunch() async throws {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue878MadoRecognisesAHandoffLaunch() async throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("issue878-mark-\(UUID())", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: base) }
     let mark = FileCaptureBackgroundLaunchMark(directory: base.appendingPathComponent("marked", isDirectory: true))

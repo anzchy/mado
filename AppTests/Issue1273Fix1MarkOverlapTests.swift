@@ -40,7 +40,7 @@ private func deliver1273F2(_ launcher: CaptureMadoLauncher, _ kind: Kind1273F2) 
     }
 }
 
-@Test func issue1273Fix1AFailedOpenKeepsAnotherRequestsMark() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1273Fix1AFailedOpenKeepsAnotherRequestsMark() async throws {
     for first in Kind1273F2.allCases {
         for second in Kind1273F2.allCases {
             for secondOpensFirst in [true, false] {
@@ -79,7 +79,7 @@ private func deliver1273F2(_ launcher: CaptureMadoLauncher, _ kind: Kind1273F2) 
     }
 }
 
-@Test func issue1273Fix1AFailedOpenAloneClearsItsOwnMark() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1273Fix1AFailedOpenAloneClearsItsOwnMark() async throws {
     for kind in Kind1273F2.allCases {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("capture-launch-1273-\(UUID())", isDirectory: true)

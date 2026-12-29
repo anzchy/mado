@@ -71,6 +71,9 @@ import MadoApplication
     }
 }
 
+// #672: every async or AppKit test has a limit, a guard against a hang only; no case is decided by time. The
+// suite carries it so the recorded test lines stay as they were at RED.
+@Suite(.timeLimit(.minutes(3))) struct Issue1273Fix1OwnActivationTests {
 @MainActor @Test func issue1273Fix1ClickOnTheSetupDialogKeepsTheViewerHeld() async throws {
     let launch = Launch1273F1(Rig878Run(key: nil))
     defer { launch.close() }
@@ -161,4 +164,5 @@ import MadoApplication
 
     launch.reopen()
     #expect(launch.shown, "opening Mado with the result panel up shows the viewer")
+}
 }
