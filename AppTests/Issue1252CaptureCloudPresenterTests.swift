@@ -3,9 +3,10 @@ import Testing
 import MadoApplication
 
 @MainActor private final class Capture1252Pasteboard: TextPasteboardWriting {
+    var changeCount = 1
     var text: String?
-    func copy(_ text: String) -> Bool { self.text = text; return true }
-    func copyText(_ text: String) -> TextCopyResult { self.text = text; return .copied }
+    func copy(_ text: String) -> Bool { self.text = text; changeCount += 1; return true }
+    func copyText(_ text: String) -> TextCopyResult { copy(text) ? .copied : .failed(clipboardIntact: true) }
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))

@@ -49,6 +49,15 @@ import MadoInfrastructure
     }
 }
 
+/// Freeze the clipboard at the user action, before a selected region's asynchronous read or table handoff.
+@MainActor struct CaptureTableEntry {
+    let clipboardCount: Int
+    init(changeCount: () -> Int) { clipboardCount = changeCount() }
+    func send(_ png: Data, visibleFrame: NSRect, via sender: CaptureTableSender) async -> CaptureTableSender.Failure? {
+        await sender.sendImage(png, visibleFrame: visibleFrame, clipboardCount: clipboardCount)
+    }
+}
+
 /// The helper's side of 截图并识别表格's hand-off (#878 fix1 WI-2). The request goes into the App Group, a running
 /// Mado is told, and Mado is woken (launched when it is not running). A captured region never stays behind: a request
 /// that could not be written tells nobody, one Mado cannot be reached for is discarded at once, and one Mado never
@@ -90,7 +99,7 @@ import MadoInfrastructure
         self.wake = wake
     }
 
-    typealias HeldImage = (nonce: UUID, png: Data, visibleFrame: NSRect)
+    typealias HeldImage = (nonce: UUID, png: Data, visibleFrame: NSRect, clipboardCount: Int)
     /// The image last sent for a table, with its request's nonce, for Recognise Text Only (#879 fix1 WI-1).
     var heldImage: HeldImage? { held.last }
     /// Every accepted Mado run's image plus the newest sent image, each tied to its request nonce (#962).
@@ -109,7 +118,7 @@ import MadoInfrastructure
     /// Sends an image request and holds the image, tied to that request, for Recognise Text Only on its result. The
     /// images of accepted Mado runs stay when a later one is sent (a busy Mado can drop the later one); any other
     /// earlier image goes. An image whose send fails goes at once (#879 fix1 WI-3, #962).
-    func sendImage(_ png: Data, visibleFrame: NSRect) async -> Failure? {
+    func sendImage(_ png: Data, visibleFrame: NSRect, clipboardCount: Int) async -> Failure? {
         let nonce = UUID()
         let run = currentRun()
         let retained = held.filter { isCurrentRun?($0.nonce) ?? ($0.nonce == run) }
@@ -118,7 +127,7 @@ import MadoInfrastructure
             guard !retainedNonces.contains(image.nonce) else { continue }
             didRelease(image.nonce)
         }
-        held = retained + [(nonce, png, visibleFrame)]
+        held = retained + [(nonce, png, visibleFrame, clipboardCount)]
         didHold(nonce)
         while held.count > Self.maximumHeldImages {
             let expired = held.removeFirst()
@@ -134,17 +143,17 @@ import MadoInfrastructure
 
     /// The held image of the request `claim` names, released: the text panel keeps its own copy from here (#879
     /// fix1 WI-3). Nil, never another request's image, for any other claim.
-    func takeForTextOnly(claim: UUID?) -> (png: Data, visibleFrame: NSRect)? {
+    func takeForTextOnly(claim: UUID?) -> (png: Data, visibleFrame: NSRect, clipboardCount: Int)? {
         guard let claim, let index = held.firstIndex(where: { $0.nonce == claim }) else { return nil }
         let image = held.remove(at: index)
         didRelease(image.nonce)
-        return (image.png, image.visibleFrame)
+        return (image.png, image.visibleFrame, image.clipboardCount)
     }
 
     /// Darwin's notification name identifies one held request; its defaults record must also show that the owning
     /// Mado explicitly chose Text Only. A global, missing or stale claim cannot select the newest held image.
     func takeForTextOnly(notification: String, claims: UserDefaultsCaptureTableTextOnlyClaim?)
-        -> (png: Data, visibleFrame: NSRect)? {
+        -> (png: Data, visibleFrame: NSRect, clipboardCount: Int)? {
         guard let nonce = UserDefaultsCaptureTableTextOnlyClaim.nonce(from: notification),
               held.contains(where: { $0.nonce == nonce }), claims?.takeRequested(nonce) == true else { return nil }
         return takeForTextOnly(claim: nonce)
@@ -152,7 +161,7 @@ import MadoInfrastructure
 
     /// The helper's OCR invocation boundary. Wrong, missing and duplicate notifications never invoke `recognise`.
     func performTextOnly(notification: String, claims: UserDefaultsCaptureTableTextOnlyClaim?,
-                         recognise: ((png: Data, visibleFrame: NSRect)) -> Void) {
+                         recognise: ((png: Data, visibleFrame: NSRect, clipboardCount: Int)) -> Void) {
         guard let region = takeForTextOnly(notification: notification, claims: claims) else { return }
         recognise(region)
     }

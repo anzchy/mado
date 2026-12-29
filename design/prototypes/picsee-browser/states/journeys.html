@@ -325,7 +325,7 @@ const JOURNEYS = [
         branches: [
           { id: 'J5-text', p: 'capture-thumbnail', q: 'kind=text', title: '38 文字已拷贝', t: '「识别文字」或 [⌃⇧⌘4]', outs: [
               { k: '只拷贝文字、不存图；点通知可查看和修改 → 回到 37', from: 'capture-bar', to: 'capture-bar' }],
-            variants: [['kind=text&panel=1', '点开的文字面板'], ['kind=text&engine=cloud', '百度云识别的结果：框选的区域由 Mado 在后台上传，最多等 10 秒（#1252）'], ['kind=text&reason=key', '想用百度但没用上时，写明改用本机识别的原因：额度、密钥、网络、超时、其他失败（大图里 #1251，截图里 #1252）'], ['kind=notext', '未找到文字']] },
+            variants: [['kind=working', '超过约 0.5 秒还没有结果：「正在识别文字…」和「取消」；取消后不拷贝、不改用本机识别；又截一张时立即去掉旧的（#1254）'], ['kind=text&copied=0', '等待时拷贝了别的内容：不覆盖剪贴板，写「未拷贝」，点开面板可查看和拷贝（#1254）'], ['kind=text&panel=1', '点开的文字面板'], ['kind=text&engine=cloud', '百度云识别的结果：框选的区域由 Mado 在后台上传，最多等 10 秒（#1252）'], ['kind=text&reason=key', '想用百度但没用上时，写明改用本机识别的原因：额度、密钥、网络、超时、其他失败（大图里 #1251，截图里 #1252）'], ['kind=notext', '未找到文字']] },
           { id: 'J5-ask', p: 'capture-thumbnail', q: 'kind=ask', title: '38 第一次截图上传前告知', t: '以前只同意过查看器上传，第一次从截图工具条「识别文字」框选后、上传前，Mado 前置并告知一次；回答期间暂停 10 秒计时（#1253）', outs: [
               { k: '「同意并上传」→ 这次上传并记住回答', to: 'capture-thumbnail', toQ: 'kind=text&engine=cloud' },
               { k: '「只用本机识别」→ 这次本机识别，设置里可更改', to: 'capture-thumbnail', toQ: 'kind=text' },

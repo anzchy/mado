@@ -152,6 +152,56 @@ private final class ResumeRace1253: CaptureTextHandoffPort, CaptureTextNoticePor
 }
 private let capture1253RaceDate = Date(timeIntervalSince1970: 1_800_000_000)
 
+private final class VanishingNotice1254: CaptureTextHandoffPort, CaptureTextNoticePort, @unchecked Sendable {
+    private let lock = NSLock()
+    private var request: CaptureTextRequest?
+    private var reads = 0
+    func writeRequest(_ value: CaptureTextRequest) -> Bool { lock.withLock { request = value }; return true }
+    func takeRequest(now: Date, continuousTime: TimeInterval) -> CaptureTextRequest? { nil }
+    func withdraw(_ nonce: UUID, now: Date) {}
+    func isWithdrawn(_ nonce: UUID) -> Bool { false }
+    func writeReply(_ reply: CaptureTextReply, now: Date, continuousTime: TimeInterval) -> Bool { false }
+    func takeReply(nonce: UUID, now: Date, continuousTime: TimeInterval) -> CaptureTextReply? { nil }
+    func sweep(now: Date) {}
+    func clearOnHelperLaunch() {}
+    func beginAsking(nonce: UUID, remaining: TimeInterval) -> (any CaptureTextNoticeLease)? { nil }
+    func noticeState(nonce: UUID) -> CaptureTextNoticeState? {
+        let read = lock.withLock { reads += 1; return reads }
+        return read == 1 ? .asking(remaining: 7) : nil
+    }
+    func resume(nonce: UUID, createdAt: Date, deadline: TimeInterval) -> Bool { false }
+    func noticeOwnerAlive() -> Bool { true }
+    func clearNotice(nonce: UUID) {}
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1254VanishedConsentRestartsWorkingBeforeLocalFallback() async {
+    let store = VanishingNotice1254()
+    let notes = Capture1254PhaseNotes()
+    let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {},
+        postRequest: {}, postWithdraw: {}, now: { capture1253RaceDate },
+        continuousTime: { 100 }, poll: { await Task.yield() })
+    #expect(await client.recognise(Data([1]), selectedAt: 100,
+        observeAsking: { await notes.add($0) }) == .onDevice(nil))
+    #expect(await notes.read() == [true, false])
+}
+
+private actor Capture1254PhaseNotes {
+    private var values: [Bool] = []
+    func add(_ value: Bool) { values.append(value) }
+    func read() -> [Bool] { values }
+}
+
+@Test(.timeLimit(.minutes(2))) func issue1254AskingHidesAndRestartsWorkingClock() async {
+    let store = ResumeRace1253(liveAsking: true)
+    let notes = Capture1254PhaseNotes()
+    let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {},
+        postRequest: {}, postWithdraw: {}, now: { capture1253RaceDate },
+        continuousTime: { 100 }, poll: { await Task.yield() })
+    #expect(await client.recognise(Data([1]), selectedAt: 100,
+        observeAsking: { await notes.add($0) }) == .cloud("cloud"))
+    #expect(await notes.read() == [true, false])
+}
+
 @Test(.timeLimit(.minutes(2))) func issue1253ResumeBetweenStateAndLeaseCheckDoesNotRefuse() async {
     let store = ResumeRace1253()
     let client = CaptureCloudTextClient(store: store, mayUseCloud: { true }, wake: {},

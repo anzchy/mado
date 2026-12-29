@@ -35,8 +35,15 @@ struct CaptureTextSender: Sendable {
     }
 
     func recognise(_ png: Data, selectedAt: TimeInterval,
-                   frontApp: CaptureTableRequest.FrontApp? = nil) async throws -> TextRecognitionResult {
-        switch await client.recognise(png, selectedAt: selectedAt, frontApp: frontApp) {
+                   frontApp: CaptureTableRequest.FrontApp? = nil,
+                   observeAsking: @escaping @Sendable (Bool) async -> Void = { _ in }) async throws -> TextRecognitionResult {
+        let attempt = await client.recognise(png, selectedAt: selectedAt, frontApp: frontApp,
+                                             observeAsking: observeAsking)
+        // A dead or withdrawn consent lease can end inside the asking branch. Resume the helper's timer before
+        // on-device fallback, even when the client had no explicit resumed state to report.
+        await observeAsking(false)
+        try Task.checkCancellation()
+        switch attempt {
         case .cloud(let text):
             Self.logger.notice("capture text engine=cloud")
             return TextRecognitionResult(text: text, characterCount: text.count, engine: .cloud, isEmpty: text.isEmpty)

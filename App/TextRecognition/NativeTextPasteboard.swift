@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor final class NativeTextPasteboard: TextPasteboardWriting {
     let pasteboard: NSPasteboard
+    var changeCount: Int { pasteboard.changeCount }
     let writeObjects: @MainActor (NSPasteboard, [NSPasteboardWriting]) -> Bool
     init(_ pasteboard: NSPasteboard,
          writeObjects: @escaping @MainActor (NSPasteboard, [NSPasteboardWriting]) -> Bool = { $0.writeObjects($1) }) {

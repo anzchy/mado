@@ -133,7 +133,7 @@ func issue977Fix1SecondCaptureStartedWithTheHelperInFrontNamesTheAppTheUserWasIn
     sender.post = {}
     sender.after = { _, _ in }
     sender.frontApp = { note.atCapture }
-    #expect(await sender.sendImage(sent.png, visibleFrame: .zero) == nil)
+    #expect(await sender.sendImage(sent.png, visibleFrame: .zero, clipboardCount: 0) == nil)
     let written = try #require(store.take())
     #expect(written.request.frontApp == named977F(user), "the written request names the app the user was in")
 

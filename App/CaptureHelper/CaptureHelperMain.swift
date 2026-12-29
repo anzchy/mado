@@ -123,9 +123,10 @@ import MadoMacUI
     /// Only after `CaptureHelperStartup.launch` found the switch on.
     private func start() {
         CaptureTextSender.clearOnHelperLaunch()
-        textPresenter.cloudRecognise = { [textSender, weak self] png, selectedAt in
+        textPresenter.cloudRecogniseWithProgress = { [textSender, weak self] png, selectedAt, observeAsking in
             let front = await MainActor.run { self?.frontNote.atCapture }
-            return try await textSender.recognise(png, selectedAt: selectedAt, frontApp: front)
+            return try await textSender.recognise(png, selectedAt: selectedAt, frontApp: front,
+                                                  observeAsking: observeAsking)
         }
         let bar = CaptureBarView(captureAction: { [weak self] in self?.capture() },
                                  regionAction: { [weak self] in self?.startSelection(.region) },
@@ -444,7 +445,8 @@ import MadoMacUI
                                keepingAlive overlays: [NSWindow]) {
         guard let collapse, let admission = collapse.admitCapture() else { return }  // as capture(request:…)
         // Taken now, on the selection's completion: a Capture, selection or quit before the Task runs makes it stale.
-        let ticket = textPresenter.ticket()
+        let ticket = textPresenter.ticket(visibleFrame: CaptureThumbnailPlacement.visibleFrame(
+            displayID: selectedDisplay, screens: CaptureThumbnailPlacement.screens()))
         Task { [weak self] in
             defer { admission.end() }
             guard let self else { return }
@@ -476,6 +478,7 @@ import MadoMacUI
     private func recogniseTable(request: @escaping @MainActor () -> CaptureRequest, selectedDisplay: UInt32?,
                                 keepingAlive overlays: [NSWindow]) {
         guard let collapse, let admission = collapse.admitCapture() else { return }  // as capture(request:…)
+        let entry = CaptureTableEntry { textPresenter.clipboardChangeCount }
         Task { [weak self] in
             defer { admission.end() }
             guard let self else { return }
@@ -487,7 +490,7 @@ import MadoMacUI
                 }
                 // Mado gets the request before the admission ends (fix2 F2): a Quit chosen meanwhile waits for it.
                 try await collapse.whileCapturing(admission, read, then: { region in
-                    await self.deliverTableImage(region.png, visibleFrame: region.visibleFrame)
+                    await self.deliverTableImage(region.png, visibleFrame: region.visibleFrame, entry: entry)
                 })
             } catch {
                 report(error)
@@ -501,14 +504,15 @@ import MadoMacUI
     /// request names it, not the note of an earlier Capture.
     private func sendTableImage(_ png: Data, visibleFrame: NSRect, capturedFrom: CaptureTableRequest.FrontApp? = nil) {
         frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: capturedFrom)
-        sendToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
+        let entry = CaptureTableEntry { textPresenter.clipboardChangeCount }
+        sendToMado { await entry.send(png, visibleFrame: visibleFrame, via: $0) }
     }
 
     /// A selected region for Recognise Table, as `sendTableImage`, returning once Mado has the request or the failure
     /// shows (fix2 F2): the region's admission lasts until then.
-    private func deliverTableImage(_ png: Data, visibleFrame: NSRect) async {
+    private func deliverTableImage(_ png: Data, visibleFrame: NSRect, entry: CaptureTableEntry) async {
         frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: nil)
-        await deliverToMado { await $0.sendImage(png, visibleFrame: visibleFrame) }
+        await deliverToMado { await entry.send(png, visibleFrame: visibleFrame, via: $0) }
     }
 
     /// Recognise Text Only from Mado's table result or failure: the image of the request Mado names, on this Mac
@@ -516,10 +520,11 @@ import MadoMacUI
     private func recogniseTableRegionText(notification: String) {
         tableSender.performTextOnly(notification: notification, claims: tableTextOnlyClaim) { [weak self] region in
             guard let self else { return }
-            let ticket = textPresenter.ticket()
+            let ticket = textPresenter.ticket(visibleFrame: region.visibleFrame,
+                                              clipboardCount: region.clipboardCount)
             Task { [weak self] in
                 guard let self else { return }
-                _ = try? await textPresenter.recognise(ticket: ticket, read: { region },
+                _ = try? await textPresenter.recognise(ticket: ticket, read: { (region.png, region.visibleFrame) },
                                                        willPresent: { [statusPanel] in statusPanel?.orderOut(nil) },
                                                        useCloud: false)
             }

@@ -38,11 +38,11 @@ func issue879TextOnlyOnTheFirstResultUsesItsOwnImageAfterASecondImageRequest() a
     let first = try png879T(5), second = try png879T(9)
     let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
     // A: the thumbnail's image reaches Mado, which waits for consent (busy).
-    #expect(await sender.sendImage(first, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(first, visibleFrame: frame, clipboardCount: 0) == nil)
     try await rig.settle()
     #expect(rig.consents.count == 1)
     // B: a second thumbnail's (or the text panel's) image while A is busy; Mado drops it.
-    #expect(await sender.sendImage(second, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(second, visibleFrame: frame, clipboardCount: 0) == nil)
     try await rig.settle()
     rig.answerConsent?(true)
     try await rig.settle()
@@ -66,10 +66,10 @@ func issue879HelperGivesTheHeldImageOnlyToTheRequestItWasSentWith() async throws
     sender.after = { _, _ in }
     let first = try png879T(5), second = try png879T(9)
     let frame = NSRect(x: 10, y: 20, width: 800, height: 600)
-    #expect(await sender.sendImage(first, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(first, visibleFrame: frame, clipboardCount: 0) == nil)
     let firstNonce = try #require(rig.store.held?.request.nonce)
     #expect(sender.heldImage?.nonce == firstNonce, "the held image is tied to the request it went with")
-    #expect(await sender.sendImage(second, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(second, visibleFrame: frame, clipboardCount: 0) == nil)
     let secondNonce = try #require(rig.store.held?.request.nonce)
     #expect(rig.store.held?.image == second)
     #expect(sender.takeForTextOnly(claim: firstNonce) == nil, "A's claim never gets B's image")
@@ -108,12 +108,12 @@ func issue879HelperKeepsOnlyTheRunsImageAndTheNewestOne() async throws {
     sender.currentRun = { run }
     let a = try png879T(3), b = try png879T(5), c = try png879T(7)
     let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
-    #expect(await sender.sendImage(a, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(a, visibleFrame: frame, clipboardCount: 0) == nil)
     let aNonce = try #require(rig.store.held?.request.nonce)
     run = aNonce
-    #expect(await sender.sendImage(b, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(b, visibleFrame: frame, clipboardCount: 0) == nil)
     let bNonce = try #require(rig.store.held?.request.nonce)
-    #expect(await sender.sendImage(c, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(c, visibleFrame: frame, clipboardCount: 0) == nil)
     let cNonce = try #require(rig.store.held?.request.nonce)
     #expect(sender.takeForTextOnly(claim: bNonce) == nil, "B was neither the run's nor the newest: released")
     #expect(sender.takeForTextOnly(claim: aNonce)?.png == a, "the run's own image survives later requests")

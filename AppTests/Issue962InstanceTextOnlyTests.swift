@@ -41,11 +41,11 @@ func issue962TwoMadoResultsEachInvokeLocalOCRWithTheirOwnImage() async throws {
     let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
     let first = try png962(5), second = try png962(9)
 
-    #expect(await sender.sendImage(first, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(first, visibleFrame: frame, clipboardCount: 0) == nil)
     try await firstMado.settle()
     let firstNonce = try #require(firstClaim.current())
     target = secondMado
-    #expect(await sender.sendImage(second, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(second, visibleFrame: frame, clipboardCount: 0) == nil)
     try await secondMado.settle()
     let secondNonce = try #require(secondClaim.current())
     #expect(firstNonce != secondNonce)
@@ -101,10 +101,10 @@ func issue962FailureFallbackUsesTheOwningMadosImage() async throws {
     sender.isCurrentRun = { claims.hasClaim($0) }
     let first = try png962(6), second = try png962(10)
     let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
-    #expect(await sender.sendImage(first, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(first, visibleFrame: frame, clipboardCount: 0) == nil)
     try await failedMado.settle()
     target = otherMado
-    #expect(await sender.sendImage(second, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(second, visibleFrame: frame, clipboardCount: 0) == nil)
     try await otherMado.settle()
     let (_, answerFailure) = try #require(failedMado.failures.first)
     answerFailure(.alertThirdButtonReturn)
@@ -181,13 +181,13 @@ func issue962Fix1RequestedImageSurvivesNextAcceptedImageUntilDelivery() async th
     sender.isCurrentRun = { claims.hasClaim($0) }
     let a = try png962(13), b = try png962(17)
     let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
-    #expect(await sender.sendImage(a, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(a, visibleFrame: frame, clipboardCount: 0) == nil)
     try await rig.settle()
     let nonceA = try #require(owner.current())
     try #require(rig.adapter.panel).onRecogniseTextOnly()
     let signalA = try #require(rig.posted.last)
     #expect(signalA == UserDefaultsCaptureTableTextOnlyClaim.notification(for: nonceA))
-    #expect(await sender.sendImage(b, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(b, visibleFrame: frame, clipboardCount: 0) == nil)
     try await rig.settle()
     let nonceB = try #require(owner.current())
     #expect(nonceA != nonceB)
@@ -229,12 +229,12 @@ func issue962Fix1ReplacingDisplayedFailureKeepsNewClaimAndImage() async throws {
     sender.isCurrentRun = { claims.hasClaim($0) }
     let a = try png962(19), b = try png962(23)
     let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
-    #expect(await sender.sendImage(a, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(a, visibleFrame: frame, clipboardCount: 0) == nil)
     try await rig.settle()
     let nonceA = try #require(owner.current())
     #expect(rig.adapter.panel == nil)
     #expect(rig.failures.count == 1)
-    #expect(await sender.sendImage(b, visibleFrame: frame) == nil)
+    #expect(await sender.sendImage(b, visibleFrame: frame, clipboardCount: 0) == nil)
     try await rig.settle()
     let nonceB = try #require(owner.current())
     #expect(nonceB != nonceA)
@@ -275,7 +275,7 @@ func issue962Fix1StalledSignalsHaveBoundedHeldImages() async throws {
     }
     let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
     for width in 4...20 {
-        #expect(await sender.sendImage(try png962(width), visibleFrame: frame) == nil)
+        #expect(await sender.sendImage(try png962(width), visibleFrame: frame, clipboardCount: 0) == nil)
     }
     #expect(nonces.count == 17)
     #expect(released == [nonces[0]], "only the oldest image expires at the finite limit")
