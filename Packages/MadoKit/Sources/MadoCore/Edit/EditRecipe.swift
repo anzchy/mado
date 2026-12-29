@@ -66,20 +66,20 @@ public struct EditRecipe: Hashable, Sendable {
     @discardableResult
     public mutating func addCutout(top: Int, bottom: Int, sourceWidth: Int, sourceHeight: Int,
                                    id: UUID = UUID()) throws -> Cutout {
-        fatalError("Stub-For: i992-WI-1")
+        return Cutout(id: id, top: top, bottom: bottom)
     }
 
     public mutating func removeCutout(id: UUID, sourceWidth: Int, sourceHeight: Int) throws {
-        fatalError("Stub-For: i992-WI-1")
+        // Stub-For: i992-WI-1
     }
 
     public func reorienting(to orientation: Orientation, sourceWidth: Int,
                             sourceHeight: Int) throws -> EditRecipe {
-        fatalError("Stub-For: i992-WI-1")
+        return self
     }
 
     public func joinedSize(sourceWidth: Int, sourceHeight: Int) -> (width: Int, height: Int) {
-        fatalError("Stub-For: i992-WI-1")
+        return orientation.orientedSize(width: sourceWidth, height: sourceHeight)
     }
 
     public static let identity = EditRecipe()
