@@ -47,7 +47,13 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     public private(set) var chrome: ViewerChromeState
     public private(set) var isMenuTracking = false
     /// #690: Annotate Mode on the shown image; nil outside it.
-    public internal(set) var annotateMode: AnnotateModeState?
+    public internal(set) var annotateMode: AnnotateModeState? {
+        didSet {
+            if (oldValue == nil) != (annotateMode == nil) { recognitionInputEpoch &+= 1 }
+        }
+    }
+    /// A mode or Crop draft round trip cannot revive a recognition run accepted before it.
+    public internal(set) var recognitionInputEpoch: UInt64 = 0
     /// #694: enter Annotate Mode once this file shows (a Capture opened from the thumbnail's 标注); nil otherwise.
     public internal(set) var annotateOnShow: AnnotateOnShowIntent?
     /// i694-fix1: told why an annotate-on-show intent ended without entering Annotate Mode (the host logs it).

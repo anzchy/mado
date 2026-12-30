@@ -75,10 +75,20 @@ public final class URLSessionHTTPTransport: HTTPTransport {
         try await performSend(request, to: destination, onStart: onStart, onLoad: onLoad, onBodySent: onBodySent)
     }
 
+    public func send(_ request: URLRequest, to destination: HTTPDestination,
+                     onStart: @escaping @Sendable () async -> Void,
+                     onLoad: @escaping @Sendable () -> Void,
+                     onBodySent: @escaping @Sendable () -> Void,
+                     validAtStart: @escaping @Sendable () async -> Bool) async throws -> HTTPResponse {
+        try await performSend(request, to: destination, onStart: onStart, onLoad: onLoad,
+                              onBodySent: onBodySent, validAtStart: validAtStart)
+    }
+
     private func performSend(_ request: URLRequest, to destination: HTTPDestination,
                              onStart: @escaping @Sendable () async -> Void,
                              onLoad: @escaping @Sendable () -> Void,
-                             onBodySent: (@Sendable () -> Void)?) async throws -> HTTPResponse {
+                             onBodySent: (@Sendable () -> Void)?,
+                             validAtStart: (@Sendable () async -> Bool)? = nil) async throws -> HTTPResponse {
         let parts = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         switch destination {
         case .baiduOCR:
@@ -97,12 +107,18 @@ public final class URLSessionHTTPTransport: HTTPTransport {
         outgoing.timeoutInterval = timeout
         outgoing.httpShouldHandleCookies = false
         outgoing.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        onLoad()
         #if DEBUG
         let delegate = RedirectRefusal(onBodySend: onBodySent, trustsTestLoopback: trustsTestLoopback)
         #else
         let delegate = RedirectRefusal(onBodySend: onBodySent)
         #endif
+        // This is the last suspension before URLSession starts. A changed viewer run starts no load.
+        // The existing overloads retain their original start and cancellation behavior.
+        if let validAtStart {
+            guard await validAtStart() else { throw CancellationError() }
+            try Task.checkCancellation()
+        }
+        onLoad()
         let (body, response) = try await session.data(for: outgoing, delegate: delegate)
         // The delegate refused to follow, so a 3xx arrives here as the final answer and is returned as it is; each
         // service classifies it as a failure (the HTTPTransport contract).
