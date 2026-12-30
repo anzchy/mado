@@ -95,6 +95,9 @@ import MadoMacUI
     /// Capture selection is supplied by the capture entry path (#878/#879).
     var selectAgain: (@MainActor () -> Void)?
     var recogniseTextOnly: @MainActor (CanvasWindowController) -> Void = { $0.recogniseTextAdapter.startOnDevice() }
+    var recognisePreparedTextOnly: @MainActor (CanvasWindowController, CGImage) -> Void = {
+        $0.recogniseTextAdapter.startOnDevice(preparedImage: $1)
+    }
     /// The capture path's Recognise Text Only: the helper recognises the same region on this Mac (#878).
     var recogniseCapturedTextOnly: (@MainActor (UUID) -> Void)?
     /// Clears an accepted, unrequested claim when its capture flow closes or is cancelled.
@@ -550,8 +553,10 @@ import MadoMacUI
             return
         }
         guard let controller, isCurrent, controller.recogniseTextAdapter.canStart else { return }
+        let prepared = runInput?.recipe.isIdentity == false ? sourceImage : nil
         closePanel(returnFocus: true)
-        recogniseTextOnly(controller)
+        if let prepared { recognisePreparedTextOnly(controller, prepared) }
+        else { recogniseTextOnly(controller) }
     }
 
     /// Closing the panel ends the run; focus goes back to the image (story 52).
@@ -793,7 +798,13 @@ import MadoMacUI
             selectAgain?()
         } else if action == String(localized: "Recognise Text Only (On-device)") {
             if captureHost != nil, let nonce = capturedNonce { recogniseCapturedTextOnly?(nonce) }
-            else if let controller { recogniseTextOnly(controller) }
+            else if let controller {
+                if runInput?.recipe.isIdentity == false, let sourceImage {
+                    recognisePreparedTextOnly(controller, sourceImage)
+                } else {
+                    recogniseTextOnly(controller)
+                }
+            }
         }
     }
 }
