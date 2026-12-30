@@ -118,7 +118,7 @@ public enum AnnotationFlattener {
         }
     }
 
-    private static func bitmap(_ size: (width: Int, height: Int), format: BitmapFormat) -> CGContext? {
+    static func bitmap(_ size: (width: Int, height: Int), format: BitmapFormat) -> CGContext? {
         CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: format.bitsPerComponent,
                   bytesPerRow: 0, space: format.space, bitmapInfo: format.bitmapInfo)
     }
@@ -129,7 +129,7 @@ public enum AnnotationFlattener {
     }
 
     /// Maps the stored image, drawn at the origin in CoreGraphics' bottom-left space, to its upright position.
-    private static func uprightTransform(width w: CGFloat, height h: CGFloat, orientation: Int) -> CGAffineTransform {
+    static func uprightTransform(width w: CGFloat, height h: CGFloat, orientation: Int) -> CGAffineTransform {
         switch orientation {
         case 2: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: w, ty: 0)
         case 3: CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: w, ty: h)

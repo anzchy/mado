@@ -152,13 +152,18 @@ import MadoMacUI
         let newModel = RecogniseTextModel(recognise: { _ in
             guard await current() else { throw CancellationError() }
             let full = input.sourcePixelSize
-            let needsFullResolution = input.decodedPixelSize != full
+            let hasCutout = !input.recipe.cutouts.isEmpty
+            let needsFullResolution = hasCutout || input.decodedPixelSize != full
             let decoded = needsFullResolution
                 ? try await imageLoader.recognitionImage(maximumPixelSize: max(Int(full.width), Int(full.height)))
                 : nil
             guard await current() else { throw CancellationError() }
             let pixels: CGImage
-            if let decoded,
+            if hasCutout {
+                guard let decoded, decoded.width == Int(full.width), decoded.height == Int(full.height)
+                else { throw TextRecognitionError.invalidImage }
+                pixels = try await Self.renderedSource(image: decoded, recipe: input.recipe)
+            } else if let decoded,
                (input.recipe.isIdentity ||
                 (decoded.width == Int(full.width) && decoded.height == Int(full.height))) {
                 pixels = try await Self.renderedSource(image: decoded, recipe: input.recipe)
