@@ -655,3 +655,91 @@ func issue993TextOnlyFromEditedTableReusesTheUploadedRender() async throws {
         "local action consumes the table run's render rather than reading the source again")
     #expect(await rig.transport.count == 1, "local action makes no new cloud request")
 }
+
+private actor PreparationGate993 {
+    private var waiter: CheckedContinuation<Void, Never>?
+    var holding: Bool { waiter != nil }
+    func pause() async { await withCheckedContinuation { waiter = $0 } }
+    func open() { waiter?.resume(); waiter = nil }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue993EditedUploadRenderFailureSendsNothing() async throws {
+    let rig = try Rig874F()
+    defer { rig.close() }
+    let image = try recipeTableImage(width: 3, height: 2, pixels: [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
+        255, 255, 0, 255, 255, 0, 255, 255, 0, 255, 255, 255,
+    ])
+    let pipeline = RecipeTablePipeline(full: image, preview: image)
+    try await rig.open(URL(fileURLWithPath: "/tmp/issue993-render-failure.png"), pipeline: pipeline,
+                       item: pipeline.item)
+    rig.controller.rotate(.right, actionName: "Rotate Right")
+    await rig.controller.canvas.waitForRecipeRenders()
+    rig.adapter.renderEditedImage = { _, _ in throw RecipeTableRenderError.forced }
+    rig.adapter.start()
+    await rig.adapter.runTask?.value
+    #expect(await rig.transport.count == 0)
+    #expect(rig.adapter.flow?.state == .notSent(.unsupportedImage))
+    #expect(rig.adapter.panel == nil)
+    #expect(rig.board.string(forType: .string) == "before")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["render", "encode"])
+func issue993RecipeChangeDuringHeldEditedPreparationSendsNothing(_ stage: String) async throws {
+    let rig = try Rig874F()
+    defer { rig.close() }
+    let image = try recipeTableImage(width: 3, height: 2, pixels: [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
+        255, 255, 0, 255, 255, 0, 255, 255, 0, 255, 255, 255,
+    ])
+    let pipeline = RecipeTablePipeline(full: image, preview: image)
+    try await rig.open(URL(fileURLWithPath: "/tmp/issue993-held-\(stage).png"), pipeline: pipeline,
+                       item: pipeline.item)
+    rig.controller.rotate(.right, actionName: "Rotate Right")
+    await rig.controller.canvas.waitForRecipeRenders()
+    let gate = PreparationGate993()
+    if stage == "render" {
+        rig.adapter.renderEditedImage = { image, recipe in
+            await gate.pause()
+            return try await ViewerRecogniseTextAdapter.renderedSource(image: image, recipe: recipe)
+        }
+    } else {
+        rig.adapter.encodeEditedImage = { image in
+            await gate.pause()
+            return try await ViewerRecogniseTextAdapter.sourceData(image: image)
+        }
+    }
+    rig.adapter.start()
+    try await rig.waitUntil("\(stage) preparation holds") { await gate.holding }
+    #expect(await rig.transport.count == 0)
+    rig.controller.flip(.horizontal, actionName: "Flip Horizontal")
+    await rig.controller.canvas.waitForRecipeRenders()
+    await gate.open()
+    await rig.adapter.runTask?.value
+    #expect(await rig.transport.count == 0)
+    #expect(rig.adapter.panel == nil)
+    #expect(rig.board.string(forType: .string) == "before")
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue993RecipeChangeWhileConsentIsHeldSendsNothing() async throws {
+    let rig = try Rig874F(options: options874F(consent: false))
+    defer { rig.close() }
+    let image = try recipeTableImage(width: 3, height: 2, pixels: [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
+        255, 255, 0, 255, 255, 255, 0, 255, 255, 0, 255, 255,
+    ])
+    let pipeline = RecipeTablePipeline(full: image, preview: image)
+    try await rig.open(URL(fileURLWithPath: "/tmp/issue993-consent.png"), pipeline: pipeline, item: pipeline.item)
+    rig.controller.rotate(.right, actionName: "Rotate Right")
+    await rig.controller.canvas.waitForRecipeRenders()
+    rig.adapter.start()
+    try await rig.waitUntil("consent held") { rig.answerConsent != nil }
+    rig.controller.flip(.horizontal, actionName: "Flip Horizontal")
+    await rig.controller.canvas.waitForRecipeRenders()
+    rig.answerConsent?(true)
+    await rig.adapter.runTask?.value
+    #expect(await rig.transport.count == 0)
+    #expect(rig.adapter.panel == nil)
+}
