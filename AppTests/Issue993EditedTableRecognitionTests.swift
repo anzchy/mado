@@ -895,16 +895,19 @@ func issue993Fix1OpeningAndCancellingCropRetiresPendingRun() async throws {
 
 @MainActor private func moveViewport993Fix1(_ rig: Rig874F) throws {
     let canvas = rig.controller.canvas
-    #expect(canvas.apply(.zoomIn, from: .button) != nil)
-    let center = canvas.backdropFrame.transform.imageToView(CGPoint(x: 1, y: 1))
+    canvas.setFrameSize(NSSize(width: 3, height: 2))
+    for _ in 0..<6 { #expect(canvas.apply(.zoomIn, from: .button) != nil) }
+    let center = canvas.backdropFrame.transform.imageToView(CGPoint(x: 3, y: 2.5))
     func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
         try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
             modifierFlags: [], timestamp: 0, windowNumber: rig.window.windowNumber,
             context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
+    let originBefore = canvas.backdropFrame.transform.origin
     canvas.mouseDown(with: try event(.leftMouseDown, center))
     canvas.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: center.x + 30, y: center.y + 20)))
     canvas.mouseUp(with: try event(.leftMouseUp, CGPoint(x: center.x + 30, y: center.y + 20)))
+    #expect(canvas.backdropFrame.transform.origin != originBefore, "the synthetic drag must really pan")
     // A test window cannot choose another display's backing scale. This invokes the same view callback.
     canvas.viewDidChangeBackingProperties()
 }
