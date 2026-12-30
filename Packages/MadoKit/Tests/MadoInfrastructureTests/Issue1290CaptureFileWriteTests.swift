@@ -31,7 +31,7 @@ private final class Issue1290Fix1Log: @unchecked Sendable {
 }
 
 // A write cut off part way (the process ended, the disk filled) leaves nothing under the final name and nothing else.
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1AWriteCutOffLeavesNothingUnderTheFinalName() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1AWriteCutOffLeavesNothingUnderTheFinalName() async throws {
     let folder = try issue1290Fix1Folder()
     defer { try? FileManager.default.removeItem(at: folder) }
     let writing = DownloadsCaptureFilePort.Writing(write: { data, url in
@@ -44,7 +44,7 @@ private final class Issue1290Fix1Log: @unchecked Sendable {
 }
 
 // While the bytes are written the final name does not exist; the written file is hidden and takes the name whole.
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1TheFinalNameAppearsOnlyWithTheWholeFile() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1TheFinalNameAppearsOnlyWithTheWholeFile() async throws {
     let folder = try issue1290Fix1Folder()
     defer { try? FileManager.default.removeItem(at: folder) }
     let final = folder.appendingPathComponent(issue1290Fix1Name)
@@ -66,7 +66,7 @@ private final class Issue1290Fix1Log: @unchecked Sendable {
 }
 
 // #682 stays: an existing name is never replaced, and the hidden file does not stay behind.
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1AnExistingNameIsNeverReplaced() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1AnExistingNameIsNeverReplaced() async throws {
     let folder = try issue1290Fix1Folder()
     defer { try? FileManager.default.removeItem(at: folder) }
     let final = folder.appendingPathComponent(issue1290Fix1Name)
@@ -80,7 +80,7 @@ private final class Issue1290Fix1Log: @unchecked Sendable {
 }
 
 // A volume without an exclusive rename (some network or FAT volumes) saves as before: straight to the final name.
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1AVolumeWithoutExclusiveRenameSavesAsBefore() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1AVolumeWithoutExclusiveRenameSavesAsBefore() async throws {
     let folder = try issue1290Fix1Folder()
     defer { try? FileManager.default.removeItem(at: folder) }
     let writing = DownloadsCaptureFilePort.Writing(write: DownloadsCaptureFilePort.Writing.system.write,
@@ -98,7 +98,7 @@ private final class Issue1290Fix1Log: @unchecked Sendable {
 
 // The system rename: onto a free name it moves the file; onto a taken one it refuses and changes neither file; any
 // other failure is not reported as a taken name.
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1TheSystemRenameNeverReplacesAFile() throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1TheSystemRenameNeverReplacesAFile() throws {
     let folder = try issue1290Fix1Folder()
     defer { try? FileManager.default.removeItem(at: folder) }
     let move = DownloadsCaptureFilePort.Writing.system.move

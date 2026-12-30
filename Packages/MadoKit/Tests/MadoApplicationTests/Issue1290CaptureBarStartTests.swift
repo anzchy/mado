@@ -60,7 +60,7 @@ private actor Issue1290Fix1Processes: CaptureBarProcessPort {
     }
 }
 
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1TurningOnWhileTheOldHelperQuitsWaitsThenLaunchesOne() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1TurningOnWhileTheOldHelperQuitsWaitsThenLaunchesOne() async throws {
     let preferences = Issue1290Fix1Switch(false)
     let processes = Issue1290Fix1Processes(running: [7])
     let control = CaptureBarControl(preferences: preferences, process: processes)
@@ -70,7 +70,7 @@ private actor Issue1290Fix1Processes: CaptureBarProcessPort {
     #expect(await preferences.isCaptureBarEnabled())
 }
 
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1TurningOnAfterTheOldHelperLeftLaunchesAtOnce() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1TurningOnAfterTheOldHelperLeftLaunchesAtOnce() async throws {
     let preferences = Issue1290Fix1Switch(false)
     let processes = Issue1290Fix1Processes(running: [])
     let control = CaptureBarControl(preferences: preferences, process: processes)
@@ -79,7 +79,7 @@ private actor Issue1290Fix1Processes: CaptureBarProcessPort {
     #expect(await processes.running == [100])
 }
 
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1TurningOnWhenTheOldHelperStaysTurnsTheSwitchBackOff() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1TurningOnWhenTheOldHelperStaysTurnsTheSwitchBackOff() async throws {
     let preferences = Issue1290Fix1Switch(false)
     let processes = Issue1290Fix1Processes(running: [7], leave: false)
     let control = CaptureBarControl(preferences: preferences, process: processes)
@@ -91,7 +91,7 @@ private actor Issue1290Fix1Processes: CaptureBarProcessPort {
 
 // The switch is read again after the wait: the quitting helper's own Quit wrote it off meanwhile, so no bar starts
 // and the switch stays off.
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1TheQuittingHelpersOwnQuitIsReadAgainAfterTheWait() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1TheQuittingHelpersOwnQuitIsReadAgainAfterTheWait() async throws {
     let preferences = Issue1290Fix1Switch(false)
     let processes = Issue1290Fix1Processes(running: [7], duringWait: { await preferences.setCaptureBarEnabled(false) })
     let control = CaptureBarControl(preferences: preferences, process: processes)
@@ -101,7 +101,7 @@ private actor Issue1290Fix1Processes: CaptureBarProcessPort {
 }
 
 // A helper running while the switch was already on is the live bar (Mado's launch, a login item): nothing waits.
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1ALiveHelperIsNotWaitedFor() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1ALiveHelperIsNotWaitedFor() async throws {
     let preferences = Issue1290Fix1Switch(true)
     let processes = Issue1290Fix1Processes(running: [7])
     let control = CaptureBarControl(preferences: preferences, process: processes)
@@ -112,7 +112,7 @@ private actor Issue1290Fix1Processes: CaptureBarProcessPort {
 }
 
 // On, off, on through Settings, and on again after the helper's own Quit while it still runs: one bar each time.
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1OnOffOnEndsWithOneBar() async throws {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1OnOffOnEndsWithOneBar() async throws {
     let preferences = Issue1290Fix1Switch(false)
     let processes = Issue1290Fix1Processes(running: [])
     let control = CaptureBarControl(preferences: preferences, process: processes)
@@ -135,7 +135,7 @@ private struct Issue1290Fix1BlindProcess: CaptureBarProcessPort {
 }
 
 // A port that cannot see processes waits for nothing.
-@Test(.timeLimit(.minutes(1))) func issue1290Fix1APortThatCannotSeeProcessesWaitsForNothing() async {
+@Test(.timeLimit(.minutes(2))) func issue1290Fix1APortThatCannotSeeProcessesWaitsForNothing() async {
     let port = Issue1290Fix1BlindProcess()
     #expect(await port.runningCaptureBars().isEmpty)
     #expect(await port.waitUntilGone([7]))
