@@ -279,7 +279,7 @@ private func issue1290Fix2Helper() throws -> URL {
 }
 
 // The port's bound is the helper's own: neither ends the other's wait early.
-@Test(.timeLimit(.minutes(1))) func issue1290Fix2ThePortWaitsAsLongAsTheHelper() {
+@MainActor @Test(.timeLimit(.minutes(1))) func issue1290Fix2ThePortWaitsAsLongAsTheHelper() {
     #expect(WorkspaceCaptureBarProcess.quitBound == .seconds(30))
     #expect(WorkspaceCaptureBarProcess.quitBound == .seconds(CaptureHelperTermination.selfQuitBound))
 }
