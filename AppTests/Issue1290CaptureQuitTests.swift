@@ -77,7 +77,9 @@ private actor Issue1290Switch: CaptureBarPreferencePort {
         collapse = CaptureBarCollapseController(bar: bar, localize: { $0 },
                                                 makeStatusItem: { _, _, _, _ in Issue1290Item() },
                                                 quit: { [quitBar] in Task { await quitBar.quit() } },
+                                                quitChosen: { [termination] in termination.begin() },
                                                 iconPoll: .milliseconds(1), iconSettle: .zero, iconNeverLeft: {})
+        termination.attach(collapse)
         termination.willQuit = { [bar, collapse] in
             collapse?.quitStarted()
             issue1290Event("will-quit")
@@ -258,7 +260,8 @@ private actor Issue1290Runner {
             if (!path) return 70;
             void *handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
             if (!handle) { fprintf(stderr, "issue1290 dlopen: %s\n", dlerror()); return 70; }
-            void (*entry)(void) = (void (*)(void))dlsym(handle, "mado_issue1290_child_main");
+            const char *symbol = getenv("MADO_1290_ENTRY");
+            void (*entry)(void) = (void (*)(void))dlsym(handle, symbol ? symbol : "mado_issue1290_child_main");
             if (!entry) { fprintf(stderr, "issue1290 dlsym: %s\n", dlerror()); return 71; }
             entry();
             return 72;
@@ -313,6 +316,12 @@ private func issue1290End(_ process: Process) async throws {
 
 /// Runs one case in its own process. A child still running after the hang bound is ended here and reported as hung.
 func issue1290RunChild(_ scenario: Issue1290Case) async throws -> Issue1290Run {
+    try await issue1290RunChild(named: scenario.rawValue, entry: "mado_issue1290_child_main")
+}
+
+/// As above for any child entry (#1290 fix1): `entry` is the `@_cdecl` name, `environment` is added to the child's.
+func issue1290RunChild(named scenario: String, entry: String,
+                       environment extra: [String: String] = [:]) async throws -> Issue1290Run {
     let runner = try await Issue1290Runner.shared.executable()
     let binary = try #require(Bundle(for: Issue1290BundleAnchor.self).executablePath)
     let log = FileManager.default.temporaryDirectory.appendingPathComponent("issue1290-\(scenario)-\(UUID()).log")
@@ -324,7 +333,9 @@ func issue1290RunChild(_ scenario: Issue1290Case) async throws -> Issue1290Run {
     process.executableURL = runner
     var environment = ProcessInfo.processInfo.environment
     environment["MADO_1290_TEST_BINARY"] = binary
-    environment["MADO_1290_CASE"] = scenario.rawValue
+    environment["MADO_1290_CASE"] = scenario
+    environment["MADO_1290_ENTRY"] = entry
+    environment.merge(extra) { _, new in new }
     process.environment = environment
     process.standardOutput = handle
     process.standardError = handle
@@ -459,12 +470,15 @@ func issue1290RunChild(_ scenario: Issue1290Case) async throws -> Issue1290Run {
 
 // MARK: - Quit while a Capture is admitted; the bar goes at once
 
-// Quit waits for an admitted Capture, then quits; no new Capture is admitted meanwhile.
+// Quit waits for an admitted Capture, then quits; no new Capture is admitted meanwhile. The bar goes when Quit is
+// chosen (#1290 fix1), before the Capture ends.
 @Test(.timeLimit(.minutes(1))) func issue1290QuitWhileACaptureIsAdmittedRunsAfterItEnds() async throws {
     let run = try await issue1290RunChild(.quitWhileCaptureAdmitted)
     #expect(!run.hung)
     #expect(run.quitCleanly)
-    #expect(run.before("capture-ended", "will-quit"))
+    #expect(run.before("quit-chosen", "will-quit"))
+    #expect(run.before("will-quit", "capture-ended"))
+    #expect(run.before("capture-ended", "will-terminate"))
     #expect(run.before("capture-ended", "switch-off"))
     #expect(run.count("will-quit") == 1)
 }
