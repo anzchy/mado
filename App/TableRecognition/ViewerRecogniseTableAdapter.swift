@@ -92,6 +92,13 @@ import MadoMacUI
     private var retryImage: (@Sendable () async throws -> Data)?
     private var retryValidation: @Sendable () async -> Bool = { false }
     private var runInput: ViewerRecognitionInput?
+    /// Preparation timing ports for edited viewer images; wired after the #993 boundary RED tests.
+    var renderEditedImage: @Sendable (CGImage, EditRecipe) async throws -> CGImage = { _, _ in
+        fatalError("Stub for i993-WI-3")
+    }
+    var encodeEditedImage: @Sendable (CGImage) async throws -> Data = { _ in
+        fatalError("Stub for i993-WI-3")
+    }
     /// Capture selection is supplied by the capture entry path (#878/#879).
     var selectAgain: (@MainActor () -> Void)?
     var recogniseTextOnly: @MainActor (CanvasWindowController) -> Void = { $0.recogniseTextAdapter.startOnDevice() }
