@@ -71,9 +71,26 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
 @MainActor final class WorkspaceCaptureBarProcess: CaptureBarProcessPort {
     enum Failure: Error { case helperMissing, didNotExit }
 
+    /// How long a start waits for a quitting helper to be gone (#1290 fix1): polls × poll interval.
+    static let gonePolls = 50
+    static let gonePoll: Duration = .milliseconds(100)
+
     private let helperURL: URL
     private let isRunning: @MainActor () -> Bool
     private let open: @MainActor (URL) async throws -> Void
+    private let running: @MainActor () -> Set<Int32>
+    private let sleep: @MainActor (Duration) async -> Void
+    /// Asks every running helper to quit (`terminate`), or ends it (`forceTerminate`) when `force` is true.
+    private let terminate: @MainActor (_ force: Bool) -> Void
+
+    /// Turning the bar off (#1290 fix2): how long the helper may take to end on its own, finishing the user's admitted
+    /// work, before it is asked to terminate; then before it is force-terminated; then before the stop fails. The first
+    /// is the helper's own bound for that work (`CaptureHelperTermination.selfQuitBound`), so a Capture started before
+    /// the switch went off is not cut off, and a helper whose work never ends is still gone after about 36 s.
+    static let quitBound: Duration = .seconds(30)
+    static let terminateBound: Duration = .seconds(5)
+    static let forceBound: Duration = .seconds(1)
+    static let stopPoll: Duration = .milliseconds(100)
 
     init(helperURL: URL = Bundle.main.bundleURL.appendingPathComponent(
             "Contents/Library/LoginItems/MadoCaptureHelper.app", isDirectory: true),
@@ -84,10 +101,36 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = false
             _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+         },
+         running: @escaping @MainActor () -> Set<Int32> = {
+            Set(NSRunningApplication.runningApplications(withBundleIdentifier: CaptureBarIdentity.bundleID)
+                .map(\.processIdentifier))
+         },
+         sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+         terminate: @escaping @MainActor (_ force: Bool) -> Void = { force in
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: CaptureBarIdentity.bundleID) {
+                _ = force ? app.forceTerminate() : app.terminate()
+            }
          }) {
         self.helperURL = helperURL
         self.isRunning = isRunning
         self.open = open
+        self.running = running
+        self.sleep = sleep
+        self.terminate = terminate
+    }
+
+    /// The helper processes running now (#1290 fix1), by process ID.
+    func runningCaptureBars() -> Set<Int32> { running() }
+
+    /// Polls, never blocking the main thread, until none of `processes` runs: at most `gonePolls` × `gonePoll`. A helper
+    /// started meanwhile (launchd's login item) is not waited for.
+    func waitUntilGone(_ processes: Set<Int32>) async -> Bool {
+        for _ in 0..<Self.gonePolls {
+            if running().isDisjoint(with: processes) { return true }
+            await sleep(Self.gonePoll)
+        }
+        return running().isDisjoint(with: processes)
     }
 
     func startCaptureBar() async throws {
@@ -99,24 +142,25 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
     }
 
     func stopCaptureBar() async throws {
-        // The shared-switch notification asks the helper to exit itself; process APIs are a fallback.
-        for _ in 0..<20 {
-            if NSRunningApplication.runningApplications(withBundleIdentifier: CaptureBarIdentity.bundleID).isEmpty { return }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: CaptureBarIdentity.bundleID)
-        for app in apps { _ = app.terminate() }
-        for _ in 0..<50 {
-            if NSRunningApplication.runningApplications(withBundleIdentifier: CaptureBarIdentity.bundleID).isEmpty { return }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let survivors = NSRunningApplication.runningApplications(withBundleIdentifier: CaptureBarIdentity.bundleID)
-        for app in survivors { _ = app.forceTerminate() }
-        for _ in 0..<20 {
-            if NSRunningApplication.runningApplications(withBundleIdentifier: CaptureBarIdentity.bundleID).isEmpty { return }
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        // The shared-switch notification asks the helper to exit itself, after its admitted work; process APIs are a
+        // fallback once its own bound has passed. Settings keeps the switch disabled until this returns.
+        if await gone(within: Self.quitBound) { return }
+        terminate(false)
+        if await gone(within: Self.terminateBound) { return }
+        terminate(true)
+        if await gone(within: Self.forceBound) { return }
         throw Failure.didNotExit
+    }
+
+    /// Polls every `stopPoll`, never blocking the main thread, until no helper runs or `bound` has passed.
+    private func gone(within bound: Duration) async -> Bool {
+        var waited = Duration.zero
+        while waited < bound {
+            if running().isEmpty { return true }
+            await sleep(Self.stopPoll)
+            waited += Self.stopPoll
+        }
+        return running().isEmpty
     }
 }
 

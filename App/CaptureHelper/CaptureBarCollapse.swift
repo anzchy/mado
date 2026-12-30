@@ -44,6 +44,8 @@ struct CaptureStatusMenu: Equatable {
     private let changed: (Bool) -> Void
     private let openMado: () -> Void
     private let quit: () -> Void
+    /// Told at once when Quit is chosen (#1290 fix1), before the admitted Captures end.
+    private let quitChosen: () -> Void
     /// Quit chosen while a Capture ran: it runs once the last Capture ends, so no Capture file is cut short.
     private var quitAfterCaptures = false
     /// Set by Quit (fix1 F1): from then on no new Capture is admitted.
@@ -55,7 +57,7 @@ struct CaptureStatusMenu: Equatable {
     init(bar: NSWindow, localize: @escaping (String) -> String = { String(localized: String.LocalizationValue($0)) },
          makeStatusItem: @escaping StatusItemFactory = SystemCaptureStatusItem.make,
          changed: @escaping (Bool) -> Void = { _ in }, openMado: @escaping () -> Void = {},
-         quit: @escaping () -> Void = {}, iconPoll: Duration = .milliseconds(16),
+         quit: @escaping () -> Void = {}, quitChosen: @escaping () -> Void = {}, iconPoll: Duration = .milliseconds(16),
          iconSettle: Duration = .milliseconds(300),
          sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
          iconNeverLeft: @escaping @MainActor () -> Void = CaptureBarCollapseController.logIconNeverLeft) {
@@ -65,6 +67,7 @@ struct CaptureStatusMenu: Equatable {
         self.changed = changed
         self.openMado = openMado
         self.quit = quit
+        self.quitChosen = quitChosen
         self.iconPoll = iconPoll
         self.iconSettle = iconSettle
         self.sleep = sleep
@@ -72,7 +75,7 @@ struct CaptureStatusMenu: Equatable {
     }
 
     func collapse() {
-        guard item == nil else { return }
+        guard item == nil, !hasQuitStarted else { return }
         bar.orderOut(nil)
         // A click shows the menu (#1011), so the icon has no "click to show" tooltip and is named with the existing
         // Capture Bar string (owner 2026-12-04: 「use the existing Capture Bar name, no new string」).
@@ -83,7 +86,7 @@ struct CaptureStatusMenu: Equatable {
     }
 
     func restore() {
-        guard let item else { return }
+        guard let item, !hasQuitStarted else { return }
         item.remove()
         self.item = nil
         bar.orderFrontRegardless()
@@ -98,12 +101,26 @@ struct CaptureStatusMenu: Equatable {
         case .quit:
             guard !quitPending else { return }
             quitPending = true
+            quitChosen()
             if admitted > 0 { quitAfterCaptures = true } else { quit() }
         }
     }
 
+    /// While quitting (#1290 fix1) neither the shortcut nor the menus bring the bar or its icon back, and no collapsed
+    /// state is saved.
     func toggle() {
+        guard !hasQuitStarted else { return }
         if isCollapsed { restore() } else { collapse() }
+    }
+
+    /// The helper started to quit (#1290), by any path: the bar and its icon go at once, while the quit still waits
+    /// for withdrawals, and no new Capture is admitted. The collapsed state is not saved again.
+    func quitStarted() {
+        hasQuitStarted = true
+        quitPending = true
+        item?.remove()
+        item = nil
+        bar.orderOut(nil)
     }
 
     /// Captures admitted and not yet ended, including a Recognise Table handoff (fix2 F2); Quit waits for them.
@@ -172,6 +189,16 @@ struct CaptureStatusMenu: Equatable {
         return try await body()
     }
 
+    /// Set by `quitStarted()`: collapse, restore and the toggle do nothing from then on.
+    private(set) var hasQuitStarted = false
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Returns once no admitted Capture is left (#1290 fix1): every quit waits here for the user's work.
+    func whenIdle() async {
+        guard admitted > 0 else { return }
+        await withCheckedContinuation { idleWaiters.append($0) }
+    }
+
     /// Whether a new Capture or selection may start (#1011 fix2 #7b): false once Quit is pending, as `admitCapture()`.
     var acceptsCaptures: Bool { !quitPending }
 
@@ -188,10 +215,22 @@ struct CaptureStatusMenu: Equatable {
         item?.setHidden(false)
     }
 
-    /// A Quit chosen while Captures were admitted runs after the last one ends, once.
+    /// The helper's wait for running Captures ran out (#1290 fix2, `CaptureHelperTermination.selfQuitBound`): a Quit
+    /// chosen while they ran goes on now, once; the Captures still running are not waited for.
+    func quitWithoutWaiting() {
+        guard quitAfterCaptures else { return }
+        quitAfterCaptures = false
+        quit()
+    }
+
+    /// A Quit chosen while Captures were admitted runs after the last one ends, once; every `whenIdle()` returns then.
     private func captureEnded() {
         admitted -= 1
-        guard admitted == 0, quitAfterCaptures else { return }
+        guard admitted == 0 else { return }
+        let waiters = idleWaiters
+        idleWaiters = []
+        waiters.forEach { $0.resume() }
+        guard quitAfterCaptures else { return }
         quitAfterCaptures = false
         quit()
     }
@@ -398,6 +437,7 @@ actor CaptureHelperSwitchPreferences: CaptureBarPreferencePort {
                                                             visibleFrames: visibleFrames,
                                                             pointerVisibleFrame: pointerVisibleFrame))
         }
-        if collapse?.isCollapsed != true { panel.orderFrontRegardless() }
+        // A quit that started while the layout was read keeps the bar hidden (#1290 fix1).
+        if collapse?.isCollapsed != true, collapse?.hasQuitStarted != true { panel.orderFrontRegardless() }
     }
 }

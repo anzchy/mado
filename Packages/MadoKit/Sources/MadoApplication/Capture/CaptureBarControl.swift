@@ -68,6 +68,25 @@ public actor CaptureHelperLifecycle {
 public protocol CaptureBarProcessPort: Sendable {
     func startCaptureBar() async throws
     func stopCaptureBar() async throws
+    /// The Capture Bar helper processes running now (#1290 fix1). Turning the bar on while the switch was off waits
+    /// for these: they are quitting.
+    func runningCaptureBars() async -> Set<Int32>
+    /// Waits, bounded and without blocking, until none of `processes` runs; false when one still runs after the bound.
+    func waitUntilGone(_ processes: Set<Int32>) async -> Bool
+}
+
+/// A port that cannot see processes: nothing is waited for.
+public extension CaptureBarProcessPort {
+    func runningCaptureBars() async -> Set<Int32> { [] }
+    func waitUntilGone(_ processes: Set<Int32>) async -> Bool { true }
+}
+
+/// Why turning the bar on failed (#1290 fix1).
+public enum CaptureBarControlError: Error, Equatable, Sendable {
+    /// The helper that was quitting still runs after the wait.
+    case previousHelperStillRunning
+    /// While the start waited, the quitting helper's own Quit turned the switch off.
+    case switchTurnedOff
 }
 
 public actor CaptureBarControl {
@@ -101,12 +120,23 @@ public actor CaptureBarControl {
         self.loginItem = loginItem
     }
 
+    /// Turning the bar on while the switch was off (#1290 fix1): a helper still running then is quitting (turned off,
+    /// or quit from its own menu). The start waits for it to be gone, reads the switch again, then launches; a helper
+    /// that stays, or a switch its Quit turned off meanwhile, ends with the switch off and the error thrown.
     public func setEnabled(_ enabled: Bool) async throws {
         await acquire()
         defer { release() }
+        var leaving: Set<Int32> = []
+        if enabled, !(await preferences.isCaptureBarEnabled()) { leaving = await process.runningCaptureBars() }
         await writeSwitch(enabled)
         if enabled {
             do {
+                if !leaving.isEmpty {
+                    guard await process.waitUntilGone(leaving) else {
+                        throw CaptureBarControlError.previousHelperStillRunning
+                    }
+                    guard await preferences.isCaptureBarEnabled() else { throw CaptureBarControlError.switchTurnedOff }
+                }
                 try await process.startCaptureBar()
             } catch {
                 await writeSwitch(false)

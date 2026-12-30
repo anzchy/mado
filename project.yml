@@ -116,6 +116,7 @@ targets:
       - path: App/CaptureHelper/CaptureRecogniseText.swift
       - path: App/CaptureHelper/CaptureTextSend.swift
       - path: App/CaptureHelper/CaptureTableSend.swift
+      - path: App/CaptureHelper/CaptureHelperTermination.swift
     dependencies:
       - package: MadoKit
         product: MadoCore

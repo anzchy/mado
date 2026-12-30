@@ -690,6 +690,8 @@ typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDra
     private var timer: Timer?
     /// The status line after an action that failed without changing the Capture's own status.
     private var failureLine: String?
+    /// Admits a save, open or table request as user work a quit waits for (#1290 fix1); nil from it refuses the action.
+    private let admit: (@MainActor () -> CaptureAdmission?)?
 
     init(model: CaptureThumbnailModel, visibleFrame: NSRect, now: @escaping () -> Date = Date.init,
          localize: @escaping (String) -> String = { String(localized: String.LocalizationValue($0)) },
@@ -701,7 +703,9 @@ typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDra
          tooltipScheduler: @escaping CaptureBarTooltipScheduler = CaptureBarTooltipController.defaultScheduler,
          tooltipVisibleFrames: @escaping @MainActor () -> [CGRect] = CaptureBarTooltipController.defaultVisibleFrames,
          beginDrag: @escaping CaptureThumbnailDragStarter = CaptureThumbnailView.defaultDragStarter,
-         recogniseTable: @escaping (Data, NSRect, CaptureTableRequest.FrontApp?) -> Void = { _, _, _ in }) {
+         recogniseTable: @escaping (Data, NSRect, CaptureTableRequest.FrontApp?) -> Void = { _, _, _ in },
+         admit: (@MainActor () -> CaptureAdmission?)? = nil) {
+        self.admit = admit
         image = decodeImage(model.state.png)
         self.frontApp = frontApp
         self.opener = opener
@@ -777,8 +781,12 @@ typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDra
         thumbnailView.setHovered(false)
     }
 
+    /// Every action is user work a quit waits for (#1290 fix1): admitted before its first await, refused once quitting.
     private func perform(_ action: CaptureThumbnailAction) {
+        let admission = admit?()
+        if admit != nil, admission == nil { return }
         Task { @MainActor in
+            defer { admission?.end() }
             failureLine = nil
             switch action {
             case .copy: await model.copy()
