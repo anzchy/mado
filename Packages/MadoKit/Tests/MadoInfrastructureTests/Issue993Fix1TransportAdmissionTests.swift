@@ -63,5 +63,13 @@ private final class Validity993Fix1: @unchecked Sendable {
         let result = await run.value
         #expect(result == .cancelled)
         #expect(Stub890.requests.isEmpty, "the URLProtocol must see no request or body bytes")
+
+        Stub890.reset([.respond(200, Data("{}".utf8))])
+        let fresh = TableRecognitionService(settings: Settings993Fix1(), credentials: Keys993Fix1(),
+            transport: transport890(), report: { _ in })
+        _ = await fresh.recognise(TableRecognitionSample.png, willSend: {}, loading: {},
+            validBeforeSend: { true })
+        #expect(Stub890.requests.count == 1)
+        #expect(Stub890.requests.first?.body.isEmpty == false)
     }
 }
