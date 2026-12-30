@@ -58,3 +58,24 @@ func issue1050RecognitionInputTracksInstalledRecipeAndSourceIdentity() async thr
     #expect(recovered.recipe == rotated.recipe)
     #expect(scene.canvas.recognitionInputIsCurrent(recovered))
 }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue993Fix1RecognitionInputEpochSurvivesModeAndCropDraftRoundTrips() async throws {
+    let scene = StatesScene(width: 400)
+    defer { scene.window.close() }
+    let pipeline = StatesPipeline(), leases = StatesLeases()
+    await scene.open(URL(fileURLWithPath: "/photos/fix1.png"), pipeline: pipeline, leases: leases)?.value
+    let beforeMode = try #require(scene.canvas.currentRecognitionInput)
+    scene.session.enterAnnotateMode()
+    #expect(scene.session.isAnnotating)
+    #expect(scene.canvas.currentRecognitionInput == nil)
+    #expect(scene.session.requestLeaveAnnotateMode(.escape) == .proceed)
+    #expect(!scene.canvas.recognitionInputIsCurrent(beforeMode))
+
+    let beforeCrop = try #require(scene.canvas.currentRecognitionInput)
+    #expect(scene.session.beginCrop(sourceWidth: 512, sourceHeight: 512))
+    #expect(scene.canvas.currentRecognitionInput == nil)
+    scene.session.cancelCrop()
+    #expect(!scene.canvas.recognitionInputIsCurrent(beforeCrop))
+    #expect(scene.canvas.currentRecognitionInput != nil)
+}

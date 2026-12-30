@@ -2,6 +2,7 @@ import AppKit
 import MadoApplication
 import MadoCore
 import MadoInfrastructure
+import MadoMacUI
 
 /// View › 识别表格… on the viewer's image (#874): the consent sheet naming the real host, the working sheet with
 /// Cancel, and the result panel. One adapter per viewer window; the flow model owns the rules.
@@ -89,9 +90,18 @@ import MadoInfrastructure
     private var guideSheet: (alert: NSAlert, state: RecogniseTableState)?
     private var sourceImage: CGImage?
     private var retryImage: (@Sendable () async throws -> Data)?
+    private var retryValidation: @Sendable () async -> Bool = { false }
+    private var runInput: ViewerRecognitionInput?
+    /// Shared production renderer/encoder; tests hold these ports to prove stale edits never cross the transport.
+    var renderEditedImage: @Sendable (CGImage, EditRecipe) async throws -> CGImage =
+        ViewerRecogniseTextAdapter.renderedSource
+    var encodeEditedImage: @Sendable (CGImage) async throws -> Data = ViewerRecogniseTextAdapter.sourceData
     /// Capture selection is supplied by the capture entry path (#878/#879).
     var selectAgain: (@MainActor () -> Void)?
     var recogniseTextOnly: @MainActor (CanvasWindowController) -> Void = { $0.recogniseTextAdapter.startOnDevice() }
+    var recognisePreparedTextOnly: @MainActor (CanvasWindowController, CGImage) -> Void = {
+        $0.recogniseTextAdapter.startOnDevice(preparedImage: $1)
+    }
     /// The capture path's Recognise Text Only: the helper recognises the same region on this Mac (#878).
     var recogniseCapturedTextOnly: (@MainActor (UUID) -> Void)?
     /// Clears an accepted, unrequested claim when its capture flow closes or is cancelled.
@@ -223,6 +233,7 @@ import MadoInfrastructure
         sourceImage = CGImageSourceCreateWithData(png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
         let source: @Sendable () async throws -> Data = { png }
         retryImage = source
+        retryValidation = { true }
         let flow = makeFlow(NativeTablePasteboard(pasteboard)) { [weak self] in self?.render() }
         self.flow = flow
         runTask = flow.start(image: source)
@@ -327,48 +338,79 @@ import MadoInfrastructure
     /// An image is shown, not in Annotate, and no run is waiting for consent or the service.
     var canStart: Bool {
         guard let controller, controller.window != nil, !controller.session.isAnnotating,
-              !controller.canvas.isHidden, controller.canvas.backdropFrame.image != nil else { return false }
+              !controller.canvas.isHidden, controller.canvas.currentRecognitionInput != nil else { return false }
         return flow?.isBusy != true
     }
 
     func start() {
-        guard canStart, let controller, let image = controller.canvas.backdropFrame.image else { return }
+        guard canStart, let controller, let input = controller.canvas.currentRecognitionInput else { return }
         closePanel(returnFocus: false)
-        let sourceSize = controller.canvas.backdropFrame.sourceSize
         let imageLoader = controller.session.imageLoader
-        sourceImage = image
+        sourceImage = input.image
+        runInput = input
         runGeneration = imageLoader.generation
         runKey = imageLoader.presented?.key
-        // The file's own image data without its metadata when the service takes it as it is (#874 fix1 WI-5, fix2
-        // WI-3); otherwise a PNG of the image as the file has it: the full-resolution pixels when the canvas shows a
-        // reduced preview. Neither carries the file's EXIF, GPS, XMP or IPTC.
-        let source: @Sendable () async throws -> Data = {
-            if let original = await imageLoader.recognitionOriginal(
-                    maximumByteCount: TableRecognitionSource.maximumOriginalBytes),
-               let payload = TableRecognitionSource.payload(from: original) {
-                return payload
-            }
-            let reduced = image.width != Int(sourceSize.width) || image.height != Int(sourceSize.height)
-            // A preview is not a substitute for the original. If full-resolution pixels cannot be read, refuse
-            // this run before the transport; sending the smaller preview would silently lose small table text.
-            let full: CGImage?
-            if reduced {
-                guard let original = try await imageLoader.recognitionImage(
-                    maximumPixelSize: max(Int(sourceSize.width), Int(sourceSize.height))) else {
-                    throw TableRecognitionBlock.unsupportedImage
+        // Identity keeps #874's original-byte/PNG policy. An accepted edit always uses a fresh full-source decode,
+        // the captured recipe rendered once, and a pixel-only PNG. Neither path sends file metadata or a preview.
+        let current: @Sendable () async -> Bool = { [weak self] in
+            await self?.isCurrent == true
+        }
+        let renderEditedImage = self.renderEditedImage
+        let encodeEditedImage = self.encodeEditedImage
+        let source: @Sendable () async throws -> Data = { [weak self] in
+            guard await current() else { throw CancellationError() }
+            if input.recipe.isIdentity {
+                if let original = await imageLoader.recognitionOriginal(
+                        maximumByteCount: TableRecognitionSource.maximumOriginalBytes),
+                   let payload = TableRecognitionSource.payload(from: original) {
+                    guard await current() else { throw CancellationError() }
+                    let full = CGImageSourceCreateWithData(payload as CFData, nil)
+                        .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+                    await MainActor.run { if self?.isCurrent == true { self?.sourceImage = full ?? input.image } }
+                    return payload
                 }
-                full = original
-            } else {
-                full = nil
+                let reduced = input.decodedPixelSize != input.sourcePixelSize
+                let full: CGImage?
+                if reduced {
+                    guard let decoded = try await imageLoader.recognitionImage(maximumPixelSize:
+                            max(Int(input.sourcePixelSize.width), Int(input.sourcePixelSize.height))) else {
+                        throw TableRecognitionBlock.unsupportedImage
+                    }
+                    full = decoded
+                } else {
+                    full = nil
+                }
+                guard await current() else { throw CancellationError() }
+                let pixels = full ?? input.image
+                let data = try await ViewerRecogniseTextAdapter.sourceData(image: pixels)
+                guard await current() else { throw CancellationError() }
+                await MainActor.run { if self?.isCurrent == true { self?.sourceImage = pixels } }
+                return data
             }
-            return try await ViewerRecogniseTextAdapter.sourceData(image: full ?? image)
+            let full = input.sourcePixelSize
+            guard let decoded = try await imageLoader.recognitionImage(maximumPixelSize:
+                    max(Int(full.width), Int(full.height))),
+                  decoded.width == Int(full.width), decoded.height == Int(full.height) else {
+                throw TableRecognitionBlock.unsupportedImage
+            }
+            guard await current() else { throw CancellationError() }
+            let pixels: CGImage
+            do { pixels = try await renderEditedImage(decoded, input.recipe) }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw TableRecognitionBlock.unsupportedImage }
+            guard await current() else { throw CancellationError() }
+            let data = try await encodeEditedImage(pixels)
+            guard await current() else { throw CancellationError() }
+            await MainActor.run { if self?.isCurrent == true { self?.sourceImage = pixels } }
+            return data
         }
         retryImage = source
+        retryValidation = current
         flow?.close()
         consentSheet = nil
         let flow = makeFlow(NativeTablePasteboard(pasteboard)) { [weak self] in self?.render() }
         self.flow = flow
-        runTask = flow.start(image: source)
+        runTask = flow.start(image: source, isCurrent: current)
     }
 
     private func render() {
@@ -518,8 +560,10 @@ import MadoInfrastructure
             return
         }
         guard let controller, isCurrent, controller.recogniseTextAdapter.canStart else { return }
+        let prepared = runInput?.recipe.isIdentity == false ? sourceImage : nil
         closePanel(returnFocus: true)
-        recogniseTextOnly(controller)
+        if let prepared { recognisePreparedTextOnly(controller, prepared) }
+        else { recogniseTextOnly(controller) }
     }
 
     /// Closing the panel ends the run; focus goes back to the image (story 52).
@@ -565,7 +609,9 @@ import MadoInfrastructure
     /// The viewer still shows the image the run started on.
     private var isCurrent: Bool {
         if captureHost != nil { return true }
-        guard let loader = controller?.session.imageLoader, loader.generation == runGeneration else { return false }
+        guard let controller, let runInput, controller.canvas.recognitionInputIsCurrent(runInput) else { return false }
+        let loader = controller.session.imageLoader
+        guard loader.generation == runGeneration else { return false }
         let key = loader.presented?.key
         return key?.itemID == runKey?.itemID && key?.revision == runKey?.revision
     }
@@ -576,6 +622,8 @@ import MadoInfrastructure
         guard let controller else { return }
         withObservationTracking {
             _ = controller.session.imageLoader.generation
+            _ = controller.session.editRecipe
+            _ = controller.session.recognitionInputEpoch
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -753,12 +801,18 @@ import MadoInfrastructure
             keepMadoInFront()
             openSettingsForRun(.connectService)
         } else if action == String(localized: "Retry"), let retryImage, let flow {
-            runTask = flow.start(image: retryImage)
+            runTask = flow.start(image: retryImage, isCurrent: retryValidation)
         } else if action == String(localized: "Select Again") {
             selectAgain?()
         } else if action == String(localized: "Recognise Text Only (On-device)") {
             if captureHost != nil, let nonce = capturedNonce { recogniseCapturedTextOnly?(nonce) }
-            else if let controller { recogniseTextOnly(controller) }
+            else if let controller {
+                if runInput?.recipe.isIdentity == false, let sourceImage {
+                    recognisePreparedTextOnly(controller, sourceImage)
+                } else {
+                    recogniseTextOnly(controller)
+                }
+            }
         }
     }
 }

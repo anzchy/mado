@@ -99,6 +99,7 @@ public enum RecogniseTableState: Equatable, Sendable {
     private var run = UUID()
     private var request: Task<TableRecognitionResult, Never>?
     private var pendingImage: (@Sendable () async throws -> Data)?
+    private var pendingValidation: (@Sendable () async -> Bool)?
     private var pendingService = ""
     /// The checks before consent are running: a second start is ignored until they end.
     private var checking = false
@@ -129,7 +130,8 @@ public enum RecogniseTableState: Equatable, Sendable {
     /// Checks the switch, the address and key, and the consent for the host, in that order, reading each fresh;
     /// asks for consent when the host has none, otherwise sends. Ignored while a run is busy.
     @discardableResult
-    public func start(image: @escaping @Sendable () async throws -> Data) -> Task<Void, Never> {
+    public func start(image: @escaping @Sendable () async throws -> Data,
+                      isCurrent: @escaping @Sendable () async -> Bool = { true }) -> Task<Void, Never> {
         guard !isBusy else { return Task {} }
         run = UUID()
         let thisRun = run
@@ -145,6 +147,7 @@ public enum RecogniseTableState: Equatable, Sendable {
             case .needsSetup(let step):
                 // The image waits in memory for Continue Recognition; it is not read or sent (#877).
                 pendingImage = image
+                pendingValidation = isCurrent
                 state = step == .connectService ? .setupNeeded : .cloudOff
                 return
             case .ready(let ready, let readyEndpoint, let readyHost):
@@ -154,11 +157,12 @@ public enum RecogniseTableState: Equatable, Sendable {
             let serviceName = endpoint.preset == .deepSeek ? "DeepSeek" : host
             if TableRecognitionGuards.consentBlock(options.consent, host: host) != nil {
                 pendingImage = image
+                pendingValidation = isCurrent
                 pendingService = serviceName
                 state = .consent(host: host)
                 return
             }
-            await send(image, host: host, serviceName: serviceName, run: thisRun)
+            await send(image, isCurrent: isCurrent, host: host, serviceName: serviceName, run: thisRun)
         }
     }
 
@@ -210,18 +214,22 @@ public enum RecogniseTableState: Equatable, Sendable {
     /// Continue Recognition after setup: the checks run again on the waiting image, fresh, and consent is still asked
     /// for a host without it. Nothing is sent before this click. Nil unless the run is awaiting setup.
     @discardableResult public func continueRecognition() -> Task<Void, Never>? {
-        guard case .awaitingSetup = state, let image = pendingImage else { return nil }
+        guard case .awaitingSetup = state, let image = pendingImage,
+              let isCurrent = pendingValidation else { return nil }
         pendingImage = nil
+        pendingValidation = nil
         state = .idle
-        return start(image: image)
+        return start(image: image, isCurrent: isCurrent)
     }
 
     /// The consent dialog's answer. Agreeing records consent for that host, then sends; declining sends and records
     /// nothing (story 27).
     @discardableResult
     public func answerConsent(_ granted: Bool) -> Task<Void, Never>? {
-        guard case .consent(let host) = state, let image = pendingImage else { return nil }
+        guard case .consent(let host) = state, let image = pendingImage,
+              let isCurrent = pendingValidation else { return nil }
         pendingImage = nil
+        pendingValidation = nil
         guard granted else { state = .idle; return nil }
         let thisRun = run
         let serviceName = pendingService
@@ -230,13 +238,14 @@ public enum RecogniseTableState: Equatable, Sendable {
             guard let self else { return }
             await recordConsent(host)
             guard thisRun == run else { return }
-            await send(image, host: host, serviceName: serviceName, run: thisRun)
+            await send(image, isCurrent: isCurrent, host: host, serviceName: serviceName, run: thisRun)
         }
     }
 
     /// One request, never retried. The service checks the switch, consent and key again before it sends; only the
     /// first positive request-body progress makes the run `working`.
-    private func send(_ image: @escaping @Sendable () async throws -> Data, host: String, serviceName: String,
+    private func send(_ image: @escaping @Sendable () async throws -> Data,
+                      isCurrent: @escaping @Sendable () async -> Bool, host: String, serviceName: String,
                       run thisRun: UUID) async {
         state = .preparing(host: host)
         let service = self.service
@@ -245,11 +254,12 @@ public enum RecogniseTableState: Equatable, Sendable {
             do { data = try await image() } catch {
                 return Task.isCancelled || error is CancellationError ? .cancelled : .notSent(.unsupportedImage)
             }
+            guard await isCurrent() else { return .cancelled }
             // The sent line comes from request-body progress (#937). A cancel before bytes leave keeps the run
             // preparing or cancelled, even when URLSession has already started the load.
             return await service.recognise(data, willSend: {}, loading: { [weak self] in
                 Task { @MainActor [weak self] in self?.markSent(thisRun, host: host) }
-            })
+            }, validBeforeSend: isCurrent)
         }
         self.request = request
         let result = await request.value
@@ -260,9 +270,11 @@ public enum RecogniseTableState: Equatable, Sendable {
             state = .result(RecognisedTableResult(table: RecognisedTable(rows: rows), serviceName: serviceName))
         case .notSent(.cloudOff):
             pendingImage = image
+            pendingValidation = isCurrent
             state = .cloudOff
         case .notSent(.noAccessKey), .notSent(.invalidEndpoint):
             pendingImage = image
+            pendingValidation = isCurrent
             state = .setupNeeded
         case .notSent(let block): state = .notSent(block)
         case .failed(let failure): state = .failed(failure)
@@ -285,6 +297,7 @@ public enum RecogniseTableState: Equatable, Sendable {
         case .consent: answerConsent(false)
         case .setupNeeded, .cloudOff, .awaitingSetup:
             pendingImage = nil
+            pendingValidation = nil
             state = .idle
         case .preparing, .working:
             run = UUID()
@@ -385,6 +398,7 @@ public enum RecogniseTableState: Equatable, Sendable {
         request?.cancel()
         request = nil
         pendingImage = nil
+        pendingValidation = nil
         checking = false
         state = .idle
     }

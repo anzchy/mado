@@ -46,6 +46,13 @@ public protocol HTTPTransport: Sendable {
               onStart: @escaping @Sendable () async -> Void,
               onLoad: @escaping @Sendable () -> Void,
               onBodySent: @escaping @Sendable () -> Void) async throws -> HTTPResponse
+    /// Table runs use this extra admission after the transport's asynchronous start report. An invalid run
+    /// throws CancellationError before URLSession starts. Other callers keep the existing overloads.
+    func send(_ request: URLRequest, to destination: HTTPDestination,
+              onStart: @escaping @Sendable () async -> Void,
+              onLoad: @escaping @Sendable () -> Void,
+              onBodySent: @escaping @Sendable () -> Void,
+              validAtStart: @escaping @Sendable () async -> Bool) async throws -> HTTPResponse
 }
 
 public extension HTTPTransport {
@@ -78,5 +85,16 @@ public extension HTTPTransport {
             onLoad()
             onBodySent()
         })
+    }
+
+    func send(_ request: URLRequest, to destination: HTTPDestination,
+              onStart: @escaping @Sendable () async -> Void,
+              onLoad: @escaping @Sendable () -> Void,
+              onBodySent: @escaping @Sendable () -> Void,
+              validAtStart: @escaping @Sendable () async -> Bool) async throws -> HTTPResponse {
+        guard await validAtStart() else { throw CancellationError() }
+        try Task.checkCancellation()
+        return try await send(request, to: destination, onStart: onStart,
+                              onLoad: onLoad, onBodySent: onBodySent)
     }
 }

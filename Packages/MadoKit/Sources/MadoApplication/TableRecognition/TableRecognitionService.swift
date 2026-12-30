@@ -47,12 +47,15 @@ public struct TableRecognitionService: Sendable {
     /// As `recognise(_:willSend:)`; `loading` is the UI's sent signal. The production transport runs it when
     /// request-body bytes begin to leave (#937); that same observation classifies offline failures (#946).
     public func recognise(_ image: Data, willSend: @escaping @Sendable () async -> Void,
-                          loading: @escaping @Sendable () -> Void) async -> TableRecognitionResult {
+                          loading: @escaping @Sendable () -> Void,
+                          validBeforeSend: @escaping @Sendable () async -> Bool = { true }) async -> TableRecognitionResult {
         switch await prepare(image) {
         case .notSent(let block): return .notSent(block)
         case .cancelled: return .cancelled
         case .ready(let request, let destination, let serviceType):
-            let sent = await send(request, to: destination, willSend: willSend, loading: loading)
+            guard await validBeforeSend() else { return .cancelled }
+            let sent = await send(request, to: destination, willSend: willSend, loading: loading,
+                                  validBeforeSend: validBeforeSend)
             if case .cancelled = sent.result { return .cancelled }
             report(TableRecognitionDiagnostic.make(response: sent.response,
                                                    durationMilliseconds: sent.durationMilliseconds,
@@ -73,18 +76,26 @@ public struct TableRecognitionService: Sendable {
 
     private func send(_ request: URLRequest, to destination: HTTPDestination,
                       willSend: @escaping @Sendable () async -> Void,
-                      loading: @escaping @Sendable () -> Void) async -> Sent {
+                      loading: @escaping @Sendable () -> Void,
+                      validBeforeSend: (@Sendable () async -> Bool)? = nil) async -> Sent {
         if Task.isCancelled { return Sent(result: .cancelled, response: nil, durationMilliseconds: 0) }
         let start = ContinuousClock.now
         let result: TableRecognitionResult
         let response: HTTPResponse?
         let bodySent = OSAllocatedUnfairLock(initialState: false)
         do {
-            let received = try await transport.send(request, to: destination, onStart: willSend,
-                onLoad: {}, onBodySent: {
-                    bodySent.withLock { $0 = true }
-                    loading()
-                })
+            let markBodySent: @Sendable () -> Void = {
+                bodySent.withLock { $0 = true }
+                loading()
+            }
+            let received: HTTPResponse
+            if let validBeforeSend {
+                received = try await transport.send(request, to: destination, onStart: willSend,
+                    onLoad: {}, onBodySent: markBodySent, validAtStart: validBeforeSend)
+            } else {
+                received = try await transport.send(request, to: destination, onStart: willSend,
+                    onLoad: {}, onBodySent: markBodySent)
+            }
             response = received
             result = TableRecognitionReply.classify(received)
         } catch {

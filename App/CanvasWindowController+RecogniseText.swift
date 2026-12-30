@@ -125,7 +125,15 @@ import MadoMacUI
         start(using: { data, _ in try await local.recognise(data, intent: .explicit) })
     }
 
-    private func start(using override: (@Sendable (Data, TextRecognitionIntent) async throws -> TextRecognitionResult)?) {
+    /// The table run already prepared these exact pixels. Local text recognition consumes them without reopening
+    /// the source or applying the recipe a second time.
+    func startOnDevice(preparedImage: CGImage) {
+        let local = makeOnDeviceService()
+        start(using: { data, _ in try await local.recognise(data, intent: .explicit) }, preparedImage: preparedImage)
+    }
+
+    private func start(using override: (@Sendable (Data, TextRecognitionIntent) async throws -> TextRecognitionResult)?,
+                       preparedImage: CGImage? = nil) {
         guard canStart, let controller, let input = controller.canvas.currentRecognitionInput else { return }
         closed = false
         let generation = controller.session.imageLoader.generation
@@ -151,24 +159,28 @@ import MadoMacUI
         activeCurrent = current
         let newModel = RecogniseTextModel(recognise: { _ in
             guard await current() else { throw CancellationError() }
-            let full = input.sourcePixelSize
-            let hasCutout = !input.recipe.cutouts.isEmpty
-            let needsFullResolution = hasCutout || input.decodedPixelSize != full
-            let decoded = needsFullResolution
-                ? try await imageLoader.recognitionImage(maximumPixelSize: max(Int(full.width), Int(full.height)))
-                : nil
-            guard await current() else { throw CancellationError() }
             let pixels: CGImage
-            if hasCutout {
-                guard let decoded, decoded.width == Int(full.width), decoded.height == Int(full.height)
-                else { throw TextRecognitionError.invalidImage }
-                pixels = try await Self.renderedSource(image: decoded, recipe: input.recipe)
-            } else if let decoded,
-               (input.recipe.isIdentity ||
-                (decoded.width == Int(full.width) && decoded.height == Int(full.height))) {
-                pixels = try await Self.renderedSource(image: decoded, recipe: input.recipe)
+            if let preparedImage {
+                pixels = preparedImage
             } else {
-                pixels = input.image
+                let full = input.sourcePixelSize
+                let hasCutout = !input.recipe.cutouts.isEmpty
+                let needsFullResolution = hasCutout || input.decodedPixelSize != full
+                let decoded = needsFullResolution
+                    ? try await imageLoader.recognitionImage(maximumPixelSize: max(Int(full.width), Int(full.height)))
+                    : nil
+                guard await current() else { throw CancellationError() }
+                if hasCutout {
+                    guard let decoded, decoded.width == Int(full.width), decoded.height == Int(full.height)
+                    else { throw TextRecognitionError.invalidImage }
+                    pixels = try await Self.renderedSource(image: decoded, recipe: input.recipe)
+                } else if let decoded,
+                   (input.recipe.isIdentity ||
+                    (decoded.width == Int(full.width) && decoded.height == Int(full.height))) {
+                    pixels = try await Self.renderedSource(image: decoded, recipe: input.recipe)
+                } else {
+                    pixels = input.image
+                }
             }
             guard await current() else { throw CancellationError() }
             let data = try await encodeImage(pixels)
