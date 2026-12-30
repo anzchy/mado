@@ -103,9 +103,18 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
         self.sleep = sleep
     }
 
-    func runningCaptureBars() -> Set<Int32> { [] }
+    /// The helper processes running now (#1290 fix1), by process ID.
+    func runningCaptureBars() -> Set<Int32> { running() }
 
-    func waitUntilGone(_ processes: Set<Int32>) async -> Bool { true }
+    /// Polls, never blocking the main thread, until none of `processes` runs: at most `gonePolls` × `gonePoll`. A helper
+    /// started meanwhile (launchd's login item) is not waited for.
+    func waitUntilGone(_ processes: Set<Int32>) async -> Bool {
+        for _ in 0..<Self.gonePolls {
+            if running().isDisjoint(with: processes) { return true }
+            await sleep(Self.gonePoll)
+        }
+        return running().isDisjoint(with: processes)
+    }
 
     func startCaptureBar() async throws {
         guard FileManager.default.fileExists(atPath: helperURL.path) else { throw Failure.helperMissing }

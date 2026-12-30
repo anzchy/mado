@@ -3,8 +3,14 @@ import MadoApplication
 
 /// The Capture Bar helper's one place that decides how it quits (#1290). Every quit the helper starts itself (the
 /// menus' Quit Capture Bar, the switch turned off in Settings, a launch that must not run) calls `quit()`; AppKit's
-/// `applicationShouldTerminate` calls `shouldTerminate()`. Pending cloud text withdrawals (#1252) are waited for, at
-/// most `withdrawalBound` seconds, before the process ends.
+/// `applicationShouldTerminate` calls `shouldTerminate()`; the menus' Quit chosen while Captures run calls `begin()`.
+///
+/// A Capture the user started before the quit is finished, not cut off (#1290 fix1). `work` returns once the admitted
+/// Captures, their handoffs and thumbnail saves have ended (the collapse controller's admission count, `attach`). A quit
+/// the helper starts waits for that work, then for pending cloud text withdrawals (#1252) at most `withdrawalBound`
+/// seconds. A quit from outside (log out, the system's Quit, Mado's fallback terminate) waits for both together, at most
+/// `withdrawalBound` seconds from when it arrived. From the first quit on, `isQuitting` is true: it is the one check
+/// everything that shows, writes or starts something asks.
 ///
 /// Those quits start inside main-actor tasks. `NSApp.terminate` there, answered "later", waits in a nested run loop that
 /// does not drain the main queue, so a reply from a main-actor task (or `DispatchQueue.main.async`) never runs: the
@@ -12,11 +18,13 @@ import MadoApplication
 /// AppKit answers "now"; a quit from outside is answered "later" and its reply, too, comes from a run loop block.
 @MainActor final class CaptureHelperTermination {
     typealias Drain = @Sendable () async -> Void
+    typealias Work = @MainActor @Sendable () async -> Void
 
-    /// The longest a quit waits for pending withdrawals (#1252).
+    /// The longest a quit waits for pending withdrawals (#1252), and a quit from outside for work and withdrawals.
     nonisolated static let withdrawalBound: TimeInterval = 2
 
-    private enum State { case running, waiting, drained }
+    /// running → started (`begin`: the UI is gone, nothing new starts) → waiting (the process will end) → drained.
+    private enum State { case running, started, waiting, drained }
 
     private let app: NSApplication
     private let drain: Drain
@@ -24,13 +32,17 @@ import MadoApplication
     var willQuit: @MainActor () -> Void = {}
     /// Returns once the user's admitted work has ended: Captures, their handoffs and thumbnail saves (#1290 fix1). The
     /// helper sets it to the collapse controller's admission count.
-    var work: @MainActor () async -> Void = {}
-    /// True from the moment any quit starts (#1290 fix1): the one check everything that shows, writes or starts asks.
-    var isQuitting: Bool { false }
+    var work: Work = {}
     private var state = State.running
     /// A quit from outside was answered "later" and waits for its reply.
     private var replyOwed = false
+    /// The bounded wait of a quit from outside is running.
+    private var outsideWaits = false
 
+    /// True from the moment any quit starts (#1290 fix1): the one check everything that shows, writes or starts asks.
+    var isQuitting: Bool { state != .running }
+
+    /// `drain` waits for the withdrawals, bounded on its own.
     init(app: NSApplication, drain: @escaping Drain) {
         self.app = app
         self.drain = drain
@@ -45,49 +57,90 @@ import MadoApplication
     }
 
     /// The collapse controller's admissions are the work every quit waits for (#1290 fix1).
-    func attach(_ collapse: CaptureBarCollapseController) {}
+    func attach(_ collapse: CaptureBarCollapseController) {
+        work = { [weak collapse] in await collapse?.whenIdle() }
+    }
 
     /// A quit has started without ending the process yet (the menu's Quit while Captures run): what `willQuit` does
     /// happens now. Later calls do nothing.
-    func begin() {}
-
-    /// A quit the helper starts itself. A second one, while the first waits, changes nothing.
-    func quit() {
+    func begin() {
         guard state == .running else { return }
-        startWaiting()
+        state = .started
+        willQuit()
+    }
+
+    /// A quit the helper starts itself. A second one, while the first waits, changes nothing. The user's work is waited
+    /// for to its end, as the menu's Quit always did; then the withdrawals, bounded.
+    func quit() {
+        guard state == .running || state == .started else { return }
+        begin()
+        state = .waiting
+        let work = work
+        let drain = drain
+        Task.detached { [self] in
+            await work()
+            await drain()
+            Self.onMainRunLoop { self.finish() }
+        }
     }
 
     /// `applicationShouldTerminate`: "now" once the wait is over (the helper's own quit), otherwise "later".
     func shouldTerminate() -> NSApplication.TerminateReply {
-        switch state {
-        case .drained: return .terminateNow
-        case .waiting:
-            replyOwed = true
-            return .terminateLater
-        case .running:
-            replyOwed = true
-            startWaiting()
-            return .terminateLater
-        }
+        if state == .drained { return .terminateNow }
+        begin()
+        state = .waiting
+        replyOwed = true
+        waitFromOutside()
+        return .terminateLater
     }
 
-    private func startWaiting() {
-        state = .waiting
-        willQuit()
+    /// Work and withdrawals together, at most the bound from now; a self-started quit already waiting may end first.
+    private func waitFromOutside() {
+        guard !outsideWaits else { return }
+        outsideWaits = true
+        let work = work
         let drain = drain
         Task.detached { [self] in
-            await drain()
-            Self.onMainRunLoop { self.waited() }
+            await Self.within(Self.withdrawalBound) {
+                async let withdrawn: Void = drain()
+                await work()
+                await withdrawn
+            }
+            Self.onMainRunLoop { self.finish() }
         }
     }
 
-    private func waited() {
+    /// Ends the process once: the owed reply, or a terminate that `shouldTerminate()` answers "now".
+    private func finish() {
+        guard state != .drained else { return }
         state = .drained
         if replyOwed {
             replyOwed = false
             app.reply(toApplicationShouldTerminate: true)
         } else {
             app.terminate(nil)
+        }
+    }
+
+    /// Returns when `body` does or after `seconds`, whichever comes first; `body` is not cancelled.
+    nonisolated private static func within(_ seconds: TimeInterval, _ body: @escaping @Sendable () async -> Void) async {
+        await withCheckedContinuation { continuation in
+            let gate = OnceGate(continuation)
+            Task.detached { await body(); gate.open() }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds) { gate.open() }
+        }
+    }
+
+    private final class OnceGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+        init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+        func open() {
+            let waiting = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                defer { continuation = nil }
+                return continuation
+            }
+            waiting?.resume()
         }
     }
 
@@ -113,6 +166,13 @@ import MadoApplication
     static func showUnlessQuitting<T>(_ termination: CaptureHelperTermination, _ body: @MainActor () async throws -> T,
                                       show: @MainActor (T) async -> Void,
                                       failed: @MainActor (any Error) -> Void = { _ in }) async {
-        do { await show(try await body()) } catch { failed(error) }
+        do {
+            let value = try await body()
+            guard !termination.isQuitting else { return }
+            await show(value)
+        } catch {
+            guard !termination.isQuitting else { return }
+            failed(error)
+        }
     }
 }

@@ -152,6 +152,7 @@ private actor Issue1290Fix1Switch: CaptureBarPreferencePort {
             startCapture()
             later(0.1) { Self.outsideQuit() }
             later(0.6) { [gate] in Self.release(gate) }
+            inEveryMode(0.6) { [gate] in Self.release(gate) }
         case .switchOffWhileScreenReadHeld:
             startCapture()
             later(0.1) { [lifecycle] in
@@ -167,6 +168,7 @@ private actor Issue1290Fix1Switch: CaptureBarPreferencePort {
             startThumbnailSave()
             later(0.1) { Self.outsideQuit() }
             later(0.6) { [gate] in Self.release(gate) }
+            inEveryMode(0.6) { [gate] in Self.release(gate) }
         case .menuQuitWhileTableHandoffHeld:
             startTableHandoff()
             later(0.1) { [self] in
@@ -253,6 +255,14 @@ private actor Issue1290Fix1Switch: CaptureBarPreferencePort {
 
     private func later(_ seconds: TimeInterval, _ body: @escaping @MainActor () -> Void) {
         Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { _ in MainActor.assumeIsolated(body) }
+    }
+
+    /// As `later`, in every common run loop mode: also inside the nested loop of a terminate answered "later", where a
+    /// default-mode timer does not fire. Releasing held work is the test's stand-in for ScreenCaptureKit or the disk
+    /// finishing, which no run loop mode holds up.
+    private func inEveryMode(_ seconds: TimeInterval, _ body: @escaping @MainActor () -> Void) {
+        let timer = Timer(timeInterval: seconds, repeats: false) { _ in MainActor.assumeIsolated(body) }
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

@@ -164,7 +164,10 @@ import MadoMacUI
         collapse = CaptureBarCollapseController(bar: panel, changed: { [weak self] collapsed in
             self?.bar?.hideTooltip()  // the bar is gone: so is its tooltip (#985)
             Task { await layout.setCollapsed(collapsed) }
-        }, openMado: { [weak self] in self?.openMado() }, quit: { [quitBar] in Task { await quitBar.quit() } })
+        }, openMado: { [weak self] in self?.openMado() }, quit: { [quitBar] in Task { await quitBar.quit() } },
+           // #1290 fix1: Quit chosen while Captures run starts the quit at once; the process ends after them.
+           quitChosen: { [termination] in termination.begin() })
+        if let collapse { termination.attach(collapse) }
         NotificationCenter.default.addObserver(self, selector: #selector(barMoved(_:)), name: NSWindow.didMoveNotification,
                                                object: panel)
         Task { await restoreLayout(of: panel) }
@@ -198,7 +201,9 @@ import MadoMacUI
         stopIfSwitchOff()
     }
 
+    /// While quitting no Darwin notice does anything (#1290 fix1): the quit already under way covers a switch change.
     private func received(_ name: String) {
+        guard !termination.isQuitting else { return }
         switch name {
         case CaptureBarIdentity.shortcutsChangedNotification: applyShortcuts()
         case CaptureBarIdentity.chooseFolderNotification: chooseFolder()
@@ -241,7 +246,7 @@ import MadoMacUI
     }
 
     @objc private func barMoved(_ notification: Notification) {
-        guard let panel else { return }
+        guard let panel, !termination.isQuitting else { return }
         let origin = panel.frame.origin
         let key = CaptureBarPlacement.arrangementKey(NSScreen.screens.map(\.frame))
         Task { await layout.setOrigin(origin, forArrangement: key) }
@@ -258,6 +263,7 @@ import MadoMacUI
                                                           ("capture.table", .recognizeTable)]
             var labels: [String: String] = [:]
             for (id, action) in ids { labels[id] = bindings[action]?.display }
+            guard !termination.isQuitting else { return }  // #1290 fix1: Settings is not told while quitting
             bar?.setShortcuts(labels)
             CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                 CFNotificationName(CaptureBarIdentity.shortcutStatusNotification as CFString), nil, nil, true)
@@ -287,6 +293,7 @@ import MadoMacUI
     }
 
     private func shortcutPressed(_ action: CaptureShortcutAction) {
+        guard !termination.isQuitting else { return }  // #1290 fix1: no shortcut does anything while quitting
         bar?.hideTooltip()  // a Capture or a collapse must not find the tooltip on screen (#985)
         switch CaptureHelperCommand.command(for: action) {
         case .selectRegion(let purpose): startSelection(.region, purpose: purpose)
@@ -300,6 +307,7 @@ import MadoMacUI
     /// The Capture Folder open panel runs here, in the helper, so the security-scoped bookmark is the helper's own
     /// (ADR-0021). Settings only asks for it.
     private func chooseFolder() {
+        guard !termination.isQuitting else { return }
         if let folderPanel { folderPanel.makeKeyAndOrderFront(nil); NSApp.activate(); return }
         let openPanel = NSOpenPanel()
         openPanel.canChooseDirectories = true
@@ -310,10 +318,13 @@ import MadoMacUI
         openPanel.message = String(localized: "Choose the folder new captures are saved to.")
         folderPanel = openPanel
         NSApp.activate()
-        Task {
+        Task { [termination] in
             openPanel.directoryURL = await folder.currentFolder()
+            guard !termination.isQuitting else { folderPanel = nil; return }
             let response = await openPanel.begin()
             folderPanel = nil
+            // #1290 fix1: the quit cancelled the panel; its answer is not saved and Settings is not told.
+            guard !termination.isQuitting else { return }
             if response == .OK, let url = openPanel.url {
                 try? await folder.choose(url)
                 _ = await folder.currentFolder()
@@ -323,11 +334,13 @@ import MadoMacUI
         }
     }
 
-    /// A quit started (#1290): the bar and its panels go at once, also while the quit waits for withdrawals, and no
-    /// Capture, selection or recognition starts from then on.
+    /// A quit started (#1290): the bar and its panels go at once, also while the quit waits for the user's work and the
+    /// withdrawals, and no Capture, selection or recognition starts from then on. The Capture Folder panel closes; its
+    /// answer is not saved (#1290 fix1).
     private func quitStarted() {
         textPresenter.dismiss()
         thumbnails.dismiss()
+        folderPanel?.cancel(nil)
         bar?.hideTooltip()
         selectionPanels.forEach { $0.orderOut(nil) }
         selectionPanels.removeAll()
@@ -351,7 +364,7 @@ import MadoMacUI
         // A shortcut or Mado's table request: the bar's tooltip goes first (#985).
         CaptureBarView.selectionStarts(on: bar)
         // With Quit pending no drag starts (#1011 fix2 #7b): its Capture would be refused.
-        guard collapse?.acceptsCaptures != false, selectionPanels.isEmpty, selectionAdmission.begin() else { return }
+        guard !termination.isQuitting, selectionPanels.isEmpty, selectionAdmission.begin() else { return }
         noteFrontApp()
         thumbnails.dismiss()  // the new Capture replaces it; it must not be in the image
         textPresenter.dismiss()  // so does a recognised-text notice or panel (#687)
@@ -364,14 +377,14 @@ import MadoMacUI
         } else {
             Task { [weak self] in
                 guard let self else { return }
-                do {
-                    let excluded = Set(NSApp.windows.compactMap { UInt32(exactly: $0.windowNumber) })
-                    let windows = try await ScreenCaptureKitScreen().selectableWindows(excluding: excluded)
-                    showSelection(on: screen, displayID: displayID, mode: mode, purpose: purpose, windows: windows)
-                } catch {
-                    selectionAdmission.end()
-                    report(error)
-                }
+                defer { selectionAdmission.end() }
+                let excluded = Set(NSApp.windows.compactMap { UInt32(exactly: $0.windowNumber) })
+                // A window list that arrives after the quit started shows no overlay (#1290 fix1 M1).
+                await CaptureHelperWork.showUnlessQuitting(termination, {
+                    try await ScreenCaptureKitScreen().selectableWindows(excluding: excluded)
+                }, show: { windows in
+                    self.showSelection(on: screen, displayID: displayID, mode: mode, purpose: purpose, windows: windows)
+                }, failed: { self.report($0) })
             }
         }
     }
@@ -421,7 +434,9 @@ import MadoMacUI
             defer { admission.end() }
             guard let self else { return }
             defer { withExtendedLifetime(overlays) {} }
-            do {
+            // The read, file and clipboard finish under the admission even when a quit starts meanwhile; the thumbnail
+            // and a failure's status line do not appear then (#1290 fix1).
+            await CaptureHelperWork.showUnlessQuitting(termination, { [outputPreferences, session] in
                 let policy = await outputPreferences?.outputPolicy() ?? .standard
                 let clipboard = PasteboardCaptureClipboard()
                 let read: @MainActor () async throws -> (CaptureThumbnailState, NSRect) = { [session] in
@@ -433,15 +448,16 @@ import MadoMacUI
                             displayID: $0, windows: NSApp.windows.filter { $0.level != .statusBar }) })
                 }
                 let (state, frame) = try await collapse.whileCapturing(admission, read)
+                return (state, frame, clipboard)
+            }, show: { state, frame, clipboard in
                 statusPanel?.orderOut(nil)
                 let model = CaptureThumbnailModel(state: state, session: session, clipboard: clipboard,
                                                   trash: FileManagerCaptureTrash())
                 thumbnails.present(CaptureThumbnailController(model: model, visibleFrame: frame, opener: mado,
                     frontApp: capturedFrom, recogniseTable: { [weak self] png, frame, front in
-                        self?.sendTableImage(png, visibleFrame: frame, capturedFrom: front) }))
-            } catch {
-                report(error)
-            }
+                        self?.sendTableImage(png, visibleFrame: frame, capturedFrom: front) },
+                    admit: { [weak collapse] in collapse?.admitCapture() }))
+            }, failed: { self.report($0) })
         }
     }
 
@@ -474,7 +490,7 @@ import MadoMacUI
 
     /// 截图并识别表格 (#878): Mado checks setup first and, when ready, asks for the region selection.
     private func requestTable() {
-        guard collapse?.acceptsCaptures != false, selectionPanels.isEmpty else { return }
+        guard !termination.isQuitting, selectionPanels.isEmpty else { return }
         noteFrontApp()
         sendToMado { await $0.send(.setup, image: nil) }
     }
@@ -508,10 +524,15 @@ import MadoMacUI
     /// recognised-text panel's original (#879). The sender holds it, tied to its request, for Recognise Text Only.
     /// `capturedFrom` is the app a thumbnail's Capture started in (#977): with the helper in front at the click, the
     /// request names it, not the note of an earlier Capture.
+    /// The request is user work a quit waits for (#1290 fix1): admitted now, refused once quitting.
     private func sendTableImage(_ png: Data, visibleFrame: NSRect, capturedFrom: CaptureTableRequest.FrontApp? = nil) {
+        guard let admission = collapse?.admitCapture() else { return }
         frontNote.tableSent(front: Self.front(NSWorkspace.shared.frontmostApplication), capturedFrom: capturedFrom)
         let entry = CaptureTableEntry { textPresenter.clipboardChangeCount }
-        sendToMado { await entry.send(png, visibleFrame: visibleFrame, via: $0) }
+        Task { [weak self] in
+            defer { admission.end() }
+            await self?.deliverToMado { await entry.send(png, visibleFrame: visibleFrame, via: $0) }
+        }
     }
 
     /// A selected region for Recognise Table, as `sendTableImage`, returning once Mado has the request or the failure
@@ -524,9 +545,10 @@ import MadoMacUI
     /// Recognise Text Only from Mado's table result or failure: the image of the request Mado names, on this Mac
     /// (#878, #879 fix1 WI-1); a claim for an earlier request than the held image's gets nothing.
     private func recogniseTableRegionText(notification: String) {
-        guard collapse?.acceptsCaptures != false else { return }  // quitting (#1290)
+        guard !termination.isQuitting else { return }  // quitting (#1290)
         tableSender.performTextOnly(notification: notification, claims: tableTextOnlyClaim) { [weak self] region in
-            guard let self else { return }
+            // A region that arrives after the quit started is not recognised and copies nothing (#1290 fix1, #1252).
+            guard let self, !termination.isQuitting else { return }
             let ticket = textPresenter.ticket(visibleFrame: region.visibleFrame,
                                               clipboardCount: region.clipboardCount)
             Task { [weak self] in
@@ -563,6 +585,7 @@ import MadoMacUI
 
     /// The bar's 打开 Mado (#686): Mado comes to the front with a new or existing window, as its own reopen does.
     private func openMado() {
+        guard !termination.isQuitting else { return }
         Task { [weak self] in
             guard let self else { return }
             do { try await mado.bringMadoForward() } catch {
@@ -572,7 +595,9 @@ import MadoMacUI
         }
     }
 
+    /// Nothing is reported once quitting (#1290 fix1): no status line, no System Settings.
     private func report(_ error: Error) {
+        guard !termination.isQuitting else { return }
         switch error {
         case ScreenCaptureKitScreen.Failure.permissionNotAsked:
             status?.stringValue = String(localized: "Allow Mado in System Settings › Privacy & Security › Screen & System Audio Recording, then try Capture again.")
@@ -590,7 +615,7 @@ import MadoMacUI
     /// The status line fits its message (#878): the icon-only bar is too narrow for most of them. It keeps the bar's
     /// left edge and never gets narrower than the bar.
     private func showStatus() {
-        guard let statusPanel, let status, let panel else { return }
+        guard let statusPanel, let status, let panel, !termination.isQuitting else { return }
         let width = max(panel.frame.width, ceil(status.fittingSize.width) + 20)
         statusPanel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.minY - 42, width: width, height: 36), display: false)
         status.frame = NSRect(x: 10, y: 7, width: width - 20, height: 22)

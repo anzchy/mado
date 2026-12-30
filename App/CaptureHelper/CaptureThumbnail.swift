@@ -781,8 +781,12 @@ typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDra
         thumbnailView.setHovered(false)
     }
 
+    /// Every action is user work a quit waits for (#1290 fix1): admitted before its first await, refused once quitting.
     private func perform(_ action: CaptureThumbnailAction) {
+        let admission = admit?()
+        if admit != nil, admission == nil { return }
         Task { @MainActor in
+            defer { admission?.end() }
             failureLine = nil
             switch action {
             case .copy: await model.copy()

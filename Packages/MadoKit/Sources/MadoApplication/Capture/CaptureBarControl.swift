@@ -120,12 +120,23 @@ public actor CaptureBarControl {
         self.loginItem = loginItem
     }
 
+    /// Turning the bar on while the switch was off (#1290 fix1): a helper still running then is quitting (turned off,
+    /// or quit from its own menu). The start waits for it to be gone, reads the switch again, then launches; a helper
+    /// that stays, or a switch its Quit turned off meanwhile, ends with the switch off and the error thrown.
     public func setEnabled(_ enabled: Bool) async throws {
         await acquire()
         defer { release() }
+        var leaving: Set<Int32> = []
+        if enabled, !(await preferences.isCaptureBarEnabled()) { leaving = await process.runningCaptureBars() }
         await writeSwitch(enabled)
         if enabled {
             do {
+                if !leaving.isEmpty {
+                    guard await process.waitUntilGone(leaving) else {
+                        throw CaptureBarControlError.previousHelperStillRunning
+                    }
+                    guard await preferences.isCaptureBarEnabled() else { throw CaptureBarControlError.switchTurnedOff }
+                }
                 try await process.startCaptureBar()
             } catch {
                 await writeSwitch(false)
