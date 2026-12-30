@@ -19,6 +19,7 @@ public struct ViewerRecognitionInput: Sendable {
     public let sourcePixelSize: CGSize
     public let decodedPixelSize: CGSize
     fileprivate let recipeVersion: UInt64
+    fileprivate let sessionEpoch: UInt64
 }
 
 /// Reusable renderer and input adapter. Geometry is pure; zoom intent belongs to the Session.
@@ -102,7 +103,7 @@ open class CanvasView: NSView {
     /// A pending or failed nonidentity render cannot authorize recognition from older or raw fallback pixels.
     public var currentRecognitionInput: ViewerRecognitionInput? {
         guard let image = decodedFrame, let delivered, displayedRecipe == session.editRecipe,
-              recipeRender == nil, pendingRecipe == nil, !session.isAnnotating,
+              recipeRender == nil, pendingRecipe == nil, !session.isAnnotating, !session.hasCropDraft,
               (session.editRecipe.isIdentity || session.imageLoader.presented != nil) else { return nil }
         if let shown = session.imageLoader.presented?.key {
             if let item = delivered.itemID, item != shown.itemID { return nil }
@@ -111,12 +112,13 @@ open class CanvasView: NSView {
         return ViewerRecognitionInput(image: image, recipe: session.editRecipe,
             sourcePixelSize: delivered.sourcePixelSize,
             decodedPixelSize: CGSize(width: delivered.image.width, height: delivered.image.height),
-            recipeVersion: recognitionRecipeVersion)
+            recipeVersion: recognitionRecipeVersion, sessionEpoch: session.recognitionInputEpoch)
     }
 
     public func recognitionInputIsCurrent(_ input: ViewerRecognitionInput) -> Bool {
         guard let current = currentRecognitionInput else { return false }
-        return current.recipeVersion == input.recipeVersion && current.recipe == input.recipe
+        return current.recipeVersion == input.recipeVersion && current.sessionEpoch == input.sessionEpoch
+            && current.recipe == input.recipe
     }
 
     /// Internal B1 seam; the eventual viewer command owns exposure and focus routing.
