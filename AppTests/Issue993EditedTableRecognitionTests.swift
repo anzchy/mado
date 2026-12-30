@@ -778,3 +778,143 @@ func issue993ViewportChangeWhileEditedRenderIsHeldKeepsOneRun() async throws {
     #expect(await pipeline.fullReadEntries == fullReads)
     #expect(await rig.transport.count == 1)
 }
+
+private actor ModeKeys993Fix1: TableRecognitionCredentialStore {
+    private let holdFirst: Bool
+    private var reads = 0
+    private var gate: CheckedContinuation<Void, Never>?
+    init(holdFirst: Bool) { self.holdFirst = holdFirst }
+    var holding: Bool { gate != nil }
+    func release() { gate?.resume(); gate = nil }
+    func accessKey(for endpoint: TableRecognitionEndpoint) async -> String? {
+        reads += 1
+        if holdFirst && reads == 1 { await withCheckedContinuation { gate = $0 } }
+        return "test-key"
+    }
+}
+
+@MainActor private func cropOnly993Fix1(_ rig: Rig874F, pipeline: RecipeTablePipeline,
+                                         image: CGImage, name: String) async throws {
+    try await rig.open(URL(fileURLWithPath: "/tmp/issue993-fix1-\(name).png"),
+        pipeline: pipeline, item: pipeline.item)
+    #expect(rig.controller.session.beginCrop(sourceWidth: image.width, sourceHeight: image.height))
+    #expect(rig.controller.session.setPendingCrop(fromX: 0, fromY: 0,
+        toX: image.width - 2, toY: image.height - 1))
+    #expect(rig.controller.session.confirmCrop(undoManager: rig.window.undoManager))
+    rig.controller.canvas.refreshEditRecipe()
+    await rig.controller.canvas.waitForRecipeRenders()
+    #expect(rig.controller.session.editRecipe.crop != nil)
+    #expect(rig.adapter.canStart)
+}
+
+@MainActor private func roundTripAnnotate993Fix1(_ rig: Rig874F) {
+    rig.controller.session.enterAnnotateMode()
+    #expect(rig.controller.session.isAnnotating)
+    #expect(rig.controller.session.requestLeaveAnnotateMode(.escape) == .proceed)
+    #expect(!rig.controller.session.isAnnotating)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["readiness", "full", "consent"])
+func issue993Fix1CropOnlyModeRoundTripRetiresPendingRun(_ stage: String) async throws {
+    let keys = ModeKeys993Fix1(holdFirst: stage == "readiness")
+    let rig = try Rig874F(options: options874F(consent: stage != "consent"))
+    defer { rig.close() }
+    let initialSettings = Settings874F(options874F(consent: stage != "consent"))
+    let initialTransport = rig.transport
+    rig.adapter.makeFlow = { clipboard, onChange in
+        RecogniseTableFlow(settings: initialSettings, credentials: keys, transport: initialTransport,
+            clipboard: clipboard, recordConsent: { _ in }, report: { _ in }, onChange: onChange)
+    }
+    let image = try recipeTableImage(width: 8, height: 6,
+        pixels: Array(repeating: [UInt8(255), 0, 0, 255], count: 48).flatMap { $0 })
+    let pipeline = RecipeTablePipeline(full: image, preview: image)
+    try await cropOnly993Fix1(rig, pipeline: pipeline, image: image, name: stage)
+    if stage == "full" { await pipeline.holdFullDecode() }
+    rig.adapter.start()
+    switch stage {
+    case "readiness":
+        try await rig.waitUntil("first credential read holds") { await keys.holding }
+    case "full":
+        try await rig.waitUntil("full source read holds") { await pipeline.fullReadEntries >= 2 }
+    default:
+        try await rig.waitUntil("consent holds") { rig.answerConsent != nil }
+    }
+    let staleInput = try #require(rig.controller.canvas.currentRecognitionInput)
+    let answer = rig.answerConsent
+    roundTripAnnotate993Fix1(rig)
+    #expect(!rig.controller.canvas.recognitionInputIsCurrent(staleInput),
+        "even a mode round trip must retire the accepted content version")
+    if stage == "readiness" { await keys.release() }
+    if stage == "full" { await pipeline.releaseFullDecode() }
+    if stage == "consent" { answer?(true) }
+    await rig.adapter.runTask?.value
+    #expect(await rig.transport.count == 0)
+    #expect(rig.adapter.panel == nil)
+
+    let freshSettings = Settings874F(options874F(consent: true))
+    let transport = rig.transport
+    rig.adapter.makeFlow = { clipboard, onChange in
+        RecogniseTableFlow(settings: freshSettings, credentials: ModeKeys993Fix1(holdFirst: false),
+            transport: transport, clipboard: clipboard, recordConsent: { _ in }, report: { _ in },
+            onChange: onChange)
+    }
+    #expect(rig.adapter.canStart)
+    rig.adapter.start()
+    try await rig.waitUntil("fresh Crop-only request") { await rig.transport.count == 1 }
+    await rig.adapter.runTask?.value
+    #expect(await rig.transport.count == 1)
+    #expect(rig.adapter.panel != nil)
+}
+
+@MainActor private func moveViewport993Fix1(_ rig: Rig874F) throws {
+    let canvas = rig.controller.canvas
+    #expect(canvas.apply(.zoomIn, from: .button) != nil)
+    let center = canvas.backdropFrame.transform.imageToView(CGPoint(x: 1, y: 1))
+    func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
+            modifierFlags: [], timestamp: 0, windowNumber: rig.window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    canvas.mouseDown(with: try event(.leftMouseDown, center))
+    canvas.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: center.x + 30, y: center.y + 20)))
+    canvas.mouseUp(with: try event(.leftMouseUp, CGPoint(x: center.x + 30, y: center.y + 20)))
+    // A test window cannot choose another display's backing scale. This invokes the same view callback.
+    canvas.viewDidChangeBackingProperties()
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["full", "encode"])
+func issue993Fix1PanAndBackingCallbackKeepHeldEditedRun(_ stage: String) async throws {
+    let rig = try Rig874F()
+    defer { rig.close() }
+    let image = try recipeTableImage(width: 8, height: 6,
+        pixels: Array(repeating: [UInt8(255), 0, 0, 255], count: 48).flatMap { $0 })
+    let pipeline = RecipeTablePipeline(full: image, preview: image)
+    try await cropOnly993Fix1(rig, pipeline: pipeline, image: image, name: "viewport-\(stage)")
+    let gate = PreparationGate993()
+    if stage == "full" { await pipeline.holdFullDecode() }
+    else {
+        rig.adapter.encodeEditedImage = { image in
+            await gate.pause()
+            return try await ViewerRecogniseTextAdapter.sourceData(image: image)
+        }
+    }
+    rig.adapter.start()
+    if stage == "full" {
+        try await rig.waitUntil("held full read") { await pipeline.fullReadEntries >= 2 }
+    } else {
+        try await rig.waitUntil("held encode") { await gate.holding }
+    }
+    let accepted = try #require(rig.controller.canvas.currentRecognitionInput)
+    try moveViewport993Fix1(rig)
+    #expect(rig.controller.canvas.recognitionInputIsCurrent(accepted))
+    if stage == "full" { await pipeline.releaseFullDecode() }
+    else { await gate.open() }
+    try await rig.waitUntil("viewport request reaches transport") { await rig.transport.count == 1 }
+    await rig.adapter.runTask?.value
+    let (_, data) = try #require(await rig.transport.lastImage())
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let sent = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    #expect(sent.width == 6 && sent.height == 5)
+    #expect(await rig.transport.count == 1)
+    #expect(rig.adapter.panel != nil)
+}
