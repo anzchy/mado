@@ -24,7 +24,7 @@ struct NewFileWriting: Sendable {
         guard renamex_np(from.path, to.path, UInt32(RENAME_EXCL)) != 0 else { return }
         let code = errno
         if code == EEXIST { throw CaptureFileError.alreadyExists }
-        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
     })
 
     /// Creates `url` with `data`, or throws and leaves no file of its own behind.
