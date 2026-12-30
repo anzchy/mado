@@ -106,7 +106,7 @@ func issue992CutoutPendingDraftUndoRedoRestoresEdgesAndKeepsLaterUserChange() as
 }
 
 @Test(.timeLimit(.minutes(2))) @MainActor
-func issue992CutoutRedoKeepsUserDraftWhenBandWouldEmptyIt() async throws {
+func issue992CutoutRedoClearsDraftWhenBandWouldEmptyIt() async throws {
     let session = await cutoutShowingSession()
     let undo = UndoManager()
     undo.groupsByEvent = false
@@ -116,9 +116,98 @@ func issue992CutoutRedoKeepsUserDraftWhenBandWouldEmptyIt() async throws {
                                undoManager: undo, actionName: "Cut-out")
     undo.undo()
     #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 3))
-    let userDraft = session.pendingCrop
     undo.redo()
-    #expect(session.pendingCrop == userDraft)
+    #expect(session.pendingCrop == nil)
+    #expect(session.editRecipe.cutouts.count == 1)
+    #expect(!session.confirmCrop(undoManager: undo))
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutConflictingRedoThenConfirmKeepsRedoneBand() async throws {
+    let session = await cutoutShowingSession()
+    let undo = UndoManager()
+    undo.groupsByEvent = false
+    #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 10))
+    #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 8))
+    let band = try session.addCutout(top: 2, bottom: 3, sourceWidth: 4, sourceHeight: 10,
+                                      undoManager: undo, actionName: "Band")
+    undo.undo()
+    #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 3))
+    undo.redo()
+    #expect(session.editRecipe.cutouts == [band])
+    #expect(session.pendingCrop == nil)
+    #expect(!session.confirmCrop(undoManager: undo))
+    #expect(session.editRecipe.cutouts == [band])
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutConfirmNeverChangesBandsAfterRecipeSteps() async throws {
+    for step in ["add", "undo", "redo", "remove", "flip"] {
+        let session = await cutoutShowingSession()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 10))
+        #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 8))
+        let first = try session.addCutout(top: 0, bottom: 1, sourceWidth: 4, sourceHeight: 10,
+                                          undoManager: undo, actionName: "First")
+        if step == "undo" { undo.undo() }
+        if step == "redo" { undo.undo(); undo.redo() }
+        if step == "remove" {
+            try session.removeCutout(id: first.id, undoManager: undo, actionName: "Remove")
+        }
+        if step == "flip" { #expect(session.flip(.vertical, undoManager: undo) == nil) }
+        let bands = session.editRecipe.cutouts
+        #expect(session.confirmCrop(undoManager: undo), "\(step)")
+        #expect(session.editRecipe.cutouts == bands, "\(step)")
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutUndoPreservesSameRectangleWithChangedSourceRows() async throws {
+    let session = await cutoutShowingSession()
+    let undo = UndoManager()
+    undo.groupsByEvent = false
+    #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 10))
+    #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 5))
+    _ = try session.addCutout(top: 0, bottom: 1, sourceWidth: 4, sourceHeight: 10,
+                               undoManager: undo, actionName: "Band")
+    undo.undo()
+    #expect(session.setPendingCrop(fromX: 0, fromY: 1, toX: 4, toY: 4))
+    undo.redo()
+    let bands = session.editRecipe.cutouts
+    #expect(session.confirmCrop(undoManager: undo))
+    #expect(session.editRecipe.cutouts == bands)
+    #expect(session.editRecipe.cropSourceRows == 1..<4)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutDirectAddStillRefusesToEmptyDraft() async throws {
+    let session = await cutoutShowingSession()
+    #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 10))
+    #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 3))
+    #expect(throws: CutoutFailure.cropWouldBeEmpty) {
+        try session.addCutout(top: 2, bottom: 3, sourceWidth: 4, sourceHeight: 10,
+                               undoManager: nil, actionName: nil)
+    }
+    #expect(session.editRecipe.cutouts.isEmpty)
+    #expect(session.pendingCrop?.y == 2 && session.pendingCrop?.height == 1)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutUndoHonorsSameVisibleRectWithNewSourceAnchor() async throws {
+    let session = await cutoutShowingSession()
+    let undo = UndoManager()
+    undo.groupsByEvent = false
+    #expect(session.beginCrop(sourceWidth: 4, sourceHeight: 10))
+    #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 4))
+    _ = try session.addCutout(top: 2, bottom: 3, sourceWidth: 4, sourceHeight: 10,
+                               undoManager: undo, actionName: "Band")
+    #expect(session.pendingCrop?.y == 2 && session.pendingCrop?.height == 1)
+    #expect(session.setPendingCrop(fromX: 0, fromY: 2, toX: 4, toY: 3))
+    undo.undo()
+    #expect(session.pendingCrop?.y == 3 && session.pendingCrop?.height == 1)
+    #expect(session.confirmCrop(undoManager: undo))
+    #expect(session.editRecipe.cropSourceRows == 3..<4)
 }
 
 @Test(.timeLimit(.minutes(2))) @MainActor

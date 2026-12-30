@@ -106,6 +106,36 @@ func issue992CutoutCanvasMapsCropAfterBandInJoinedCoordinates() async throws {
 
 @Suite(.serialized) struct Issue992CutoutPreviewRoundingTests {
 @Test(.timeLimit(.minutes(2))) @MainActor
+func issue992CutoutPreviewKeepsLargestFractionalOverlapPixel() async throws {
+    _ = NSApplication.shared
+    let cases: [(full: Int, preview: Int, bands: [(Int, Int)], crop: (Int, Int)?, red: UInt8)] = [
+        (4, 3, [(0, 1), (2, 3)], nil, 60),
+        (5, 3, [(0, 2), (3, 5)], nil, 40),
+        (4, 3, [(0, 1), (2, 3)], (0, 1), 40),
+        (100, 2, [(1, 99)], nil, 20)
+    ]
+    for item in cases {
+        let session = ViewerSession()
+        let canvas = CanvasView(frame: CGRect(x: 0, y: 0, width: 300, height: 200), session: session)
+        canvas.install(DecodedImage(image: cutoutPreview(rows: item.preview),
+                                    sourcePixelSize: CGSize(width: 1, height: item.full)))
+        var recipe = EditRecipe()
+        for (top, bottom) in item.bands {
+            _ = try recipe.addCutout(top: top, bottom: bottom, sourceWidth: 1, sourceHeight: item.full)
+        }
+        if let crop = item.crop {
+            let height = recipe.joinedSize(sourceWidth: 1, sourceHeight: item.full).height
+            recipe.crop = CropRect(fromX: 0, fromY: crop.0, toX: 1, toY: crop.1,
+                                   imageWidth: 1, imageHeight: height)
+        }
+        session.editRecipeState = EditRecipeState(generation: session.imageLoader.generation, recipe: recipe)
+        canvas.refreshEditRecipe()
+        await canvas.waitForRecipeRenders()
+        #expect(cutoutPreviewRed(canvas.backdropFrame.image) == [item.red], "full=\(item.full) crop=\(String(describing: item.crop))")
+    }
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
 func issue992CutoutPreviewRetainsBestRowWhenRoundingCoversAll() async throws {
     _ = NSApplication.shared
     for bands in [[(1, 99)], [(1, 49), (49, 99)], [(0, 80)], [(20, 100)]] {

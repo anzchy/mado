@@ -371,13 +371,19 @@ open class CanvasView: NSView {
              Int((CGFloat(band.bottom) * scaleY).rounded(.up)))
         }
         let cropRows = recipe.cropSourceRows ?? 0..<Int(fullHeight)
+        let sourceHeight = Int(fullHeight)
         var keptShare = [Int](repeating: 0, count: previewHeight)
         let fullRuns = recipe.cutoutRuns()
         func countKeptRows(from start: Int, to end: Int) {
             guard start < end else { return }
-            for row in start..<end {
-                let previewRow = min(previewHeight - 1, Int((CGFloat(row) + 0.5) * scaleY))
-                keptShare[previewRow] += 1
+            // Work in units of 1 / (fullHeight * previewHeight) source rows.
+            // Intersect each kept run with each preview pixel; no full-size row scan.
+            let keptStart = start * previewHeight
+            let keptEnd = end * previewHeight
+            for row in 0..<previewHeight {
+                let pixelStart = row * sourceHeight
+                let pixelEnd = (row + 1) * sourceHeight
+                keptShare[row] += max(0, min(keptEnd, pixelEnd) - max(keptStart, pixelStart))
             }
         }
         var nextKeptRow = cropRows.lowerBound

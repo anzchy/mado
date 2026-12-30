@@ -115,7 +115,19 @@ extension ViewerSession {
         guard !isAnnotating, imageLoader.presented != nil,
               editRecipeState?.generation == imageLoader.generation,
               let draft = editRecipeState?.pendingCrop, draft.rect != nil,
-              let recipe = draft.recipe else { return false }
+              let draftRecipe = draft.recipe else { return false }
+        var recipe = draftRecipe
+        do {
+            for band in recipe.cutouts {
+                try recipe.removeCutout(id: band.id, sourceWidth: draft.sourceWidth,
+                                         sourceHeight: draft.sourceHeight)
+            }
+            for band in editRecipe.cutouts {
+                _ = try recipe.addCutout(top: band.top, bottom: band.bottom,
+                                          sourceWidth: draft.sourceWidth,
+                                          sourceHeight: draft.sourceHeight, id: band.id)
+            }
+        } catch { return false }
         editRecipeState?.pendingCrop = nil
         guard recipe != editRecipe else { return false }
         setEditRecipe(recipe, undoManager: undoManager, actionName: actionName)
@@ -197,7 +209,11 @@ extension ViewerSession {
         var draft = beforeDraft
         let width = editRecipeState?.generation == generation ? editRecipeState?.sourceWidth : nil
         let height = editRecipeState?.generation == generation ? editRecipeState?.sourceHeight : nil
-        if beforeDraft?.rect == expectedDraft?.rect, let expectedDraft {
+        if let beforeDraft, let expectedDraft,
+           beforeDraft.sourceWidth == expectedDraft.sourceWidth,
+           beforeDraft.sourceHeight == expectedDraft.sourceHeight,
+           beforeDraft.rect == expectedDraft.rect,
+           beforeDraft.recipe == expectedDraft.recipe {
             draft = restoreDraft
         } else if let draftRecipeBefore = draft?.recipe, let width, let height {
             var draftRecipe = draftRecipeBefore
@@ -217,8 +233,13 @@ extension ViewerSession {
                 }
                 draft?.rect = draftRecipe.crop
                 draft?.recipe = draftRecipe
+            } catch CutoutFailure.cropWouldBeEmpty {
+                // Keep the draft open, but the changed recipe leaves no row to confirm.
+                draft?.rect = nil
+                draft?.recipe = nil
             } catch {
-                // A draft changed after the step may be incompatible with redo; keep that user draft.
+                draft?.rect = nil
+                draft?.recipe = nil
             }
         }
         if let undoManager {
