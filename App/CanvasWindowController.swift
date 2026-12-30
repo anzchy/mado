@@ -119,6 +119,9 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     /// #1222 fix1b (tests only; nil in production): awaited inside an input open's probe, after the open noted the
     /// navigation and the load it started from, so a test can browse while the probe is still out.
     var inputProbeHold: (@Sendable (URL) async -> Void)?
+    /// #1239 fix1 (tests only; nil in production): called once an input open's work has ended, whatever it decided, so a
+    /// test can check that a late probe opened nothing without waiting a fixed time.
+    var inputOpenFinished: (@MainActor ([URL]) -> Void)?
     /// #600: tests watch each folder-open task start, scan, finish or get rejected. Nil in production; never logged.
     var folderOpenLifecycleObserver: (@MainActor (FolderOpenLifecycleEvent) -> Void)?
     private var folderOpenTaskCount = 0
@@ -2755,6 +2758,7 @@ extension CanvasWindowController: ViewerInputHost {
                 await session.openInput(input, operation: operation, admission: admission, host: self)
                 if operation.isCurrent { annotateOnShowInputEnded() }
             } catch { if operation.isCurrent { showAccessError(error); annotateOnShowInputEnded() } }
+            inputOpenFinished?(urls)
         }
     }
     private func endInput() { inputIntent.invalidate(); session.endFilePreviewSet() }
