@@ -59,11 +59,13 @@ private struct Issue1060FlowFixture {
              styleMask: [.titled], backing: .buffered, defer: false)
 }
 
-@MainActor private func issue1060FlowWait(_ condition: () -> Bool) async {
-    for _ in 0..<20_000 {
-        if condition() { return }
-        await Task.yield()
+@MainActor private func issue1060FlowWait(_ state: String, _ condition: () -> Bool) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now + .seconds(30)
+    while !condition() && clock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
     }
+    try #require(condition(), "Timed out after 30 seconds waiting for \(state)")
 }
 
 @MainActor private func issue1060FlowSelection(source: URL, target: URL) throws -> ExportSaveSelection {
@@ -97,12 +99,12 @@ private struct Issue1060FlowFixture {
         let duplicateAdmitted = flow.start(source: fixture.source, recipe: .identity, access: .fileGrant(fixture.source),
                                            isCurrent: { true }, completion: { _ in Issue.record("duplicate callback") })
         #expect(!duplicateAdmitted)
-        await issue1060FlowWait { flow.activeSheet != nil }
+        try await issue1060FlowWait("the export options sheet") { flow.activeSheet != nil }
         let sheet = try #require(flow.activeSheet)
         #expect(window.attachedSheet != nil)
         #expect(sheet.formatPopup.indexOfSelectedItem == 1)
         sheet.submit()
-        await issue1060FlowWait { result != nil }
+        try await issue1060FlowWait("the export completion") { result != nil }
         #expect(destinationSawClosedOptions)
         #expect(!flow.isBusy && flow.activeSheet == nil)
         if case .saved(let url) = result { #expect(url == fixture.target) }
@@ -134,11 +136,11 @@ private struct Issue1060FlowFixture {
             Issue.record("prepare was not admitted")
             return
         }
-        await issue1060FlowWait { gate.entered }
+        try await issue1060FlowWait("the injected operation gate") { gate.entered }
         #expect(flow.isBusy && flow.activeSheet == nil)
         current = false
         gate.release()
-        await issue1060FlowWait { result != nil }
+        try await issue1060FlowWait("the export completion") { result != nil }
         if case .noLongerCurrent = result {} else { Issue.record("stale prepare must not present") }
         #expect(window.attachedSheet == nil)
         #expect(!flow.isBusy && flow.activeSheet == nil)
@@ -160,7 +162,7 @@ private struct Issue1060FlowFixture {
             Issue.record("first invocation was not admitted")
             return
         }
-        await issue1060FlowWait { flow.activeSheet != nil }
+        try await issue1060FlowWait("the export options sheet") { flow.activeSheet != nil }
         flow.activeSheet?.cancel()
         if case .cancelled = result {} else { Issue.record("options cancel did not complete") }
         #expect(destinationCount == 0 && !flow.isBusy)
@@ -170,9 +172,9 @@ private struct Issue1060FlowFixture {
             Issue.record("retry after options cancel was not admitted")
             return
         }
-        await issue1060FlowWait { flow.activeSheet != nil }
+        try await issue1060FlowWait("the export options sheet") { flow.activeSheet != nil }
         flow.activeSheet?.submit()
-        await issue1060FlowWait { result != nil }
+        try await issue1060FlowWait("the export completion") { result != nil }
         if case .cancelled = result {} else { Issue.record("destination cancel did not complete") }
         #expect(destinationCount == 1 && !flow.isBusy)
         #expect(!FileManager.default.fileExists(atPath: fixture.target.path))
@@ -198,16 +200,16 @@ private struct Issue1060FlowFixture {
             Issue.record("invocation was not admitted")
             return
         }
-        await issue1060FlowWait { flow.activeSheet != nil }
+        try await issue1060FlowWait("the export options sheet") { flow.activeSheet != nil }
         flow.activeSheet?.submit()
-        await issue1060FlowWait { gate.entered }
+        try await issue1060FlowWait("the injected operation gate") { gate.entered }
         #expect(flow.isBusy)
         let duplicateAdmitted = flow.start(source: fixture.source, recipe: .identity, access: .fileGrant(fixture.source),
                                            isCurrent: { true }, completion: { _ in Issue.record("duplicate callback") })
         #expect(!duplicateAdmitted)
         current = false
         gate.release()
-        await issue1060FlowWait { result != nil }
+        try await issue1060FlowWait("the export completion") { result != nil }
         if case .noLongerCurrent = result {} else { Issue.record("stale feedback was not suppressed") }
         #expect(!flow.isBusy)
         let output = try #require(CGImageSourceCreateWithURL(fixture.target as CFURL, nil))
@@ -232,12 +234,12 @@ private struct Issue1060FlowFixture {
         let admitted = flow.start(source: fixture.source, recipe: .identity, access: .fileGrant(fixture.source),
                                   isCurrent: { current }, completion: { result = $0 })
         #expect(admitted)
-        await issue1060FlowWait { flow.activeSheet != nil }
+        try await issue1060FlowWait("the export options sheet") { flow.activeSheet != nil }
         let sheet = try #require(flow.activeSheet)
         #expect(window.attachedSheet != nil)
         current = false
         sheet.submit()
-        await issue1060FlowWait { result != nil }
+        try await issue1060FlowWait("the export completion") { result != nil }
         if case .noLongerCurrent = result {} else { Issue.record("stale options submission was not retired") }
         #expect(destinationCount == 0)
         #expect(!FileManager.default.fileExists(atPath: fixture.target.path))
@@ -282,10 +284,10 @@ private struct Issue1060FlowFixture {
             Issue.record("first invocation was not admitted")
             return
         }
-        await issue1060FlowWait { flow.activeSheet != nil }
+        try await issue1060FlowWait("the export options sheet") { flow.activeSheet != nil }
         let oldSheet = try #require(flow.activeSheet)
         oldSheet.submit()
-        await issue1060FlowWait { results.count == 1 }
+        try await issue1060FlowWait("the first export completion") { results.count == 1 }
         if case .failed(.destinationFailed) = results.first {} else { Issue.record("destination failure was not typed") }
         #expect(!flow.isBusy && window.attachedSheet == nil)
         guard flow.start(source: fixture.source, recipe: .identity, access: .fileGrant(fixture.source),
@@ -293,20 +295,20 @@ private struct Issue1060FlowFixture {
             Issue.record("retry after destination failure was not admitted")
             return
         }
-        await issue1060FlowWait { flow.activeSheet != nil }
+        try await issue1060FlowWait("the export options sheet") { flow.activeSheet != nil }
         let retrySheet = try #require(flow.activeSheet)
         oldSheet.cancel()
         oldSheet.submit()
         #expect(flow.isBusy && flow.activeSheet === retrySheet)
         retrySheet.submit()
-        await issue1060FlowWait { results.count == 2 }
+        try await issue1060FlowWait("the retry export completion") { results.count == 2 }
         if case .cancelled = results.last {} else { Issue.record("retry result changed by old sheet") }
         #expect(choiceCount == 2 && !flow.isBusy)
         let counts = await leases.counts()
         #expect(counts.0 == counts.1)
     }
 
-    @Test func issue1060FlowInspectionFailureRetiresAdmissionWithoutSheet() async {
+    @Test func issue1060FlowInspectionFailureRetiresAdmissionWithoutSheet() async throws {
         let window = issue1060FlowWindow()
         let leases = Issue1060FlowLeases()
         let missing = URL(fileURLWithPath: "/synthetic/issue1060-missing.png")
@@ -317,7 +319,7 @@ private struct Issue1060FlowFixture {
             Issue.record("inspection invocation was not admitted")
             return
         }
-        await issue1060FlowWait { result != nil }
+        try await issue1060FlowWait("the export completion") { result != nil }
         if case .failed(.inspectFailed) = result {} else { Issue.record("inspection failure was not typed") }
         #expect(!flow.isBusy && flow.activeSheet == nil && window.attachedSheet == nil)
         let counts = await leases.counts()
@@ -335,11 +337,11 @@ private struct Issue1060FlowFixture {
             })
         #expect(flow?.start(source: fixture.source, recipe: .identity, access: .fileGrant(fixture.source),
                             isCurrent: { true }, completion: { result = $0 }) == true)
-        await issue1060FlowWait { flow?.activeSheet != nil }
+        try await issue1060FlowWait("the export options sheet") { flow?.activeSheet != nil }
         flow?.activeSheet?.submit()
         flow = nil
         NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
-        await issue1060FlowWait { result != nil }
+        try await issue1060FlowWait("the export completion") { result != nil }
         if case .noLongerCurrent = result {} else { Issue.record("closed host received feedback") }
         #expect(FileManager.default.fileExists(atPath: fixture.target.path))
     }
@@ -357,11 +359,11 @@ private struct Issue1060FlowFixture {
             Issue.record("invocation was not admitted")
             return
         }
-        await issue1060FlowWait { flow.activeSheet != nil }
+        try await issue1060FlowWait("the export options sheet") { flow.activeSheet != nil }
         #expect(window.attachedSheet != nil)
         current = false
         window.close()
-        await issue1060FlowWait { !flow.isBusy }
+        try await issue1060FlowWait("the export flow to retire") { !flow.isBusy }
         #expect(!flow.isBusy && flow.activeSheet == nil)
         if case .noLongerCurrent = result {} else { Issue.record("closed window still owns export feedback") }
         let counts = await leases.counts()
