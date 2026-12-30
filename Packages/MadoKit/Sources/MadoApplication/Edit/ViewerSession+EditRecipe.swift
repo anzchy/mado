@@ -233,11 +233,8 @@ extension ViewerSession {
                 }
                 draft?.rect = draftRecipe.crop
                 draft?.recipe = draftRecipe
-            } catch CutoutFailure.cropWouldBeEmpty {
-                // Keep the draft open, but the changed recipe leaves no row to confirm.
-                draft?.rect = nil
-                draft?.recipe = nil
             } catch {
+                // Keep the draft open, but an incompatible recipe leaves nothing to confirm.
                 draft?.rect = nil
                 draft?.recipe = nil
             }
