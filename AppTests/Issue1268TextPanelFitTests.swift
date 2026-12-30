@@ -57,111 +57,115 @@ import MadoApplication
                      locale: "en", test: "issue1268EnglishHint")
 }
 
-@MainActor @Test(.timeLimit(.minutes(10))) func issue1268EveryWidthFitsInBothLanguages() throws {
+// #1288: one case per language and engine, so no case holds the main actor for long (the async viewer tests in this
+// target wait for it). Each combination builds its panel once and resizes it through every width; building a fresh
+// NSTextView per width was 85% of the cost. Each width is laid out from the resting state, as a fresh panel was.
+@MainActor @Test(.timeLimit(.minutes(10)), arguments: ["en", "zh-Hans"], ["On-device Recognition", "Baidu Cloud Recognition"])
+func issue1268EveryWidthFitsInBothLanguages(locale: String, engine: String) throws {
     _ = NSApplication.shared
     let reasons = ["Baidu quota used up", "Baidu keys not valid", "No network", "Baidu timed out", "Baidu failed"]
-    for locale in ["en", "zh-Hans"] {
-        let copied = try I1268Catalog.text("Copied", locale: locale)
-        for engine in ["On-device Recognition", "Baidu Cloud Recognition"] {
-            for reasonKey in [nil] + reasons.map(Optional.some) {
-                let reason = try reasonKey.map { try I1268Catalog.text($0, locale: locale) }
-                for table in [false, true] {
-                    var firstFailure: String?
-                    var lastRows: String?
-                    var switches: [String] = []
-                    for width in 198...380 {
-                        let (overlay, panel) = try i1268Panel(width: width, locale: locale, engine: engine,
-                                                               reason: reason, table: table)
-                        let restingHeight = panel.frame.height
-                        let vertical = panel.verticalLayout(at: CGFloat(width))
-                        let rows = "header=\(vertical.stackedHeader) footer=\(vertical.stackedFooter) height=\(Int(vertical.height))"
-                        if rows != lastRows { switches.append("\(width):\(rows)"); lastRows = rows }
-                        for copiedState in [false, true] {
-                            if copiedState { panel.showCopiedConfirmation(true); panel.footerLabel.stringValue = copied }
-                            panel.layoutSubtreeIfNeeded()
-                            let visible: [(String, NSView)] = [
-                                ("title", panel.titleLabel), ("tag", panel.engineTag),
-                                ("close", panel.closeButton), ("editor", panel.scrollView),
-                                ("hint", panel.footerLabel), ("copy", panel.copyButton)
-                            ] + (reason == nil ? [] : [("reason", panel.reasonLabel)])
-                              + (table ? [("table", panel.recogniseTableButton)] : [])
-                            let label = "\(locale) \(engine) \(reasonKey ?? "none") table=\(table) copied=\(copiedState) width=\(width)"
-                            var failures: [String] = []
-                            for (index, item) in visible.enumerated() {
-                                if !panel.bounds.contains(item.1.frame) { failures.append("\(item.0) outside") }
-                                for other in visible.dropFirst(index + 1) where item.1.frame.intersects(other.1.frame) {
-                                    failures.append("\(item.0) overlaps \(other.0)")
-                                }
-                            }
-                            for (name, field) in [("title", panel.titleLabel), ("tag", panel.engineTag),
-                                                   ("hint", panel.footerLabel)] + (reason == nil ? [] : [("reason", panel.reasonLabel)]) {
-                                let measure = try i1268CellMeasure(field)
-                                if !measure.fits { failures.append("\(name) clipped \(measure)") }
-                            }
-                            for (name, button) in [("copy", panel.copyButton)] {
-                                let font = try #require(button.font)
-                                let textWidth = (button.title as NSString).size(withAttributes: [.font: font]).width
-                                let measure = layoutButtonMeasure(intrinsicWidth: button.intrinsicContentSize.width,
-                                                                  textWidth: textWidth, frame: button.frame.size)
-                                if !measure.fits { failures.append("\(name) clipped \(measure)") }
-                            }
-                            if panel.scrollView.frame.height != 150 { failures.append("editor height") }
-                            if panel.frame.height != panel.verticalLayout(at: CGFloat(width)).height { failures.append("layout height") }
-                            if panel.frame.height != restingHeight { failures.append("copy jump") }
-                            if width == 380 && panel.frame.height != (reason == nil ? 242 : 268) {
-                                failures.append("380 pt design height")
-                            }
-                            if let failure = failures.first, firstFailure == nil { firstFailure = "\(label): \(failure)" }
+    let copied = try I1268Catalog.text("Copied", locale: locale)
+    for reasonKey in [nil] + reasons.map(Optional.some) {
+        let reason = try reasonKey.map { try I1268Catalog.text($0, locale: locale) }
+        for table in [false, true] {
+            var firstFailure: String?
+            var lastRows: String?
+            var switches: [String] = []
+            let (overlay, panel) = try i1268Panel(width: 198, locale: locale, engine: engine,
+                                                   reason: reason, table: table)
+            for width in 198...380 {
+                overlay.setFrameSize(NSSize(width: width + 40, height: 600))
+                overlay.needsLayout = true
+                overlay.layoutSubtreeIfNeeded()
+                panel.needsLayout = true
+                panel.layoutSubtreeIfNeeded()
+                let restingHeight = panel.frame.height
+                let vertical = panel.verticalLayout(at: CGFloat(width))
+                let rows = "header=\(vertical.stackedHeader) footer=\(vertical.stackedFooter) height=\(Int(vertical.height))"
+                if rows != lastRows { switches.append("\(width):\(rows)"); lastRows = rows }
+                for copiedState in [false, true] {
+                    if copiedState { panel.showCopiedConfirmation(true); panel.footerLabel.stringValue = copied }
+                    panel.layoutSubtreeIfNeeded()
+                    let visible: [(String, NSView)] = [
+                        ("title", panel.titleLabel), ("tag", panel.engineTag),
+                        ("close", panel.closeButton), ("editor", panel.scrollView),
+                        ("hint", panel.footerLabel), ("copy", panel.copyButton)
+                    ] + (reason == nil ? [] : [("reason", panel.reasonLabel)])
+                      + (table ? [("table", panel.recogniseTableButton)] : [])
+                    let label = "\(locale) \(engine) \(reasonKey ?? "none") table=\(table) copied=\(copiedState) width=\(width)"
+                    var failures: [String] = []
+                    for (index, item) in visible.enumerated() {
+                        if !panel.bounds.contains(item.1.frame) { failures.append("\(item.0) outside") }
+                        for other in visible.dropFirst(index + 1) {
+                            if item.1.frame.intersects(other.1.frame) { failures.append("\(item.0) overlaps \(other.0)") }
                         }
-                        overlay.clear()
                     }
-                    print("i1268-switches \(locale) \(engine) \(reasonKey ?? "none") table=\(table): \(switches.joined(separator: ", "))")
-                    #expect(firstFailure == nil, "\(firstFailure ?? "")")
+                    for (name, field) in [("title", panel.titleLabel), ("tag", panel.engineTag),
+                                           ("hint", panel.footerLabel)] + (reason == nil ? [] : [("reason", panel.reasonLabel)]) {
+                        let measure = try i1268CellMeasure(field)
+                        if !measure.fits { failures.append("\(name) clipped \(measure)") }
+                    }
+                    for (name, button) in [("copy", panel.copyButton)] {
+                        let font = try #require(button.font)
+                        let textWidth = (button.title as NSString).size(withAttributes: [.font: font]).width
+                        let measure = layoutButtonMeasure(intrinsicWidth: button.intrinsicContentSize.width,
+                                                          textWidth: textWidth, frame: button.frame.size)
+                        if !measure.fits { failures.append("\(name) clipped \(measure)") }
+                    }
+                    if panel.scrollView.frame.height != 150 { failures.append("editor height") }
+                    if panel.frame.height != panel.verticalLayout(at: CGFloat(width)).height { failures.append("layout height") }
+                    if panel.frame.height != restingHeight { failures.append("copy jump") }
+                    if width == 380 && panel.frame.height != (reason == nil ? 242 : 268) {
+                        failures.append("380 pt design height")
+                    }
+                    if let failure = failures.first, firstFailure == nil { firstFailure = "\(label): \(failure)" }
                 }
+                panel.showCopiedConfirmation(false)
             }
+            overlay.clear()
+            print("i1268-switches \(locale) \(engine) \(reasonKey ?? "none") table=\(table): \(switches.joined(separator: ", "))")
+            #expect(firstFailure == nil, "\(firstFailure ?? "")")
         }
     }
 }
 
-@MainActor @Test(.timeLimit(.minutes(3))) func issue1268Fix1WindowReflowsWhilePanelOpen() async throws {
-    for locale in ["en", "zh-Hans"] {
-        for table in [false, true] {
-            let h = try await Fix5bHarness()
-            h.window.isReleasedWhenClosed = false
-            defer { h.close() }
-            h.window.setContentSize(NSSize(width: 900, height: 360))
-            try await h.reset(inspector: false)
-            let originalMinimum = h.window.contentMinSize
-            try await h.recognise()
-            let overlay = try #require(h.overlay)
-            let panel = try h.openPanel()
-            panel.titleLabel.stringValue = try I1268Catalog.text("Recognised Text", locale: locale)
-            panel.engineTag.stringValue = try I1268Catalog.text("On-device Recognition", locale: locale)
-            panel.footerLabel.stringValue = try I1268Catalog.text("You can edit before copying again", locale: locale)
-            panel.copyButton.title = try I1268Catalog.text("Copy", locale: locale)
-            panel.recogniseTableButton.title = try I1268Catalog.text("Recognise as Table", locale: locale)
-            panel.recogniseTableButton.isHidden = !table
-            panel.needsLayout = true
-            h.controller.recogniseTextAdapter.relayout()
-            let ownHeight: CGFloat = 360
-            for (width, inspector) in [(CGFloat(360), false), (360, true), (900, true), (900, false)] {
-                h.window.setContentSize(NSSize(width: width, height: ownHeight))
-                h.controller.session.setInspectorVisible(inspector)
-                h.controller.showInspector(inspector)
-                h.chrome.layoutSubtreeIfNeeded()
-                h.controller.recogniseTextAdapter.relayout()
-                let label = "\(locale) table=\(table) width=\(width) inspector=\(inspector)"
-                #expect(panel.frame.maxY <= overlay.bounds.maxY - 20, "\(label): panel remains in content")
-                #expect(panel.scrollView.frame.height > 0, "\(label): editor remains scrollable")
-                #expect(panel.frame.height == panel.verticalLayout(at: panel.frame.width).height, "\(label): planned height")
-                #expect(!h.windowFrame(panel).intersects(h.windowFrame(h.zoomPod)), "\(label): clear of zoom")
-            }
-            panel.closeButton.performClick(nil)
-            #expect(h.window.contentMinSize == originalMinimum, "\(locale) table=\(table): minimum restored")
-            #expect((h.window.contentView?.bounds.height ?? 0) >= ownHeight,
-                    "\(locale) table=\(table): user's window height is not shrunk")
-        }
+// #1288: one case per language and table button; each case keeps its own time limit.
+@MainActor @Test(.timeLimit(.minutes(3)), arguments: ["en", "zh-Hans"], [false, true])
+func issue1268Fix1WindowReflowsWhilePanelOpen(locale: String, table: Bool) async throws {
+    let h = try await Fix5bHarness()
+    h.window.isReleasedWhenClosed = false
+    defer { h.close() }
+    h.window.setContentSize(NSSize(width: 900, height: 360))
+    try await h.reset(inspector: false)
+    let originalMinimum = h.window.contentMinSize
+    try await h.recognise()
+    let overlay = try #require(h.overlay)
+    let panel = try h.openPanel()
+    panel.titleLabel.stringValue = try I1268Catalog.text("Recognised Text", locale: locale)
+    panel.engineTag.stringValue = try I1268Catalog.text("On-device Recognition", locale: locale)
+    panel.footerLabel.stringValue = try I1268Catalog.text("You can edit before copying again", locale: locale)
+    panel.copyButton.title = try I1268Catalog.text("Copy", locale: locale)
+    panel.recogniseTableButton.title = try I1268Catalog.text("Recognise as Table", locale: locale)
+    panel.recogniseTableButton.isHidden = !table
+    panel.needsLayout = true
+    h.controller.recogniseTextAdapter.relayout()
+    let ownHeight: CGFloat = 360
+    for (width, inspector) in [(CGFloat(360), false), (360, true), (900, true), (900, false)] {
+        h.window.setContentSize(NSSize(width: width, height: ownHeight))
+        h.controller.session.setInspectorVisible(inspector)
+        h.controller.showInspector(inspector)
+        h.chrome.layoutSubtreeIfNeeded()
+        h.controller.recogniseTextAdapter.relayout()
+        let label = "\(locale) table=\(table) width=\(width) inspector=\(inspector)"
+        #expect(panel.frame.maxY <= overlay.bounds.maxY - 20, "\(label): panel remains in content")
+        #expect(panel.scrollView.frame.height > 0, "\(label): editor remains scrollable")
+        #expect(panel.frame.height == panel.verticalLayout(at: panel.frame.width).height, "\(label): planned height")
+        #expect(!h.windowFrame(panel).intersects(h.windowFrame(h.zoomPod)), "\(label): clear of zoom")
     }
+    panel.closeButton.performClick(nil)
+    #expect(h.window.contentMinSize == originalMinimum, "\(locale) table=\(table): minimum restored")
+    #expect((h.window.contentView?.bounds.height ?? 0) >= ownHeight,
+            "\(locale) table=\(table): user's window height is not shrunk")
 }
 
 @MainActor @Test(.timeLimit(.minutes(3))) func issue1268Fix1LowContentKeepsPanelInsideByScrollingEditor() throws {
