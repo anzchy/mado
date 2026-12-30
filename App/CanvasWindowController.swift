@@ -1067,7 +1067,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
                 if let window { GridWindowIdentity.showFolder(folder, in: window) }
                 if !fallback, position.wasViewing, let currentID {
                     session.focus(currentID)
-                    _ = route(.enter, from: .key)
+                    // Restoring the place this window lost is automatic; an open the user chose meanwhile stays (#1239).
+                    session.presentAutomatically { _ = route(.enter, from: .key) }
                 } else { _ = window?.makeFirstResponder(gridView.collectionView) }
                 if announce { postAccessAnnouncement(String(localized: "Folder Access Restored")) }
             } catch {
@@ -1081,7 +1082,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
                     // again, so show its grid rather than page 26.
                     let announce = monitor.claimAnnouncement(for: rootID, recovered: true)
                     leaveWaitingAccess(endedRoot: rootID)
-                    openFolder(root, rootID: rootID)
+                    session.presentAutomatically { openFolder(root, rootID: rootID) }
                     if announce { postAccessAnnouncement(String(localized: "Folder Access Restored")) }
                     return
                 }
@@ -1674,6 +1675,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func openFolder(_ folder: URL, rootID: AccessRootID, currentItemID: ItemID? = nil) {
+        // #1239: every folder entry retires a pending single-file open, also one made while another entry reads.
+        session.supersedePendingInput()
         standaloneReadProbe?.cancel(); standaloneReadProbe = nil
         standaloneReadInput = nil
         standaloneWake = nil
@@ -2371,6 +2374,7 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
     }
     private func cancelFolderEntry() {
         setReadingFolderOwner(nil)
+        session.supersedePendingInput() // #1239: Cancel Reading is the user's newest choice.
         // Cancel Reading during a Retry from 「读取失败」 returns to it. The entry keeps its access authority and
         // restore point for the Retry that completes it (#238).
         if session.folderScan?.isRetryingFailedRead == true {

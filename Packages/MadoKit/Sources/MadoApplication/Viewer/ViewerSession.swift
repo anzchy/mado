@@ -41,8 +41,17 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     }
     public var folderScan: FolderScanCoordinator? { didSet { applyPreferredFolderSort() } }
     let inputNavigationIntent = AccessIntent()
-    /// An explicit image action supersedes a pending single-file probe without relying on loader cleanup generations.
-    public func supersedePendingInput() { inputNavigationIntent.invalidate() }
+    @ObservationIgnored private var automaticPresentation = 0
+    /// #1239: the user's choice of another image or folder (an open, a page, a grid item, a return, a folder entry)
+    /// retires a pending single-file probe; loader clean-up generations and automatic work do not.
+    public func supersedePendingInput() { if automaticPresentation == 0 { inputNavigationIntent.invalidate() } }
+    /// Runs automatic work (access recovery restoring its grid or preview) that presents through the user's routes,
+    /// without retiring an open the user chose while it ran.
+    public func presentAutomatically(_ body: () -> Void) {
+        automaticPresentation += 1
+        defer { automaticPresentation -= 1 }
+        body()
+    }
     public private(set) var mode: ViewerMode = .viewing
     public private(set) var scrollAnchor: ItemID?
     public private(set) var inspectorFocus = InspectorFocus()
@@ -336,12 +345,15 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     public func returnToSource() {
         if let departureGate, !departureGate({ [weak self] in self?.returnToSource() }) { return }
         if filePreviewSet == nil, let origin = previewSet?.origin {
+            supersedePendingInput()
             selection = origin.selection
             scrollAnchor = origin.scrollAnchor
             previewSet = nil
             mode = .browsing
             host?.returnToGrid()
         } else if canReturnSingleImage {
+            // The window looks up the folder before it opens it; the return wins from the moment it is chosen.
+            supersedePendingInput()
             (host as? any ViewerSingleImageReturnHost)?.returnSingleImageToFolder()
         }
     }
@@ -410,6 +422,7 @@ public enum ViewerMode: Sendable { case browsing, viewing }
                 returnToSource()
             }
         } else if command == .preview || command == .enter {
+            supersedePendingInput()
             previewSet = PreviewSet(items: orderedItemIDs, sourceVersion: sourceVersion,
                 origin: PreviewOrigin(selection: selection, scrollAnchor: scrollAnchor))
             mode = .viewing
