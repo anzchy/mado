@@ -189,17 +189,8 @@ open class CanvasView: NSView {
             return false
         }
         let confirmed = session.confirmCrop(undoManager: undoManager)
-        if confirmed {
-            cropOverlayGeneration = nil
-            cropOverlayActivation = nil
-            cropOverlaySourceSize = nil
-            cropDrag = nil
-            refreshEditRecipe()
-            needsDisplay = true
-        } else {
-            retireCropOverlay()
-        }
-        updateCropAccessibility()
+        retireCropOverlay()
+        if confirmed { refreshEditRecipe() }
         return confirmed
     }
 

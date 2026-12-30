@@ -366,4 +366,59 @@ func issue1050BoxMouseAcceptedPixelsMatchScreenBoxInEightOrientations() async th
         #expect(actual == oracle, "orientation \(orientation)")
     }
 }
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050BoxFullSelectionReturnAndAccessibilityValue() async throws {
+    let scene = await cropBoxScene()
+    let canvas = scene.canvas
+    #expect(try canvas.beginInternalCrop())
+    #expect(canvas.accessibilityValue() as? String == "40 × 30")
+    #expect(canvas.accessibilityChildren()?.isEmpty != false)
+    let t = canvas.backdropFrame.transform
+    #expect(try canvas.selectInternalCrop(from: t.imageToView(.zero),
+                                          to: t.imageToView(CGPoint(x: 40, y: 30))))
+    #expect(try canvas.confirmInternalCrop(undoManager: scene.window.undoManager) == false)
+    #expect(!scene.session.hasCropDraft && !scene.window.undoManager!.canUndo)
+    #expect(try canvas.beginInternalCrop())
+    #expect(try canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 5, y: 5)),
+                                          to: t.imageToView(CGPoint(x: 25, y: 20))))
+    canvas.keyDown(with: try boxKey(36, "\r"))
+    #expect(!scene.session.hasCropDraft)
+    #expect(scene.session.editRecipe.crop?.width == 20)
+    #expect(canvas.accessibilityValue() as? String == nil)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050BoxThirdsAppearOnlyWhileMouseDragIsHeld() async throws {
+    let scene = await cropBoxScene()
+    let canvas = scene.canvas
+    scene.state.isHidden = true
+    scene.chrome.isHidden = true
+    let dark = Data(Array(repeating: [UInt8(70), 70, 70, 255], count: 40 * 30).flatMap { $0 })
+    let image = CGImage(width: 40, height: 30, bitsPerComponent: 8, bitsPerPixel: 32,
+        bytesPerRow: 40 * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+        provider: CGDataProvider(data: dark as CFData)!, decode: nil,
+        shouldInterpolate: false, intent: .defaultIntent)!
+    canvas.install(DecodedImage(image: image, sourcePixelSize: CGSize(width: 40, height: 30),
+                                formatIdentifier: "public.png"))
+    canvas.magnify(by: log(4), at: CGPoint(x: 200, y: 150))
+    #expect(try canvas.beginInternalCrop())
+    let t = canvas.backdropFrame.transform
+    #expect(try canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 10, y: 8)),
+                                          to: t.imageToView(CGPoint(x: 30, y: 23))))
+    let centre = t.imageToView(CGPoint(x: 20, y: 16))
+    canvas.mouseDown(with: try boxMouse(canvas, .leftMouseDown, centre))
+    canvas.mouseDragged(with: try boxMouse(canvas, .leftMouseDragged, centre))
+    let during = try boxRaster(canvas, scale: 1)
+    let rect = try #require(try canvas.internalCropRect())
+    let gridPoint = CGPoint(x: rect.minX + rect.width / 3, y: rect.midY)
+    canvas.mouseUp(with: try boxMouse(canvas, .leftMouseUp, centre))
+    let after = try boxRaster(canvas, scale: 1)
+    let grid = boxRGB(during, point: gridPoint, scale: 1)
+    let plain = boxRGB(after, point: gridPoint, scale: 1)
+    #expect(grid.count == 3 && plain.count == 3)
+    #expect(zip(grid, plain).allSatisfy { $0.0 >= $0.1 + 40 })
+    canvas.cursorUpdate(with: try boxMouse(canvas, .mouseMoved, centre))
+}
 }
