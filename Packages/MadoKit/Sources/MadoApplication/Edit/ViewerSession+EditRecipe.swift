@@ -82,10 +82,6 @@ extension ViewerSession {
         return editRecipeState?.pendingCrop?.rect
     }
 
-    public var hasCropDraft: Bool {
-        editRecipeState?.generation == imageLoader.generation && editRecipeState?.pendingCrop != nil
-    }
-
     @discardableResult public func beginCrop(sourceWidth: Int, sourceHeight: Int) -> Bool {
         guard !isAnnotating, imageLoader.presented != nil, sourceWidth > 0, sourceHeight > 0 else { return false }
         let draft = PendingCrop(sourceWidth: sourceWidth, sourceHeight: sourceHeight, rect: nil, recipe: nil)
@@ -98,7 +94,6 @@ extension ViewerSession {
                                               pendingCrop: draft, sourceWidth: sourceWidth,
                                               sourceHeight: sourceHeight)
         }
-        recognitionInputEpoch &+= 1
         return true
     }
 

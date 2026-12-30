@@ -623,7 +623,6 @@ import MadoMacUI
         withObservationTracking {
             _ = controller.session.imageLoader.generation
             _ = controller.session.editRecipe
-            _ = controller.session.recognitionInputEpoch
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
