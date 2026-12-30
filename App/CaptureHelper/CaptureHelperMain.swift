@@ -3,10 +3,6 @@ import MadoApplication
 import MadoInfrastructure
 import MadoMacUI
 
-@MainActor private final class HelperExit: CaptureBarExitPort {
-    func exitCaptureBar() { NSApp.terminate(nil) }
-}
-
 @main enum CaptureHelperMain {
     static func main() {
         let app = NSApplication.shared
@@ -37,7 +33,8 @@ import MadoMacUI
     private var bar: CaptureBarView?
     private var folderPanel: NSOpenPanel?
     private var recordingGeneration = 0
-    private var terminationPending = false
+    /// How the helper quits (#1290): every quit below goes through it.
+    private let termination = CaptureHelperTermination.live()
     /// The app the user was in when the capture started (#973 fix2 r1, #977 fix1), named in every table request. It
     /// follows activations from launch, so a Capture started with the helper in front names that app.
     private let frontNote = CaptureFrontAppNote()
@@ -46,11 +43,13 @@ import MadoMacUI
     private let textPresenter = CaptureRecogniseTextPresenter()
     /// Read at every Capture, so a Settings change applies without restarting the helper.
     private let outputPreferences = UserDefaultsCaptureOutputPreferences.shared()
-    private let lifecycle = CaptureHelperLifecycle(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit())
+    private lazy var lifecycle = CaptureHelperLifecycle(preferences: CaptureHelperSwitchPreferences(),
+                                                       exit: CaptureHelperExit(termination: termination))
     /// 退出截图工具条 in the collapsed icon's menu (#1011): the shared switch goes off, an open Settings is told
     /// (#1021), then the helper exits. The login item is Mado's to remove: from here `SMAppService` fails (error 22).
     /// The helper does not observe `barQuitNotification`, so the post does not reach its own exit observer.
-    private let quitBar = CaptureBarQuit(preferences: CaptureHelperSwitchPreferences(), exit: HelperExit(), announce: {
+    private lazy var quitBar = CaptureBarQuit(preferences: CaptureHelperSwitchPreferences(),
+                                              exit: CaptureHelperExit(termination: termination), announce: {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
             CFNotificationName(CaptureBarIdentity.barQuitNotification as CFString), nil, nil, true)
     })
@@ -90,12 +89,13 @@ import MadoMacUI
                                                                                    display: { await folder.currentDisplay() }))
         hotKeys = CaptureHotKeyCoordinator(preferences: shortcuts, registrar: registrar)
         super.init()
+        termination.willQuit = { [textPresenter] in textPresenter.dismiss() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // One helper at a time (#685 fix r3, device N1): a second copy, for example launchd's login item while the
         // bar already runs, exits here with no bar, no hotkeys and no Screen Recording request.
-        CaptureHelperStartup.launch(lock: instanceLock, barEnabled: { Self.barEnabled() }, exit: { NSApp.terminate(nil) },
+        CaptureHelperStartup.launch(lock: instanceLock, barEnabled: { Self.barEnabled() }, exit: { termination.quit() },
                                     start: { start() })
     }
 
@@ -105,14 +105,7 @@ import MadoMacUI
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !terminationPending else { return .terminateLater }
-        terminationPending = true
-        textPresenter.dismiss()
-        Task {
-            await CaptureTextQuitDrain.wait(atMost: 2, queue: .shared)
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
+        termination.shouldTerminate()
     }
 
     /// The shared switch as this launch finds it.

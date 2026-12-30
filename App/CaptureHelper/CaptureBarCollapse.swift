@@ -106,6 +106,9 @@ struct CaptureStatusMenu: Equatable {
         if isCollapsed { restore() } else { collapse() }
     }
 
+    /// The helper started to quit (#1290).
+    func quitStarted() {}
+
     /// Captures admitted and not yet ended, including a Recognise Table handoff (fix2 F2); Quit waits for them.
     private var admitted = 0
     /// Captures reading the screen; the icon is hidden while at least one does.
