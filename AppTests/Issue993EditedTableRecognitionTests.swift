@@ -866,6 +866,33 @@ func issue993Fix1CropOnlyModeRoundTripRetiresPendingRun(_ stage: String) async t
     #expect(rig.adapter.panel != nil)
 }
 
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue993Fix1OpeningAndCancellingCropRetiresPendingRun() async throws {
+    let keys = ModeKeys993Fix1(holdFirst: true)
+    let rig = try Rig874F()
+    defer { rig.close() }
+    let settings = Settings874F(options874F(consent: true))
+    let transport = rig.transport
+    rig.adapter.makeFlow = { clipboard, onChange in
+        RecogniseTableFlow(settings: settings, credentials: keys, transport: transport,
+            clipboard: clipboard, recordConsent: { _ in }, report: { _ in }, onChange: onChange)
+    }
+    let image = try recipeTableImage(width: 8, height: 6,
+        pixels: Array(repeating: [UInt8(255), 0, 0, 255], count: 48).flatMap { $0 })
+    let pipeline = RecipeTablePipeline(full: image, preview: image)
+    try await cropOnly993Fix1(rig, pipeline: pipeline, image: image, name: "crop-draft")
+    let accepted = try #require(rig.controller.canvas.currentRecognitionInput)
+    rig.adapter.start()
+    try await rig.waitUntil("first read holds before crop draft") { await keys.holding }
+    #expect(try rig.controller.canvas.beginInternalCrop())
+    try rig.controller.canvas.cancelInternalCrop()
+    #expect(!rig.controller.canvas.recognitionInputIsCurrent(accepted))
+    await keys.release()
+    await rig.adapter.runTask?.value
+    #expect(await rig.transport.count == 0)
+    #expect(rig.adapter.panel == nil)
+}
+
 @MainActor private func moveViewport993Fix1(_ rig: Rig874F) throws {
     let canvas = rig.controller.canvas
     #expect(canvas.apply(.zoomIn, from: .button) != nil)
