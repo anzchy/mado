@@ -68,6 +68,25 @@ public actor CaptureHelperLifecycle {
 public protocol CaptureBarProcessPort: Sendable {
     func startCaptureBar() async throws
     func stopCaptureBar() async throws
+    /// The Capture Bar helper processes running now (#1290 fix1). Turning the bar on while the switch was off waits
+    /// for these: they are quitting.
+    func runningCaptureBars() async -> Set<Int32>
+    /// Waits, bounded and without blocking, until none of `processes` runs; false when one still runs after the bound.
+    func waitUntilGone(_ processes: Set<Int32>) async -> Bool
+}
+
+/// A port that cannot see processes: nothing is waited for.
+public extension CaptureBarProcessPort {
+    func runningCaptureBars() async -> Set<Int32> { [] }
+    func waitUntilGone(_ processes: Set<Int32>) async -> Bool { true }
+}
+
+/// Why turning the bar on failed (#1290 fix1).
+public enum CaptureBarControlError: Error, Equatable, Sendable {
+    /// The helper that was quitting still runs after the wait.
+    case previousHelperStillRunning
+    /// While the start waited, the quitting helper's own Quit turned the switch off.
+    case switchTurnedOff
 }
 
 public actor CaptureBarControl {

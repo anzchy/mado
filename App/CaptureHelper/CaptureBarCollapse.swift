@@ -44,6 +44,8 @@ struct CaptureStatusMenu: Equatable {
     private let changed: (Bool) -> Void
     private let openMado: () -> Void
     private let quit: () -> Void
+    /// Told at once when Quit is chosen (#1290 fix1), before the admitted Captures end.
+    private let quitChosen: () -> Void
     /// Quit chosen while a Capture ran: it runs once the last Capture ends, so no Capture file is cut short.
     private var quitAfterCaptures = false
     /// Set by Quit (fix1 F1): from then on no new Capture is admitted.
@@ -55,7 +57,7 @@ struct CaptureStatusMenu: Equatable {
     init(bar: NSWindow, localize: @escaping (String) -> String = { String(localized: String.LocalizationValue($0)) },
          makeStatusItem: @escaping StatusItemFactory = SystemCaptureStatusItem.make,
          changed: @escaping (Bool) -> Void = { _ in }, openMado: @escaping () -> Void = {},
-         quit: @escaping () -> Void = {}, iconPoll: Duration = .milliseconds(16),
+         quit: @escaping () -> Void = {}, quitChosen: @escaping () -> Void = {}, iconPoll: Duration = .milliseconds(16),
          iconSettle: Duration = .milliseconds(300),
          sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
          iconNeverLeft: @escaping @MainActor () -> Void = CaptureBarCollapseController.logIconNeverLeft) {
@@ -65,6 +67,7 @@ struct CaptureStatusMenu: Equatable {
         self.changed = changed
         self.openMado = openMado
         self.quit = quit
+        self.quitChosen = quitChosen
         self.iconPoll = iconPoll
         self.iconSettle = iconSettle
         self.sleep = sleep
@@ -180,6 +183,9 @@ struct CaptureStatusMenu: Equatable {
         await iconGone?.value
         return try await body()
     }
+
+    /// Returns once no admitted Capture is left (#1290 fix1): every quit waits here for the user's work.
+    func whenIdle() async {}
 
     /// Whether a new Capture or selection may start (#1011 fix2 #7b): false once Quit is pending, as `admitCapture()`.
     var acceptsCaptures: Bool { !quitPending }

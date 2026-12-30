@@ -22,6 +22,11 @@ import MadoApplication
     private let drain: Drain
     /// Told once, when the first quit starts: the bar and its panels go and no new Capture starts.
     var willQuit: @MainActor () -> Void = {}
+    /// Returns once the user's admitted work has ended: Captures, their handoffs and thumbnail saves (#1290 fix1). The
+    /// helper sets it to the collapse controller's admission count.
+    var work: @MainActor () async -> Void = {}
+    /// True from the moment any quit starts (#1290 fix1): the one check everything that shows, writes or starts asks.
+    var isQuitting: Bool { false }
     private var state = State.running
     /// A quit from outside was answered "later" and waits for its reply.
     private var replyOwed = false
@@ -38,6 +43,13 @@ import MadoApplication
             await CaptureTextQuitDrain.wait(atMost: withdrawalBound, queue: queue)
         })
     }
+
+    /// The collapse controller's admissions are the work every quit waits for (#1290 fix1).
+    func attach(_ collapse: CaptureBarCollapseController) {}
+
+    /// A quit has started without ending the process yet (the menu's Quit while Captures run): what `willQuit` does
+    /// happens now. Later calls do nothing.
+    func begin() {}
 
     /// A quit the helper starts itself. A second one, while the first waits, changes nothing.
     func quit() {
@@ -93,4 +105,14 @@ import MadoApplication
     private let termination: CaptureHelperTermination
     init(termination: CaptureHelperTermination) { self.termination = termination }
     func exitCaptureBar() { termination.quit() }
+}
+
+/// Work that awaits and then shows something (#1290 fix1): the await runs to its end, but what it would show after a
+/// quit started is left out.
+@MainActor enum CaptureHelperWork {
+    static func showUnlessQuitting<T>(_ termination: CaptureHelperTermination, _ body: @MainActor () async throws -> T,
+                                      show: @MainActor (T) async -> Void,
+                                      failed: @MainActor (any Error) -> Void = { _ in }) async {
+        do { await show(try await body()) } catch { failed(error) }
+    }
 }

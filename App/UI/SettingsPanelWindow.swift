@@ -71,9 +71,15 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
 @MainActor final class WorkspaceCaptureBarProcess: CaptureBarProcessPort {
     enum Failure: Error { case helperMissing, didNotExit }
 
+    /// How long a start waits for a quitting helper to be gone (#1290 fix1): polls × poll interval.
+    static let gonePolls = 50
+    static let gonePoll: Duration = .milliseconds(100)
+
     private let helperURL: URL
     private let isRunning: @MainActor () -> Bool
     private let open: @MainActor (URL) async throws -> Void
+    private let running: @MainActor () -> Set<Int32>
+    private let sleep: @MainActor (Duration) async -> Void
 
     init(helperURL: URL = Bundle.main.bundleURL.appendingPathComponent(
             "Contents/Library/LoginItems/MadoCaptureHelper.app", isDirectory: true),
@@ -84,11 +90,22 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = false
             _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
-         }) {
+         },
+         running: @escaping @MainActor () -> Set<Int32> = {
+            Set(NSRunningApplication.runningApplications(withBundleIdentifier: CaptureBarIdentity.bundleID)
+                .map(\.processIdentifier))
+         },
+         sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         self.helperURL = helperURL
         self.isRunning = isRunning
         self.open = open
+        self.running = running
+        self.sleep = sleep
     }
+
+    func runningCaptureBars() -> Set<Int32> { [] }
+
+    func waitUntilGone(_ processes: Set<Int32>) async -> Bool { true }
 
     func startCaptureBar() async throws {
         guard FileManager.default.fileExists(atPath: helperURL.path) else { throw Failure.helperMissing }
