@@ -743,3 +743,38 @@ func issue993RecipeChangeWhileConsentIsHeldSendsNothing() async throws {
     #expect(await rig.transport.count == 0)
     #expect(rig.adapter.panel == nil)
 }
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue993ViewportChangeWhileEditedRenderIsHeldKeepsOneRun() async throws {
+    let rig = try Rig874F()
+    defer { rig.close() }
+    let image = try recipeTableImage(width: 3, height: 2, pixels: [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
+        255, 255, 0, 255, 255, 0, 255, 255, 0, 255, 255, 255,
+    ])
+    let pipeline = RecipeTablePipeline(full: image, preview: image)
+    try await rig.open(URL(fileURLWithPath: "/tmp/issue993-viewport.png"), pipeline: pipeline,
+                       item: pipeline.item)
+    rig.controller.rotate(.right, actionName: "Rotate Right")
+    await rig.controller.canvas.waitForRecipeRenders()
+    let gate = PreparationGate993()
+    rig.adapter.renderEditedImage = { image, recipe in
+        await gate.pause()
+        return try await ViewerRecogniseTextAdapter.renderedSource(image: image, recipe: recipe)
+    }
+    rig.adapter.start()
+    try await rig.waitUntil("viewport render holds") { await gate.holding }
+    let fullReads = await pipeline.fullReadEntries
+    #expect(rig.controller.canvas.apply(.zoomIn, from: .button) != nil)
+    rig.window.setContentSize(NSSize(width: 900, height: 700))
+    await gate.open()
+    try await rig.waitUntil("viewport run reaches transport") { await rig.transport.count == 1 }
+    await rig.adapter.runTask?.value
+    try await rig.waitUntil("viewport result panel") { rig.adapter.panel != nil }
+    let (_, data) = try #require(await rig.transport.lastImage())
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let sent = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    #expect(try recipeTableColourRows(sent) == ["DA", "EB", "FC"])
+    #expect(await pipeline.fullReadEntries == fullReads)
+    #expect(await rig.transport.count == 1)
+}

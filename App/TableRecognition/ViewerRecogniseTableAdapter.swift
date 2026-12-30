@@ -92,13 +92,10 @@ import MadoMacUI
     private var retryImage: (@Sendable () async throws -> Data)?
     private var retryValidation: @Sendable () async -> Bool = { false }
     private var runInput: ViewerRecognitionInput?
-    /// Preparation timing ports for edited viewer images; wired after the #993 boundary RED tests.
-    var renderEditedImage: @Sendable (CGImage, EditRecipe) async throws -> CGImage = { _, _ in
-        fatalError("Stub for i993-WI-3")
-    }
-    var encodeEditedImage: @Sendable (CGImage) async throws -> Data = { _ in
-        fatalError("Stub for i993-WI-3")
-    }
+    /// Shared production renderer/encoder; tests hold these ports to prove stale edits never cross the transport.
+    var renderEditedImage: @Sendable (CGImage, EditRecipe) async throws -> CGImage =
+        ViewerRecogniseTextAdapter.renderedSource
+    var encodeEditedImage: @Sendable (CGImage) async throws -> Data = ViewerRecogniseTextAdapter.sourceData
     /// Capture selection is supplied by the capture entry path (#878/#879).
     var selectAgain: (@MainActor () -> Void)?
     var recogniseTextOnly: @MainActor (CanvasWindowController) -> Void = { $0.recogniseTextAdapter.startOnDevice() }
@@ -358,6 +355,8 @@ import MadoMacUI
         let current: @Sendable () async -> Bool = { [weak self] in
             await self?.isCurrent == true
         }
+        let renderEditedImage = self.renderEditedImage
+        let encodeEditedImage = self.encodeEditedImage
         let source: @Sendable () async throws -> Data = { [weak self] in
             guard await current() else { throw CancellationError() }
             if input.recipe.isIdentity {
@@ -396,10 +395,11 @@ import MadoMacUI
             }
             guard await current() else { throw CancellationError() }
             let pixels: CGImage
-            do { pixels = try await ViewerRecogniseTextAdapter.renderedSource(image: decoded, recipe: input.recipe) }
+            do { pixels = try await renderEditedImage(decoded, input.recipe) }
+            catch is CancellationError { throw CancellationError() }
             catch { throw TableRecognitionBlock.unsupportedImage }
             guard await current() else { throw CancellationError() }
-            let data = try await ViewerRecogniseTextAdapter.sourceData(image: pixels)
+            let data = try await encodeEditedImage(pixels)
             guard await current() else { throw CancellationError() }
             await MainActor.run { if self?.isCurrent == true { self?.sourceImage = pixels } }
             return data
