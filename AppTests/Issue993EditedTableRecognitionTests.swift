@@ -136,6 +136,77 @@ func issue993CutoutSendsOnlyJoinedFullPixelsToTransportAndPanel() async throws {
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
+func issue993CutoutThenCropSendsOnlyRetainedFullPixels() async throws {
+    let rig = try Rig874F()
+    defer { rig.close() }
+    var bytes: [UInt8] = []
+    for y in 0..<6 { for x in 0..<4 {
+        bytes.append(contentsOf: [UInt8(20 + x * 25), UInt8(30 + y * 20), UInt8(x + y), 255])
+    } }
+    let full = try recipeTableImage(width: 4, height: 6, pixels: bytes)
+    let pipeline = RecipeTablePipeline(full: full, preview: full)
+    try await rig.open(URL(fileURLWithPath: "/tmp/issue993-cutout-crop.png"), pipeline: pipeline, item: pipeline.item)
+    _ = try rig.controller.session.addCutout(top: 2, bottom: 4, sourceWidth: 4, sourceHeight: 6,
+                                              undoManager: rig.window.undoManager, actionName: "Cut-out")
+    rig.controller.canvas.refreshEditRecipe()
+    await rig.controller.canvas.waitForRecipeRenders()
+    #expect(rig.controller.session.beginCrop(sourceWidth: 4, sourceHeight: 6))
+    #expect(rig.controller.session.setPendingCrop(fromX: 1, fromY: 1, toX: 3, toY: 3))
+    #expect(rig.controller.session.confirmCrop(undoManager: rig.window.undoManager))
+    rig.controller.canvas.refreshEditRecipe()
+    await rig.controller.canvas.waitForRecipeRenders()
+    rig.adapter.start()
+    try await rig.waitUntil("cropped joined table reaches transport") { await rig.transport.count == 1 }
+    let (_, data) = try #require(await rig.transport.lastImage())
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let sent = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    var expected: [UInt8] = []
+    for y in [1, 4] { for x in 1...2 {
+        expected.append(contentsOf: [UInt8(20 + x * 25), UInt8(30 + y * 20), UInt8(x + y), 255])
+    } }
+    #expect(sent.width == 2 && sent.height == 2)
+    #expect(try recipeTableBytes(sent) == expected)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue993SizeGuardJudgesRenderedCropNotLargeSource() async throws {
+    let width = 8_193
+    var bytes: [UInt8] = []
+    for y in 0..<2 { for x in 0..<width {
+        bytes.append(contentsOf: [UInt8(x % 251), UInt8(30 + y * 20), 40, 255])
+    } }
+    let full = try recipeTableImage(width: width, height: 2, pixels: bytes)
+    let cropped = try Rig874F()
+    defer { cropped.close() }
+    let cropPipeline = RecipeTablePipeline(full: full, preview: full)
+    try await cropped.open(URL(fileURLWithPath: "/tmp/issue993-size-crop.png"), pipeline: cropPipeline,
+                           item: cropPipeline.item)
+    #expect(cropped.controller.session.beginCrop(sourceWidth: width, sourceHeight: 2))
+    #expect(cropped.controller.session.setPendingCrop(fromX: 1, fromY: 0, toX: 4, toY: 2))
+    #expect(cropped.controller.session.confirmCrop(undoManager: cropped.window.undoManager))
+    cropped.controller.canvas.refreshEditRecipe()
+    await cropped.controller.canvas.waitForRecipeRenders()
+    cropped.adapter.start()
+    try await cropped.waitUntil("small rendered crop reaches transport") { await cropped.transport.count == 1 }
+    let (_, data) = try #require(await cropped.transport.lastImage())
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    let sent = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    #expect(sent.width == 3 && sent.height == 2)
+
+    let large = try Rig874F()
+    defer { large.close() }
+    let largePipeline = RecipeTablePipeline(full: full, preview: full)
+    try await large.open(URL(fileURLWithPath: "/tmp/issue993-size-large.png"), pipeline: largePipeline,
+                         item: largePipeline.item)
+    large.controller.rotate(.right, actionName: "Rotate Right")
+    await large.controller.canvas.waitForRecipeRenders()
+    large.adapter.start()
+    await large.adapter.runTask?.value
+    #expect(await large.transport.count == 0)
+    #expect(large.adapter.flow?.state == .notSent(.imageTooLarge))
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
 func issue1050TableAllEightOrientationsSendLiteralCommittedPixels() async throws {
     let pixels: [UInt8] = [
         255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
