@@ -27,20 +27,22 @@ enum SaveEditedCopyFailure: Error, Equatable {
 extension CanvasWindowController {
     /// Eligibility for the Viewer command. Departure saves use the lower-level operation directly.
     var canSaveEditedCopyFromMenu: Bool {
-        editedCopyTask == nil && editedCopyInFlight == nil && editedCopyCommandContextAvailable
+        editedCopyTask == nil && editedCopyInFlight == nil && editedCopyCommandContextAvailable()
     }
 
-    private var editedCopyCommandContextAvailable: Bool {
-        session.mode == .viewing && !gridShellVisible && !session.isAnnotating
+    /// #1236: a departure's 保存副本 runs inside Annotate Mode (`forDeparture`), so a failed or cancelled save keeps
+    /// the mode; the menu's Save Copy stays off there.
+    private func editedCopyCommandContextAvailable(forDeparture: Bool = false) -> Bool {
+        session.mode == .viewing && !gridShellVisible && (forDeparture || !session.isAnnotating)
             && session.imageStatus == .showing && session.imageLoader.presented != nil
             && session.imageLoader.fileURL != nil && canvas.hasImage
             && EditRecipe.isEditable(formatIdentifier: canvas.formatIdentifier)
             && window?.attachedSheet == nil
     }
     /// A fixed-options copy of one captured Viewer image. No selection or edit checkpoint changes here.
-    func saveEditedCopy() async throws -> SaveEditedCopyResult {
+    func saveEditedCopy(forDeparture: Bool = false) async throws -> SaveEditedCopyResult {
         guard editedCopyInFlight == nil else { return .cancelled }
-        guard !session.isAnnotating, let source = session.imageLoader.fileURL,
+        guard forDeparture || !session.isAnnotating, let source = session.imageLoader.fileURL,
               session.imageLoader.presented != nil,
               EditRecipe.isEditable(formatIdentifier: canvas.formatIdentifier) else { return .failed(.sourceUnavailable) }
         let generation = session.imageLoader.generation
@@ -140,8 +142,9 @@ extension CanvasWindowController {
     }
 
     /// The later native action calls this once; stale completions never present feedback.
-    func requestSaveEditedCopy() {
-        guard canSaveEditedCopyFromMenu else { return }
+    func requestSaveEditedCopy(forDeparture: Bool = false) {
+        guard editedCopyTask == nil, editedCopyInFlight == nil,
+              editedCopyCommandContextAvailable(forDeparture: forDeparture) else { return }
         let source = session.imageLoader.fileURL, generation = session.imageLoader.generation, recipe = session.editRecipe
         editedCopyTask = Task { [weak self] in
             guard let self else { return .cancelled }
@@ -149,11 +152,11 @@ extension CanvasWindowController {
             guard self.session.imageLoader.fileURL == source,
                   self.session.imageLoader.generation == generation,
                   self.session.editRecipe == recipe,
-                  self.editedCopyCommandContextAvailable else {
+                  self.editedCopyCommandContextAvailable(forDeparture: forDeparture) else {
                 self.editedCopyTask = nil
                 return .cancelled
             }
-            let result = (try? await self.saveEditedCopy()) ?? .failed(.encode)
+            let result = (try? await self.saveEditedCopy(forDeparture: forDeparture)) ?? .failed(.encode)
             self.editedCopyTask = nil
             guard self.session.imageLoader.fileURL == source,
                   self.session.imageLoader.generation == generation,

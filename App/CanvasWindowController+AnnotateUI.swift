@@ -111,6 +111,11 @@ extension CanvasWindowController {
         }
         guard let content = window?.contentView else { return }
         if annotateViews.strip == nil { installAnnotateUI(in: content) }
+        // #1236: a departure (its prompt, or the 保存副本 it started) holds the canvas: no mark is drawn under it.
+        if let overlay = annotateViews.overlay, overlay.isActive == departureAlertShown {
+            if departureAlertShown { overlay.cancelDrag() }
+            overlay.isActive = !departureAlertShown
+        }
         annotateViews.overlay?.marks = state.document.marks
         annotateViews.overlay?.selectedMark = state.selectedMark
         annotateViews.overlay?.tool = state.tool
@@ -226,6 +231,8 @@ extension CanvasWindowController {
 
     private func performAnnotateStripAction(_ action: AnnotateStripAction) {
         // #1221: while a copy runs, 拷贝, 存储 and 完成 are dropped before anything changes (no typed text committed).
+        // #1236: nothing on the strip acts while a departure asks or saves.
+        guard !departureAlertShown else { return }
         switch action {
         case .copy, .save, .done: if annotateBusy { return }
         case .tool, .undo, .redo: break
