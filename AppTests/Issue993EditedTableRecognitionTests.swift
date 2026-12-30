@@ -597,3 +597,61 @@ func issue993IdentityKeepsExistingJPEGPNGAndGIFFallbackRequestBytes() async thro
         }
     }
 }
+
+private actor LocalText993: OnDeviceTextRecognitionProviding {
+    private(set) var received: Data?
+    func recognise(_ image: Data) async throws(TextRecognitionError) -> String {
+        received = image
+        return "joined"
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue993TextOnlyFromEditedTableReusesTheUploadedRender() async throws {
+    let rig = try Rig874F()
+    defer { rig.close() }
+    var bytes: [UInt8] = []
+    for y in 0..<6 { for x in 0..<4 {
+        bytes.append(contentsOf: [UInt8(20 + x * 25), UInt8(30 + y * 20), UInt8(x + y), 255])
+    } }
+    let full = try recipeTableImage(width: 4, height: 6, pixels: bytes)
+    let preview = try recipeTableImage(width: 2, height: 3,
+        pixels: Array(repeating: [UInt8(90), 10, 20, 255], count: 6).flatMap { $0 })
+    let pipeline = RecipeTablePipeline(full: full, preview: preview)
+    let url = URL(fileURLWithPath: "/tmp/issue993-text-only.png")
+    rig.controller.session.openImage(url, maximumPixelSize: 2) {
+        try await AccessImageSource.open(.fileGrant(url), access: Leases874F(), pipeline: pipeline)
+    }
+    try await rig.waitUntil("text-only preview settled") {
+        rig.controller.session.imageLoader.phase == .settled
+            && rig.controller.session.imageLoader.presented?.key.itemID == pipeline.item
+    }
+    let key = try #require(rig.controller.session.imageLoader.presented?.key)
+    rig.controller.installImage(DecodedImage(image: preview, sourcePixelSize: CGSize(width: 4, height: 6),
+        formatIdentifier: "public.png", revision: key.revision, itemID: key.itemID), fileURL: url)
+    _ = try rig.controller.session.addCutout(top: 2, bottom: 4, sourceWidth: 4, sourceHeight: 6,
+                                              undoManager: rig.window.undoManager, actionName: "Cut-out")
+    rig.controller.canvas.refreshEditRecipe()
+    await rig.controller.canvas.waitForRecipeRenders()
+    rig.adapter.start()
+    try await rig.waitUntil("edited result panel") { rig.adapter.panel != nil }
+    let (_, tableData) = try #require(await rig.transport.lastImage())
+    let readsAfterTable = await pipeline.fullReadEntries
+    let local = LocalText993()
+    let textAdapter = rig.controller.recogniseTextAdapter
+    textAdapter.pasteboard = rig.board
+    textAdapter.makeOnDeviceService = { TextRecognitionService(onDevice: local) }
+    let panel = try #require(rig.adapter.panel)
+    #expect(panel.canRecogniseTextOnly())
+    panel.onRecogniseTextOnly()
+    await textAdapter.recognitionTask?.value
+    let localData = try #require(await local.received)
+    let tableSource = try #require(CGImageSourceCreateWithData(tableData as CFData, nil))
+    let tablePixels = try #require(CGImageSourceCreateImageAtIndex(tableSource, 0, nil))
+    let localSource = try #require(CGImageSourceCreateWithData(localData as CFData, nil))
+    let localPixels = try #require(CGImageSourceCreateImageAtIndex(localSource, 0, nil))
+    #expect(try recipeTableBytes(localPixels) == recipeTableBytes(tablePixels))
+    #expect(await pipeline.fullReadEntries == readsAfterTable,
+        "local action consumes the table run's render rather than reading the source again")
+    #expect(await rig.transport.count == 1, "local action makes no new cloud request")
+}
