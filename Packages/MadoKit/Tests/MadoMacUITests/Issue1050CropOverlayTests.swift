@@ -105,6 +105,8 @@ func issue1050B1DraftCancelConfirmUndoAndStaleFrame() async {
     #expect((try? scene.canvas.beginInternalCrop()) == true)
     #expect(scene.session.pendingCrop == nil)
     #expect((try? scene.canvas.confirmInternalCrop(undoManager: undo)) == false)
+    #expect(!scene.session.hasCropDraft && !undo.canUndo)
+    #expect((try? scene.canvas.beginInternalCrop()) == true)
     let t = scene.canvas.backdropFrame.transform
     #expect((try? scene.canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 1, y: 0)),
                                                  to: t.imageToView(CGPoint(x: 4, y: 2)))) == true)
@@ -174,6 +176,7 @@ func issue1050B1AnnotateAndRemovalRetireDraftPermanently() async {
 @Test(.timeLimit(.minutes(2))) @MainActor
 func issue1050B1OverlayStrokeFollowsRenderedPixelEdges() async throws {
     let scene = await cropOverlayScene()
+    scene.canvas.magnify(by: log(20), at: CGPoint(x: 200, y: 150))
     #expect(try scene.canvas.beginInternalCrop())
     let t = scene.canvas.backdropFrame.transform
     #expect(try scene.canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 1, y: 0)),
@@ -185,7 +188,7 @@ func issue1050B1OverlayStrokeFollowsRenderedPixelEdges() async throws {
         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
     rep.size = scene.canvas.bounds.size
     scene.canvas.cacheDisplay(in: scene.canvas.bounds, to: rep)
-    let middle = Int(projected.midY)
+    let middle = Int(projected.minY + 12)
     func strokeNear(_ edge: CGFloat) -> Bool {
         let center = Int(edge.rounded())
         return ((center - 1)...(center + 1)).contains { x in
@@ -350,8 +353,12 @@ private func mediumRGB(_ rep: NSBitmapImageRep, x: Int, y: Int) -> [Int] {
         return zip(before, after).contains { abs($0 - $1) >= 8 }
     }
     #expect(!changed.isEmpty)
-    #expect(changed.allSatisfy { x in edges.contains { abs(x - $0) <= 1 } },
-            "every stroke pixel must be within one backing pixel of an independently rendered image edge")
+    let untouchedInterior = (edges[0] + 6 * backing)..<(edges[1] - 6 * backing)
+    #expect(untouchedInterior.allSatisfy { !changed.contains($0) },
+            "the selected image interior stays unchanged between its source-pixel edges")
+    let imageLimits = (imageRuns[0].start - 5 * backing)...(imageRuns[3].start + imageRuns[3].width + 5 * backing)
+    #expect(changed.allSatisfy { imageLimits.contains($0) },
+            "dimming and handles stay on the image and its five-point handle fringe")
     for edge in edges {
         #expect(changed.contains { abs($0 - edge) <= 1 })
     }

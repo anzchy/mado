@@ -69,6 +69,12 @@ open class CanvasView: NSView {
     private var cropOverlayGeneration: UUID?
     private var cropOverlayActivation: UUID?
     private var cropOverlaySourceSize: CGSize?
+    private struct CropDragState {
+        let operation: ViewerCropOverlay.Drag
+        let start: CGPoint
+        let initial: CropRect
+    }
+    private var cropDrag: CropDragState?
     private var sourceSize = CGSize.zero
     private var message: String?
     private var dragPoint: CGPoint?
@@ -123,13 +129,16 @@ open class CanvasView: NSView {
 
     /// Internal B1 seam; the eventual viewer command owns exposure and focus routing.
     @discardableResult public func beginInternalCrop() throws -> Bool {
-        guard cropFrameIsCurrent, let delivered, EditRecipe.isEditable(formatIdentifier: formatIdentifier),
+        guard cropFrameIsCurrent, session.mode == .viewing, let delivered,
+              EditRecipe.isEditable(formatIdentifier: formatIdentifier),
               session.beginCrop(sourceWidth: Int(delivered.sourcePixelSize.width),
                                 sourceHeight: Int(delivered.sourcePixelSize.height)) else { return false }
         cropOverlayGeneration = session.imageLoader.generation
         cropOverlayActivation = UUID()
         cropOverlaySourceSize = delivered.sourcePixelSize
+        dragPoint = nil
         observeCropLifetime()
+        updateCropAccessibility()
         needsDisplay = true
         return true
     }
@@ -141,26 +150,56 @@ open class CanvasView: NSView {
             existing: session.editRecipe.crop, orientedSize: CGSize(width: size.width, height: size.height))
         let selected = session.setPendingCrop(fromX: rect.x, fromY: rect.y,
             toX: rect.x + rect.width, toY: rect.y + rect.height)
-        if selected { needsDisplay = true }
+        if selected { updateCropAccessibility(); needsDisplay = true }
         return selected
     }
     public func internalCropRect() throws -> CGRect? {
-        guard cropOverlayIsCurrent, let rect = session.pendingCrop else { return nil }
+        guard let rect = internalCropSelection else { return nil }
         return ViewerCropOverlay.projected(rect, frame: backdropFrame, existing: session.editRecipe.crop)
     }
-    public var internalCropPixelSize: CGSize? { fatalError("Stub-For: i1050-crop1-WI-box") }
-    public var internalCropCanAccept: Bool { fatalError("Stub-For: i1050-crop1-WI-box") }
+    public var internalCropPixelSize: CGSize? {
+        internalCropSelection.map { CGSize(width: $0.width, height: $0.height) }
+    }
+    public var internalCropCanAccept: Bool { internalCropSelection != nil }
+    private var internalCropSelection: CropRect? {
+        guard cropOverlayIsCurrent, let delivered else { return nil }
+        if let pending = session.pendingCrop { return pending }
+        let full = delivered.sourcePixelSize
+        let size = session.editRecipe.joinedSize(sourceWidth: Int(full.width), sourceHeight: Int(full.height))
+        return ViewerCropOverlay.fullSelection(frame: backdropFrame, existing: session.editRecipe.crop,
+            orientedSize: CGSize(width: size.width, height: size.height))
+    }
+    private func updateCropAccessibility() {
+        if let size = internalCropPixelSize {
+            setAccessibilityValue("\(Int(size.width)) × \(Int(size.height))")
+        } else {
+            setAccessibilityValue(nil)
+        }
+    }
     public func cancelInternalCrop() throws { retireCropOverlay() }
     @discardableResult public func confirmInternalCrop(undoManager: UndoManager?) throws -> Bool {
         guard cropOverlayIsCurrent else { return false }
+        guard let selected = internalCropSelection else { return false }
+        let original = session.editRecipe.crop
+        if session.pendingCrop == nil || selected == original ||
+            (original == nil && selected.x == 0 && selected.y == 0 &&
+             selected.width == Int(backdropFrame.sourceSize.width) &&
+             selected.height == Int(backdropFrame.sourceSize.height)) {
+            retireCropOverlay()
+            return false
+        }
         let confirmed = session.confirmCrop(undoManager: undoManager)
         if confirmed {
             cropOverlayGeneration = nil
             cropOverlayActivation = nil
             cropOverlaySourceSize = nil
+            cropDrag = nil
             refreshEditRecipe()
             needsDisplay = true
+        } else {
+            retireCropOverlay()
         }
+        updateCropAccessibility()
         return confirmed
     }
 
@@ -171,7 +210,7 @@ open class CanvasView: NSView {
     }
 
     private var cropOverlayIsCurrent: Bool {
-        cropFrameIsCurrent && session.mode == .viewing &&
+        cropFrameIsCurrent && session.hasCropDraft && session.mode == .viewing &&
             cropOverlayGeneration == session.imageLoader.generation &&
             cropOverlaySourceSize == delivered?.sourcePixelSize
     }
@@ -194,7 +233,9 @@ open class CanvasView: NSView {
         cropOverlayGeneration = nil
         cropOverlayActivation = nil
         cropOverlaySourceSize = nil
+        cropDrag = nil
         session.cancelCrop()
+        updateCropAccessibility()
         needsDisplay = true
     }
 
@@ -560,6 +601,15 @@ open class CanvasView: NSView {
         onCanvasFocus?()
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        if session.hasCropDraft {
+            if cropOverlayIsCurrent, let rect = try? internalCropRect(), let initial = internalCropSelection,
+               let operation = ViewerCropOverlay.hit(at: point, selection: rect,
+                    image: ViewerCropOverlay.imageRect(frame: backdropFrame)) {
+                cropDrag = CropDragState(operation: operation, start: point, initial: initial)
+            }
+            dragPoint = nil
+            return
+        }
         textDragActive = onTextPress?(point) == true
         if textDragActive { dragPoint = nil; return }
         let end = transform.imageToView(CGPoint(x: sourceSize.width, y: sourceSize.height))
@@ -569,6 +619,21 @@ open class CanvasView: NSView {
     }
 
     public override func mouseDragged(with event: NSEvent) {
+        if cropOverlayIsCurrent, let cropDrag, let delivered {
+            let full = delivered.sourcePixelSize
+            let size = session.editRecipe.joinedSize(sourceWidth: Int(full.width), sourceHeight: Int(full.height))
+            let point = convert(event.locationInWindow, from: nil)
+            let rect = ViewerCropOverlay.dragged(cropDrag.initial, operation: cropDrag.operation,
+                from: cropDrag.start, to: point, frame: backdropFrame, existing: session.editRecipe.crop,
+                orientedSize: CGSize(width: size.width, height: size.height))
+            if session.setPendingCrop(fromX: rect.x, fromY: rect.y,
+                                      toX: rect.x + rect.width, toY: rect.y + rect.height) {
+                updateCropAccessibility()
+                needsDisplay = true
+            }
+            return
+        }
+        if session.hasCropDraft { return }
         if textDragActive { onTextDrag?(convert(event.locationInWindow, from: nil)); return }
         guard let previous = dragPoint else { return }
         let point = convert(event.locationInWindow, from: nil)
@@ -580,6 +645,12 @@ open class CanvasView: NSView {
     }
 
     public override func mouseUp(with event: NSEvent) {
+        if cropDrag != nil {
+            cropDrag = nil
+            needsDisplay = true
+            return
+        }
+        if session.hasCropDraft { return }
         if textDragActive { onTextRelease?() }
         textDragActive = false
         dragPoint = nil
@@ -594,6 +665,11 @@ open class CanvasView: NSView {
     }
 
     public override func cursorUpdate(with event: NSEvent) {
+        if session.hasCropDraft {
+            canvasSetTextCursor = false
+            NSCursor.arrow.set()
+            return
+        }
         if let content = window?.contentView {
             if content.hitTest(event.locationInWindow) !== self {
                 if canvasSetTextCursor { NSCursor.arrow.set(); canvasSetTextCursor = false }
@@ -608,6 +684,37 @@ open class CanvasView: NSView {
     public override func mouseMoved(with event: NSEvent) { cursorUpdate(with: event) }
 
     public override func keyDown(with event: NSEvent) {
+        if session.hasCropDraft {
+            if event.keyCode == 53 { retireCropOverlay(); return }
+            guard cropOverlayIsCurrent else { return }
+            if event.keyCode == 36 || event.keyCode == 76 {
+                _ = try? confirmInternalCrop(undoManager: window?.undoManager)
+                return
+            }
+            if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+               let selected = internalCropSelection {
+                let step = event.modifierFlags.contains(.shift) ? 10 : 1
+                let delta: (Int, Int)? = switch event.keyCode {
+                case 123: (-step, 0)
+                case 124: (step, 0)
+                case 125: (0, step)
+                case 126: (0, -step)
+                default: nil
+                }
+                if let delta, let delivered {
+                    let full = delivered.sourcePixelSize
+                    let size = session.editRecipe.joinedSize(sourceWidth: Int(full.width), sourceHeight: Int(full.height))
+                    let moved = ViewerCropOverlay.nudged(selected, dx: delta.0, dy: delta.1,
+                        frame: backdropFrame, existing: session.editRecipe.crop,
+                        orientedSize: CGSize(width: size.width, height: size.height))
+                    _ = session.setPendingCrop(fromX: moved.x, fromY: moved.y,
+                                               toX: moved.x + moved.width, toY: moved.y + moved.height)
+                    updateCropAccessibility()
+                    needsDisplay = true
+                }
+            }
+            return
+        }
         if event.keyCode == 53, onTextEscape?() == true { return }
         if event.keyCode == 48 { onTab?(event.modifierFlags.contains(.shift)); return }
         if event.modifierFlags.intersection([.control, .option]).isEmpty,
@@ -693,10 +800,8 @@ open class CanvasView: NSView {
                        respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none])
         }
         if let selected = try? internalCropRect() {
-            NSColor.controlAccentColor.setStroke()
-            let outline = NSBezierPath(rect: selected)
-            outline.lineWidth = 1 / CGFloat(transform.backingScale)
-            outline.stroke()
+            ViewerCropOverlay.draw(selection: selected,
+                image: ViewerCropOverlay.imageRect(frame: backdropFrame), dragging: cropDrag != nil)
         }
         if showsKeyboardFocusRing, window?.firstResponder === self {
             effectiveAppearance.performAsCurrentDrawingAppearance {
