@@ -47,11 +47,13 @@ public struct TableRecognitionService: Sendable {
     /// As `recognise(_:willSend:)`; `loading` is the UI's sent signal. The production transport runs it when
     /// request-body bytes begin to leave (#937); that same observation classifies offline failures (#946).
     public func recognise(_ image: Data, willSend: @escaping @Sendable () async -> Void,
-                          loading: @escaping @Sendable () -> Void) async -> TableRecognitionResult {
+                          loading: @escaping @Sendable () -> Void,
+                          validBeforeSend: @escaping @Sendable () async -> Bool = { true }) async -> TableRecognitionResult {
         switch await prepare(image) {
         case .notSent(let block): return .notSent(block)
         case .cancelled: return .cancelled
         case .ready(let request, let destination, let serviceType):
+            guard await validBeforeSend() else { return .cancelled }
             let sent = await send(request, to: destination, willSend: willSend, loading: loading)
             if case .cancelled = sent.result { return .cancelled }
             report(TableRecognitionDiagnostic.make(response: sent.response,

@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import UniformTypeIdentifiers
 import Testing
 import MadoCore
 import MadoApplication
@@ -554,5 +555,45 @@ func issue1050TableUnavailableOrUndersizedFullSourceRefusesBeforeTransportThenRe
         #expect(Array(try recipeTableBytes(sent).prefix(12)) == [
             10, 165, 5, 255, 10, 135, 4, 255, 10, 105, 3, 255,
         ])
+    }
+}
+
+@MainActor @Test(.timeLimit(.minutes(3)))
+func issue993IdentityKeepsExistingJPEGPNGAndGIFFallbackRequestBytes() async throws {
+    let image = try recipeTableImage(width: 3, height: 2, pixels: [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
+        255, 255, 0, 255, 255, 0, 255, 255, 0, 255, 255, 255,
+    ])
+    for type in [UTType.jpeg, .png, .gif] {
+        let raw = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(raw, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        let file = raw as Data
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mado-993-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("identity.\(type.preferredFilenameExtension ?? "img")")
+        try file.write(to: url)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rig = try Rig874F()
+        defer { rig.close() }
+        rig.controller.session.openImage(url, maximumPixelSize: 64) {
+            try await AccessImageSource.open(.fileGrant(url), access: Leases874F(), pipeline: ImageIOPipeline())
+        }
+        try await rig.waitUntil("identity \(type.identifier) is shown") {
+            rig.controller.session.imageLoader.phase == .settled
+                && rig.controller.canvas.currentRecognitionInput != nil
+        }
+        let shown = try #require(rig.controller.canvas.currentRecognitionInput?.image)
+        rig.adapter.start()
+        try await rig.waitUntil("identity \(type.identifier) reaches transport") { await rig.transport.count == 1 }
+        let (mediaType, sent) = try #require(await rig.transport.lastImage())
+        if type == .gif {
+            #expect(mediaType == "image/png")
+            #expect(sent == (try await ViewerRecogniseTextAdapter.sourceData(image: shown)))
+        } else {
+            #expect(mediaType == (type == .jpeg ? "image/jpeg" : "image/png"))
+            #expect(sent == TableRecognitionSource.payload(from: file))
+        }
     }
 }
