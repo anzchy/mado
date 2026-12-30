@@ -309,6 +309,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         stateHost.onRetry = { [weak self] in
             self?.retryIntent?.reopen { url, request in
                 guard let self else { return }
+                self.session.supersedePendingInput()
                 let retainsFolder = self.session.folderScan?.preservesPresentationAuthorityForRetry(url, accessRequest: request) == true
                 self.open(url, accessRequest: request, fromFolderScan: self.retryFromFolderScan || retainsFolder)
             }
@@ -1132,6 +1133,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     func open(_ url: URL, accessRequest: AccessRequest? = nil, fromFolderScan: Bool = false) {
         if fromFolderScan, waitingAccessPosition != nil { return }
         if !fromFolderScan {
+            session.supersedePendingInput()
             leaveWaitingAccess()
             if case .root(let id, _)? = accessRequest { presentationRootID = id }
             else { presentationRootID = nil }

@@ -41,6 +41,8 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     }
     public var folderScan: FolderScanCoordinator? { didSet { applyPreferredFolderSort() } }
     let inputNavigationIntent = AccessIntent()
+    /// An explicit image action supersedes a pending single-file probe without relying on loader cleanup generations.
+    public func supersedePendingInput() { inputNavigationIntent.invalidate() }
     public private(set) var mode: ViewerMode = .viewing
     public private(set) var scrollAnchor: ItemID?
     public private(set) var inspectorFocus = InspectorFocus()
@@ -418,7 +420,7 @@ public enum ViewerMode: Sendable { case browsing, viewing }
             // #1065 fix1: only a move that shows another image asks.
             if let departureGate, previewMoves(forward: command == .next),
                !departureGate({ [weak self] in self?.perform(command, from: entry) }) { return }
-            inputNavigationIntent.invalidate()
+            supersedePendingInput()
             if filePreviewSet != nil {
                 moveInputFile(forward: command == .next)
             } else if previewSet != nil {

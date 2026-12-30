@@ -23,6 +23,7 @@ import MadoCore
         session.host = self; session.imageLoader.host = self
     }
     func openInputImage(_ url: URL, accessRequest: AccessRequest?) {
+        session.supersedePendingInput() // This test host models a direct user image action, including Retry.
         opens.append((url, accessRequest)); retry = ViewerRetryIntent(fileURL: url, accessRequest: accessRequest)
         let request = accessRequest ?? (covered.contains(url) ? .root(root, file: url) : .fileGrant(url))
         let leases = leases, pipeline = pipeline
