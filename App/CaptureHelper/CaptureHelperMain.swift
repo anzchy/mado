@@ -89,7 +89,7 @@ import MadoMacUI
                                                                                    display: { await folder.currentDisplay() }))
         hotKeys = CaptureHotKeyCoordinator(preferences: shortcuts, registrar: registrar)
         super.init()
-        termination.willQuit = { [textPresenter] in textPresenter.dismiss() }
+        termination.willQuit = { [weak self] in self?.quitStarted() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -323,6 +323,19 @@ import MadoMacUI
         }
     }
 
+    /// A quit started (#1290): the bar and its panels go at once, also while the quit waits for withdrawals, and no
+    /// Capture, selection or recognition starts from then on.
+    private func quitStarted() {
+        textPresenter.dismiss()
+        thumbnails.dismiss()
+        bar?.hideTooltip()
+        selectionPanels.forEach { $0.orderOut(nil) }
+        selectionPanels.removeAll()
+        statusPanel?.orderOut(nil)
+        collapse?.quitStarted()
+        panel?.orderOut(nil)
+    }
+
     private func stopIfSwitchOff() {
         Task { await lifecycle.switchChanged() }
     }
@@ -461,7 +474,7 @@ import MadoMacUI
 
     /// 截图并识别表格 (#878): Mado checks setup first and, when ready, asks for the region selection.
     private func requestTable() {
-        guard selectionPanels.isEmpty else { return }
+        guard collapse?.acceptsCaptures != false, selectionPanels.isEmpty else { return }
         noteFrontApp()
         sendToMado { await $0.send(.setup, image: nil) }
     }
@@ -511,6 +524,7 @@ import MadoMacUI
     /// Recognise Text Only from Mado's table result or failure: the image of the request Mado names, on this Mac
     /// (#878, #879 fix1 WI-1); a claim for an earlier request than the held image's gets nothing.
     private func recogniseTableRegionText(notification: String) {
+        guard collapse?.acceptsCaptures != false else { return }  // quitting (#1290)
         tableSender.performTextOnly(notification: notification, claims: tableTextOnlyClaim) { [weak self] region in
             guard let self else { return }
             let ticket = textPresenter.ticket(visibleFrame: region.visibleFrame,

@@ -106,8 +106,14 @@ struct CaptureStatusMenu: Equatable {
         if isCollapsed { restore() } else { collapse() }
     }
 
-    /// The helper started to quit (#1290).
-    func quitStarted() {}
+    /// The helper started to quit (#1290), by any path: the bar and its icon go at once, while the quit still waits
+    /// for withdrawals, and no new Capture is admitted. The collapsed state is not saved again.
+    func quitStarted() {
+        quitPending = true
+        item?.remove()
+        item = nil
+        bar.orderOut(nil)
+    }
 
     /// Captures admitted and not yet ended, including a Recognise Table handoff (fix2 F2); Quit waits for them.
     private var admitted = 0
