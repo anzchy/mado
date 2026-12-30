@@ -215,6 +215,14 @@ struct CaptureStatusMenu: Equatable {
         item?.setHidden(false)
     }
 
+    /// The helper's wait for running Captures ran out (#1290 fix2, `CaptureHelperTermination.selfQuitBound`): a Quit
+    /// chosen while they ran goes on now, once; the Captures still running are not waited for.
+    func quitWithoutWaiting() {
+        guard quitAfterCaptures else { return }
+        quitAfterCaptures = false
+        quit()
+    }
+
     /// A Quit chosen while Captures were admitted runs after the last one ends, once; every `whenIdle()` returns then.
     private func captureEnded() {
         admitted -= 1

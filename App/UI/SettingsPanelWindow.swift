@@ -84,8 +84,10 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
     private let terminate: @MainActor (_ force: Bool) -> Void
 
     /// Turning the bar off (#1290 fix2): how long the helper may take to end on its own, finishing the user's admitted
-    /// work, before it is asked to terminate; then before it is force-terminated; then before the stop fails.
-    static let quitBound: Duration = .seconds(2)
+    /// work, before it is asked to terminate; then before it is force-terminated; then before the stop fails. The first
+    /// is the helper's own bound for that work (`CaptureHelperTermination.selfQuitBound`), so a Capture started before
+    /// the switch went off is not cut off, and a helper whose work never ends is still gone after about 36 s.
+    static let quitBound: Duration = .seconds(30)
     static let terminateBound: Duration = .seconds(5)
     static let forceBound: Duration = .seconds(1)
     static let stopPoll: Duration = .milliseconds(100)
@@ -140,7 +142,8 @@ actor AppGroupCaptureBarPreferences: CaptureBarPreferencePort {
     }
 
     func stopCaptureBar() async throws {
-        // The shared-switch notification asks the helper to exit itself; process APIs are a fallback.
+        // The shared-switch notification asks the helper to exit itself, after its admitted work; process APIs are a
+        // fallback once its own bound has passed. Settings keeps the switch disabled until this returns.
         if await gone(within: Self.quitBound) { return }
         terminate(false)
         if await gone(within: Self.terminateBound) { return }

@@ -8,7 +8,9 @@ import MadoApplication
 /// A Capture the user started before the quit is finished, not cut off (#1290 fix1). `work` returns once the admitted
 /// Captures, their handoffs and thumbnail saves have ended (the collapse controller's admission count, `attach`). A quit
 /// the helper starts waits for that work, then for pending cloud text withdrawals (#1252) at most `withdrawalBound`
-/// seconds. A quit from outside (log out, the system's Quit, Mado's fallback terminate) waits for both together, at most
+/// seconds. Work that never ends does not hold it for ever (#1290 fix2): from the first quit start, the wait for work
+/// lasts at most `selfQuitBound`; then a Quit chosen from the menus goes on as if the Captures had ended. Mado's process
+/// port waits as long before it asks the helper to terminate (`WorkspaceCaptureBarProcess.quitBound`). A quit from outside (log out, the system's Quit, Mado's fallback terminate) waits for both together, at most
 /// `withdrawalBound` seconds from when it arrived. From the first quit on, `isQuitting` is true: it is the one check
 /// everything that shows, writes or starts something asks.
 ///
@@ -24,7 +26,8 @@ import MadoApplication
 
     /// The longest a quit waits for pending withdrawals (#1252), and a quit from outside for work and withdrawals.
     nonisolated static let withdrawalBound: TimeInterval = 2
-    /// The longest a quit the helper starts itself waits for the user's admitted work (#1290 fix2).
+    /// The longest a quit the helper starts itself waits for the user's admitted work (#1290 fix2), counted from the
+    /// first quit start. Mado's process port uses the same bound before it asks the helper to terminate.
     nonisolated static let selfQuitBound: TimeInterval = 30
     /// The real clock.
     nonisolated static let wallClock: After = { seconds, body in
@@ -42,6 +45,11 @@ import MadoApplication
     /// Returns once the user's admitted work has ended: Captures, their handoffs and thumbnail saves (#1290 fix1). The
     /// helper sets it to the collapse controller's admission count.
     var work: Work = {}
+    /// Told when `selfQuitBound` has passed while a Quit chosen from the menus still waits for its Captures: it goes on
+    /// (#1290 fix2). The helper sets it to the collapse controller's (`attach`).
+    var workBoundPassed: @MainActor () -> Void = {}
+    /// Opened once `selfQuitBound` has passed since the first quit start.
+    private let workDeadline = Deadline()
     private var state = State.running
     /// A quit from outside was answered "later" and waits for its reply.
     private var replyOwed = false
@@ -69,6 +77,7 @@ import MadoApplication
     /// The collapse controller's admissions are the work every quit waits for (#1290 fix1).
     func attach(_ collapse: CaptureBarCollapseController) {
         work = { [weak collapse] in await collapse?.whenIdle() }
+        workBoundPassed = { [weak collapse] in collapse?.quitWithoutWaiting() }
     }
 
     /// A quit has started without ending the process yet (the menu's Quit while Captures run): what `willQuit` does
@@ -76,19 +85,32 @@ import MadoApplication
     func begin() {
         guard state == .running else { return }
         state = .started
+        let deadline = workDeadline
+        after(Self.selfQuitBound) { [self] in
+            deadline.open()
+            Self.onMainRunLoop { self.workBoundReached() }
+        }
         willQuit()
     }
 
+    /// The menus' Quit still waits for its Captures (no `quit()` yet): it goes on now. Later quits find the deadline open.
+    private func workBoundReached() {
+        guard state == .started else { return }
+        workBoundPassed()
+    }
+
     /// A quit the helper starts itself. A second one, while the first waits, changes nothing. The user's work is waited
-    /// for to its end, as the menu's Quit always did; then the withdrawals, bounded.
+    /// for to its end, as the menu's Quit always did, but no longer than `selfQuitBound` from the first quit start;
+    /// then the withdrawals, bounded.
     func quit() {
         guard state == .running || state == .started else { return }
         begin()
         state = .waiting
         let work = work
         let drain = drain
+        let deadline = workDeadline
         Task.detached { [self] in
-            await work()
+            await Self.until({ deadline.whenOpen($0) }) { await work() }
             await drain()
             Self.onMainRunLoop { self.finish() }
         }
@@ -136,10 +158,39 @@ import MadoApplication
     /// Returns when `body` does or after `seconds`, whichever comes first; `body` is not cancelled.
     nonisolated private static func within(_ seconds: TimeInterval, after: After,
                                            _ body: @escaping @Sendable () async -> Void) async {
+        await until({ after(seconds, $0) }, body)
+    }
+
+    /// Returns when `body` does or when `opened` calls the block it is given, whichever comes first; `body` is not
+    /// cancelled.
+    nonisolated private static func until(_ opened: (@escaping @Sendable () -> Void) -> Void,
+                                          _ body: @escaping @Sendable () async -> Void) async {
         await withCheckedContinuation { continuation in
             let gate = OnceGate(continuation)
             Task.detached { await body(); gate.open() }
-            after(seconds) { gate.open() }
+            opened { gate.open() }
+        }
+    }
+
+    /// Opens once; blocks given before run then, blocks given after run at once.
+    private final class Deadline: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isOpen = false
+        private var blocks: [@Sendable () -> Void] = []
+        func whenOpen(_ block: @escaping @Sendable () -> Void) {
+            let now = lock.withLock { () -> Bool in
+                if !isOpen { blocks.append(block) }
+                return isOpen
+            }
+            if now { block() }
+        }
+        func open() {
+            let waiting = lock.withLock { () -> [@Sendable () -> Void] in
+                isOpen = true
+                defer { blocks = [] }
+                return blocks
+            }
+            waiting.forEach { $0() }
         }
     }
 
