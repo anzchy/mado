@@ -19,15 +19,24 @@ import MadoApplication
 @MainActor final class CaptureHelperTermination {
     typealias Drain = @Sendable () async -> Void
     typealias Work = @MainActor @Sendable () async -> Void
+    /// Runs the block once, after the given seconds, on any thread: the helper's clock (#1290 fix2), injected in tests.
+    typealias After = @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
 
     /// The longest a quit waits for pending withdrawals (#1252), and a quit from outside for work and withdrawals.
     nonisolated static let withdrawalBound: TimeInterval = 2
+    /// The longest a quit the helper starts itself waits for the user's admitted work (#1290 fix2).
+    nonisolated static let selfQuitBound: TimeInterval = 30
+    /// The real clock.
+    nonisolated static let wallClock: After = { seconds, body in
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds, execute: body)
+    }
 
     /// running → started (`begin`: the UI is gone, nothing new starts) → waiting (the process will end) → drained.
     private enum State { case running, started, waiting, drained }
 
     private let app: NSApplication
     private let drain: Drain
+    private let after: After
     /// Told once, when the first quit starts: the bar and its panels go and no new Capture starts.
     var willQuit: @MainActor () -> Void = {}
     /// Returns once the user's admitted work has ended: Captures, their handoffs and thumbnail saves (#1290 fix1). The
@@ -43,17 +52,18 @@ import MadoApplication
     var isQuitting: Bool { state != .running }
 
     /// `drain` waits for the withdrawals, bounded on its own.
-    init(app: NSApplication, drain: @escaping Drain) {
+    init(app: NSApplication, drain: @escaping Drain, after: @escaping After = wallClock) {
         self.app = app
         self.drain = drain
+        self.after = after
     }
 
     /// The helper's drain: the withdrawal queue (the shared one in the helper), bounded.
-    static func live(app: NSApplication = .shared,
-                     queue: CaptureTextWithdrawalQueue = .shared) -> CaptureHelperTermination {
+    static func live(app: NSApplication = .shared, queue: CaptureTextWithdrawalQueue = .shared,
+                     after: @escaping After = wallClock) -> CaptureHelperTermination {
         CaptureHelperTermination(app: app, drain: {
             await CaptureTextQuitDrain.wait(atMost: withdrawalBound, queue: queue)
-        })
+        }, after: after)
     }
 
     /// The collapse controller's admissions are the work every quit waits for (#1290 fix1).
@@ -100,8 +110,9 @@ import MadoApplication
         outsideWaits = true
         let work = work
         let drain = drain
+        let after = after
         Task.detached { [self] in
-            await Self.within(Self.withdrawalBound) {
+            await Self.within(Self.withdrawalBound, after: after) {
                 async let withdrawn: Void = drain()
                 await work()
                 await withdrawn
@@ -123,11 +134,12 @@ import MadoApplication
     }
 
     /// Returns when `body` does or after `seconds`, whichever comes first; `body` is not cancelled.
-    nonisolated private static func within(_ seconds: TimeInterval, _ body: @escaping @Sendable () async -> Void) async {
+    nonisolated private static func within(_ seconds: TimeInterval, after: After,
+                                           _ body: @escaping @Sendable () async -> Void) async {
         await withCheckedContinuation { continuation in
             let gate = OnceGate(continuation)
             Task.detached { await body(); gate.open() }
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds) { gate.open() }
+            after(seconds) { gate.open() }
         }
     }
 

@@ -13,6 +13,9 @@ struct NewFileWriting: Sendable {
     /// Gives `from` the name `to` in one step, never replacing a file: an existing `to` throws
     /// `CaptureFileError.alreadyExists`; a volume without that kind of rename throws something else.
     var move: @Sendable (URL, URL) throws -> Void
+    /// Gives the file at `from` the further name `to` in one step, never replacing a file (#1290 fix2): an existing `to`
+    /// throws `CaptureFileError.alreadyExists`; a volume without hard links throws something else.
+    var link: @Sendable (URL, URL) throws -> Void = Self.systemLink
 
     static let system = NewFileWriting(write: { data, url in
         do {
@@ -26,6 +29,10 @@ struct NewFileWriting: Sendable {
         if code == EEXIST { throw CaptureFileError.alreadyExists }
         throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
     })
+
+    static let systemLink: @Sendable (URL, URL) throws -> Void = { _, _ in
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTSUP))
+    }
 
     /// Creates `url` with `data`, or throws and leaves no file of its own behind.
     func create(_ data: Data, at url: URL) throws {
