@@ -79,7 +79,7 @@ private final class Issue1290Fix1Log: @unchecked Sendable {
     #expect(try issue1290Fix1Names(folder) == [issue1290Fix1Name])
 }
 
-// A volume without an exclusive rename (some network or FAT volumes) saves as before: straight to the final name.
+// A volume without an exclusive rename (some network or FAT volumes) saves as before (fix2: by a hard link here).
 @Test(.timeLimit(.minutes(2))) func issue1290Fix1AVolumeWithoutExclusiveRenameSavesAsBefore() async throws {
     let folder = try issue1290Fix1Folder()
     defer { try? FileManager.default.removeItem(at: folder) }
