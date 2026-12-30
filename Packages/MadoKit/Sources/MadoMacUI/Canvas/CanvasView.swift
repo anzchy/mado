@@ -148,6 +148,8 @@ open class CanvasView: NSView {
         guard cropOverlayIsCurrent, let rect = session.pendingCrop else { return nil }
         return ViewerCropOverlay.projected(rect, frame: backdropFrame, existing: session.editRecipe.crop)
     }
+    public var internalCropPixelSize: CGSize? { fatalError("Stub-For: i1050-crop1-WI-box") }
+    public var internalCropCanAccept: Bool { fatalError("Stub-For: i1050-crop1-WI-box") }
     public func cancelInternalCrop() throws { retireCropOverlay() }
     @discardableResult public func confirmInternalCrop(undoManager: UndoManager?) throws -> Bool {
         guard cropOverlayIsCurrent else { return false }
