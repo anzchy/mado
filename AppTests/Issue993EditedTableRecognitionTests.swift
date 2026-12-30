@@ -864,6 +864,9 @@ func issue993Fix1CropOnlyModeRoundTripRetiresPendingRun(_ stage: String) async t
     await rig.adapter.runTask?.value
     #expect(await rig.transport.count == 1)
     #expect(rig.adapter.panel != nil)
+    let finishedPanel = try #require(rig.adapter.panel)
+    roundTripAnnotate993Fix1(rig)
+    #expect(rig.adapter.panel === finishedPanel, "a completed result remains with its own image")
 }
 
 @MainActor @Test(.timeLimit(.minutes(3)))
@@ -945,6 +948,12 @@ func issue993Fix1PanAndBackingCallbackKeepHeldEditedRun(_ stage: String) async t
     let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
     let sent = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
     #expect(sent.width == 6 && sent.height == 5)
+    #expect(try recipeTableColourRows(sent) == Array(repeating: "AAAAAA", count: 5))
     #expect(await rig.transport.count == 1)
     #expect(rig.adapter.panel != nil)
+    if case .result(let result) = rig.adapter.flow?.state {
+        #expect(result.table.rows == [["A", "B"], ["1", "2"]])
+    } else {
+        Issue.record("viewport changes lost the recognised table result")
+    }
 }
