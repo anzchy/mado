@@ -112,7 +112,8 @@ enum ViewerCropOverlay {
             CGRect(x: image.minX, y: selection.maxY, width: image.width, height: max(0, image.maxY - selection.maxY)),
             CGRect(x: image.minX, y: selection.minY, width: max(0, selection.minX - image.minX), height: selection.height),
             CGRect(x: selection.maxX, y: selection.minY, width: max(0, image.maxX - selection.maxX), height: selection.height),
-        ] where !region.isEmpty {
+        ] {
+            guard !region.isEmpty else { continue }
             NSBezierPath(rect: region.intersection(image)).fill()
         }
         NSColor.black.withAlphaComponent(outsideLineAlpha).setStroke()
