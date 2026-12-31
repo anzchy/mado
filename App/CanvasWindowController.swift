@@ -2577,6 +2577,12 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
             stateHost.setAccessibilityHidden(true)
         }
         if inspectorVisible { syncInspector() }
+        refreshChromeForImage()
+    }
+    /// The file label, its position and the tools follow the loader's file once per open and once per image shown or
+    /// failed, from the loader's own callbacks as well as the next window update (#1297).
+    private func refreshChromeForImage() {
+        guard chromeOverlay != nil else { return }
         if chromeGeneration != generation || chromeHasImage != canvas.hasImage {
             let opened = chromeGeneration != generation
             chromeGeneration = generation; chromeHasImage = canvas.hasImage
@@ -2630,12 +2636,14 @@ extension CanvasWindowController: ViewerImageHost {
         WindowImageTitle.apply(to: window, imageURL: nil)
         canvas.beginOpening()
         stateHost.refresh()
+        refreshChromeForImage()
     }
     func installImage(_ image: DecodedImage, fileURL: URL) {
         guard waitingAccessPosition == nil else { return }
         canvas.install(image)
         WindowImageTitle.apply(to: window, imageURL: fileURL)
         stateHost.refresh()
+        refreshChromeForImage()
         if standaloneRecheckAfterOpen {
             standaloneRecheckAfterOpen = false
             reconcileStandaloneImage()
@@ -2646,6 +2654,7 @@ extension CanvasWindowController: ViewerImageHost {
         WindowImageTitle.apply(to: window, imageURL: nil)
         let cancelled = session.dismissCancelledImageFailure(error)
         stateHost.refresh()
+        refreshChromeForImage()
         if standaloneRecheckAfterOpen {
             standaloneRecheckAfterOpen = false
             reconcileStandaloneImage()
