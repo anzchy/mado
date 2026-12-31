@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import Testing
 import MadoCore
 @testable import MadoApplication
@@ -174,4 +175,142 @@ func issue1050BoxWindowKeysStayWithDraft() async throws {
     }
     try press(53, "\u{1b}")
     #expect(!controller.session.hasCropDraft)
+}
+
+// MARK: - #1050 fix2 F1: the automatic text recognition on the canvas holds while a Crop draft is open.
+
+private actor CropBoxSelectCalls {
+    private(set) var sizes: [CGSize] = []
+    func record(_ data: Data) {
+        let source = CGImageSourceCreateWithData(data as CFData, nil)
+        let image = source.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+        sizes.append(CGSize(width: image?.width ?? 0, height: image?.height ?? 0))
+    }
+}
+
+private func cropBoxSelectResult() -> TextRecognitionResult {
+    let line = TextRecognitionLine(text: "Hello", box: CGRect(x: 0.1, y: 0.4, width: 0.8, height: 0.3))
+    return TextRecognitionResult(text: "Hello", characterCount: 5, engine: .onDevice, isEmpty: false, lines: [line])
+}
+
+@MainActor private func cropBoxSelectOverlays(_ controller: CanvasWindowController) -> [ImageTextSelectionOverlay] {
+    controller.canvas.subviews.compactMap { $0 as? ImageTextSelectionOverlay }
+}
+
+@MainActor private func cropBoxWait(_ what: String, _ condition: () async -> Bool) async throws {
+    for _ in 0..<1000 {
+        if await condition() { return }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    Issue.record("timed out waiting for \(what)")
+}
+
+@Test(.timeLimit(.minutes(3))) @MainActor
+func issue1050BoxOpeningHoldsRunningAutomaticTextPassAndCancelRestartsIt() async throws {
+    let controller = try await cropBoxTextController()
+    defer { controller.window?.close() }
+    let adapter = controller.selectTextAdapter
+    adapter.cancel()
+    let gate = CropBoxTextGate(), calls = CropBoxSelectCalls()
+    adapter.recognise = { data, intent in
+        #expect(intent == .selectOnImage)
+        await calls.record(data)
+        if await calls.sizes.count == 1 { await gate.wait() }
+        return cropBoxSelectResult()
+    }
+    adapter.backdropChanged(controller.canvas.backdropFrame)
+    await gate.untilEntered()
+    let held = try #require(adapter.recognitionTask)
+    #expect(try controller.canvas.beginInternalCrop())
+    await gate.release()
+    await held.value
+    #expect(adapter.selection.lines.isEmpty, "a result that returns during the draft is not installed")
+    #expect(!adapter.hasSelection)
+    #expect(cropBoxSelectOverlays(controller).allSatisfy { $0.selection?.lines.isEmpty != false })
+    // A backdrop published during the draft (zoom, pan, appearance) schedules nothing.
+    adapter.backdropChanged(controller.canvas.backdropFrame)
+    #expect(adapter.recognitionTask == nil)
+    #expect(await calls.sizes.count == 1)
+
+    try controller.canvas.cancelInternalCrop()
+    try await cropBoxWait("recognition after Cancel") { await calls.sizes.count == 2 }
+    try await cropBoxWait("lines after Cancel") { !adapter.selection.lines.isEmpty }
+    #expect(await calls.sizes == [CGSize(width: 8, height: 6), CGSize(width: 8, height: 6)])
+}
+
+@Test(.timeLimit(.minutes(3))) @MainActor
+func issue1050BoxOpeningCancelsScheduledAutomaticTextPass() async throws {
+    let controller = try await cropBoxTextController()
+    defer { controller.window?.close() }
+    let adapter = controller.selectTextAdapter
+    adapter.cancel()
+    let calls = CropBoxSelectCalls()
+    adapter.recognise = { data, _ in
+        await calls.record(data)
+        return cropBoxSelectResult()
+    }
+    adapter.backdropChanged(controller.canvas.backdropFrame)
+    let scheduled = try #require(adapter.recognitionTask)
+    #expect(try controller.canvas.beginInternalCrop())
+    await scheduled.value
+    #expect(await calls.sizes.isEmpty, "a pass scheduled before the draft never starts during it")
+    #expect(adapter.selection.lines.isEmpty && adapter.recognitionTask == nil)
+    #expect(controller.session.hasCropDraft)
+}
+
+@Test(.timeLimit(.minutes(3))) @MainActor
+func issue1050BoxOpeningClearsTextSelectionAndCopyDoesNothing() async throws {
+    let controller = try await cropBoxTextController()
+    defer { controller.window?.close() }
+    let adapter = controller.selectTextAdapter
+    adapter.cancel()
+    adapter.recognise = { _, _ in cropBoxSelectResult() }
+    let board = NSPasteboard(name: .init("mado.issue1050.crop-copy.\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    adapter.pasteboard = board
+    board.clearContents(); board.setString("sentinel", forType: .string)
+    adapter.selection.geometry = ImageTextGeometry(transform: controller.canvas.backdropFrame.transform,
+                                                   imageSize: controller.canvas.backdropFrame.sourceSize)
+    adapter.selection.lines = cropBoxSelectResult().lines
+    let box = adapter.selection.geometry.viewRect(CGRect(x: 0.1, y: 0.4, width: 0.8, height: 0.3))
+    #expect(adapter.selection.begin(at: CGPoint(x: box.minX + 0.5, y: box.midY)))
+    adapter.selection.drag(to: CGPoint(x: box.maxX - 0.5, y: box.midY))
+    #expect(adapter.hasSelection)
+    let item = NSMenuItem(title: "Copy", action: #selector(CanvasInputBridge.copy(_:)), keyEquivalent: "c")
+    #expect(controller.canvas.validateMenuItem(item))
+
+    #expect(try controller.canvas.beginInternalCrop())
+    #expect(!adapter.hasSelection, "the draft holds the selection at once, before any observer runs")
+    #expect(!controller.canvas.validateMenuItem(item))
+    #expect(NSApp.sendAction(#selector(NSText.copy(_:)), to: controller.canvas, from: item))
+    controller.canvas.onCopyAction?()
+    #expect(board.string(forType: .string) == "sentinel")
+    try await cropBoxWait("selection cleared") { adapter.selection.lines.isEmpty }
+    #expect(adapter.selection.selectedText == nil)
+    #expect(adapter.recognitionTask == nil)
+}
+
+@Test(.timeLimit(.minutes(3))) @MainActor
+func issue1050BoxAcceptRestartsAutomaticTextPassOnAcceptedRecipe() async throws {
+    let controller = try await cropBoxTextController()
+    defer { controller.window?.close() }
+    let adapter = controller.selectTextAdapter
+    adapter.cancel()
+    let calls = CropBoxSelectCalls()
+    adapter.recognise = { data, _ in
+        await calls.record(data)
+        return cropBoxSelectResult()
+    }
+    let canvas = controller.canvas
+    #expect(try canvas.beginInternalCrop())
+    let t = canvas.backdropFrame.transform
+    #expect(try canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 1, y: 1)),
+                                          to: t.imageToView(CGPoint(x: 5, y: 5))))
+    #expect(adapter.recognitionTask == nil)
+    #expect(try canvas.confirmInternalCrop(undoManager: controller.window?.undoManager))
+    await canvas.waitForRecipeRenders()
+    try await cropBoxWait("recognition after Accept") { await calls.sizes.count >= 1 }
+    try await cropBoxWait("lines after Accept") { !adapter.selection.lines.isEmpty }
+    #expect(await calls.sizes.allSatisfy { $0 == CGSize(width: 4, height: 4) },
+            "only the accepted 4×4 output is read, never the frame shown before it")
 }
