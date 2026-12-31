@@ -18,6 +18,8 @@ import MadoMacUI
     let selection = ImageTextSelection()
     private var overlay: ImageTextSelectionOverlay?
     private var task: Task<Void, Never>?
+    /// The scheduled or running automatic pass, for tests that must wait on it (#1050).
+    var recognitionTask: Task<Void, Never>? { task }
     private var recognitionStarted = false
     private var activeGeneration: UUID?
     private var activeItem: ItemID?
