@@ -119,6 +119,12 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     /// #1222 fix1b (tests only; nil in production): awaited inside an input open's probe, after the open noted the
     /// navigation and the load it started from, so a test can browse while the probe is still out.
     var inputProbeHold: (@Sendable (URL) async -> Void)?
+    /// #1239 fix1 (tests only; nil in production): called once an input open's work has ended, whatever it decided, so a
+    /// test can check that a late probe opened nothing without waiting a fixed time.
+    var inputOpenFinished: (@MainActor ([URL]) -> Void)?
+    /// #1239 fix3 (tests only; nil in production): awaited by a folder entry's task just before its scan begins, so a
+    /// test can open an image while the entry is about to read.
+    var folderScanBeginHold: (@MainActor () async -> Void)?
     /// #600: tests watch each folder-open task start, scan, finish or get rejected. Nil in production; never logged.
     var folderOpenLifecycleObserver: (@MainActor (FolderOpenLifecycleEvent) -> Void)?
     private var folderOpenTaskCount = 0
@@ -309,6 +315,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         stateHost.onRetry = { [weak self] in
             self?.retryIntent?.reopen { url, request in
                 guard let self else { return }
+                self.session.supersedePendingInput()
                 let retainsFolder = self.session.folderScan?.preservesPresentationAuthorityForRetry(url, accessRequest: request) == true
                 self.open(url, accessRequest: request, fromFolderScan: self.retryFromFolderScan || retainsFolder)
             }
@@ -1063,7 +1070,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
                 if let window { GridWindowIdentity.showFolder(folder, in: window) }
                 if !fallback, position.wasViewing, let currentID {
                     session.focus(currentID)
-                    _ = route(.enter, from: .key)
+                    // Restoring the place this window lost is automatic; an open the user chose meanwhile stays (#1239).
+                    session.presentAutomatically { _ = route(.enter, from: .key) }
                 } else { _ = window?.makeFirstResponder(gridView.collectionView) }
                 if announce { postAccessAnnouncement(String(localized: "Folder Access Restored")) }
             } catch {
@@ -1077,7 +1085,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
                     // again, so show its grid rather than page 26.
                     let announce = monitor.claimAnnouncement(for: rootID, recovered: true)
                     leaveWaitingAccess(endedRoot: rootID)
-                    openFolder(root, rootID: rootID)
+                    session.presentAutomatically { openFolder(root, rootID: rootID) }
                     if announce { postAccessAnnouncement(String(localized: "Folder Access Restored")) }
                     return
                 }
@@ -1132,6 +1140,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     func open(_ url: URL, accessRequest: AccessRequest? = nil, fromFolderScan: Bool = false) {
         if fromFolderScan, waitingAccessPosition != nil { return }
         if !fromFolderScan {
+            session.supersedePendingInput()
             leaveWaitingAccess()
             if case .root(let id, _)? = accessRequest { presentationRootID = id }
             else { presentationRootID = nil }
@@ -1669,6 +1678,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func openFolder(_ folder: URL, rootID: AccessRootID, currentItemID: ItemID? = nil) {
+        // #1239: every folder entry retires a pending single-file open, also one made while another entry reads.
+        session.supersedePendingInput()
         standaloneReadProbe?.cancel(); standaloneReadProbe = nil
         standaloneReadInput = nil
         standaloneWake = nil
@@ -1727,6 +1738,10 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
                 try operation.check()
                 await self.captureRecoveryPosition(folder, rootID: rootID, services: services, context: context, operation: operation)
                 try operation.check()
+                if let hold = self.folderScanBeginHold {
+                    await hold()
+                    try operation.check()
+                }
                 scanStarted = true
                 lifecycle(.scanBegan, nil)
                 try await folderScanner(services).begin(folder: folder, rootID: rootID, canPresent: {
@@ -1749,7 +1764,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         // Before begin there is no scan to finish the Reading State. Restore exactly as Cancel Reading
         // does before offering recovery, while preserving any terminal Lost Access presentation.
         let preScanFailure = !scanStarted
-        if preScanFailure, waitingAccessPosition == nil { cancelFolderEntry() }
+        // The failure is no choice: the restore keeps an open the user chose while the entry read (#1239).
+        if preScanFailure, waitingAccessPosition == nil { session.presentAutomatically { cancelFolderEntry() } }
         if error as? FileAccessError == .corruptStore { showAccessError(error) }
         // A started scan owns its read-failure presentation. Session state may already belong to a Retry,
         // so grant recovery belongs only to failures before the scan started (#597).
@@ -2153,6 +2169,9 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
               let folder = gridFolderURL else { return }
         imageContextActionGeneration = UUID()
         let generation = imageContextActionGeneration
+        // #1239: Quick Look is the user's choice of another image when it is chosen, before the access step below;
+        // a newer choice made during that step wins. The other actions choose no image.
+        let choice = action == .quickLook ? session.supersedePendingInput() : nil
         imageContextActionTask?.cancel()
         imageContextActionTask = Task { [weak self] in
             guard let self else { return }
@@ -2169,7 +2188,8 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
                         guard !entries.isEmpty else { return }
                         switch action {
                         case .quickLook:
-                            guard self.session.mode == .browsing, !self.gridView.isHidden else { return }
+                            guard choice?.isCurrent == true, self.session.mode == .browsing, !self.gridView.isHidden
+                            else { return }
                             self.prepareGridPreview()
                             // The clicked item must survive the disk check above. A single
                             // target still previews the captured folder range; a multi-selection
@@ -2366,6 +2386,7 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
     }
     private func cancelFolderEntry() {
         setReadingFolderOwner(nil)
+        session.supersedePendingInput() // #1239: Cancel Reading is the user's newest choice.
         // Cancel Reading during a Retry from 「读取失败」 returns to it. The entry keeps its access authority and
         // restore point for the Retry that completes it (#238).
         if session.folderScan?.isRetryingFailedRead == true {
@@ -2731,6 +2752,7 @@ extension CanvasWindowController: ViewerInputHost {
            urls[0].standardizedFileURL == session.imageLoader.fileURL?.standardizedFileURL { return }
         guard editAllowsImageChange(retry: { [weak self] in self?.openInput(urls, annotate: annotate) }) else { return }
         if let annotate { requestAnnotateOnShow(annotate) }
+        session.supersedePendingInput() // #1239: an input is the user's newest choice; a late menu Quick Look yields.
         let operation = inputIntent.begin()
         Task { [weak self] in
             guard let self else { return }
@@ -2753,6 +2775,7 @@ extension CanvasWindowController: ViewerInputHost {
                 await session.openInput(input, operation: operation, admission: admission, host: self)
                 if operation.isCurrent { annotateOnShowInputEnded() }
             } catch { if operation.isCurrent { showAccessError(error); annotateOnShowInputEnded() } }
+            inputOpenFinished?(urls)
         }
     }
     private func endInput() { inputIntent.invalidate(); session.endFilePreviewSet() }
@@ -2979,7 +3002,10 @@ extension CanvasWindowController: FolderScanHost {
             }
             return
         }
-        if folderEntryRestore == nil { folderEntryRestore = makeFolderEntryRestore() }
+        // #1239: a scan starting is no choice, also for the user's entry (whose restore point the folder's own snapshot
+        // may have cleared before the scan began): recording it again keeps an open the user chose meanwhile. The
+        // entry retired older work when it was chosen (`openFolder`).
+        if folderEntryRestore == nil { session.presentAutomatically { folderEntryRestore = makeFolderEntryRestore() } }
         showReadingState()
     }
     func folderScanDidEnd() {

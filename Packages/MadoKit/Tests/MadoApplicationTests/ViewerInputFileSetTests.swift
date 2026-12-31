@@ -22,7 +22,12 @@ import MadoCore
         self.pipeline = pipeline
         session.host = self; session.imageLoader.host = self
     }
-    func openInputImage(_ url: URL, accessRequest: AccessRequest?) {
+    /// The window's input and Retry opens are `open(_:accessRequest:fromFolderScan: false)`.
+    func openInputImage(_ url: URL, accessRequest: AccessRequest?) { open(url, accessRequest: accessRequest, fromFolderScan: false) }
+    /// Models CanvasWindowController.open (#1239): only an open that is not the folder scan's own supersedes a pending
+    /// single-file probe; the folder scan's reopen of its current image does not.
+    func open(_ url: URL, accessRequest: AccessRequest?, fromFolderScan: Bool) {
+        if !fromFolderScan { session.supersedePendingInput() }
         opens.append((url, accessRequest)); retry = ViewerRetryIntent(fileURL: url, accessRequest: accessRequest)
         let request = accessRequest ?? (covered.contains(url) ? .root(root, file: url) : .fileGrant(url))
         let leases = leases, pipeline = pipeline

@@ -41,6 +41,21 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     }
     public var folderScan: FolderScanCoordinator? { didSet { applyPreferredFolderSort() } }
     let inputNavigationIntent = AccessIntent()
+    @ObservationIgnored private var automaticPresentation = 0
+    /// #1239: the user's choice of another image or folder (an open, a page, a grid item, a return, a folder entry)
+    /// retires a pending single-file probe; loader clean-up generations and automatic work do not. Returns the choice's
+    /// token: a choice that resumes after an await (a menu's Quick Look) shows only while it is still current.
+    @discardableResult public func supersedePendingInput() -> AccessOperation {
+        if automaticPresentation == 0 { inputNavigationIntent.invalidate() }
+        return inputNavigationIntent.current
+    }
+    /// Runs automatic work (access recovery restoring its grid or preview) that presents through the user's routes,
+    /// without retiring an open the user chose while it ran.
+    public func presentAutomatically(_ body: () -> Void) {
+        automaticPresentation += 1
+        defer { automaticPresentation -= 1 }
+        body()
+    }
     public private(set) var mode: ViewerMode = .viewing
     public private(set) var scrollAnchor: ItemID?
     public private(set) var inspectorFocus = InspectorFocus()
@@ -334,12 +349,15 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     public func returnToSource() {
         if let departureGate, !departureGate({ [weak self] in self?.returnToSource() }) { return }
         if filePreviewSet == nil, let origin = previewSet?.origin {
+            supersedePendingInput()
             selection = origin.selection
             scrollAnchor = origin.scrollAnchor
             previewSet = nil
             mode = .browsing
             host?.returnToGrid()
         } else if canReturnSingleImage {
+            // The window looks up the folder before it opens it; the return wins from the moment it is chosen.
+            supersedePendingInput()
             (host as? any ViewerSingleImageReturnHost)?.returnSingleImageToFolder()
         }
     }
@@ -408,6 +426,7 @@ public enum ViewerMode: Sendable { case browsing, viewing }
                 returnToSource()
             }
         } else if command == .preview || command == .enter {
+            supersedePendingInput()
             previewSet = PreviewSet(items: orderedItemIDs, sourceVersion: sourceVersion,
                 origin: PreviewOrigin(selection: selection, scrollAnchor: scrollAnchor))
             mode = .viewing
@@ -418,7 +437,7 @@ public enum ViewerMode: Sendable { case browsing, viewing }
             // #1065 fix1: only a move that shows another image asks.
             if let departureGate, previewMoves(forward: command == .next),
                !departureGate({ [weak self] in self?.perform(command, from: entry) }) { return }
-            inputNavigationIntent.invalidate()
+            supersedePendingInput()
             if filePreviewSet != nil {
                 moveInputFile(forward: command == .next)
             } else if previewSet != nil {

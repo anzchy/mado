@@ -75,9 +75,9 @@ extension ViewerSession {
         } else if case .single(let url) = input {
             logInputExclusions(classification.excludedCount)
             let navigation = inputNavigationIntent.current
-            let generation = imageLoader.generation
             let result = await admission.probe(url, operation: operation)
-            guard operation.isCurrent, navigation.isCurrent, imageLoader.generation == generation else { return }
+            // The loader may advance during an older failure's cleanup; only a newer input or navigation retires this open.
+            guard operation.isCurrent, navigation.isCurrent else { return }
             if case .open(let request) = result { endFilePreviewSet(); host.openInputImage(url, accessRequest: request) }
             else if result == .unsupported { host.showInputNotice(.unsupported(url.lastPathComponent)) }
         } else if case .folder(let folder) = input { host.promptForInputFolder(folder) }
