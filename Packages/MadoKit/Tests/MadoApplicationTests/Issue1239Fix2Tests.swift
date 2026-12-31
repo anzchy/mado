@@ -98,9 +98,6 @@ func issue1239Fix2CancelledLoadKeepsPendingProbe() async {
 @MainActor @Test(.timeLimit(.minutes(2)))
 func issue1239Fix2ChoiceTokenFollowsNewestChoice() {
     let session = ViewerSession()
-    #expect(!session.isPresentingAutomatically)
-    session.presentAutomatically { #expect(session.isPresentingAutomatically, "inside the scope") }
-    #expect(!session.isPresentingAutomatically, "after the scope")
     let choice = session.supersedePendingInput()
     #expect(choice.isCurrent, "a choice is current until a newer one")
     session.presentAutomatically { session.supersedePendingInput() }

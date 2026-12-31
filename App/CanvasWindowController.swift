@@ -176,9 +176,6 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     private var gridFolderURL: URL?
     private var gridPreviewScrollOffset: NSPoint?
     private var folderEntryRestore: ((FolderEntryRestoreTarget) -> Void)?
-    /// #1239: whether the latest folder entry is automatic (access recovery's fallback); its scan starting later
-    /// records the restore point under the same origin.
-    private var folderEntryIsAutomatic = false
     private var pendingGridCurrentItemID: ItemID?
     let session: ViewerSession
     let inspector: InspectorModel
@@ -1683,7 +1680,6 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     private func openFolder(_ folder: URL, rootID: AccessRootID, currentItemID: ItemID? = nil) {
         // #1239: every folder entry retires a pending single-file open, also one made while another entry reads.
         session.supersedePendingInput()
-        folderEntryIsAutomatic = session.isPresentingAutomatically
         standaloneReadProbe?.cancel(); standaloneReadProbe = nil
         standaloneReadInput = nil
         standaloneWake = nil
@@ -3006,10 +3002,10 @@ extension CanvasWindowController: FolderScanHost {
             }
             return
         }
-        if folderEntryRestore == nil {
-            if folderEntryIsAutomatic { session.presentAutomatically { folderEntryRestore = makeFolderEntryRestore() } }
-            else { folderEntryRestore = makeFolderEntryRestore() }
-        }
+        // #1239: a scan starting is no choice, also for the user's entry (whose restore point the folder's own snapshot
+        // may have cleared before the scan began): recording it again keeps an open the user chose meanwhile. The
+        // entry retired older work when it was chosen (`openFolder`).
+        if folderEntryRestore == nil { session.presentAutomatically { folderEntryRestore = makeFolderEntryRestore() } }
         showReadingState()
     }
     func folderScanDidEnd() {

@@ -51,8 +51,6 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     }
     /// Runs automatic work (access recovery restoring its grid or preview) that presents through the user's routes,
     /// without retiring an open the user chose while it ran.
-    /// Whether automatic work is presenting now; a window carries it to the asynchronous end of what it starts.
-    public var isPresentingAutomatically: Bool { automaticPresentation > 0 }
     public func presentAutomatically(_ body: () -> Void) {
         automaticPresentation += 1
         defer { automaticPresentation -= 1 }
