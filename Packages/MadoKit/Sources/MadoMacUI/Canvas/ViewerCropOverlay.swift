@@ -47,11 +47,26 @@ enum ViewerCropOverlay {
         return CGPoint(x: x, y: y)
     }
 
+    /// A handle's target reaches half the hit size outward, and inward at most that and less than a quarter of the
+    /// box's displayed side, so the inner half of any box always moves it (#1050 M1).
     static func hit(at point: CGPoint, selection: CGRect, image: CGRect) -> Drag? {
+        let reach = handleHitSize / 2
+        func within(_ value: CGFloat, edge: CGFloat, inward: CGFloat, side: CGFloat) -> Bool {
+            let depth = (value - edge) * inward
+            return depth >= -reach && depth <= reach && depth < side / 4
+        }
         for handle in Drag.handles {
-            let centre = handlePoint(handle, rect: selection)
-            if abs(point.x - centre.x) <= handleHitSize / 2 &&
-               abs(point.y - centre.y) <= handleHitSize / 2 { return handle }
+            let x: Bool = switch handle {
+            case .northWest, .west, .southWest: within(point.x, edge: selection.minX, inward: 1, side: selection.width)
+            case .northEast, .east, .southEast: within(point.x, edge: selection.maxX, inward: -1, side: selection.width)
+            default: abs(point.x - selection.midX) <= reach
+            }
+            let y: Bool = switch handle {
+            case .northWest, .north, .northEast: within(point.y, edge: selection.minY, inward: 1, side: selection.height)
+            case .southWest, .south, .southEast: within(point.y, edge: selection.maxY, inward: -1, side: selection.height)
+            default: abs(point.y - selection.midY) <= reach
+            }
+            if x && y { return handle }
         }
         if selection.contains(point) { return .move }
         return image.contains(point) ? .new : nil
