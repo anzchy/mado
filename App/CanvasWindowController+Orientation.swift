@@ -12,7 +12,7 @@ extension CanvasWindowController {
     /// Enabled only while viewing a shown, still image outside Annotate Mode, with no sheet open and no Save Copy or
     /// departure running (#1065 fix1).
     var canRotateFromMenu: Bool {
-        guard !gridShellVisible, !canvas.isHidden, canvas.hasImage, window?.attachedSheet == nil,
+        guard !session.hasCropDraft, !gridShellVisible, !canvas.isHidden, canvas.hasImage, window?.attachedSheet == nil,
               !editsHeldForSave else { return false }
         return session.canEditRecipe(formatIdentifier: canvas.formatIdentifier)
     }

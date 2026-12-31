@@ -405,6 +405,23 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         shortcuts.representedObject = EntryPoint.keyboardShortcuts.rawValue
         return menu
     }
+    /// A crop box is an uncommitted selection. Menu commands that edit or write the shown image
+    /// must leave it in place; navigation and window departure use their existing retirement path.
+    private func cropDraftRefuses(_ item: NSMenuItem, controller: CanvasWindowController? = nil) -> Bool {
+        guard (controller ?? windowController())?.session.hasCropDraft == true else { return false }
+        switch item.action {
+        case #selector(enterAnnotate(_:)), #selector(recogniseText(_:)), #selector(recogniseTable(_:)),
+             #selector(rotateLeft(_:)), #selector(rotateRight(_:)),
+             #selector(flipHorizontal(_:)), #selector(flipVertical(_:)),
+             #selector(saveAnnotatedCopy(_:)), #selector(exportImage(_:)), #selector(invokeFolder(_:)):
+            return true
+        default: return false
+        }
+    }
+    private func cropMenuTarget(_ item: NSMenuItem) -> CanvasWindowController? {
+        guard !cropDraftRefuses(item) else { return nil }
+        return windowController()
+    }
     @objc private func invoke(_ item: NSMenuItem) {
         guard let raw = item.representedObject as? String, let id = CommandID(rawValue: raw) else { return }
         if let target = windowController() {
@@ -416,12 +433,12 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
 
     @objc private func showSettings(_ item: NSMenuItem) { openSettings() }
-    @objc private func enterAnnotate(_ item: NSMenuItem) { windowController()?.enterAnnotateMode() }
-    @objc private func recogniseText(_ item: NSMenuItem) { windowController()?.recogniseText() }
-    @objc private func rotateLeft(_ item: NSMenuItem) { windowController()?.rotate(.left, actionName: item.title) }
-    @objc private func rotateRight(_ item: NSMenuItem) { windowController()?.rotate(.right, actionName: item.title) }
-    @objc private func flipHorizontal(_ item: NSMenuItem) { windowController()?.flip(.horizontal, actionName: item.title) }
-    @objc private func flipVertical(_ item: NSMenuItem) { windowController()?.flip(.vertical, actionName: item.title) }
+    @objc private func enterAnnotate(_ item: NSMenuItem) { cropMenuTarget(item)?.enterAnnotateMode() }
+    @objc private func recogniseText(_ item: NSMenuItem) { cropMenuTarget(item)?.recogniseText() }
+    @objc private func rotateLeft(_ item: NSMenuItem) { cropMenuTarget(item)?.rotate(.left, actionName: item.title) }
+    @objc private func rotateRight(_ item: NSMenuItem) { cropMenuTarget(item)?.rotate(.right, actionName: item.title) }
+    @objc private func flipHorizontal(_ item: NSMenuItem) { cropMenuTarget(item)?.flip(.horizontal, actionName: item.title) }
+    @objc private func flipVertical(_ item: NSMenuItem) { cropMenuTarget(item)?.flip(.vertical, actionName: item.title) }
     func performViewerFlipKeyEquivalent(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
         guard modifiers == [.shift, .command],
@@ -429,14 +446,14 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
               !(controller.window?.firstResponder is NSTextInputClient), let viewMenu else { return false }
         return viewMenu.performKeyEquivalent(with: event)
     }
-    @objc private func recogniseTable(_ item: NSMenuItem) { windowController()?.recogniseTable() }
+    @objc private func recogniseTable(_ item: NSMenuItem) { cropMenuTarget(item)?.recogniseTable() }
     @objc private func saveAnnotatedCopy(_ item: NSMenuItem) {
-        guard let controller = windowController() else { return }
+        guard let controller = cropMenuTarget(item) else { return }
         if controller.session.isAnnotating { controller.saveAnnotatedCopy() }
         else { controller.requestSaveEditedCopy() }
     }
     @objc private func showDiagnostics(_ item: NSMenuItem) { openDiagnostics() }
-    @objc private func exportImage(_ item: NSMenuItem) { windowController()?.requestExport() }
+    @objc private func exportImage(_ item: NSMenuItem) { cropMenuTarget(item)?.requestExport() }
     @objc private func showShortcuts(_ item: NSMenuItem) { openShortcuts() }
 
     /// The Help window can own key focus when its cached content is refreshed. Resolve
@@ -455,8 +472,8 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         item.title = String(localized: annotating ? "Save Annotated Copy" : "Save Copy")
         let enabled = annotating ? controller?.canSaveAnnotatedCopyFromMenu == true
             : controller?.canSaveEditedCopyFromMenu == true
-        item.isEnabled = enabled
-        return enabled
+        item.isEnabled = enabled && !cropDraftRefuses(item, controller: controller)
+        return item.isEnabled
     }
     @objc private func reportIssue(_ item: NSMenuItem) { openURL(EntryPoint.reportIssueURL) }
 
@@ -486,6 +503,7 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if let help = action.helpKey { item.toolTip = String(localized: String.LocalizationValue(help)) }
     }
     @objc private func invokeFolder(_ item: NSMenuItem) {
+        guard !cropDraftRefuses(item) else { return }
         guard let action = item.representedObject as? FolderMenuAction else { return }
         if action == .loop {
             preferencesStore.value.loopThroughImages.toggle()
@@ -500,6 +518,9 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         session.setFolderRecursiveEnabled(changed.recursiveEnabled)
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if cropDraftRefuses(item), item.action != #selector(saveAnnotatedCopy(_:)) {
+            return false
+        }
         if item.action == #selector(showSettings(_:)) || item.action == #selector(showDiagnostics(_:))
             || item.action == #selector(showShortcuts(_:)) || item.action == #selector(reportIssue(_:)) { return true }
         if item.action == #selector(enterAnnotate(_:)) { return windowController()?.canEnterAnnotateFromMenu == true }
