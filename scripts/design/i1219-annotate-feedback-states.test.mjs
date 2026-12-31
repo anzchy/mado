@@ -78,11 +78,11 @@ async function style(selector, ...properties) {
   return got;
 }
 
-// page.$eval that fails by assertion, not by a thrown lookup error, when the element is missing.
+// page.$eval that fails by assertion, not by a thrown lookup error, when the element is missing. fn may be async.
 async function evalOn(selector, fn, arg) {
-  const got = await page.evaluate(({ selector, source, arg }) => {
+  const got = await page.evaluate(async ({ selector, source, arg }) => {
     const element = document.querySelector(selector);
-    return element ? { value: (0, eval)(`(${source})`)(element, arg) } : null;
+    return element ? { value: await (0, eval)(`(${source})`)(element, arg) } : null;
   }, { selector, source: fn.toString(), arg });
   assert.ok(got, `missing ${selector}`);
   return got.value;
@@ -201,23 +201,40 @@ test('#1219 ?busy=copy|save: the pressed button shows a spinner in place; reduce
   for (const [busy, action, label, enLabel] of [['copy', 'copy', '正在拷贝', 'Copying'], ['save', 'save', '正在存储', 'Saving']]) {
     for (const theme of ['', '&theme=dark']) {
       await load(`?busy=${busy}${theme}`);
-      const got = await evalOn(`[data-action="${action}"]`, b => {
-        const s = b.querySelector('.spinner'), cs = s && getComputedStyle(s), r = b.getBoundingClientRect(), sr = s?.getBoundingClientRect();
+      const got = await evalOn(`[data-action="${action}"]`, async b => {
+        const s = b.querySelector('.spinner'), cs = s && getComputedStyle(s), r = b.getBoundingClientRect();
+        // #1293: the spinner turns, and a turned square's bounding box is larger than the square (12 × √2 ≈ 16.97 px at
+        // 45°), so its size is read from layout (border-box, rotation ignored). Its play state and timing are read first
+        // (after a pending start settles) so a paused, finite or zero-length spin fails; then the spin is held at 1/8
+        // turn so every run reads the same angle, and the box centre (a rotation about the centre keeps it) is compared
+        // with the button's.
+        const spin = s?.getAnimations().find(a => a.animationName === 'annotate-spin');
+        if (spin) await spin.ready;
+        const timing = spin?.effect.getComputedTiming();
+        const play = spin && { state: spin.playState, infinite: timing.iterations === Infinity, duration: timing.duration };
+        spin?.pause();
+        if (spin) spin.currentTime = 700 / 8;
+        const sr = s?.getBoundingClientRect(), m = s && new DOMMatrix(cs.transform);
         return {
           busy: b.getAttribute('aria-busy'), cls: b.classList.contains('is-busy'), label: b.getAttribute('aria-label'), text: b.textContent.trim(),
-          width: r.width, height: r.height, spinner: s && { w: sr.width, h: sr.height, border: cs.borderTopWidth, right: cs.borderRightColor,
+          width: r.width, height: r.height, spinner: s && { w: s.offsetWidth, h: s.offsetHeight, cssW: cs.width, cssH: cs.height,
+            border: cs.borderTopWidth, right: cs.borderRightColor,
             color: cs.borderTopColor, buttonColor: getComputedStyle(b).color, animation: cs.animationName, duration: cs.animationDuration,
+            play, angle: Math.round(Math.atan2(m.b, m.a) * 180 / Math.PI),
             cx: sr.x + sr.width / 2 - (r.x + r.width / 2), cy: sr.y + sr.height / 2 - (r.y + r.height / 2) },
         };
       });
       assert.deepEqual([got.busy, got.cls, got.label, got.text, got.width, got.height], ['true', true, label, '', 40, 26], `${busy}${theme}`);
       assert.ok(got.spinner, `${busy}: .spinner`);
-      assert.deepEqual([got.spinner.w, got.spinner.h, got.spinner.color], [12, 12, got.spinner.buttonColor]);
+      assert.deepEqual([got.spinner.w, got.spinner.h, got.spinner.cssW, got.spinner.cssH, got.spinner.color],
+        [12, 12, '12px', '12px', got.spinner.buttonColor], `${busy}${theme}: 12 × 12 spinner, read without its rotation`);
       // Chromium snaps a 1.5 px border to whole device pixels at scale 1 (computed 1px), so the declared width is asserted.
       assert.match(html, /\.spinner \{ width: 12px; height: 12px; border-radius: 50%; border: 1\.5px solid currentColor; border-right-color: transparent;/);
       assert.match(got.spinner.right, /rgba\(0, 0, 0, 0\)|transparent/);
       assert.equal(got.spinner.animation, 'annotate-spin');
       assert.equal(got.spinner.duration, '0.7s');
+      assert.deepEqual(got.spinner.play, { state: 'running', infinite: true, duration: 700 }, `${busy}${theme}: the spinner runs without end`);
+      assert.equal(got.spinner.angle, 45, `${busy}${theme}: the spinner turns (held at 1/8 turn)`);
       assert.ok(Math.abs(got.spinner.cx) <= 0.5 && Math.abs(got.spinner.cy) <= 0.5, `${busy}: spinner centred`);
       const idle = await page.$$eval('.annotate-strip .text-button', (b, a) => b.filter(x => x.dataset.action !== a && (x.getAttribute('aria-busy') || x.disabled)).length, action);
       assert.equal(idle, 0, `${busy}: other buttons keep their look (input is dropped, not disabled)`);
@@ -228,6 +245,7 @@ test('#1219 ?busy=copy|save: the pressed button shows a spinner in place; reduce
     assert.equal(await evalOn(`[data-action="${action}"]`, b => b.getAttribute('aria-label')), enLabel);
   }
   assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.spinner \{ animation: none; \}/);
+  assert.match(html, /@keyframes annotate-spin \{ to \{ transform: rotate\(360deg\); \} \}/);
 });
 
 async function hudFacts() {
