@@ -161,6 +161,13 @@ extension CanvasWindowController {
             guard self.session.imageLoader.fileURL == source,
                   self.session.imageLoader.generation == generation,
                   self.session.editRecipe == recipe, self.window?.isVisible == true else { return result }
+            // #1236 fix1 M1: a departure's copy was written, so its Annotate Mode ends before the feedback, as when the
+            // mode was left before the copy started: the viewer's 「已存储为」 bar shows and is announced. A failed or
+            // cancelled copy keeps the mode.
+            if forDeparture, case .saved = result, self.session.isAnnotating,
+               self.session.annotateMode?.needsPrompt != true {
+                self.leaveAnnotateMode(.escape, proceed: {})
+            }
             if let editedCopyFeedback { editedCopyFeedback(result) }
             else {
                 switch result {
