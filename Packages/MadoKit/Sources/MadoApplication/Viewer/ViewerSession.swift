@@ -43,10 +43,16 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     let inputNavigationIntent = AccessIntent()
     @ObservationIgnored private var automaticPresentation = 0
     /// #1239: the user's choice of another image or folder (an open, a page, a grid item, a return, a folder entry)
-    /// retires a pending single-file probe; loader clean-up generations and automatic work do not.
-    public func supersedePendingInput() { if automaticPresentation == 0 { inputNavigationIntent.invalidate() } }
+    /// retires a pending single-file probe; loader clean-up generations and automatic work do not. Returns the choice's
+    /// token: a choice that resumes after an await (a menu's Quick Look) shows only while it is still current.
+    @discardableResult public func supersedePendingInput() -> AccessOperation {
+        if automaticPresentation == 0 { inputNavigationIntent.invalidate() }
+        return inputNavigationIntent.current
+    }
     /// Runs automatic work (access recovery restoring its grid or preview) that presents through the user's routes,
     /// without retiring an open the user chose while it ran.
+    /// Whether automatic work is presenting now; a window carries it to the asynchronous end of what it starts.
+    public var isPresentingAutomatically: Bool { automaticPresentation > 0 }
     public func presentAutomatically(_ body: () -> Void) {
         automaticPresentation += 1
         defer { automaticPresentation -= 1 }

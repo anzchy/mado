@@ -26,8 +26,10 @@ extension ViewerSession {
             ?? (hasCompleteGrid ? .grid : folderScan?.failure != nil ? .readFailed : .empty)
         folderEntryRestore = FolderEntryRestorePoint(target: target, browsing: browsingState,
             scan: folderScan?.restorePoint, filePreviewSet: filePreviewSet)
-        // The folder entry owns navigation while it reads; Cancel puts the File Preview Set back.
-        endFilePreviewSet()
+        // The folder entry owns navigation while it reads; Cancel puts the File Preview Set back. An automatic entry
+        // (access recovery's fallback) keeps an open the user chose meanwhile (#1239).
+        supersedePendingInput()
+        filePreviewSet = nil
     }
     /// Stops the reading scan once and puts back the browsing state, folder source and File Preview Set; nil when no
     /// entry is reading. An incomplete source has no restore point, so only the shown image comes back.

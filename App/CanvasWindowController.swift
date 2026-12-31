@@ -173,6 +173,9 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     private var gridFolderURL: URL?
     private var gridPreviewScrollOffset: NSPoint?
     private var folderEntryRestore: ((FolderEntryRestoreTarget) -> Void)?
+    /// #1239: whether the latest folder entry is automatic (access recovery's fallback); its scan starting later
+    /// records the restore point under the same origin.
+    private var folderEntryIsAutomatic = false
     private var pendingGridCurrentItemID: ItemID?
     let session: ViewerSession
     let inspector: InspectorModel
@@ -1677,6 +1680,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     private func openFolder(_ folder: URL, rootID: AccessRootID, currentItemID: ItemID? = nil) {
         // #1239: every folder entry retires a pending single-file open, also one made while another entry reads.
         session.supersedePendingInput()
+        folderEntryIsAutomatic = session.isPresentingAutomatically
         standaloneReadProbe?.cancel(); standaloneReadProbe = nil
         standaloneReadInput = nil
         standaloneWake = nil
@@ -1757,7 +1761,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         // Before begin there is no scan to finish the Reading State. Restore exactly as Cancel Reading
         // does before offering recovery, while preserving any terminal Lost Access presentation.
         let preScanFailure = !scanStarted
-        if preScanFailure, waitingAccessPosition == nil { cancelFolderEntry() }
+        // The failure is no choice: the restore keeps an open the user chose while the entry read (#1239).
+        if preScanFailure, waitingAccessPosition == nil { session.presentAutomatically { cancelFolderEntry() } }
         if error as? FileAccessError == .corruptStore { showAccessError(error) }
         // A started scan owns its read-failure presentation. Session state may already belong to a Retry,
         // so grant recovery belongs only to failures before the scan started (#597).
@@ -2161,6 +2166,9 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
               let folder = gridFolderURL else { return }
         imageContextActionGeneration = UUID()
         let generation = imageContextActionGeneration
+        // #1239: Quick Look is the user's choice of another image when it is chosen, before the access step below;
+        // a newer choice made during that step wins. The other actions choose no image.
+        let choice = action == .quickLook ? session.supersedePendingInput() : nil
         imageContextActionTask?.cancel()
         imageContextActionTask = Task { [weak self] in
             guard let self else { return }
@@ -2177,7 +2185,8 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
                         guard !entries.isEmpty else { return }
                         switch action {
                         case .quickLook:
-                            guard self.session.mode == .browsing, !self.gridView.isHidden else { return }
+                            guard choice?.isCurrent == true, self.session.mode == .browsing, !self.gridView.isHidden
+                            else { return }
                             self.prepareGridPreview()
                             // The clicked item must survive the disk check above. A single
                             // target still previews the captured folder range; a multi-selection
@@ -2740,6 +2749,7 @@ extension CanvasWindowController: ViewerInputHost {
            urls[0].standardizedFileURL == session.imageLoader.fileURL?.standardizedFileURL { return }
         guard editAllowsImageChange(retry: { [weak self] in self?.openInput(urls, annotate: annotate) }) else { return }
         if let annotate { requestAnnotateOnShow(annotate) }
+        session.supersedePendingInput() // #1239: an input is the user's newest choice; a late menu Quick Look yields.
         let operation = inputIntent.begin()
         Task { [weak self] in
             guard let self else { return }
@@ -2989,7 +2999,10 @@ extension CanvasWindowController: FolderScanHost {
             }
             return
         }
-        if folderEntryRestore == nil { folderEntryRestore = makeFolderEntryRestore() }
+        if folderEntryRestore == nil {
+            if folderEntryIsAutomatic { session.presentAutomatically { folderEntryRestore = makeFolderEntryRestore() } }
+            else { folderEntryRestore = makeFolderEntryRestore() }
+        }
         showReadingState()
     }
     func folderScanDidEnd() {
