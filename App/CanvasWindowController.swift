@@ -122,6 +122,9 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     /// #1239 fix1 (tests only; nil in production): called once an input open's work has ended, whatever it decided, so a
     /// test can check that a late probe opened nothing without waiting a fixed time.
     var inputOpenFinished: (@MainActor ([URL]) -> Void)?
+    /// #1239 fix3 (tests only; nil in production): awaited by a folder entry's task just before its scan begins, so a
+    /// test can open an image while the entry is about to read.
+    var folderScanBeginHold: (@MainActor () async -> Void)?
     /// #600: tests watch each folder-open task start, scan, finish or get rejected. Nil in production; never logged.
     var folderOpenLifecycleObserver: (@MainActor (FolderOpenLifecycleEvent) -> Void)?
     private var folderOpenTaskCount = 0
@@ -1739,6 +1742,10 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
                 try operation.check()
                 await self.captureRecoveryPosition(folder, rootID: rootID, services: services, context: context, operation: operation)
                 try operation.check()
+                if let hold = self.folderScanBeginHold {
+                    await hold()
+                    try operation.check()
+                }
                 scanStarted = true
                 lifecycle(.scanBegan, nil)
                 try await folderScanner(services).begin(folder: folder, rootID: rootID, canPresent: {
