@@ -137,6 +137,10 @@ open class CanvasView: NSView {
         cropOverlayActivation = UUID()
         cropOverlaySourceSize = delivered.sourcePixelSize
         dragPoint = nil
+        // The box owns Return, Esc and arrows even if an internal caller opened it
+        // while a chrome tool or the Inspector held keyboard focus.
+        session.updateFocus(.canvas)
+        window?.makeFirstResponder(self)
         observeCropLifetime()
         updateCropAccessibility()
         needsDisplay = true

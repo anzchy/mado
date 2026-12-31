@@ -63,6 +63,52 @@ private func boxImageBytes(_ image: CGImage) -> [UInt8] {
 @Suite(.serialized) struct Issue1050CropBoxTests {
 
 @Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050CropInputStartOwnsKeyboardFocusAfterTool() async throws {
+    let scene = await cropBoxScene()
+    defer { scene.window.close() }
+    let zoom = try #require(scene.chrome.tools.first { $0.command == .zoomIn })
+    #expect(scene.window.makeFirstResponder(zoom))
+    #expect(scene.window.firstResponder === zoom)
+    #expect(try scene.canvas.beginInternalCrop())
+    #expect(scene.window.firstResponder === scene.canvas,
+            "an open crop box owns Return, Esc and arrow keys even when a tool was focused")
+    scene.canvas.keyDown(with: try boxKey(48, "\t"))
+    #expect(scene.window.firstResponder === scene.canvas && scene.session.hasCropDraft)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
+func issue1050CropInputCanvasGesturesKeepSourceSelection() async throws {
+    let scene = await cropBoxScene()
+    defer { scene.window.close() }
+    let canvas = scene.canvas
+    var textPresses = 0
+    canvas.onTextPress = { _ in textPresses += 1; return true }
+    #expect(try canvas.beginInternalCrop())
+    let t = canvas.backdropFrame.transform
+    #expect(try canvas.selectInternalCrop(from: t.imageToView(CGPoint(x: 8, y: 6)),
+                                         to: t.imageToView(CGPoint(x: 30, y: 24))))
+    let selected = try #require(scene.session.pendingCrop)
+    let before = try #require(try canvas.internalCropRect())
+    canvas.magnify(by: log(2), at: CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY))
+    let after = try #require(try canvas.internalCropRect())
+    #expect(after.width > before.width && after.height > before.height)
+    let point = canvas.convert(CGPoint(x: after.midX, y: after.midY), to: nil)
+    let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: point,
+        modifierFlags: [], timestamp: 0, windowNumber: scene.window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 2, pressure: 1))
+    let up = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: point,
+        modifierFlags: [], timestamp: 0, windowNumber: scene.window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 2, pressure: 1))
+    canvas.mouseDown(with: down)
+    canvas.mouseUp(with: up)
+    let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
+                                     wheelCount: 1, wheel1: 12, wheel2: 0, wheel3: 0))
+    canvas.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+    #expect(scene.session.hasCropDraft && scene.session.pendingCrop == selected)
+    #expect(scene.session.editRecipe == .identity && textPresses == 0)
+}
+
+@Test(.timeLimit(.minutes(2))) @MainActor
 func issue1050BoxOpensFullAndAcceptsWithoutUndo() async throws {
     let scene = await cropBoxScene()
     #expect(try scene.canvas.beginInternalCrop())
