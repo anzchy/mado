@@ -102,6 +102,18 @@ extension CanvasWindowController {
     /// The departure alert is up: keys, menus and the canvas wait for its answer.
     var departureAlertShown: Bool { editState.prompting || editState.departing }
 
+    /// #1236 fix1: the one way page 39's views (the overlay and its accessibility actions, the redaction options and
+    /// the strip) change the marks, the tool or the mode. While a departure asks or its 保存副本 runs nothing changes;
+    /// the views are put back to the Session's state (an option shows the style it had).
+    private func changeAnnotations(_ change: () -> Void) {
+        guard !departureAlertShown else {
+            syncAnnotateUI()
+            return
+        }
+        change()
+        syncAnnotateUI()
+    }
+
     /// Keeps page 39's views in step with the Session: installs them on entering, refreshes the strip and the
     /// marks, removes a save HUD whose document changed (#1222), and tears everything down on leaving.
     func syncAnnotateUI() {
@@ -111,6 +123,11 @@ extension CanvasWindowController {
         }
         guard let content = window?.contentView else { return }
         if annotateViews.strip == nil { installAnnotateUI(in: content) }
+        // #1236: a departure (its prompt, or the 保存副本 it started) holds the canvas: no mark is drawn under it.
+        if let overlay = annotateViews.overlay, overlay.isActive == departureAlertShown {
+            if departureAlertShown { overlay.cancelDrag() }
+            overlay.isActive = !departureAlertShown
+        }
         annotateViews.overlay?.marks = state.document.marks
         annotateViews.overlay?.selectedMark = state.selectedMark
         annotateViews.overlay?.tool = state.tool
@@ -119,6 +136,10 @@ extension CanvasWindowController {
         annotateViews.overlay?.pendingCrop = state.pendingCrop
         if let options = annotateViews.redactionOptions {
             options.isHidden = state.tool != .redact
+            // #1236 fix1: held by a departure, the options look as they do when disabled.
+            for control: NSControl in [options.mosaicButton, options.solidButton, options.slider] {
+                control.isEnabled = !departureAlertShown
+            }
             let selected = state.selectedMark.flatMap { state.document.marks.indices.contains($0) ? state.document.marks[$0] : nil }
             let shown = selected?.redaction ?? state.redactionStyle
             if options.style != shown { options.update(shown) }
@@ -132,11 +153,13 @@ extension CanvasWindowController {
     private func updateAnnotateStrip(_ state: AnnotateModeState) {
         // #1223: the title follows the save's own rule, except while a save runs (its frame and title stay).
         if !annotateSaveRunning { annotateViews.saveOpensPanel = state.saveOpensPanel(access: annotateViews.saveAccess) }
-        annotateViews.strip?.update(AnnotateStripState(tool: state.tool, canUndo: state.document.canUndo,
-            canRedo: state.document.canRedo,
+        // #1236 fix1: held by a departure, Undo, Redo, 拷贝 and 存储 look disabled (the tools and 完成 have no such look).
+        let held = departureAlertShown
+        annotateViews.strip?.update(AnnotateStripState(tool: state.tool, canUndo: !held && state.document.canUndo,
+            canRedo: !held && state.document.canRedo,
             // #1222: 存储 keeps its look while its save runs.
-            canSave: session.canSaveAnnotatedCopy || annotatePendingText || annotateViews.busy?.action == .save,
-            canCopy: state.fileURL != nil, busy: annotateStripBusy, saveOpensPanel: annotateViews.saveOpensPanel))
+            canSave: !held && (session.canSaveAnnotatedCopy || annotatePendingText || annotateViews.busy?.action == .save),
+            canCopy: !held && state.fileURL != nil, busy: annotateStripBusy, saveOpensPanel: annotateViews.saveOpensPanel))
     }
 
     private func installAnnotateUI(in content: NSView) {
@@ -146,52 +169,52 @@ extension CanvasWindowController {
         overlay.autoresizingMask = [.width, .height]
         overlay.isActive = true
         overlay.onAddMark = { [weak self] mark in
-            self?.session.addAnnotationMark(mark)
-            self?.syncAnnotateUI()
+            self?.changeAnnotations { self?.session.addAnnotationMark(mark) }
         }
         overlay.onSelect = { [weak self] index in
-            self?.session.selectAnnotationMark(index)
-            self?.syncAnnotateUI()
+            self?.changeAnnotations { self?.session.selectAnnotationMark(index) }
         }
         overlay.onReplace = { [weak self] index, mark in
-            self?.session.replaceAnnotationMark(at: index, with: mark)
-            self?.syncAnnotateUI()
+            self?.changeAnnotations { self?.session.replaceAnnotationMark(at: index, with: mark) }
         }
         // #692 fix r1: VoiceOver's 删除 on a mark, as select + ⌫ (undoable). Ignored while typing or dragging, when the
         // indices are about to change.
         overlay.onDelete = { [weak self, weak overlay] index in
             guard let self, let overlay, !overlay.isEditingText, !overlay.isDragging else { return }
-            self.session.selectAnnotationMark(index)
-            self.session.deleteSelectedAnnotation()
-            self.syncAnnotateUI()
+            self.changeAnnotations {
+                self.session.selectAnnotationMark(index)
+                self.session.deleteSelectedAnnotation()
+            }
         }
         // #692 fix r1: 存储 follows ⌘S while the text is typed.
         overlay.onTextChange = { [weak self] in self?.syncAnnotateUI() }
         overlay.onCommitText = { [weak self] index, text, origin, style in
             guard let self else { return }
-            self.session.commitAnnotationText(text, at: origin, editing: index, style: style)
-            // The keys go back to the canvas, so the next Esc and letters act on Annotate Mode again.
-            self.applyFocus(.canvas)
-            self.syncAnnotateUI()
+            // A departure commits typed text before it asks, so none is typed while it holds.
+            self.changeAnnotations {
+                self.session.commitAnnotationText(text, at: origin, editing: index, style: style)
+                // The keys go back to the canvas, so the next Esc and letters act on Annotate Mode again.
+                self.applyFocus(.canvas)
+            }
         }
         // #693: the crop tool proposes a crop; Return, 完成 or another tool applies it.
         overlay.onCropChange = { [weak self] rect in
-            self?.session.setPendingCrop(rect)
-            self?.syncAnnotateUI()
+            self?.changeAnnotations { self?.session.setPendingCrop(rect) }
         }
         content.addSubview(overlay)
         let strip = AnnotateStripView(frame: .zero)
-        strip.onAction = { [weak self] action in self?.performAnnotateStripAction(action) }
+        strip.onAction = { [weak self] action in self?.changeAnnotations { self?.performAnnotateStripAction(action) } }
         content.addSubview(strip)
         let options = AnnotateRedactionOptionsView()
         options.strip = strip
         options.isHidden = true
         options.onChange = { [weak self] style in
             guard let self else { return }
-            self.session.setRedactionStyle(style)
-            // opus M1: the keys go back to the canvas after a style choice, so M, C, ⌫ and ⌘Z act on Annotate Mode.
-            self.applyFocus(.canvas)
-            self.syncAnnotateUI()
+            self.changeAnnotations {
+                self.session.setRedactionStyle(style)
+                // opus M1: the keys go back to the canvas after a style choice, so M, C, ⌫ and ⌘Z act on Annotate Mode.
+                self.applyFocus(.canvas)
+            }
         }
         content.addSubview(options)
         annotateViews.overlay = overlay
@@ -226,6 +249,7 @@ extension CanvasWindowController {
 
     private func performAnnotateStripAction(_ action: AnnotateStripAction) {
         // #1221: while a copy runs, 拷贝, 存储 and 完成 are dropped before anything changes (no typed text committed).
+        // #1236: a departure that asks or saves holds the strip (`changeAnnotations`).
         switch action {
         case .copy, .save, .done: if annotateBusy { return }
         case .tool, .undo, .redo: break

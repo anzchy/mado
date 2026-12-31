@@ -158,6 +158,7 @@ extension CanvasWindowController {
             return
         }
         editState.departing = true
+        syncAnnotateUI() // #1236: the canvas waits for the answer and the save
         // A window released while asking still answers: the departure did not happen (#1065 fix1).
         let finish: @MainActor (EditSessionDecision?, Bool) -> Void = { [weak self] decision, discard in
             guard let self else { return refused() }
@@ -215,8 +216,9 @@ extension CanvasWindowController {
             if self.editState.current?.snapshot.isDirty == false { return finished(self.sendEdit(.discardAndProceed)) }
             guard case .save(let token)? = self.sendEdit(.saveAndProceed) else { return finished(nil) }
             self.editState.departureSave = (token, finished)
-            if self.session.isAnnotating { self.leaveAnnotateMode(.escape, proceed: {}) }
-            self.requestSaveEditedCopy()
+            // #1236: Annotate Mode stays while the copy is written; only a successful save leaves it
+            // (`completeEditDeparture`), so a failure or a cancelled panel keeps the tool, zoom, focus and undo.
+            self.requestSaveEditedCopy(forDeparture: true)
             // Save Copy refused to start: the departure ends here, keeping the edits.
             if self.editState.departureSave?.token == token {
                 self.editState.departureSave = nil
