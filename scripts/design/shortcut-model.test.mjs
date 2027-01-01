@@ -18,11 +18,13 @@ test('the shortcut page equals the implemented commands', () => {
   assert.deepEqual(check(), []);
 });
 
-test('i1050 crop draft keys remain declared and off the shortcuts page until slice 2', () => {
+test('i1050 crop draft keys are listed on the shortcuts page', () => {
   const sites = KEY_SITES['Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift'];
-  for (const code of [53, 36, 76, 123, 124, 125, 126]) {
-    assert.match(sites[code]?.excluded ?? '', /#1050 slice 2/, `crop-only key code ${code}`);
-  }
+  assert.equal(sites[53], 'key:crop-cancel');
+  assert.equal(sites[36], 'key:crop-accept');
+  for (const code of [123, 124, 125, 126]) assert.equal(sites[code], 'key:crop-arrows');
+  for (const id of ['crop-cancel', 'crop-accept', 'crop-arrows'])
+    assert.match(readRepo(FILES.page), new RegExp(`data-shortcut="key:${id}"`));
   assert.deepEqual(check(), []);
 });
 
@@ -75,7 +77,7 @@ test('a page row for an Edit-menu key is refused', () => {
 
 test('a key handler that no longer matches its anchor fails', () => {
   fails(withChange('Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift',
-    replaceOnce('if event.keyCode == 48 { onTab?(', 'if event.keyCode == 49 { onTab?(')),
+    s => s.replaceAll('if event.keyCode == 48 { onTab?(', 'if event.keyCode == 49 { onTab?(')),
   /key:viewer-tab: .*CanvasView\.swift no longer matches/);
 });
 
