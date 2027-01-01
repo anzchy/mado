@@ -66,6 +66,8 @@ const DISPLAY_PANEL_ESC = 'Esc closes the open Display panel, a popover dismissa
 // #690: Esc and the arrows (nudging the selected mark) act only inside Annotate Mode; the page lists ⌘E, which
 // enters it, and V and R, its tools (key:annotate-*).
 const ANNOTATE_ONLY = 'only in Annotate Mode';
+// #1050 slice 1 has no user entry point. Slice 2 will expose and document these draft-only keys.
+const CROP_DRAFT_ONLY = 'only while a crop draft is open; list on the shortcuts page in #1050 slice 2';
 const RECORDER = 'Esc cancels and Delete clears the Capture shortcut recorder in Settings › 截图 (#685), not a Mado command';
 const HELPER_EDIT_KEYS = 'the positions of ⌘A/C/X/V/Z in the Capture helper\'s text panel on a non-Latin layout (#687c fix r2), not a Mado command';
 export const KEY_SITES = {
@@ -74,8 +76,13 @@ export const KEY_SITES = {
     116: 'key:grid-page-up', 121: 'key:grid-page-down', 115: 'key:grid-home', 119: 'key:grid-end',
     36: 'key:grid-context-menu' },
   'Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift': { 48: 'key:viewer-tab',
-    53: { excluded: 'Esc clears a local image-text selection before the viewer handles Escape' },
-    36: { excluded: OPEN_KEY_RING }, 49: { excluded: OPEN_KEY_RING }, 76: { excluded: OPEN_KEY_RING } },
+    53: { excluded: `Esc clears a local image-text selection before the viewer handles Escape; ${CROP_DRAFT_ONLY}` },
+    36: { excluded: `${OPEN_KEY_RING}; ${CROP_DRAFT_ONLY}` }, 49: { excluded: OPEN_KEY_RING },
+    76: { excluded: `${OPEN_KEY_RING}; ${CROP_DRAFT_ONLY}` },
+    123: { excluded: `${CROP_DRAFT_ONLY}; arrows move one source pixel, ⇧arrows ten` },
+    124: { excluded: `${CROP_DRAFT_ONLY}; arrows move one source pixel, ⇧arrows ten` },
+    125: { excluded: `${CROP_DRAFT_ONLY}; arrows move one source pixel, ⇧arrows ten` },
+    126: { excluded: `${CROP_DRAFT_ONLY}; arrows move one source pixel, ⇧arrows ten` } },
   'App/CanvasWindowController.swift': { 34: 'command:inspector', 53: 'command:escape', 49: 'command:preview', 36: 'command:enter', 76: 'command:enter',
     48: { excluded: 'Tab moves focus between the grid, its footer and the Inspector' } },
   'App/Commands/CommandMenu.swift': { 34: 'command:inspector' },

@@ -18,6 +18,14 @@ test('the shortcut page equals the implemented commands', () => {
   assert.deepEqual(check(), []);
 });
 
+test('i1050 crop draft keys remain declared and off the shortcuts page until slice 2', () => {
+  const sites = KEY_SITES['Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift'];
+  for (const code of [53, 36, 76, 123, 124, 125, 126]) {
+    assert.match(sites[code]?.excluded ?? '', /#1050 slice 2/, `crop-only key code ${code}`);
+  }
+  assert.deepEqual(check(), []);
+});
+
 test('i144 Control-Return is a listed grid menu entry', () => {
   assert.match(readRepo(FILES.page), /data-shortcut="key:grid-context-menu"[^\n]*<kbd>⌃<\/kbd><kbd>Return<\/kbd>/);
   assert.deepEqual(check(), []);

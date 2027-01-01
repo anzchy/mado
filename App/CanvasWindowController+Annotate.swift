@@ -654,14 +654,16 @@ extension CanvasWindowController: NSMenuItemValidation {
     /// The departure alert blocks them like a native sheet would (#1065). Outside Annotate Mode they step the window's undo
     /// manager, which holds the viewer's rotations (#1048 fix1); in Annotate Mode they step the marks.
     @objc func undo(_ sender: Any?) {
-        guard !departureAlertShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
+        guard !session.hasCropDraft, !departureAlertShown,
+              annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
         // #1065 fix1: a rotation's Undo waits while its Save Copy or departure runs.
         guard session.isAnnotating else { if !editsHeldForSave { window?.undoManager?.undo() }; return }
         session.undoAnnotation()
         syncAnnotateUI()
     }
     @objc func redo(_ sender: Any?) {
-        guard !departureAlertShown, annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
+        guard !session.hasCropDraft, !departureAlertShown,
+              annotateViews.overlay?.isEditingText != true, !annotateDragging else { return }
         guard session.isAnnotating else { if !editsHeldForSave { window?.undoManager?.redo() }; return }
         session.redoAnnotation()
         syncAnnotateUI()
@@ -679,8 +681,10 @@ extension CanvasWindowController: NSMenuItemValidation {
         if !blocked, !session.isAnnotating {
             // #1048 fix1: outside Annotate Mode, Undo/Redo follow the window's undo manager (the rotations).
             switch item.action {
-            case #selector(undo(_:)): return !editsHeldForSave && window?.undoManager?.canUndo == true
-            case #selector(redo(_:)): return !editsHeldForSave && window?.undoManager?.canRedo == true
+            case #selector(undo(_:)): return !session.hasCropDraft && !editsHeldForSave
+                && window?.undoManager?.canUndo == true
+            case #selector(redo(_:)): return !session.hasCropDraft && !editsHeldForSave
+                && window?.undoManager?.canRedo == true
             default: break
             }
         }

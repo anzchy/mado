@@ -18,16 +18,23 @@ import MadoMacUI
     let selection = ImageTextSelection()
     private var overlay: ImageTextSelectionOverlay?
     private var task: Task<Void, Never>?
+    /// The scheduled or running automatic pass, for tests that must wait on it (#1050).
+    var recognitionTask: Task<Void, Never>? { task }
     private var recognitionStarted = false
     private var activeGeneration: UUID?
     private var activeItem: ItemID?
     private var completedGeneration: UUID?
     private var run = UUID()
     private var closed = false
+    private var heldByCropDraft = false
+    /// The session's recognition epoch this adapter last acted on. A different epoch means a draft (or a mode round
+    /// trip) happened since, even one that opened and ended before any observer ran (#1050 fix3).
+    private var handledEpoch: UInt64 = 0
     nonisolated(unsafe) private var closeObserver: (any NSObjectProtocol)?
 
     init(controller: CanvasWindowController) {
         self.controller = controller
+        handledEpoch = controller.session.recognitionInputEpoch
         if let window = controller.window {
             closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                 object: window, queue: nil) { [weak self] _ in
@@ -37,10 +44,30 @@ import MadoMacUI
         observeAnnotateMode()
         observeImageGeneration()
         observePhase()
+        observeCropDraft()
     }
     deinit { if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) } }
 
-    var hasSelection: Bool { selection.selectedText != nil && !closed && controller?.session.isAnnotating != true }
+    var hasSelection: Bool {
+        selection.selectedText != nil && !closed && controller?.session.isAnnotating != true && !cropDraftHolds &&
+            epochHandled
+    }
+    /// False from the moment the epoch moves until the adapter has cleared what belonged to the older epoch.
+    private var epochHandled: Bool { controller?.session.recognitionInputEpoch == handledEpoch }
+    /// Retires the pass, lines and selection of an older epoch once; true when it did.
+    @discardableResult private func retireOlderEpoch() -> Bool {
+        guard let epoch = controller?.session.recognitionInputEpoch, epoch != handledEpoch else { return false }
+        handledEpoch = epoch
+        cancel()
+        return true
+    }
+    /// #1050: an open Crop draft holds the shown image. No pass starts, no result is installed and no text is
+    /// selected or copied while it is open; the session's epoch, bumped when a draft opens, retires earlier passes.
+    private var cropDraftHolds: Bool { controller?.session.hasCropDraft != false }
+    private func admits(epoch: UInt64) -> Bool {
+        guard let session = controller?.session else { return false }
+        return !session.hasCropDraft && session.recognitionInputEpoch == epoch
+    }
     func copy() -> Bool {
         guard hasSelection, let text = selection.selectedText else { return false }
         return makeTextPasteboard(pasteboard).copyText(text) == .copied
@@ -62,17 +89,20 @@ import MadoMacUI
     private func clearSelection() { selection.clear(); overlay?.needsDisplay = true }
     private var isEligible: Bool {
         guard let controller else { return false }
-        return !closed && !controller.session.isAnnotating && !controller.canvas.isHidden && !controller.gridShellVisible &&
+        return !closed && !controller.session.isAnnotating && !cropDraftHolds && epochHandled &&
+            !controller.canvas.isHidden &&
+            !controller.gridShellVisible &&
             controller.canvas.backdropFrame.image != nil && controller.session.imageLoader.presented != nil
     }
 
     func backdropChanged(_ frame: CanvasBackdropFrame) {
         guard let controller else { return }
+        retireOlderEpoch()
         selection.geometry = ImageTextGeometry(transform: frame.transform, imageSize: frame.sourceSize)
         overlay?.needsDisplay = true
         let generation = controller.session.imageLoader.generation
         let item = controller.session.imageLoader.presented?.key.itemID
-        guard frame.image != nil, item != nil, !controller.session.isAnnotating, !closed,
+        guard frame.image != nil, item != nil, !controller.session.isAnnotating, !closed, !cropDraftHolds,
               !controller.canvas.isHidden, !controller.gridShellVisible else { cancel(); return }
         if activeGeneration != generation || activeItem != item {
             if activeGeneration != nil || activeItem != nil { cancel() }
@@ -87,16 +117,18 @@ import MadoMacUI
             task = nil
         }
         let thisRun = run
+        let epoch = controller.session.recognitionInputEpoch
         task = Task(priority: .utility) { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
             guard let self, !Task.isCancelled, self.run == thisRun,
                   let controller = self.controller,
                   controller.session.imageLoader.generation == generation,
                   controller.session.imageLoader.presented?.key.itemID == item,
-                  !controller.session.isAnnotating,
+                  !controller.session.isAnnotating, self.admits(epoch: epoch),
                   controller.session.imageLoader.phase == .settled ||
                     controller.session.imageLoader.phase == .detailLimited,
-                  let image = controller.canvas.backdropFrame.image else {
+                  // A recipe still being drawn (after Accept) shows older pixels; its backdrop schedules again.
+                  let image = controller.canvas.currentRecognitionInput?.image else {
                 if self?.run == thisRun { self?.task = nil }
                 return
             }
@@ -108,7 +140,7 @@ import MadoMacUI
                 guard !Task.isCancelled, self.run == thisRun,
                       controller.session.imageLoader.generation == generation,
                       controller.session.imageLoader.presented?.key.itemID == item,
-                      !controller.session.isAnnotating else {
+                      !controller.session.isAnnotating, self.admits(epoch: epoch) else {
                     if self.run == thisRun { self.task = nil }
                     return
                 }
@@ -117,7 +149,7 @@ import MadoMacUI
                 if !result.lines.isEmpty { self.ensureOverlay() }
                 self.overlay?.needsDisplay = true
             } catch {
-                if !Task.isCancelled, self.run == thisRun,
+                if !Task.isCancelled, self.run == thisRun, self.admits(epoch: epoch),
                    controller.session.imageLoader.generation == generation,
                    controller.session.imageLoader.presented?.key.itemID == item {
                     self.completedGeneration = generation
@@ -171,6 +203,29 @@ import MadoMacUI
                 guard let self else { return }
                 if self.activeGeneration != self.controller?.session.imageLoader.generation { self.cancel() }
                 self.observeImageGeneration()
+            }
+        }
+    }
+    /// Opening a draft cancels any pass and clears lines and selection; ending it starts recognition again, as after a
+    /// fresh image, on the recipe now shown. The epoch decides, so a draft that opened and ended before this ran is
+    /// handled too; a later event with the same epoch does nothing twice.
+    private func observeCropDraft() {
+        guard let controller else { return }
+        withObservationTracking {
+            _ = controller.session.hasCropDraft
+            _ = controller.session.recognitionInputEpoch
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, let controller = self.controller else { return }
+                let held = controller.session.hasCropDraft
+                if self.retireOlderEpoch() {
+                    if !held { self.backdropChanged(controller.canvas.backdropFrame) }
+                } else if held { self.cancel() } else if self.heldByCropDraft {
+                    self.cancel()
+                    self.backdropChanged(controller.canvas.backdropFrame)
+                }
+                self.heldByCropDraft = held
+                self.observeCropDraft()
             }
         }
     }
