@@ -118,6 +118,12 @@ test('evidence.mjs warning does not call the local run binding for the hosted gr
 // #804: the fake CLI returns saved pane screens and a live-shaped agent-list envelope.
 const freshDir = path.join(root, '.agents/skills/mado-delegator/scripts/fixtures/fresh-codex');
 const freshHelper = path.join(root, '.agents/skills/mado-delegator/scripts/start-fresh-codex.sh');
+// #1299: each fake herdr call is a new node process, and a slow runner took long enough that a 0.8 s start wait expired
+// before the empty prompt appeared. Tests that expect success get a start wait no runner reaches (it ends as soon as the
+// prompt appears); a test that expects the start wait to expire sets FRESH_START_EXPIRES itself. The spawn timeout is a
+// hang guard only.
+const FRESH_START_SUCCEEDS = '60';
+const FRESH_START_EXPIRES = '0.8';
 function freshScenario(scenario) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mado-fresh-codex-'));
   const bin = path.join(dir, 'bin');
@@ -129,9 +135,9 @@ function freshScenario(scenario) {
     cwd: scenario.wrongCwd ? path.join(os.homedir(), 'wrong-worktree') : path.join(os.homedir(), 'fixture-worktree'),
     reads: 0, prompts: 0, events: [] }));
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_SCENARIO: JSON.stringify(scenario),
-    MADO_FIXTURE_STATE: stateFile, MADO_FIXTURE_DIR: freshDir, MADO_FRESH_START_SECS: '0.8',
+    MADO_FIXTURE_STATE: stateFile, MADO_FIXTURE_DIR: freshDir, MADO_FRESH_START_SECS: FRESH_START_SUCCEEDS,
     MADO_FRESH_CONFIRM_SECS: '0.25', MADO_FRESH_POLL_SECS: '0.02' };
-  const run = (...args) => spawnSync('/bin/bash', [freshHelper, ...args], { env, encoding: 'utf8', timeout: 10000 });
+  const run = (...args) => spawnSync('/bin/bash', [freshHelper, ...args], { env, encoding: 'utf8', timeout: 180000 });
   const state = () => JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   return { run, state, env, bin };
 }
@@ -291,6 +297,7 @@ test('#804 fix2 popup needs visible /new and a second Enter', () => {
 
 test('#804 fix2 stuck /new is cleared on refusal', () => {
   const f = freshScenario({ popup: true, stuckPopup: true });
+  f.env.MADO_FRESH_START_SECS = FRESH_START_EXPIRES;
   const result = startWithPrompt(f);
   assert.notEqual(result.status, 0);
   assert.ok(f.state().events.includes('key-ctrl+u'));
@@ -315,6 +322,7 @@ test('#804 followup startup tip and warning suffix allow an empty prompt', () =>
 
 test('#804 followup stale transcript /new never enters or clears unrelated composer', () => {
   const f = freshScenario({ popup: true, staleNew: true, stuckPopup: true });
+  f.env.MADO_FRESH_START_SECS = FRESH_START_EXPIRES;
   const result = startWithPrompt(f);
   assert.notEqual(result.status, 0);
   assert.equal(f.state().prompts, 0);
@@ -324,6 +332,7 @@ test('#804 followup stale transcript /new never enters or clears unrelated compo
 
 test('#804 followup repeated /new Enter is capped at two', () => {
   const f = freshScenario({ popup: true, stuckPopup: true });
+  f.env.MADO_FRESH_START_SECS = FRESH_START_EXPIRES;
   const result = startWithPrompt(f);
   assert.notEqual(result.status, 0);
   assert.ok(f.state().events.filter(e => e === 'key-enter').length <= 2);
