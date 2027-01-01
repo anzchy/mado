@@ -120,6 +120,15 @@ struct CloudRecognitionSettingsEnvironment {
     private var state: CloudRecognitionSettingsState?
     /// Read only on the main actor and in `deinit`, after every other reference is gone.
     nonisolated(unsafe) private var closeObserver: NSObjectProtocol?
+    /// The Capture notice's answer (#1295); observed only while the group is in a window, read the same way.
+    nonisolated(unsafe) private var answerObserver: NSObjectProtocol?
+    /// All reads that may write the Capture row share this order, including full-page reads.
+    private var answerReadID = 0
+    /// Set when Settings closes (the window is kept), cleared when the page reads the model with the window shown
+    /// again (`show()` and choosing 截图 call `refresh()`). Minimised or hidden with ⌘H is still an open page (fix 1).
+    private var closed = false
+    private var cancelPending = false
+    private var cancelID = 0
     /// The 访问密钥 row's geometry, for `layoutKeyRows()`. `testEntry` is Test's place without keys.
     private var keysRow = (top: CGFloat(0), valueX: CGFloat(0), valueWidth: CGFloat(0), width: CGFloat(0),
                            entryBottom: CGFloat(0), testEntry: NSPoint.zero)
@@ -150,6 +159,7 @@ struct CloudRecognitionSettingsEnvironment {
 
     deinit {
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        if let answerObserver { NotificationCenter.default.removeObserver(answerObserver) }
     }
 
     /// The panel calls this after it recalculates the window's key view loop. The keys row runs fields (or nothing,
@@ -157,7 +167,8 @@ struct CloudRecognitionSettingsEnvironment {
     func connectCloudSwitchToService() {
         cloudSwitch.nextKeyView = serviceControl
         guard let testButton else { return }
-        let row: [NSView] = [apiKey, secretKey, save, testButton, remove]
+        // 允许上传… counts as part of the row, so once it is hidden again 移除访问密钥 skips it (#1295).
+        let row: [NSView] = [apiKey, secretKey, save, testButton, remove, captureAllow]
         var after = serviceControl.nextKeyView
         for _ in 0..<16 {
             guard let view = after, row.contains(where: { $0 === view }) else { break }
@@ -176,11 +187,22 @@ struct CloudRecognitionSettingsEnvironment {
         super.viewDidMoveToWindow()
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         closeObserver = nil
+        if let answerObserver { NotificationCenter.default.removeObserver(answerObserver) }
+        answerObserver = nil
         guard let window else { return }
+        observeCaptureAnswer()
         // Closing Settings cancels a running Test and drops the result (spec #1183); the window is kept and reopened.
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
                                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsClosed() }
+        }
+    }
+
+    private func observeCaptureAnswer() {
+        guard !closed, answerObserver == nil else { return }
+        answerObserver = NotificationCenter.default.addObserver(forName: CaptureTextReceiver.captureAnswerDidChange,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.captureAnswerChanged() }
         }
     }
 
@@ -405,7 +427,8 @@ struct CloudRecognitionSettingsEnvironment {
         frame.size.height = tallestKeys + max(keysHint.frame.height, 18) + 4 + resultSlot + 4 + 32 + 8
             + fallback.frame.height + 16
         baseHeight = frame.height
-        show(CloudRecognitionSettingsState(isOn: false, hasKeys: false, consent: .notAsked, maskedAPIKey: nil))
+        show(CloudRecognitionSettingsState(isOn: false, hasKeys: false, consent: .notAsked, maskedAPIKey: nil),
+             answerIsCurrent: true)
     }
 
     /// #689b dev1: the saved-key line shows in full (移除密钥 moves under it when both do not fit on one row), and
@@ -482,22 +505,53 @@ struct CloudRecognitionSettingsEnvironment {
         }
     }
 
+    /// Reads the model again and updates only the Capture row (and the key view loop and layout around it), so typed
+    /// keys, a running Test and its result, focus and the rest of the page stay as they are. A closed page (the
+    /// window is kept for reopening) or another section does nothing; showing it again reads everything
+    /// (`refresh()`). A minimised window or a hidden Mado is still open, so its row follows the answer.
+    private func captureAnswerChanged() {
+        guard let window, window.isVisible || !closed, !isHiddenOrHasHiddenAncestor else { return }
+        answerReadID += 1
+        let id = answerReadID
+        let model = environment.model
+        Task { [weak self] in
+            let answer = await model.state().captureAnswer
+            guard let self, !self.closed, id == self.answerReadID else { return }
+            self.showCaptureRow(answer)
+        }
+    }
+
+    private func showCaptureRow(_ answer: CaptureConsentAnswer) {
+        let hidden = answer != .declined
+        guard captureLocal.isHidden != hidden || captureAllow.isHidden != hidden else { return }
+        captureLocal.isHidden = hidden
+        captureAllow.isHidden = hidden
+        layoutKeyRows()
+        connectCloudSwitchToService()
+    }
+
     private func setMessage(_ text: String) {
         message.stringValue = text
         layoutKeyRows()
     }
 
     func refresh() {
+        if window?.isVisible == true {
+            closed = false
+            observeCaptureAnswer()
+        }
         refreshID += 1
         let id = refreshID
+        answerReadID += 1
+        let answerID = answerReadID
         Task {
             let state = await environment.model.state()
-            guard id == refreshID else { return }
-            show(state)
+            guard !closed, id == refreshID else { return }
+            show(state, answerIsCurrent: answerID == answerReadID)
         }
     }
 
-    private func show(_ state: CloudRecognitionSettingsState) {
+    private func show(_ state: CloudRecognitionSettingsState, answerIsCurrent: Bool) {
         cloudSwitch.state = state.isOn ? .on : .off
         pill.isHidden = state.hasKeys
         for view in [apiKey, secretKey, save!] as [NSView] { view.isHidden = state.hasKeys }
@@ -506,9 +560,14 @@ struct CloudRecognitionSettingsEnvironment {
         savedKeys.stringValue = state.maskedAPIKey.map {
             String(format: localize("API Key %1$@ · Secret Key %2$@"), $0, CloudKeyMask.hidden)
         } ?? ""
-        self.state = state
-        captureLocal.isHidden = state.captureAnswer != .declined
-        captureAllow.isHidden = state.captureAnswer != .declined
+        self.state = cancelPending && testTask == nil
+            ? CloudRecognitionSettingsState(isOn: state.isOn, hasKeys: state.hasKeys, consent: state.consent,
+                                            maskedAPIKey: state.maskedAPIKey, captureAnswer: state.captureAnswer, test: nil)
+            : state
+        if answerIsCurrent {
+            captureLocal.isHidden = state.captureAnswer != .declined
+            captureAllow.isHidden = state.captureAnswer != .declined
+        }
         showTest()
         connectCloudSwitchToService()
     }
@@ -594,21 +653,34 @@ struct CloudRecognitionSettingsEnvironment {
     }
 
     private func settingsClosed() {
+        closed = true
+        if let answerObserver { NotificationCenter.default.removeObserver(answerObserver) }
+        answerObserver = nil
+        answerReadID += 1
+        cancelRunningTest()
+    }
+
+    private func cancelRunningTest() {
         stopTest()
         showTest()
         let model = environment.model
         let earlier = pendingCancel
+        cancelID += 1
+        let id = cancelID
+        cancelPending = true
         pendingCancel = Task { [weak self] in
             await earlier?.value
             await model.cancelTest()
-            self?.refresh()
+            guard let self, id == self.cancelID else { return }
+            self.cancelPending = false
+            self.refresh()
         }
     }
 
     @objc private func test(_ sender: NSButton) {
         if testTask != nil {
             // 取消: no result line; a late answer is dropped by the model.
-            settingsClosed()
+            cancelRunningTest()
             return
         }
         testID += 1
@@ -637,7 +709,11 @@ struct CloudRecognitionSettingsEnvironment {
             await work()
             busy = false
             refreshID += 1
-            show(await environment.model.state())
+            answerReadID += 1
+            let answerID = answerReadID
+            let state = await environment.model.state()
+            guard !closed else { return }
+            show(state, answerIsCurrent: answerID == answerReadID)
         }
     }
 
