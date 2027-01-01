@@ -408,7 +408,8 @@ struct Issue1221WaitError: Error, CustomStringConvertible { let description: Str
             w.clock.advance(0.5)
             try await w.finish(.failure(error))
             try await issue1221Bounded("alert \(error)") { w.ui.failures.count == index + 1 }
-            #expect(w.ui.failures.last == error)
+            // #1237: a copy never shows the text about a file; a failed encode says the copy's own text.
+            #expect(w.ui.failures.last == (error == .encodeFailed ? .clipboardRefused : error))
             #expect(w.ui.hudAtFailure.last == false, "\(error): the old HUD is gone before the alert")
             #expect(w.ui.spinnerAtFailure.last == false, "\(error): the button is restored before the alert")
             #expect(w.hud == nil && w.shownHUDs.allSatisfy { $0.superview == nil }, "never ✓")
@@ -421,7 +422,7 @@ struct Issue1221WaitError: Error, CustomStringConvertible { let description: Str
         try await w.waitForRender(5)
         try await w.succeed()
         try await issue1221Bounded("write failure alert") { w.ui.failures.count == 4 }
-        #expect(w.ui.failures.last == .writeFailed, "OQ-1: the closest existing reason")
+        #expect(w.ui.failures.last == .clipboardRefused, "#1237: the copy's own text (was OQ-1's closest reason)")
         #expect(w.hud == nil && w.announcements.count == 1, "no ✓ and no announcement for a refused write")
         #expect(try !w.spinner && !w.busy)
     }
