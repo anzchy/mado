@@ -2,6 +2,45 @@ import AppKit
 import Testing
 import MadoApplication
 
+@MainActor private func thumbnailIconInkSize987(_ image: NSImage, canvas: NSSize) throws -> NSSize {
+    let scale = 2
+    let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil,
+                                            pixelsWide: Int(ceil(canvas.width)) * scale,
+                                            pixelsHigh: Int(ceil(canvas.height)) * scale,
+                                            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                            isPlanar: false, colorSpaceName: .deviceRGB,
+                                            bytesPerRow: 0, bitsPerPixel: 0))
+    let context = try #require(NSGraphicsContext(bitmapImageRep: rep))
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = context
+    context.cgContext.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+    image.draw(in: NSRect(x: (canvas.width - image.size.width) / 2,
+                          y: (canvas.height - image.size.height) / 2,
+                          width: image.size.width, height: image.size.height))
+    context.flushGraphics()
+    NSGraphicsContext.restoreGraphicsState()
+    var minX = rep.pixelsWide, minY = rep.pixelsHigh, maxX = -1, maxY = -1
+    for y in 0..<rep.pixelsHigh {
+        for x in 0..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
+            minX = min(minX, x); minY = min(minY, y)
+            maxX = max(maxX, x); maxY = max(maxY, y)
+        }
+    }
+    #expect(maxX >= minX && maxY >= minY, "the icon has visible ink")
+    return NSSize(width: CGFloat(maxX - minX + 1) / CGFloat(scale),
+                  height: CGFloat(maxY - minY + 1) / CGFloat(scale))
+}
+
+@MainActor func expectThumbnailIconAt16Points987(_ button: NSButton, symbol: String) throws {
+    let image = try #require(button.image)
+    let reference = try #require(NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 16, weight: .regular)))
+    let actualInk = try thumbnailIconInkSize987(image, canvas: image.size)
+    let expectedInk = try thumbnailIconInkSize987(reference, canvas: image.size)
+    #expect(abs(actualInk.width - expectedInk.width) <= 0.5, "\(symbol) glyph width matches the 16 pt symbol")
+    #expect(abs(actualInk.height - expectedInk.height) <= 0.5, "\(symbol) glyph height matches the 16 pt symbol")
+}
+
 private let issue987Translations: [String: [String: String]] = [
     "en": ["Save": "Save", "Copy": "Copy", "Annotate": "Annotate",
            "Open in Mado": "Open in Mado", "Recognise Table": "Recognise Table", "Move to Trash": "Move to Trash"],
