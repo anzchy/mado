@@ -263,7 +263,7 @@ open class CanvasView: NSView {
         if !accepted, var previous {
             // A resize during the draft moves the zoom and position from before as the same resize would have.
             previous.viewportChanged(source: sourceSize, from: cropViewportBeforeDraft, to: bounds.size,
-                backingScale: Double(window?.backingScaleFactor ?? 1), mode: session.zoomMode,
+                backingScale: currentBackingScale, mode: session.zoomMode,
                 trailingReserve: Double(trailingReserve))
             transform = previous
             publishBackdrop()
@@ -272,6 +272,8 @@ open class CanvasView: NSView {
         needsDisplay = true
         onCropChange?()
     }
+
+    private var currentBackingScale: Double { Double(window?.backingScaleFactor ?? 1) }
 
     private func publishBackdrop() {
         backdropGeneration &+= 1
@@ -589,7 +591,7 @@ open class CanvasView: NSView {
         if cropBottomReserved { fit() }
         else {
             transform.viewportChanged(source: sourceSize, from: previousViewport, to: bounds.size,
-                backingScale: Double(window?.backingScaleFactor ?? 1), mode: session.zoomMode,
+                backingScale: currentBackingScale, mode: session.zoomMode,
                 trailingReserve: Double(trailingReserve))
         }
         needsDisplay = true
