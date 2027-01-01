@@ -50,6 +50,18 @@
       "sha256": "c6be27be66db345c02798114af97f03da848fc47e06534e16a94b1c342df626a"
     },
     {
+      "name": "crop-viewer",
+      "title": "裁剪 · 底部横条",
+      "file": "crop-viewer.html",
+      "viewport": {
+        "width": 1280,
+        "height": 760
+      },
+      "kind": "static-mockup",
+      "origin": "owner-approved-variant-A",
+      "sha256": "f49cc7653fd3d1e259680579fc8126b405ac7c300502ee104e9423df4528ab29"
+    },
+    {
       "name": "grid-display",
       "title": "15 网格 · 显示与外观",
       "file": "grid-display.html",
@@ -263,7 +275,7 @@
       },
       "kind": "static-mockup",
       "origin": "local-C-adaptation",
-      "sha256": "014f8ef776605bf8f0017cb9b9fe345424618d4bcae14f090692eff112498073"
+      "sha256": "a60fdfe7ccc80b08383aeb7b66b1de4564dde4867ecbc45002c4ad2dca35965d"
     },
     {
       "name": "capture-bar",

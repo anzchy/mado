@@ -74,6 +74,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
 
     /// Internal so Annotate Mode can step the viewer chrome aside (#690).
     var chromeOverlay: ViewerChromeOverlay!
+    var cropBar: ViewerCropBar!
     private var stateHost: ViewerStateHost!
     private var lostAccessView: LostAccessStateView!
     private struct ReboundLocation {
@@ -437,6 +438,15 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         content.addSubview(stateHost, positioned: .above, relativeTo: gridShell)
         content.addSubview(inspectorHost, positioned: .above, relativeTo: stateHost)
         content.addSubview(chromeOverlay, positioned: .above, relativeTo: inspectorHost)
+        cropBar = ViewerCropBar(frame: content.bounds)
+        cropBar.autoresizingMask = [.width, .height]
+        cropBar.isHidden = true
+        cropBar.setAccessibilityIdentifier("viewer.crop.bar")
+        cropBar.onCancel = { [weak self] in self?.cancelCrop() }
+        cropBar.onAccept = { [weak self] in self?.acceptCrop() }
+        cropBar.onTab = { [weak self] reverse in self?.cropTab(reverse: reverse) }
+        content.addSubview(cropBar, positioned: .above, relativeTo: chromeOverlay)
+        canvas.onCropChange = { [weak self] in self?.syncCropBar() }
         presentation = GridViewerPresentation(canvas: canvas, chrome: chromeOverlay, state: stateHost,
             grid: gridView, inspector: inspectorHost, shell: gridShell)
         let trailingKeyViews = chromeOverlay.trailingKeyViews
@@ -511,7 +521,9 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         canvas.openingGeneration = { [weak self] in self?.generation ?? UUID() }
         canvas.onCanvasFocus = { [weak self] in self?.session.updateFocus(.canvas) }
         canvas.onTab = { [weak self] reverse in
-            self?.session.tab(reverse: reverse)
+            guard let self else { return }
+            if self.session.hasCropDraft { self.cropTab(reverse: reverse) }
+            else { self.session.tab(reverse: reverse) }
         }
         canvas.onCommand = { [weak self] id in self?.route(id, from: .key) ?? false }
         installSelectTextInput()

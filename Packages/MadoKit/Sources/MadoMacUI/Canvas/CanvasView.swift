@@ -75,6 +75,9 @@ open class CanvasView: NSView {
         let initial: CropRect
     }
     private var cropDrag: CropDragState?
+    private var cropTransformBeforeDraft: CanvasTransform?
+    private var cropBottomReserved = false
+    public var onCropChange: (() -> Void)?
     private var sourceSize = CGSize.zero
     private var message: String?
     private var dragPoint: CGPoint?
@@ -128,7 +131,7 @@ open class CanvasView: NSView {
     }
 
     /// Internal B1 seam; the eventual viewer command owns exposure and focus routing.
-    @discardableResult public func beginInternalCrop() throws -> Bool {
+    @discardableResult public func beginInternalCrop(reserveBottom: Bool = false) throws -> Bool {
         guard cropFrameIsCurrent, session.mode == .viewing, let delivered,
               EditRecipe.isEditable(formatIdentifier: formatIdentifier),
               session.beginCrop(sourceWidth: Int(delivered.sourcePixelSize.width),
@@ -136,6 +139,11 @@ open class CanvasView: NSView {
         cropOverlayGeneration = session.imageLoader.generation
         cropOverlayActivation = UUID()
         cropOverlaySourceSize = delivered.sourcePixelSize
+        cropBottomReserved = reserveBottom
+        if reserveBottom {
+            cropTransformBeforeDraft = transform
+            fit()
+        }
         dragPoint = nil
         // The box owns Return, Esc and arrows even if an internal caller opened it
         // while a chrome tool or the Inspector held keyboard focus.
@@ -144,6 +152,8 @@ open class CanvasView: NSView {
         observeCropLifetime()
         updateCropAccessibility()
         needsDisplay = true
+        publishBackdrop()
+        onCropChange?()
         return true
     }
     @discardableResult public func selectInternalCrop(from start: CGPoint, to end: CGPoint) throws -> Bool {
@@ -154,7 +164,7 @@ open class CanvasView: NSView {
             existing: session.editRecipe.crop, orientedSize: CGSize(width: size.width, height: size.height))
         let selected = session.setPendingCrop(fromX: rect.x, fromY: rect.y,
             toX: rect.x + rect.width, toY: rect.y + rect.height)
-        if selected { updateCropAccessibility(); needsDisplay = true }
+        if selected { updateCropAccessibility(); needsDisplay = true; onCropChange?() }
         return selected
     }
     public func internalCropRect() throws -> CGRect? {
@@ -192,9 +202,15 @@ open class CanvasView: NSView {
             retireCropOverlay()
             return false
         }
-        let confirmed = session.confirmCrop(undoManager: undoManager)
-        retireCropOverlay()
-        if confirmed { refreshEditRecipe() }
+        let actionName = String(localized: "Crop…").replacingOccurrences(of: "…", with: "")
+        let confirmed = session.confirmCrop(undoManager: undoManager, actionName: actionName)
+        retireCropOverlay(accepted: confirmed)
+        if confirmed {
+            session.beginCanvasImage()
+            refreshEditRecipe()
+            fit()
+            publishBackdrop()
+        }
         return confirmed
     }
 
@@ -224,14 +240,19 @@ open class CanvasView: NSView {
         }
     }
 
-    private func retireCropOverlay() {
+    private func retireCropOverlay(accepted: Bool = false) {
+        let previous = cropTransformBeforeDraft
+        cropTransformBeforeDraft = nil
+        cropBottomReserved = false
         cropOverlayGeneration = nil
         cropOverlayActivation = nil
         cropOverlaySourceSize = nil
         cropDrag = nil
         session.cancelCrop()
+        if !accepted, let previous { transform = previous; publishBackdrop() }
         updateCropAccessibility()
         needsDisplay = true
+        onCropChange?()
     }
 
     private func publishBackdrop() {
@@ -543,9 +564,12 @@ open class CanvasView: NSView {
     public func synchronizeViewport() {
         defer { previousViewport = bounds.size }
         guard sourceSize.width > 0 else { return }
-        transform.viewportChanged(source: sourceSize, from: previousViewport, to: bounds.size,
-            backingScale: Double(window?.backingScaleFactor ?? 1), mode: session.zoomMode,
-            trailingReserve: Double(trailingReserve))
+        if cropBottomReserved { fit() }
+        else {
+            transform.viewportChanged(source: sourceSize, from: previousViewport, to: bounds.size,
+                backingScale: Double(window?.backingScaleFactor ?? 1), mode: session.zoomMode,
+                trailingReserve: Double(trailingReserve))
+        }
         needsDisplay = true
         requestDetail()
         publishBackdrop()
@@ -625,6 +649,7 @@ open class CanvasView: NSView {
                                       toX: rect.x + rect.width, toY: rect.y + rect.height) {
                 updateCropAccessibility()
                 needsDisplay = true
+                onCropChange?()
             }
             return
         }
@@ -681,6 +706,7 @@ open class CanvasView: NSView {
     public override func keyDown(with event: NSEvent) {
         if session.hasCropDraft {
             if event.keyCode == 53 { retireCropOverlay(); return }
+            if event.keyCode == 48 { onTab?(event.modifierFlags.contains(.shift)); return }
             guard cropOverlayIsCurrent else { return }
             if event.keyCode == 36 || event.keyCode == 76 {
                 _ = try? confirmInternalCrop(undoManager: window?.undoManager)
@@ -706,6 +732,7 @@ open class CanvasView: NSView {
                                                toX: moved.x + moved.width, toY: moved.y + moved.height)
                     updateCropAccessibility()
                     needsDisplay = true
+                    onCropChange?()
                 }
             }
             return
@@ -740,7 +767,9 @@ open class CanvasView: NSView {
     }
 
     private func fit() {
-        transform = .fitted(source: sourceSize, viewport: bounds.size,
+        let viewport = CGSize(width: bounds.width,
+                              height: max(1, bounds.height - (cropBottomReserved ? 64 : 0)))
+        transform = .fitted(source: sourceSize, viewport: viewport,
                             backingScale: Double(window?.backingScaleFactor ?? 1), trailingReserve: Double(trailingReserve))
     }
 

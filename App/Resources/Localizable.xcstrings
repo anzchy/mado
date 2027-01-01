@@ -1,6 +1,10 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Crop…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Crop…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"裁剪…"}}}},
+    "Accept": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Accept"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"确认"}}}},
+    "Undo Crop": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Undo Crop"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"撤销裁剪"}}}},
+    "Redo Crop": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Redo Crop"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"重做裁剪"}}}},
     "Type Shortcut…": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Type Shortcut…"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "请按快捷键…"}}}},
     "%@ Shortcut": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ Shortcut"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@快捷键"}}}},
     "Click, then press the new shortcut": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Click, then press the new shortcut"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "点按后按下新的快捷键"}}}},

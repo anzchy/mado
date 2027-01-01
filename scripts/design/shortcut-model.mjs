@@ -41,6 +41,13 @@ export const KEY_HANDLERS = [
     anchor: /if event\.keyCode == 36, contextModifiers == \.control \{/, keys: ['⌃', 'Return'] },
   { id: 'key:viewer-tab', file: 'Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift',
     anchor: /if event\.keyCode == 48 \{ onTab\?\(/, keys: ['Tab'] },
+  { id: 'key:crop-accept', file: 'Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift',
+    anchor: /if event\.keyCode == 36 \|\| event\.keyCode == 76 \{\s*_ = try\? confirmInternalCrop/, keys: ['Return'] },
+  { id: 'key:crop-cancel', file: 'Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift',
+    anchor: /if event\.keyCode == 53 \{ retireCropOverlay\(\); return \}/, keys: ['Esc'] },
+  { id: 'key:crop-arrows', file: 'Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift',
+    anchor: /case 123: \(-step, 0\)\s+case 124: \(step, 0\)\s+case 125: \(0, step\)\s+case 126: \(0, -step\)/,
+    keys: ['←', '→', '↑', '↓'] },
   // #690: page 39's tools that are implemented; single letters act only inside Annotate Mode (addendum 5.5).
   { id: 'key:annotate-select', file: 'Packages/MadoKit/Sources/MadoApplication/Annotation/AnnotateMode.swift',
     anchor: /if letter == "v", plain \{ return \.selectTool \}/, keys: ['V'] },
@@ -66,8 +73,7 @@ const DISPLAY_PANEL_ESC = 'Esc closes the open Display panel, a popover dismissa
 // #690: Esc and the arrows (nudging the selected mark) act only inside Annotate Mode; the page lists ⌘E, which
 // enters it, and V and R, its tools (key:annotate-*).
 const ANNOTATE_ONLY = 'only in Annotate Mode';
-// #1050 slice 1 has no user entry point. Slice 2 will expose and document these draft-only keys.
-const CROP_DRAFT_ONLY = 'only while a crop draft is open; list on the shortcuts page in #1050 slice 2';
+const CROP_DRAFT_ONLY = 'only while a crop draft is open';
 const RECORDER = 'Esc cancels and Delete clears the Capture shortcut recorder in Settings › 截图 (#685), not a Mado command';
 const HELPER_EDIT_KEYS = 'the positions of ⌘A/C/X/V/Z in the Capture helper\'s text panel on a non-Latin layout (#687c fix r2), not a Mado command';
 export const KEY_SITES = {
@@ -76,13 +82,13 @@ export const KEY_SITES = {
     116: 'key:grid-page-up', 121: 'key:grid-page-down', 115: 'key:grid-home', 119: 'key:grid-end',
     36: 'key:grid-context-menu' },
   'Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift': { 48: 'key:viewer-tab',
-    53: { excluded: `Esc clears a local image-text selection before the viewer handles Escape; ${CROP_DRAFT_ONLY}` },
-    36: { excluded: `${OPEN_KEY_RING}; ${CROP_DRAFT_ONLY}` }, 49: { excluded: OPEN_KEY_RING },
+    53: 'key:crop-cancel',
+    36: 'key:crop-accept', 49: { excluded: OPEN_KEY_RING },
     76: { excluded: `${OPEN_KEY_RING}; ${CROP_DRAFT_ONLY}` },
-    123: { excluded: `${CROP_DRAFT_ONLY}; arrows move one source pixel, ⇧arrows ten` },
-    124: { excluded: `${CROP_DRAFT_ONLY}; arrows move one source pixel, ⇧arrows ten` },
-    125: { excluded: `${CROP_DRAFT_ONLY}; arrows move one source pixel, ⇧arrows ten` },
-    126: { excluded: `${CROP_DRAFT_ONLY}; arrows move one source pixel, ⇧arrows ten` } },
+    123: 'key:crop-arrows', 124: 'key:crop-arrows', 125: 'key:crop-arrows', 126: 'key:crop-arrows' },
+  'Packages/MadoKit/Sources/MadoMacUI/Chrome/ViewerCropBar.swift': {
+    53: { excluded: FOCUSED_CONTROL }, 48: { excluded: FOCUSED_CONTROL },
+    36: { excluded: FOCUSED_CONTROL }, 76: { excluded: FOCUSED_CONTROL }, 49: { excluded: FOCUSED_CONTROL } },
   'App/CanvasWindowController.swift': { 34: 'command:inspector', 53: 'command:escape', 49: 'command:preview', 36: 'command:enter', 76: 'command:enter',
     48: { excluded: 'Tab moves focus between the grid, its footer and the Inspector' } },
   'App/Commands/CommandMenu.swift': { 34: 'command:inspector' },
@@ -203,7 +209,8 @@ export function codeShortcuts(read) {
   const shortcuts = new Map(), problems = [];
   // groups: the keys as the page shows them, shown form first, then the bare alternates; one group for most rows.
   const add = (id, keys, source, groups = [keys]) => {
-    if (shortcuts.has(id)) problems.push(`duplicate shortcut id ${id}`);
+    if (shortcuts.has(id) && !(id === 'menu:Crop…' && shortcuts.get(id).keys.join('') === keys.join('')))
+      problems.push(`duplicate shortcut id ${id}`);
     shortcuts.set(id, { keys, source, groups });
   };
 
