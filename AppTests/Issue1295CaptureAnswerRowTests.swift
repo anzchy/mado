@@ -12,12 +12,14 @@ private actor Preferences1295: CloudRecognitionPreferencePort {
     var enabled = false
     var record: CloudRecognitionConsentRecord?
     var answer: CaptureConsentAnswer = .notAsked
+    /// Every read of the Capture answer: the last read of each state the page asks for.
+    private(set) var answerReads = 0
     private var owner: UUID?
     func isEnabled() async -> Bool { enabled }
     func setEnabled(_ value: Bool) async { enabled = value }
     func consentRecord() async -> CloudRecognitionConsentRecord? { record }
     func setConsentRecord(_ value: CloudRecognitionConsentRecord) async { record = value }
-    func captureConsentAnswer() async -> CaptureConsentAnswer { answer }
+    func captureConsentAnswer() async -> CaptureConsentAnswer { answerReads += 1; return answer }
     func setCaptureConsentAnswer(_ value: CaptureConsentAnswer) async { answer = value; owner = nil }
     func setCaptureConsentAnswer(_ value: CaptureConsentAnswer, ownedBy token: UUID) async {
         answer = value; owner = token
@@ -27,6 +29,16 @@ private actor Preferences1295: CloudRecognitionPreferencePort {
         answer = .notAsked; owner = nil
         return true
     }
+}
+
+/// Waits until the page's own reads of the model have all come back (`reads` of the answer, the last thing a state
+/// read asks for), then goes once more through the same actors, so no read begun before the answer changes can land
+/// after it.
+@MainActor private func settle1295(_ preferences: Preferences1295, _ model: CloudRecognitionSettingsModel,
+                                   reads: Int) async throws {
+    try await waitUntil("page's reads came back") { await preferences.answerReads >= reads }
+    _ = await model.state()
+    await MainActor.run {}
 }
 
 /// Keychain stand-in; nothing reaches the macOS Keychain.
@@ -149,6 +161,8 @@ private func answerNotice1295(_ choice: CaptureConsentChoice, preferences: Prefe
                         locale: locale)
     let ready = try f.view(keys ? "settings.capture.ocr-saved-keys" : "settings.capture.ocr-pill", as: NSTextField.self)
     try await waitUntil("page read the model") { !ready.isHidden }
+    // The group's first read and the one 截图 starts when selected.
+    try await settle1295(preferences, model, reads: 2)
     #expect(f.rowHidden)
     return f
 }
@@ -206,6 +220,7 @@ func issue1295AnswerKeepsTypedKeysFocusAndScroll() async throws {
     secret.stringValue = "typed-secret"
     #expect(f.panel.window.makeFirstResponder(api))
     let editor = try #require(f.panel.window.firstResponder as? NSTextView)
+    editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
     editor.insertText("-more", replacementRange: editor.selectedRange())
     let scroll = try #require(api.enclosingScrollView)
     let origin = scroll.contentView.bounds.origin
@@ -274,6 +289,9 @@ func issue1295ClosedPageGetsNoWorkAndIsReleased() async throws {
     let closedRow = try #require(find1295("settings.capture.ocr-capture-local", in: closed))
     let openRow = try #require(find1295("settings.capture.ocr-capture-local", in: open))
     closedWindow?.close()
+    // Both pages' first reads, and the one closing starts after it cancels the Test (#1185), all before the answer.
+    try await settle1295(preferences, model, reads: 3)
+    #expect(closedRow.isHidden && openRow.isHidden)
     _ = await answerNotice1295(.decline, preferences: preferences)
     // The open page got the same signal and read the model; the closed one did nothing.
     try await waitUntil("open page shows the row") { !openRow.isHidden }
