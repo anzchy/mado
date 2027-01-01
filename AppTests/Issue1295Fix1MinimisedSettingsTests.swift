@@ -105,6 +105,7 @@ func issue1295Fix1AnswerWhileMinimisedIsOnTheRowWhenRestored() async throws {
     #expect(panel.window.styleMask.contains(.miniaturizable))
     panel.window.miniaturize(nil)
     try await waitUntil("window minimised") { panel.window.isMiniaturized }
+    print("issue1295Fix1: window minimised in this host")
     #expect(!panel.window.isVisible)
     await decline1295F1(preferences)
     try await waitUntil("row follows the answer while minimised") { !row.isHidden }
@@ -133,7 +134,8 @@ func issue1295Fix1ClosedPageShownAgainListensAgain() async throws {
     defer { panel.window.close() }
     panel.window.close()
     // The page's read after closing cancels the Test (#1185).
-    try await waitUntil("close read came back") { await preferences.answerReads >= 3 }
+    // Reads so far: the page's first two, the fixture's round trip, closing's and the round trip below.
+    try await waitUntil("close read came back") { await preferences.answerReads >= 4 }
     _ = await model.state()
     await MainActor.run {}
     let before = await preferences.answerReads
