@@ -161,6 +161,13 @@ import Testing
                         textWidth: textWidth, frame: button.frame.size), view: button, shown: button.title,
                         locale: locale, test: "issue1050CropBarFitsMinimumViewerWidth")
                 }
+                let output = layoutEvidenceDirectory().appendingPathComponent("crop-bar", isDirectory: true)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let bitmap = try #require(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
+                bar.cacheDisplay(in: bar.bounds, to: bitmap)
+                let png = try #require(bitmap.representation(using: .png, properties: [:]))
+                #expect(!png.isEmpty)
+                try png.write(to: output.appendingPathComponent("238-\(locale)-\(theme.rawValue).png"))
             }
         }
     }

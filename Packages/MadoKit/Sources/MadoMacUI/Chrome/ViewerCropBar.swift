@@ -158,11 +158,8 @@ public final class ViewerCropBar: NSView {
         let hasSize = !sizeLabel.stringValue.isEmpty
         let layouts = hasSize ? [(Spacing.design, true), (Spacing.tight, true), (Spacing.tight, false)]
             : [(Spacing.design, false), (Spacing.tight, false)]
-        var (spacing, showsSize) = layouts[layouts.count - 1]
-        for layout in layouts.dropLast() where widths(layout.0, withSize: layout.1).bar <= available {
-            (spacing, showsSize) = layout
-            break
-        }
+        let (spacing, showsSize) = layouts.dropLast().first { widths($0.0, withSize: $0.1).bar <= available }
+            ?? layouts[layouts.count - 1]
         let measured = widths(spacing, withSize: showsSize)
         let barHeight = Self.buttonHeight + Self.verticalPadding * 2
         let x = ((bounds.width - measured.bar) / 2).rounded(.down)

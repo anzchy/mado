@@ -219,4 +219,30 @@ import MadoCore
         #expect(scene.canvas.backdropFrame.transform.origin == before.origin)
         #expect(scene.canvas.backdropFrame.transform.zoom == before.zoom)
     }
+
+    /// Item 1: Crop… is offered only when a box can really open: an editable image is the current frame, the
+    /// viewer is viewing, and no draft is open already.
+    @Test(.timeLimit(.minutes(2))) @MainActor
+    func issue1050CropBarCanBeginOnlyOnTheCurrentEditableFrame() async throws {
+        let scene = StatesScene(width: 400)
+        defer { scene.window.close() }
+        #expect(!scene.canvas.canBeginInternalCrop, "no image yet")
+        await scene.open(URL(fileURLWithPath: "/photos/A.png"), pipeline: StatesPipeline(), leases: StatesLeases())?.value
+        let bytes = Data(repeating: 255, count: 40 * 30 * 4)
+        let image = try #require(CGImage(width: 40, height: 30, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: 40 * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: CGDataProvider(data: bytes as CFData)!, decode: nil,
+            shouldInterpolate: false, intent: .defaultIntent))
+        scene.canvas.install(DecodedImage(image: image, sourcePixelSize: CGSize(width: 40, height: 30),
+                                          formatIdentifier: "com.compuserve.gif"))
+        #expect(!scene.canvas.canBeginInternalCrop, "a GIF cannot be cropped")
+        scene.canvas.install(DecodedImage(image: image, sourcePixelSize: CGSize(width: 40, height: 30),
+                                          formatIdentifier: "public.png"))
+        #expect(scene.canvas.canBeginInternalCrop)
+        #expect(try scene.canvas.beginInternalCrop())
+        #expect(!scene.canvas.canBeginInternalCrop, "a draft is already open")
+        try scene.canvas.cancelInternalCrop()
+        #expect(scene.canvas.canBeginInternalCrop)
+    }
 }
