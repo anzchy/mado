@@ -2511,6 +2511,13 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
         // #1222: Tab, Esc, Space and Return around the save Result HUD's one button.
         if let handled = consumeAnnotateResultHUDKey(event) { return handled }
         if let handled = consumeAnnotateKey(event) { return handled }
+        // #1050 audit r1 M2: an open crop draft takes a bare Esc and Tab ahead of the Inspector's focus rules,
+        // whichever of the canvas, Cancel or Accept holds focus; Tab walks only canvas, Cancel and Accept.
+        if session.hasCropDraft, [48, 53].contains(event.keyCode), window?.attachedSheet == nil, !menuTracking(),
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            if event.keyCode == 53 { cancelCrop() } else { cropTab(reverse: event.modifierFlags.contains(.shift)) }
+            return true
+        }
         if waitingAccessPosition != nil, window?.attachedSheet == nil, !menuTracking(), event.keyCode == 53 { return true }
         // #114: an open Display panel gets first refusal of Esc and Tab, ahead of the Inspector and grid rules.
         if let gridShell, window?.attachedSheet == nil, !menuTracking(),

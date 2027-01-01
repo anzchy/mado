@@ -678,6 +678,13 @@ extension CanvasWindowController: NSMenuItemValidation {
         // resize they are off (#692 fix r1).
         let blocked = departureAlertShown || annotateViews.overlay?.isEditingText == true || annotateDragging
         let state = blocked ? nil : session.annotateMode
+        // #1050 audit r1 M1: Annotate Mode and the blocked states show the plain titles; only the viewer's own undo
+        // stack (below) names a crop or a rotation.
+        switch item.action {
+        case #selector(undo(_:)): item.title = String(localized: "Undo")
+        case #selector(redo(_:)): item.title = String(localized: "Redo")
+        default: break
+        }
         if !blocked, !session.isAnnotating {
             // #1048 fix1: outside Annotate Mode, Undo/Redo follow the window's undo manager (the rotations).
             switch item.action {

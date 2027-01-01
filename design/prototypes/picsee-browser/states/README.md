@@ -52,7 +52,7 @@ python3 -m http.server 4313 --bind 127.0.0.1 --directory design/prototypes/picse
 | `table-entries.html`（40 识别表格 · 入口） | 整块屏幕，画识别表格的四个入口（grilling 决定 2，J6） | `?entry=bar` 截图工具条 A（悬停提示「截图并识别表格 ⌃⌥5」）；`?entry=menu` 显示菜单「识别表格…」；`?entry=panel` 文字面板「按表格重新识别」；`?entry=thumbnail` 截图缩略图「识别表格」。快捷键是占位 |
 | `table-flow.html`（41 识别表格 · 流程） | 识别表格的对话框和结果（grilling 决定 3、8、9、11），背景是被识别的图片 | `?case=setup` 首次使用；`off` 云识别关闭；`consent` 首次发送前同意（写出主机名）；`working` 识别中；`result` 结果面板（原图对照、可改单元格、行列数、「第一行是表头」开关，默认开；`&header=off` 为关：第一行不加粗、行列数不写「含表头」）；`edited`、`copied`、`more`；`fail-key`、`fail-none`、`fail-cut`、`fail-offline`、`fail-big` 各种失败。35 设置「截图」里的「表格识别」组见 `settings.html?section=capture&scroll=table&case=…`；说明文字在帮助网站（`site/`） |
 | `shortcuts.html`（36 键盘快捷键 · C） | 帮助 → 键盘快捷键打开的只读窗口（用户：「选 C」），三张卡片：文件与窗口（任何时候）、网格（浏览文件夹时）、大图（查看一张图片时）；没有搜索 | `?card=files\|grid\|viewer` 给该卡片加虚线描边，只用于对照，App 没有这个状态 |
-| `crop-viewer.html`（#1050 裁剪 · A） | 查看器底部工具收起，居中显示尺寸、取消和确认；图片上方留出 64 pt，八个手柄半露在图片外；固定比例和删中段留待 #1051 与 #994 | `?theme=light\|dark&lang=zh\|en` 对照两种外观和语言 |
+| `crop-viewer.html`（#1050 裁剪 · A） | 查看器底部工具收起，居中显示尺寸、取消和确认；图片下方为裁剪栏留出 64 pt，八个手柄半露在图片外；固定比例和删中段留待 #1051 与 #994 | `?theme=light\|dark&lang=zh\|en` 对照两种外观和语言 |
 | `first-launch.html`（21 首次打开） | 首页：没有底栏和侧栏，中央是 B4 的拖入提示「把照片文件夹拖到这里」和「选择文件夹…」「或按 ⌘O」，两行相距 18 pt，没有格式标签行（#441，用户：「打开首页的这行字我不喜欢，删掉」「B4 centre; re-pin page 21 (Recommended)」）；图片墙在中央后面缓慢漂移，「减弱动态效果」时不动 | `?drag=over` 拖入时：图片墙淡到 40%，提示改为「松开即可打开」并用强调色，虚线框用强调色；`?theme=dark` 深色 |
 | `grid-light.html`、`grid-dark.html`（11/12 网格） | 底栏盖在网格上，窗口底色 80%，没有顶部分隔线 | `?scroll=behind` 多两行图片并把一行滚到底栏后面；`?transparency=reduced` 「减弱透明度」时底栏 100% |
 

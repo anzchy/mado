@@ -75,8 +75,11 @@ open class CanvasView: NSView {
         let initial: CropRect
     }
     private var cropDrag: CropDragState?
+    /// The transform and zoom mode from before a draft opened; a draft that ends without Accept puts both back.
     private var cropTransformBeforeDraft: CanvasTransform?
+    private var cropZoomModeBeforeDraft: ViewerZoomMode = .fit
     private var cropViewportBeforeDraft = CGSize.zero
+    private var cropBackingScaleBeforeDraft = 1.0
     private var cropBottomReserved = false
     public var onCropChange: (() -> Void)?
     private var sourceSize = CGSize.zero
@@ -153,8 +156,11 @@ open class CanvasView: NSView {
         cropBottomReserved = reserveBottom
         if reserveBottom {
             cropTransformBeforeDraft = transform
+            cropZoomModeBeforeDraft = session.zoomMode
             cropViewportBeforeDraft = bounds.size
+            cropBackingScaleBeforeDraft = currentBackingScale
             fit()
+            session.beginCanvasImage()
         }
         dragPoint = nil
         // The box owns Return, Esc and arrows even if an internal caller opened it
@@ -253,6 +259,9 @@ open class CanvasView: NSView {
 
     private func retireCropOverlay(accepted: Bool = false) {
         let previous = cropTransformBeforeDraft
+        // Only the image the draft opened on gets its view back; a new image opens on its own terms.
+        let sameImage = cropOverlayGeneration == session.imageLoader.generation && sourceSize.width > 0
+            && cropOverlaySourceSize != nil && cropOverlaySourceSize == delivered?.sourcePixelSize
         cropTransformBeforeDraft = nil
         cropBottomReserved = false
         cropOverlayGeneration = nil
@@ -260,11 +269,15 @@ open class CanvasView: NSView {
         cropOverlaySourceSize = nil
         cropDrag = nil
         session.cancelCrop()
-        if !accepted, var previous {
-            // A resize during the draft moves the zoom and position from before as the same resize would have.
-            previous.viewportChanged(source: sourceSize, from: cropViewportBeforeDraft, to: bounds.size,
-                backingScale: currentBackingScale, mode: session.zoomMode,
-                trailingReserve: Double(trailingReserve))
+        if !accepted, sameImage, var previous {
+            // Cancel changes nothing: the zoom mode and position from before, moved by any resize during the draft
+            // as the same resize would have moved them.
+            session.restoreCanvasZoom(cropZoomModeBeforeDraft)
+            if bounds.size != cropViewportBeforeDraft || currentBackingScale != cropBackingScaleBeforeDraft {
+                previous.viewportChanged(source: sourceSize, from: cropViewportBeforeDraft, to: bounds.size,
+                    backingScale: currentBackingScale, mode: cropZoomModeBeforeDraft,
+                    trailingReserve: Double(trailingReserve))
+            }
             transform = previous
             publishBackdrop()
         }
@@ -588,7 +601,8 @@ open class CanvasView: NSView {
     public func synchronizeViewport() {
         defer { previousViewport = bounds.size }
         guard sourceSize.width > 0 else { return }
-        if cropBottomReserved { fit() }
+        // A resize during a draft refits the image above the bar; the draft's zoom mode is Fit again.
+        if cropBottomReserved { fit(); session.beginCanvasImage() }
         else {
             transform.viewportChanged(source: sourceSize, from: previousViewport, to: bounds.size,
                 backingScale: currentBackingScale, mode: session.zoomMode,
@@ -730,7 +744,8 @@ open class CanvasView: NSView {
     public override func keyDown(with event: NSEvent) {
         if session.hasCropDraft {
             if event.keyCode == 53 { retireCropOverlay(); return }
-            if event.keyCode == 48 { onTab?(event.modifierFlags.contains(.shift)); return }
+            // Tab walks canvas, Cancel and Accept (the viewer's own Tab site is `key:viewer-tab` below).
+            if event.keyCode == 48 { let reverse = event.modifierFlags.contains(.shift); onTab?(reverse); return }
             guard cropOverlayIsCurrent else { return }
             if event.keyCode == 36 || event.keyCode == 76 {
                 // Return and Enter accept only without ⌘, ⌃ or ⌥ (#1050 audit r3 L3).

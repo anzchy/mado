@@ -23,16 +23,19 @@ extension CanvasWindowController {
         cropBar.setAccessibilityHidden(!open)
         cropBar.pixelSize = open ? canvas.internalCropPixelSize : nil
         cropBar.needsLayout = true
-        if wasOpen && !open, let window {
-            session.updateFocus(.canvas)
-            window.makeFirstResponder(canvas)
-        }
         if open {
             canvas.nextKeyView = cropBar.cancelKeyView
             cropBar.cancelKeyView.nextKeyView = cropBar.acceptKeyView
             cropBar.acceptKeyView.nextKeyView = canvas
-        } else {
+        } else if wasOpen {
+            // #1050 audit r1 M5: only a bar that was open gives the loop back, chrome and state-host buttons both;
+            // focus returns to the canvas only while the viewer is what is shown.
             chromeOverlay.linkKeyViews(to: canvas)
+            relinkRecogniseTextNotice()
+            if let window, session.mode == .viewing, !gridShellVisible, !canvas.isHidden {
+                session.updateFocus(.canvas)
+                window.makeFirstResponder(canvas)
+            }
         }
     }
 
@@ -51,6 +54,8 @@ extension CanvasWindowController {
         if window.firstResponder === canvas { target = reverse ? cropBar.acceptKeyView : cropBar.cancelKeyView }
         else if window.firstResponder === cropBar.cancelKeyView { target = reverse ? canvas : cropBar.acceptKeyView }
         else { target = reverse ? cropBar.cancelKeyView : canvas }
+        // The window refuses the canvas while the Session's focus is elsewhere (a bar button counts as a panel).
+        if target === canvas { session.updateFocus(.canvas) }
         window.makeFirstResponder(target)
     }
 
