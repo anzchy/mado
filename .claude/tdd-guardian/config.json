@@ -139,6 +139,17 @@
       "timeoutMs": 120000
     },
     {
+      "name": "shortcut-model-node",
+      "command": "node scripts/tdd/node-lane.mjs scripts/design/shortcut-model.test.mjs",
+      "probeCommand": "node --version",
+      "gateOn": [
+        "manual"
+      ],
+      "coverage": "none",
+      "timeoutMs": 120000,
+      "description": "Manual #1050 RED receipts for the shortcut-model check (key handler anchors); no native heavy lock."
+    },
+    {
       "name": "docs-node",
       "command": "node scripts/tdd/node-lane.mjs scripts/name-checks/living-docs.test.mjs scripts/name-checks/docs-fix.test.mjs scripts/design/design-prompts.test.mjs",
       "probeCommand": "node --version",

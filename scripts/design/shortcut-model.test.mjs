@@ -77,8 +77,14 @@ test('a page row for an Edit-menu key is refused', () => {
 
 test('a key handler that no longer matches its anchor fails', () => {
   fails(withChange('Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift',
-    s => s.replaceAll('if event.keyCode == 48 { onTab?(', 'if event.keyCode == 49 { onTab?(')),
+    replaceOnce('if event.keyCode == 48 { onTab?(', 'if event.keyCode == 49 { onTab?(')),
   /key:viewer-tab: .*CanvasView\.swift no longer matches/);
+});
+
+test('i1050 the viewer Tab anchor matches the ordinary handler only', () => {
+  const handler = KEY_HANDLERS.find(h => h.id === 'key:viewer-tab');
+  const source = readRepo(handler.file);
+  assert.equal(source.match(new RegExp(handler.anchor.source, 'g'))?.length, 1, 'one viewer Tab site');
 });
 
 test('a key equivalent in a shape the parser does not read fails', () => {
