@@ -52,6 +52,13 @@ import MadoCore
         bar.layoutSubtreeIfNeeded()
         bar.appearance = NSAppearance(named: .darkAqua)
         bar.viewDidChangeEffectiveAppearance()
+        bar.pixelSize = CGSize(width: 12000, height: 12000)
+        bar.setFrameSize(NSSize(width: 238, height: 360))
+        bar.layoutSubtreeIfNeeded()
+        #expect(glass.frame.minX >= 0 && glass.frame.maxX <= bar.bounds.maxX)
+        bar.setFrameSize(NSSize(width: 440, height: 360))
+        bar.layoutSubtreeIfNeeded()
+        #expect(glass.frame.minX > 0 && glass.frame.maxX < bar.bounds.maxX)
     }
 
     @Test(.timeLimit(.minutes(2))) @MainActor

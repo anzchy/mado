@@ -131,11 +131,40 @@ public final class ViewerCropBar: NSView {
 
     public override func layout() {
         super.layout()
-        let labelWidth = max(96, ceil(sizeLabel.intrinsicContentSize.width) + 12)
-        func width(_ button: NSButton) -> CGFloat {
-            max(52, ceil((button.title as NSString).size(withAttributes: [.font: button.font!]).width) + 24)
+        let fixedWidth = Self.horizontalPadding * 2 + Self.gap * 3 + 1
+        let normalLabelFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let normalButtonFont = NSFont.systemFont(ofSize: 13)
+        let normalLabel = max(96, ceil((sizeLabel.stringValue as NSString).size(
+            withAttributes: [.font: normalLabelFont]).width) + 12)
+        func normalButtonWidth(_ button: NSButton) -> CGFloat {
+            max(52, ceil((button.title as NSString).size(withAttributes: [.font: normalButtonFont]).width) + 24)
         }
-        let cancelWidth = width(cancelButton), acceptWidth = width(acceptButton)
+        let naturalContent = normalLabel + normalButtonWidth(cancelButton) + normalButtonWidth(acceptButton)
+        var scale = min(1, max(0.1, (bounds.width - fixedWidth - 6) / naturalContent))
+        func applyFonts() {
+            guard abs(sizeLabel.font!.pointSize - 12 * scale) > 0.01 else { return }
+            sizeLabel.font = .monospacedDigitSystemFont(ofSize: 12 * scale, weight: .regular)
+            cancelButton.font = .systemFont(ofSize: 13 * scale)
+            acceptButton.font = .systemFont(ofSize: 13 * scale)
+            updateColors()
+        }
+        func widths() -> (CGFloat, CGFloat, CGFloat) {
+            let label = max(96 * scale, ceil(sizeLabel.intrinsicContentSize.width) + 12 * scale)
+            func button(_ value: NSButton) -> CGFloat {
+                max(52 * scale, ceil((value.title as NSString).size(withAttributes: [.font: value.font!]).width)
+                    + 24 * scale)
+            }
+            return (label, button(cancelButton), button(acceptButton))
+        }
+        for _ in 0..<4 {
+            applyFonts()
+            let (label, cancel, accept) = widths()
+            let measured = label + cancel + accept
+            if measured + fixedWidth <= bounds.width { break }
+            scale *= max(0.1, (bounds.width - fixedWidth - 2) / measured)
+        }
+        applyFonts()
+        let (labelWidth, cancelWidth, acceptWidth) = widths()
         let contentWidth = labelWidth + 1 + cancelWidth + acceptWidth + Self.gap * 3
         let barWidth = contentWidth + Self.horizontalPadding * 2
         let barHeight = Self.buttonHeight + Self.verticalPadding * 2

@@ -4,6 +4,15 @@ import MadoApplication
 import MadoMacUI
 import Testing
 
+@MainActor private func cropBarGrid(in view: NSView?) -> GridBrowserView? {
+    guard let view else { return nil }
+    if let grid = view as? GridBrowserView { return grid }
+    for child in view.subviews {
+        if let grid = cropBarGrid(in: child) { return grid }
+    }
+    return nil
+}
+
 @MainActor @Suite(.serialized) struct Issue1050CropBarAppTests {
     @Test(.timeLimit(.minutes(3))) func issue1050CropBarMenuAndShortcutOpenDraft() async throws {
         let context = try await Issue690Context()
@@ -121,6 +130,66 @@ import Testing
                 #expect(bundle.localizedString(forKey: key, value: nil, table: "Localizable") == value)
             }
         }
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1050CropBarFitsMinimumViewerWidth() throws {
+        for (locale, cancel, accept) in [("zh-Hans", "取消", "确认"), ("en", "Cancel", "Accept")] {
+            for theme in [NSAppearance.Name.aqua, .darkAqua] {
+                let bar = ViewerCropBar(frame: NSRect(x: 0, y: 0, width: 238, height: 168)) {
+                    switch $0 { case "Cancel": cancel; case "Accept": accept; default: $0 }
+                }
+                bar.appearance = NSAppearance(named: theme)
+                bar.pixelSize = CGSize(width: 12000, height: 12000)
+                bar.layoutSubtreeIfNeeded()
+                let glass = try #require(bar.subviews.first { $0 is NSVisualEffectView })
+                let size = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "viewer.crop.size" } as? NSTextField)
+                #expect(glass.frame.minX >= 0 && glass.frame.maxX <= bar.bounds.maxX,
+                        "\(locale) \(theme.rawValue): bar fits the 238-point viewer")
+                expectLayoutFits(layoutLabelMeasure(size.stringValue, font: try #require(size.font), frame: size.frame.size),
+                                 view: size, shown: size.stringValue, locale: locale,
+                                 test: "issue1050CropBarFitsMinimumViewerWidth")
+                for button in [try #require(bar.cancelKeyView as? NSButton), try #require(bar.acceptKeyView as? NSButton)] {
+                    let textWidth = (button.title as NSString).size(withAttributes: [.font: try #require(button.font)]).width
+                    expectLayoutFits(layoutButtonMeasure(intrinsicWidth: button.intrinsicContentSize.width,
+                        textWidth: textWidth, frame: button.frame.size), view: button, shown: button.title,
+                        locale: locale, test: "issue1050CropBarFitsMinimumViewerWidth")
+                }
+            }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(3))) func issue1050CropBarFitsWithSidebarAndInspector() async throws {
+        let context = try await Issue690Context()
+        defer { context.close() }
+        let controller = try await context.open()
+        let window = try #require(controller.window)
+        let grid = try #require(cropBarGrid(in: window.contentView))
+        controller.openGrantedFolder(context.folder)
+        try await waitUntil("crop layout folder loaded") {
+            controller.gridSearchAvailable && !grid.displayedItemIDs.isEmpty
+        }
+        let id = try #require(grid.displayedItemIDs.first)
+        controller.session.select(id)
+        grid.synchronizeSelection(controller.session.selection)
+        #expect(controller.route(.enter, from: .key))
+        try await waitUntil("crop layout preview settled") {
+            controller.session.mode == .viewing && controller.session.previewSet != nil && controller.canvas.hasImage
+        }
+        let sidebar = try #require(controller.chromeOverlay.tools.first { $0.kind == .intent(.toggleSidebar) })
+        sidebar.activate()
+        try await waitUntil("crop layout sidebar shown") { controller.session.isViewerSidebarShown }
+        controller.showInspector(true)
+        window.setContentSize(NSSize(width: 238, height: 168))
+        try context.perform("viewer.crop.menu")
+        controller.cropBar.pixelSize = CGSize(width: 12000, height: 12000)
+        controller.cropBar.layoutSubtreeIfNeeded()
+        let glass = try #require(controller.cropBar.subviews.first { $0 is NSVisualEffectView })
+        #expect(!controller.cropBar.isHidden && controller.session.hasCropDraft)
+        #expect(glass.frame.minX >= 0 && glass.frame.maxX <= controller.cropBar.bounds.maxX)
+        #expect(controller.canvas.backdropFrame.transform.imageToView(
+            CGPoint(x: controller.canvas.backdropFrame.sourceSize.width,
+                    y: controller.canvas.backdropFrame.sourceSize.height)).y
+            < controller.canvas.bounds.height - 64)
     }
 
     @Test(.timeLimit(.minutes(3))) func issue1050CropBarExportMenuUsesAcceptedCropWithoutWritingSource() async throws {
