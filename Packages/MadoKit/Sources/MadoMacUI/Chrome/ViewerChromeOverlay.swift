@@ -377,6 +377,7 @@ public final class ViewerChromeOverlay: NSView {
     /// #331: the Home (status `.empty`, pinned page 21) shows only its centre. Opt-in, so only the App window hides.
     public private(set) var hidesOnHome = false
     private var requestedVisible = true
+    private var cropDraftOpen = false
     private var isHome = false
     public convenience init(frame: NSRect, session: ViewerSession, motionPolicy: MotionPolicy? = nil,
                             hidesOnHome: Bool = false) {
@@ -578,7 +579,12 @@ public final class ViewerChromeOverlay: NSView {
         requestedVisible = visible
         applyToolsVisible()
     }
-    private var shown: Bool { requestedVisible && !(hidesOnHome && isHome) }
+    public func setCropDraft(_ open: Bool) {
+        guard cropDraftOpen != open else { return }
+        cropDraftOpen = open
+        applyToolsVisible()
+    }
+    private var shown: Bool { requestedVisible && !cropDraftOpen && !(hidesOnHome && isHome) }
     private var returningFocus = false
     private func applyToolsVisible() {
         // The Home hides without the session's focus lock, so a focused control hands focus to the canvas before

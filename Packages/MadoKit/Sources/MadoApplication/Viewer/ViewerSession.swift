@@ -24,6 +24,8 @@ public enum ViewerMode: Sendable { case browsing, viewing }
     public private(set) var zoomMode: ViewerZoomMode = .fit
     public func beginCanvasImage() { zoomMode = .fit }
     public func reportCanvasZoom(_ value: Double) { zoomMode = .custom(value) }
+    /// #1050: a crop draft that ends without Accept puts back the zoom mode from before it.
+    public func restoreCanvasZoom(_ mode: ViewerZoomMode) { zoomMode = mode }
     public var searchTerm = ""
     public private(set) var displayPreferences: DisplayPreferences
     public private(set) var selection = BrowserSelection()

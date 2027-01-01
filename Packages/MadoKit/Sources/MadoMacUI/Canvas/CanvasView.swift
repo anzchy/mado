@@ -75,6 +75,13 @@ open class CanvasView: NSView {
         let initial: CropRect
     }
     private var cropDrag: CropDragState?
+    /// The transform and zoom mode from before a draft opened; a draft that ends without Accept puts both back.
+    private var cropTransformBeforeDraft: CanvasTransform?
+    private var cropZoomModeBeforeDraft: ViewerZoomMode = .fit
+    private var cropViewportBeforeDraft = CGSize.zero
+    private var cropBackingScaleBeforeDraft = 1.0
+    private var cropBottomReserved = false
+    public var onCropChange: (() -> Void)?
     private var sourceSize = CGSize.zero
     private var message: String?
     private var dragPoint: CGPoint?
@@ -127,8 +134,19 @@ open class CanvasView: NSView {
             && current.recipe == input.recipe
     }
 
+    /// True when `beginInternalCrop` would open a box now: the current frame of an editable still image is on screen,
+    /// no recipe render is out and no draft is open. The viewer's Crop… command is greyed otherwise.
+    public var canBeginInternalCrop: Bool {
+        cropFrameIsCurrent && session.mode == .viewing && !session.hasCropDraft
+            && EditRecipe.isEditable(formatIdentifier: formatIdentifier)
+    }
+
+    /// The undo action name of an accepted crop: the plain "Crop", so a title AppKit builds from it reads "Undo Crop"
+    /// (#1050 fix 2); the viewer's own Undo and Redo items use the catalog's "Undo Crop" / "Redo Crop" for it.
+    public static var cropUndoActionName: String { String(localized: "Crop") }
+
     /// Internal B1 seam; the eventual viewer command owns exposure and focus routing.
-    @discardableResult public func beginInternalCrop() throws -> Bool {
+    @discardableResult public func beginInternalCrop(reserveBottom: Bool = false) throws -> Bool {
         guard cropFrameIsCurrent, session.mode == .viewing, let delivered,
               EditRecipe.isEditable(formatIdentifier: formatIdentifier),
               session.beginCrop(sourceWidth: Int(delivered.sourcePixelSize.width),
@@ -136,6 +154,15 @@ open class CanvasView: NSView {
         cropOverlayGeneration = session.imageLoader.generation
         cropOverlayActivation = UUID()
         cropOverlaySourceSize = delivered.sourcePixelSize
+        cropBottomReserved = reserveBottom
+        if reserveBottom {
+            cropTransformBeforeDraft = transform
+            cropZoomModeBeforeDraft = session.zoomMode
+            cropViewportBeforeDraft = bounds.size
+            cropBackingScaleBeforeDraft = currentBackingScale
+            fit()
+            session.beginCanvasImage()
+        }
         dragPoint = nil
         // The box owns Return, Esc and arrows even if an internal caller opened it
         // while a chrome tool or the Inspector held keyboard focus.
@@ -144,6 +171,8 @@ open class CanvasView: NSView {
         observeCropLifetime()
         updateCropAccessibility()
         needsDisplay = true
+        publishBackdrop()
+        onCropChange?()
         return true
     }
     @discardableResult public func selectInternalCrop(from start: CGPoint, to end: CGPoint) throws -> Bool {
@@ -154,7 +183,7 @@ open class CanvasView: NSView {
             existing: session.editRecipe.crop, orientedSize: CGSize(width: size.width, height: size.height))
         let selected = session.setPendingCrop(fromX: rect.x, fromY: rect.y,
             toX: rect.x + rect.width, toY: rect.y + rect.height)
-        if selected { updateCropAccessibility(); needsDisplay = true }
+        if selected { updateCropAccessibility(); needsDisplay = true; onCropChange?() }
         return selected
     }
     public func internalCropRect() throws -> CGRect? {
@@ -192,9 +221,14 @@ open class CanvasView: NSView {
             retireCropOverlay()
             return false
         }
-        let confirmed = session.confirmCrop(undoManager: undoManager)
-        retireCropOverlay()
-        if confirmed { refreshEditRecipe() }
+        let confirmed = session.confirmCrop(undoManager: undoManager, actionName: Self.cropUndoActionName)
+        retireCropOverlay(accepted: confirmed)
+        if confirmed {
+            session.beginCanvasImage()
+            refreshEditRecipe()
+            fit()
+            publishBackdrop()
+        }
         return confirmed
     }
 
@@ -224,15 +258,36 @@ open class CanvasView: NSView {
         }
     }
 
-    private func retireCropOverlay() {
+    private func retireCropOverlay(accepted: Bool = false) {
+        let previous = cropTransformBeforeDraft
+        // Only the image the draft opened on gets its view back; a new image opens on its own terms.
+        let sameImage = cropOverlayGeneration == session.imageLoader.generation && sourceSize.width > 0
+            && cropOverlaySourceSize != nil && cropOverlaySourceSize == delivered?.sourcePixelSize
+        cropTransformBeforeDraft = nil
+        cropBottomReserved = false
         cropOverlayGeneration = nil
         cropOverlayActivation = nil
         cropOverlaySourceSize = nil
         cropDrag = nil
         session.cancelCrop()
+        if !accepted, sameImage, var previous {
+            // Cancel changes nothing: the zoom mode and position from before, moved by any resize during the draft
+            // as the same resize would have moved them.
+            session.restoreCanvasZoom(cropZoomModeBeforeDraft)
+            if bounds.size != cropViewportBeforeDraft || currentBackingScale != cropBackingScaleBeforeDraft {
+                previous.viewportChanged(source: sourceSize, from: cropViewportBeforeDraft, to: bounds.size,
+                    backingScale: currentBackingScale, mode: cropZoomModeBeforeDraft,
+                    trailingReserve: Double(trailingReserve))
+            }
+            transform = previous
+            publishBackdrop()
+        }
         updateCropAccessibility()
         needsDisplay = true
+        onCropChange?()
     }
+
+    private var currentBackingScale: Double { Double(window?.backingScaleFactor ?? 1) }
 
     private func publishBackdrop() {
         backdropGeneration &+= 1
@@ -505,6 +560,10 @@ open class CanvasView: NSView {
         if recipeRender == nil, let pending = pendingRecipe {
             pendingRecipe = nil
             startRecipeRender(pending)
+        } else if input.token != recipeRenderToken, recipeRender == nil {
+            // #1050 audit r3 M4: a cancelled render that ends last leaves the frame on screen current again; a text
+            // pass that gave up while it was out is scheduled again from this backdrop.
+            publishBackdrop()
         }
     }
 
@@ -543,9 +602,13 @@ open class CanvasView: NSView {
     public func synchronizeViewport() {
         defer { previousViewport = bounds.size }
         guard sourceSize.width > 0 else { return }
-        transform.viewportChanged(source: sourceSize, from: previousViewport, to: bounds.size,
-            backingScale: Double(window?.backingScaleFactor ?? 1), mode: session.zoomMode,
-            trailingReserve: Double(trailingReserve))
+        // A resize during a draft refits the image above the bar; the draft's zoom mode is Fit again.
+        if cropBottomReserved { fit(); session.beginCanvasImage() }
+        else {
+            transform.viewportChanged(source: sourceSize, from: previousViewport, to: bounds.size,
+                backingScale: currentBackingScale, mode: session.zoomMode,
+                trailingReserve: Double(trailingReserve))
+        }
         needsDisplay = true
         requestDetail()
         publishBackdrop()
@@ -625,6 +688,7 @@ open class CanvasView: NSView {
                                       toX: rect.x + rect.width, toY: rect.y + rect.height) {
                 updateCropAccessibility()
                 needsDisplay = true
+                onCropChange?()
             }
             return
         }
@@ -681,9 +745,14 @@ open class CanvasView: NSView {
     public override func keyDown(with event: NSEvent) {
         if session.hasCropDraft {
             if event.keyCode == 53 { retireCropOverlay(); return }
+            // Tab walks canvas, Cancel and Accept (the viewer's own Tab site is `key:viewer-tab` below).
+            if event.keyCode == 48 { let reverse = event.modifierFlags.contains(.shift); onTab?(reverse); return }
             guard cropOverlayIsCurrent else { return }
             if event.keyCode == 36 || event.keyCode == 76 {
-                _ = try? confirmInternalCrop(undoManager: window?.undoManager)
+                // Return and Enter accept only without ⌘, ⌃ or ⌥ (#1050 audit r3 L3).
+                if event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+                    _ = try? confirmInternalCrop(undoManager: window?.undoManager)
+                }
                 return
             }
             if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -706,6 +775,7 @@ open class CanvasView: NSView {
                                                toX: moved.x + moved.width, toY: moved.y + moved.height)
                     updateCropAccessibility()
                     needsDisplay = true
+                    onCropChange?()
                 }
             }
             return
@@ -740,7 +810,9 @@ open class CanvasView: NSView {
     }
 
     private func fit() {
-        transform = .fitted(source: sourceSize, viewport: bounds.size,
+        let viewport = CGSize(width: bounds.width,
+                              height: max(1, bounds.height - (cropBottomReserved ? 64 : 0)))
+        transform = .fitted(source: sourceSize, viewport: viewport,
                             backingScale: Double(window?.backingScaleFactor ?? 1), trailingReserve: Double(trailingReserve))
     }
 

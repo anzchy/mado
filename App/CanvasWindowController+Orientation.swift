@@ -42,7 +42,7 @@ extension CanvasWindowController {
     }
 
     /// Wired on the first rotation; before it the recipe is the identity and nothing needs redrawing.
-    private func observeEditRecipe() {
+    func observeEditRecipe() {
         guard session.onEditRecipeChange == nil else { return }
         session.onEditRecipeChange = { [weak self] in self?.editRecipeChanged() }
         observeEditRecipeImage()

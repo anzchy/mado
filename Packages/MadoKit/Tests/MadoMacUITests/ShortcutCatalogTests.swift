@@ -36,6 +36,7 @@ import MadoApplication
     add("Annotate", "e", "enterAnnotate:", to: view)
     add("Rotate Left", "r", "rotateLeft:", to: view)
     add("Rotate Right", "r", "rotateRight:", to: view, modifiers: [.option, .command])
+    add("Crop…", "k", "startCrop:", to: view)
     add("Enter Full Screen", "f", "toggleFullScreen:", to: view, modifiers: [.control, .command])
     let window = submenu("Window")
     add("Minimize", "m", "performMiniaturize:", to: window)
@@ -67,6 +68,7 @@ let issue219ExpectedRows: [(String, [String], [String], [String], [String])] = [
     // #1048: View › Rotate Left ⌘R / Rotate Right ⌥⌘R, as in Photos (owner 2026-12-08).
     ("viewer", ["menu:Rotate Left"], ["⌘", "R"], ["Rotate Left"], ["向左旋转"]),
     ("viewer", ["menu:Rotate Right"], ["⌥", "⌘", "R"], ["Rotate Right"], ["向右旋转"]),
+    ("viewer", ["menu:Crop…"], ["⌘", "K"], ["Crop…"], ["裁剪…"]),
     ("viewer", ["command:inspector"], ["⌘", "I"], ["Image Information"], ["图片信息"]),
     ("viewer", ["menu:Enter Full Screen"], ["⌃", "⌘", "F"], ["Toggle Full Screen"], ["进入 / 退出全屏"]),
 ]
@@ -148,7 +150,7 @@ let issue219ExpectedRows: [(String, [String], [String], [String], [String])] = [
     try #require(view.items.first { $0.title == "Enter Full Screen" }).title = "Exit Full Screen"
     let catalog = ShortcutCatalog(menu: menu, language: .english)
     let sources = issue219Flatten(catalog).flatMap(\.1)
-    #expect(sources.count == 27)
+    #expect(sources.count == 28)
     #expect(sources.filter { $0 == "menu:Hide sidebar" }.count == 1)
     #expect(sources.filter { $0 == "menu:Enter Full Screen" }.count == 1)
     #expect(issue219Flatten(catalog).count == issue219ExpectedRows.count)

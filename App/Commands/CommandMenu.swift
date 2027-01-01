@@ -42,7 +42,8 @@ final class CommandMainMenu: NSMenu {
         func items(_ menu: NSMenu) -> [NSMenuItem] {
             menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) }
         }
-        yielded = items(self).filter(Self.defersToTextField).map { ($0, $0.keyEquivalent) }
+        yielded = items(self).filter { Self.defersToTextField($0) || $0.accessibilityIdentifier() == "viewer.crop.menu" }
+            .map { ($0, $0.keyEquivalent) }
         for (item, _) in yielded { item.keyEquivalent = "" }
     }
 
@@ -57,6 +58,14 @@ final class CommandMainMenu: NSMenu {
         let flipOwner = commandOwner
         nonisolated(unsafe) let flipEvent = event
         if MainActor.assumeIsolated({ [flipOwner] in flipOwner?.performViewerFlipKeyEquivalent(flipEvent) == true }) {
+            return true
+        }
+        // #1050 audit r3 M2: with a crop draft open, bare Esc, ← and → belong to the box, not to the View items
+        // that carry them; a click on those items still works as before.
+        nonisolated(unsafe) let draftEvent = event
+        if MainActor.assumeIsolated({ [commandOwner] in
+            commandOwner?.activeWindowController?.performCropDraftKey(draftEvent) == true
+        }) {
             return true
         }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
@@ -118,7 +127,7 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
                                         action: nil, keyEquivalent: "")
     private var viewMenu: NSMenu?
     private var rotateRightItem: NSMenuItem?
-    private var flipVerticalItem: NSMenuItem?
+    private var cropItem: NSMenuItem?
 
     init(preferencesStore: any DisplayPreferencesStore, openWithoutWindow: @escaping () -> Void,
          openSettings: @escaping () -> Void, openDiagnostics: @escaping () -> Void,
@@ -278,9 +287,14 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         flipVertical.setAccessibilityIdentifier("viewer.flip-vertical.menu")
         flipReason.identifier = NSUserInterfaceItemIdentifier("viewer.flip-unavailable.menu")
         flipReason.setAccessibilityIdentifier("viewer.flip-unavailable.menu")
+        let crop = view.addItem(withTitle: String(localized: "Crop…"), action: #selector(startCrop(_:)), keyEquivalent: "k")
+        crop.keyEquivalentModifierMask = [.command]
+        crop.target = self
+        crop.identifier = NSUserInterfaceItemIdentifier("viewer.crop.menu")
+        crop.setAccessibilityIdentifier("viewer.crop.menu")
         viewMenu = view
         rotateRightItem = rotateRight
-        flipVerticalItem = flipVertical
+        cropItem = crop
         let recognise = view.addItem(withTitle: String(localized: "Recognise Text"),
             action: #selector(recogniseText(_:)), keyEquivalent: "")
         recognise.target = self
@@ -378,6 +392,10 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             action: #selector(flipVertical(_:)), keyEquivalent: "")
         flipVertical.target = self
         flipVertical.setAccessibilityIdentifier("viewer.more.flip-vertical")
+        let crop = menu.addItem(withTitle: String(localized: "Crop…"), action: #selector(startCrop(_:)), keyEquivalent: "k")
+        crop.keyEquivalentModifierMask = [.command]
+        crop.target = self
+        crop.setAccessibilityIdentifier("viewer.more.crop")
         menu.addItem(.separator())
         let inspector = menu.addItem(withTitle: String(localized: "Show image information"), action: #selector(invoke(_:)),
                                      keyEquivalent: "")
@@ -439,6 +457,7 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     @objc private func rotateRight(_ item: NSMenuItem) { cropMenuTarget(item)?.rotate(.right, actionName: item.title) }
     @objc private func flipHorizontal(_ item: NSMenuItem) { cropMenuTarget(item)?.flip(.horizontal, actionName: item.title) }
     @objc private func flipVertical(_ item: NSMenuItem) { cropMenuTarget(item)?.flip(.vertical, actionName: item.title) }
+    @objc private func startCrop(_ item: NSMenuItem) { windowController()?.beginCrop() }
     func performViewerFlipKeyEquivalent(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
         guard modifiers == [.shift, .command],
@@ -531,6 +550,7 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if item.action == #selector(flipHorizontal(_:)) || item.action == #selector(flipVertical(_:)) {
             return windowController()?.canFlipFromMenu == true
         }
+        if item.action == #selector(startCrop(_:)) { return windowController()?.canCropFromMenu == true }
         if item.action == #selector(recogniseTable(_:)) { return windowController()?.canRecogniseTableFromMenu == true }
         if item.action == #selector(saveAnnotatedCopy(_:)) {
             return updateSaveItem(item, controller: windowController())
@@ -608,8 +628,8 @@ final class CommandMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
     private func updateFlipReason(in menu: NSMenu) {
         if flipReason.menu === menu { menu.removeItem(flipReason) }
-        guard windowController()?.showsFlipUnavailableReason == true, let flipVerticalItem,
-              case let index = menu.index(of: flipVerticalItem), index >= 0 else { return }
+        guard windowController()?.showsFlipUnavailableReason == true, let cropItem,
+              case let index = menu.index(of: cropItem), index >= 0 else { return }
         menu.insertItem(flipReason, at: index + 1)
     }
     func menuWillOpen(_ menu: NSMenu) {

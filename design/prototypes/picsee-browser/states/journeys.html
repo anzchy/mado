@@ -156,7 +156,7 @@
 // Fallback titles, used only when manifest.json cannot be fetched (file://). Over HTTP the manifest wins.
 const FALLBACK = {
   'grid-light': ['11 网格 · 浅色', 1280, 800], 'grid-dark': ['12 网格 · 深色', 1280, 800], 'viewer-quiet': ['13 大图 · 沉浸隐藏', 1280, 800],
-  'viewer-controls': ['14 大图 · 工具显示', 1280, 800], 'grid-display': ['15 网格 · 显示与外观', 1280, 800], 'viewer-inspector': ['16 大图 · 图片信息', 1280, 800],
+  'viewer-controls': ['14 大图 · 工具显示', 1280, 800], 'crop-viewer': ['裁剪 · 底部横条', 1280, 760], 'grid-display': ['15 网格 · 显示与外观', 1280, 800], 'viewer-inspector': ['16 大图 · 图片信息', 1280, 800],
   'first-launch': ['21 首次打开', 1280, 800], 'empty-folder': ['22 空文件夹', 1280, 800], 'search-empty': ['23 搜索无结果', 1280, 800],
   'folder-loading': ['24 读取文件夹', 1280, 800], 'image-error': ['25 图片无法读取', 1280, 800], 'permission-denied': ['26 目录权限失效', 1280, 800],
   'original-size': ['27 原始尺寸与平移', 1280, 800], 'keyboard-focus': ['28 键盘焦点', 1280, 800], 'compact-grid': ['29 紧凑窗口', 800, 680],
@@ -169,7 +169,7 @@ const FALLBACK = {
 // Work packages / issues and ledger IDs per page, from plan §1.3 and §1.6. No implementation status: that is the ledger's.
 const WP = {
   'first-launch': 'P1-02 · P3-16 #202', 'folder-loading': 'P2-02/04 · P3-10 #113 · P3-17b #205', 'grid-light': 'P3-01 · P3-10 #113 · P3-17a #204',
-  'empty-folder': 'P2-08b #137', 'permission-denied': 'P2-08c #141', 'viewer-quiet': 'P1-08', 'viewer-controls': 'P1-08', 'original-size': 'P0-03 · P1-03',
+  'empty-folder': 'P2-08b #137', 'permission-denied': 'P2-08c #141', 'viewer-quiet': 'P1-08', 'viewer-controls': 'P1-08', 'crop-viewer': 'P5-03 #1050', 'original-size': 'P0-03 · P1-03',
   'image-error': 'P1-07 · P2-03', 'viewer-filmstrip': 'P2-06 #106', 'search-empty': 'P3-10', 'grid-multiselect': 'P3-09', 'grid-context-menu': 'P3-12 #144',
   'viewer-inspector': 'P3-13 · P5-01', 'viewer-inspector-light': 'P3-13', 'grid-display': 'P3-11 #114', 'grid-dark': 'P1-09 · P3-10',
   'keyboard-focus': 'P0-09 · P1-08 · P6-04', 'compact-grid': 'P3-10 · P6-04', 'components': 'P0-08',
@@ -179,7 +179,7 @@ const WP = {
 };
 const LEDGER = {
   'first-launch': 'OPEN-01/08', 'folder-loading': 'FOLDER-01/05', 'grid-light': 'GRID-01/02', 'empty-folder': 'FOLDER-08',
-  'permission-denied': 'ACCESS-03/04 · FOLDER-09', 'viewer-quiet': 'CHROME-01', 'viewer-controls': 'CHROME-02', 'original-size': 'VIEW-02/04',
+  'permission-denied': 'ACCESS-03/04 · FOLDER-09', 'viewer-quiet': 'CHROME-01', 'viewer-controls': 'CHROME-02', 'crop-viewer': 'EDIT-02', 'original-size': 'VIEW-02/04',
   'image-error': 'OPEN-05', 'viewer-filmstrip': 'FILM-01', 'search-empty': 'GRID-07', 'grid-multiselect': 'GRID-04/05', 'grid-context-menu': 'GRID-09/10/11',
   'viewer-inspector': 'INFO-01/02', 'viewer-inspector-light': 'INFO-01', 'grid-display': 'PREF-03', 'grid-dark': 'PREF-01', 'keyboard-focus': 'A11Y-02',
   'compact-grid': 'GRID-08', 'settings': 'PREF-01/03 · CACHE-03 · CAP-01 · EXT-04', 'shortcuts': 'CMD-01',
@@ -256,6 +256,7 @@ const JOURNEYS = [
               { k: '重试成功或 [→] 下一张 → 13', to: 'viewer-quiet' },
               { k: '[Esc] → 11，错误后不回流旧图', to: 'grid-light' }] },
           { id: 'J2-tools', loop: true, p: 'viewer-controls', t: '移到边缘 / [Tab]', note: '更多浏览操作中可水平翻转或垂直翻转静态图片；显示菜单与快捷键也可操作。查看器文件菜单 [⌘S] 为「保存副本」，与标注模式「存储标注副本」共用第 36 页的一条快捷键。', outs: [{ k: '约 2.5 秒无操作后隐藏，回到 13', to: 'viewer-quiet' }] },
+          { id: 'J2-crop', loop: true, p: 'crop-viewer', t: '显示 › 裁剪… / [⌘K]', note: '选框与底部横条；确认或取消后回到大图。', outs: [{ k: '确认 / [Return] 或取消 / [Esc]，回到 13', to: 'viewer-quiet' }] },
           { id: 'J2-export', loop: true, p: 'components', q: 'case=export', t: '文件 › 导出…', note: '查看器中的当前图片打开第 30 页导出选项；取消返回查看器，确认后进入系统存储面板。无快捷键；网格和标注模式不可用。', to: '13 大图；取消或完成后返回查看器' },
           { id: 'J2-departure', ph: ['系统提示 · 未保存的编辑', '没有状态稿，是系统提示。有未存的旋转、翻转或标注时离开这张图，先问一次「要保存对“<文件名>”的编辑吗？」：保存副本 / 不保存 / 取消。原文件不变（EDIT-06，#1065）。'],
             t: '有未保存的编辑时 [←] [→]、返回网格、换文件夹或 [⌘W]', to: '保存副本成功或不保存后继续离开；取消或保存失败留在 13，编辑与撤销仍在' },

@@ -678,13 +678,30 @@ extension CanvasWindowController: NSMenuItemValidation {
         // resize they are off (#692 fix r1).
         let blocked = departureAlertShown || annotateViews.overlay?.isEditingText == true || annotateDragging
         let state = blocked ? nil : session.annotateMode
+        // #1050 audit r1 M1: Annotate Mode and the blocked states show the plain titles; only the viewer's own undo
+        // stack (below) names a crop or a rotation.
+        switch item.action {
+        case #selector(undo(_:)): item.title = localizeUndoTitle("Undo")
+        case #selector(redo(_:)): item.title = localizeUndoTitle("Redo")
+        default: break
+        }
         if !blocked, !session.isAnnotating {
             // #1048 fix1: outside Annotate Mode, Undo/Redo follow the window's undo manager (the rotations).
+            // #1050 fix 2: a crop is titled exactly from the catalog; a rotation or flip keeps AppKit's title; with
+            // a draft open, a Save Copy or departure running, or nothing to step, the plain title stays.
+            let manager = window?.undoManager
+            let held = session.hasCropDraft || editsHeldForSave
             switch item.action {
-            case #selector(undo(_:)): return !session.hasCropDraft && !editsHeldForSave
-                && window?.undoManager?.canUndo == true
-            case #selector(redo(_:)): return !session.hasCropDraft && !editsHeldForSave
-                && window?.undoManager?.canRedo == true
+            case #selector(undo(_:)):
+                guard !held, let manager, manager.canUndo else { return false }
+                item.title = manager.undoActionName == CanvasView.cropUndoActionName ? localizeUndoTitle("Undo Crop")
+                    : manager.undoMenuItemTitle
+                return true
+            case #selector(redo(_:)):
+                guard !held, let manager, manager.canRedo else { return false }
+                item.title = manager.redoActionName == CanvasView.cropUndoActionName ? localizeUndoTitle("Redo Crop")
+                    : manager.redoMenuItemTitle
+                return true
             default: break
             }
         }

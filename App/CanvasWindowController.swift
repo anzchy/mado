@@ -74,6 +74,7 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
 
     /// Internal so Annotate Mode can step the viewer chrome aside (#690).
     var chromeOverlay: ViewerChromeOverlay!
+    var cropBar: ViewerCropBar!
     private var stateHost: ViewerStateHost!
     private var lostAccessView: LostAccessStateView!
     private struct ReboundLocation {
@@ -241,6 +242,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     }
     /// #1065: the window's Edit Session and its departure (CanvasWindowController+EditSession.swift).
     let editState = EditSessionWindowState()
+    /// #1050 fix 2: looks up the Edit menu's Undo/Redo titles in the App's catalog; tests read another language's.
+    var localizeUndoTitle: (String) -> String = { key in Bundle.main.localizedString(forKey: key, value: nil, table: nil) }
     var editedCopyInFlight: UUID?
     var editedCopySequence: (source: URL, generation: UUID, nextNumber: Int)?
     var editedCopyPanel: (@MainActor (URL, String, UTType, NSWindow?) async -> URL?)?
@@ -437,6 +440,15 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         content.addSubview(stateHost, positioned: .above, relativeTo: gridShell)
         content.addSubview(inspectorHost, positioned: .above, relativeTo: stateHost)
         content.addSubview(chromeOverlay, positioned: .above, relativeTo: inspectorHost)
+        cropBar = ViewerCropBar(frame: content.bounds)
+        cropBar.autoresizingMask = [.width, .height]
+        cropBar.isHidden = true
+        cropBar.setAccessibilityIdentifier("viewer.crop.bar")
+        cropBar.onCancel = { [weak self] in self?.cancelCrop() }
+        cropBar.onAccept = { [weak self] in self?.acceptCrop() }
+        cropBar.onTab = { [weak self] reverse in self?.cropTab(reverse: reverse) }
+        content.addSubview(cropBar, positioned: .above, relativeTo: chromeOverlay)
+        canvas.onCropChange = { [weak self] in self?.syncCropBar() }
         presentation = GridViewerPresentation(canvas: canvas, chrome: chromeOverlay, state: stateHost,
             grid: gridView, inspector: inspectorHost, shell: gridShell)
         let trailingKeyViews = chromeOverlay.trailingKeyViews
@@ -486,9 +498,14 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         window.consumeKey = { [weak self] event in self?.consumePanelKey(event) ?? false }
         // #692 fix r3: while a text mark is typed the window keeps undo:/redo:, which carry out the field editor's
         // typing undo; otherwise Annotate Mode's Undo/Redo go on to the controller and act on the marks.
+        // #1050 fix 2: the viewer with an image hands them on too, so the controller's titles and guards (crop draft,
+        // held save, departure alert) apply, except while a text field of the window is typed. The grid and a
+        // window without an image keep NSWindow's own.
         window.yieldsUndoRedo = { [weak self] in
             guard let self else { return false }
-            return self.session.isAnnotating && self.annotateViews.overlay?.isEditingText != true
+            if self.session.isAnnotating { return self.annotateViews.overlay?.isEditingText != true }
+            guard !self.gridShellVisible, !self.canvas.isHidden, self.canvas.hasImage else { return false }
+            return !(self.window?.firstResponder is NSText)
         }
         window.observeMouseDown = { [weak self, weak window] event in
             guard let self else { return }
@@ -511,7 +528,9 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         canvas.openingGeneration = { [weak self] in self?.generation ?? UUID() }
         canvas.onCanvasFocus = { [weak self] in self?.session.updateFocus(.canvas) }
         canvas.onTab = { [weak self] reverse in
-            self?.session.tab(reverse: reverse)
+            guard let self else { return }
+            if self.session.hasCropDraft { self.cropTab(reverse: reverse) }
+            else { self.session.tab(reverse: reverse) }
         }
         canvas.onCommand = { [weak self] id in self?.route(id, from: .key) ?? false }
         installSelectTextInput()
@@ -2499,6 +2518,13 @@ extension CanvasWindowController: ViewerSessionNavigationHost {
         // #1222: Tab, Esc, Space and Return around the save Result HUD's one button.
         if let handled = consumeAnnotateResultHUDKey(event) { return handled }
         if let handled = consumeAnnotateKey(event) { return handled }
+        // #1050 audit r1 M2: an open crop draft takes a bare Esc and Tab ahead of the Inspector's focus rules,
+        // whichever of the canvas, Cancel or Accept holds focus; Tab walks only canvas, Cancel and Accept.
+        if session.hasCropDraft, [48, 53].contains(event.keyCode), window?.attachedSheet == nil, !menuTracking(),
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            if event.keyCode == 53 { cancelCrop() } else { cropTab(reverse: event.modifierFlags.contains(.shift)) }
+            return true
+        }
         if waitingAccessPosition != nil, window?.attachedSheet == nil, !menuTracking(), event.keyCode == 53 { return true }
         // #114: an open Display panel gets first refusal of Esc and Tab, ahead of the Inspector and grid rules.
         if let gridShell, window?.attachedSheet == nil, !menuTracking(),

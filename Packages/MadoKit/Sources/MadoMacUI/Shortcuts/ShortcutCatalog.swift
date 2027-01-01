@@ -37,6 +37,7 @@ private let shortcutMenuSourceIDs = [
     "rotateRight:": "Rotate Right",
     "flipHorizontal:": "Flip Horizontal",
     "flipVertical:": "Flip Vertical",
+    "startCrop:": "Crop…",
 ]
 
 public struct ShortcutCatalog: Sendable {
@@ -128,6 +129,8 @@ public struct ShortcutCatalog: Sendable {
             menuRow("rotateRight:", "Rotate Right", "向右旋转"),
             menuRow("flipHorizontal:", "Flip Horizontal", "水平翻转"),
             menuRow("flipVertical:", "Flip Vertical", "垂直翻转"),
+            // Keys that act only while a crop draft is open are on the shortcuts page, as Annotate Mode's are.
+            menuRow("startCrop:", "Crop…", "裁剪…"),
             commandRow([.inspector], "Image Information", "图片信息"),
             menuRow("toggleFullScreen:", "Toggle Full Screen", "进入 / 退出全屏"),
         ].compactMap { $0 }

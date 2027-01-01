@@ -10,6 +10,7 @@ const BRANCH_PLAYS={
  'J1-moved':[['grid-light','permission-denied?case=moved','grid-light'],['grid-light','permission-denied?case=moved','folder-loading']],
  'J2-error':[['viewer-quiet','image-error','viewer-quiet'],['viewer-quiet','image-error','grid-light']],
  'J2-tools':[['viewer-quiet','viewer-controls','viewer-quiet']],
+ 'J2-crop':[['viewer-quiet','crop-viewer','viewer-quiet']],
  'J2-actual':[['viewer-quiet','original-size','viewer-quiet']],
  'J2-film':[['viewer-quiet','viewer-filmstrip','viewer-quiet']],
  'J3-search':[['grid-light','search-empty','grid-light']],
@@ -70,7 +71,7 @@ module.exports=async(page,{design,states,screenshot})=>{
  const errors=[],failures=[],results=[];page.on('pageerror',e=>errors.push(e.message));page.on('response',r=>{if(r.status()>=400&&r.url().startsWith('http://127.0.0.1:'))failures.push({url:r.url(),status:r.status()})});
  await page.goto(base+'index.html');await page.getByRole('navigation',{name:'设计页面'}).waitFor();
  const catalog=await page.evaluate(async()=>{const r=await fetch('manifest.json');return r.json()});
- if(catalog.states.length!==27||await page.locator('nav button').count()!==27)throw Error('Expected 27 catalog states');
+ if(catalog.states.length!==28||await page.locator('nav button').count()!==28)throw Error('Expected 28 catalog states');
 
  // 22 and 26 are local replacements of the accepted Stitch pages (ADR-014), like 31–34.
  for(const name of ['empty-folder','permission-denied','settings','shortcuts'])if(catalog.states.find(s=>s.name===name).origin!=='local-C-adaptation')throw Error(name+' origin is not local-C-adaptation');
