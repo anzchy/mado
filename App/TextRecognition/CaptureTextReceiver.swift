@@ -17,10 +17,14 @@ import os
     /// Posted on the main thread after the Capture notice's answer is stored or rolled back (#1295).
     nonisolated static let captureAnswerDidChange = Notification.Name("io.github.anzchy.mado.capture.answerDidChange")
 
-    /// The consent coordinator's change hook (#1295).
+    /// The consent coordinator's change hook, called right after it stores or rolls back the answer: the helper's
+    /// advisory state, then one signal for an open Settings page (#1295).
     nonisolated static func consentDidChange(
         refreshAvailability: @Sendable () async -> Void = { await CloudRecognitionAppServices.refreshCaptureAvailability() }
-    ) async {}
+    ) async {
+        await refreshAvailability()
+        await MainActor.run { NotificationCenter.default.post(name: captureAnswerDidChange, object: nil) }
+    }
 
     private var running: [UUID: Task<Void, Never>] = [:]
     private var timers: [UUID: Task<Void, Never>] = [:]
@@ -86,7 +90,7 @@ import os
                                 Task.detached(priority: .utility) { _ = notice.advanceNoticeBeat(nonce: nonce) }
                             })
                     },
-                    didChange: { await CloudRecognitionAppServices.refreshCaptureAvailability() },
+                    didChange: { await CaptureTextReceiver.consentDidChange() },
                     isWithdrawn: { store.isWithdrawn($0) })
                 switch await coordinator.prepare(request) {
                 case .ready(let accepted):

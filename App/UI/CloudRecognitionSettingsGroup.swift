@@ -120,6 +120,9 @@ struct CloudRecognitionSettingsEnvironment {
     private var state: CloudRecognitionSettingsState?
     /// Read only on the main actor and in `deinit`, after every other reference is gone.
     nonisolated(unsafe) private var closeObserver: NSObjectProtocol?
+    /// The Capture notice's answer (#1295); observed only while the group is in a window, read the same way.
+    nonisolated(unsafe) private var answerObserver: NSObjectProtocol?
+    private var answerReadID = 0
     /// The 访问密钥 row's geometry, for `layoutKeyRows()`. `testEntry` is Test's place without keys.
     private var keysRow = (top: CGFloat(0), valueX: CGFloat(0), valueWidth: CGFloat(0), width: CGFloat(0),
                            entryBottom: CGFloat(0), testEntry: NSPoint.zero)
@@ -150,6 +153,7 @@ struct CloudRecognitionSettingsEnvironment {
 
     deinit {
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        if let answerObserver { NotificationCenter.default.removeObserver(answerObserver) }
     }
 
     /// The panel calls this after it recalculates the window's key view loop. The keys row runs fields (or nothing,
@@ -157,7 +161,8 @@ struct CloudRecognitionSettingsEnvironment {
     func connectCloudSwitchToService() {
         cloudSwitch.nextKeyView = serviceControl
         guard let testButton else { return }
-        let row: [NSView] = [apiKey, secretKey, save, testButton, remove]
+        // 允许上传… counts as part of the row, so once it is hidden again 移除访问密钥 skips it (#1295).
+        let row: [NSView] = [apiKey, secretKey, save, testButton, remove, captureAllow]
         var after = serviceControl.nextKeyView
         for _ in 0..<16 {
             guard let view = after, row.contains(where: { $0 === view }) else { break }
@@ -176,7 +181,14 @@ struct CloudRecognitionSettingsEnvironment {
         super.viewDidMoveToWindow()
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         closeObserver = nil
+        if let answerObserver { NotificationCenter.default.removeObserver(answerObserver) }
+        answerObserver = nil
         guard let window else { return }
+        // #1295: the answer given in the Capture notice shows or removes its row while the page is open.
+        answerObserver = NotificationCenter.default.addObserver(forName: CaptureTextReceiver.captureAnswerDidChange,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.captureAnswerChanged() }
+        }
         // Closing Settings cancels a running Test and drops the result (spec #1183); the window is kept and reopened.
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
                                                                queue: .main) { [weak self] _ in
@@ -480,6 +492,30 @@ struct CloudRecognitionSettingsEnvironment {
             frame.size.height = height
             onHeightChange?(delta)
         }
+    }
+
+    /// Reads the model again and updates only the Capture row (and the key view loop and layout around it), so typed
+    /// keys, a running Test and its result, focus and the rest of the page stay as they are. A closed page (the
+    /// window is kept hidden) or another section does nothing; showing it again reads everything (`refresh()`).
+    private func captureAnswerChanged() {
+        guard window?.isVisible == true, !isHiddenOrHasHiddenAncestor else { return }
+        answerReadID += 1
+        let id = answerReadID
+        let model = environment.model
+        Task { [weak self] in
+            let answer = await model.state().captureAnswer
+            guard let self, id == self.answerReadID else { return }
+            self.showCaptureRow(answer)
+        }
+    }
+
+    private func showCaptureRow(_ answer: CaptureConsentAnswer) {
+        let hidden = answer != .declined
+        guard captureLocal.isHidden != hidden || captureAllow.isHidden != hidden else { return }
+        captureLocal.isHidden = hidden
+        captureAllow.isHidden = hidden
+        layoutKeyRows()
+        connectCloudSwitchToService()
     }
 
     private func setMessage(_ text: String) {
