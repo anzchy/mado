@@ -14,6 +14,14 @@ import os
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
             CFNotificationName(CaptureBarIdentity.textReplyNotification as CFString), nil, nil, true)
     }
+    /// Posted on the main thread after the Capture notice's answer is stored or rolled back (#1295).
+    nonisolated static let captureAnswerDidChange = Notification.Name("io.github.anzchy.mado.capture.answerDidChange")
+
+    /// The consent coordinator's change hook (#1295).
+    nonisolated static func consentDidChange(
+        refreshAvailability: @Sendable () async -> Void = { await CloudRecognitionAppServices.refreshCaptureAvailability() }
+    ) async {}
+
     private var running: [UUID: Task<Void, Never>] = [:]
     private var timers: [UUID: Task<Void, Never>] = [:]
 
