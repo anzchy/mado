@@ -31,6 +31,8 @@ enum CaptureThumbnailLayout {
     static let actionPadding: CGFloat = 6
     static let actionRowGap: CGFloat = 4
     static let actionRowHeight: CGFloat = 40
+    static let closeTopInset: CGFloat = 4
+    static let closeSize: CGFloat = 20
 
     /// The image area's height: the fitted image height, raised so every action row fits whole inside the thumb.
     /// A wide, short Capture keeps its fitted size and is letterboxed in the taller area.
@@ -38,7 +40,9 @@ enum CaptureThumbnailLayout {
         let rows = (actionCount + actionColumns - 1) / actionColumns
         guard rows > 0 else { return imageHeight }
         let grid = CGFloat(rows) * actionRowHeight + CGFloat(rows - 1) * actionRowGap + 2 * actionPadding
-        return max(imageHeight, grid - 2 * border)
+        // Keep the top action row below the close control, including the 6 pt grid inset.
+        let closeClearance = grid + closeTopInset + closeSize - border
+        return max(imageHeight, closeClearance)
     }
 
     static func cornerFrame(visibleFrame: NSRect, imageHeight: CGFloat) -> NSRect {
@@ -552,7 +556,9 @@ typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDra
             shownImage = cgImage
         }
         overlay.frame = thumb.bounds
-        closeButton.frame = NSRect(x: 4, y: thumbHeight - 24, width: 20, height: 20)
+        closeButton.frame = NSRect(x: 4, y: thumbHeight - CaptureThumbnailLayout.closeTopInset
+                                     - CaptureThumbnailLayout.closeSize,
+                                   width: CaptureThumbnailLayout.closeSize, height: CaptureThumbnailLayout.closeSize)
         if actions != shownActions || thumb.bounds != shownButtonBounds {
             layoutButtons(actions, in: thumb.bounds)
             shownActions = actions
@@ -584,17 +590,47 @@ typealias CaptureThumbnailDragStarter = @MainActor (CaptureThumbnailView, [NSDra
             overlay.addSubview(button)
             return button
         }
+        // SF Symbols at the same 16 pt configuration have different image canvases (pencil 15 high, copy 22).
+        // Draw each at its natural size in one measured canvas so AppKit gives every title the same baseline.
+        let iconCanvas = buttons.compactMap { $0.image?.size }.reduce(NSSize.zero) { size, image in
+            NSSize(width: max(size.width, image.width), height: max(size.height, image.height))
+        }
+        for button in buttons {
+            guard let symbol = button.image else { continue }
+            let aligned = NSImage(size: iconCanvas, flipped: false) { rect in
+                symbol.draw(in: NSRect(x: (rect.width - symbol.size.width) / 2,
+                                       y: (rect.height - symbol.size.height) / 2,
+                                       width: symbol.size.width, height: symbol.size.height))
+                return true
+            }
+            aligned.isTemplate = true
+            button.image = aligned
+        }
         let columns = CaptureThumbnailLayout.actionColumns, padding = CaptureThumbnailLayout.actionPadding
         let rowGap = CaptureThumbnailLayout.actionRowGap, rowHeight = CaptureThumbnailLayout.actionRowHeight
-        let columnWidth = (bounds.width - 2 * padding) / CGFloat(columns)
         let rows = (buttons.count + columns - 1) / columns
         let total = CGFloat(rows) * rowHeight + CGFloat(max(0, rows - 1)) * rowGap
-        let top = (bounds.height + total) / 2
-        for (index, button) in buttons.enumerated() {
-            let row = index / columns, column = index % columns
-            button.frame = NSRect(x: padding + CGFloat(column) * columnWidth,
-                                  y: top - CGFloat(row + 1) * rowHeight - CGFloat(row) * rowGap,
-                                  width: columnWidth, height: rowHeight)
+        let closeBottom = bounds.height - CaptureThumbnailLayout.closeTopInset - CaptureThumbnailLayout.closeSize
+        let top = min((bounds.height + total) / 2, closeBottom - padding)
+        let available = Int((bounds.width - 2 * padding).rounded(.down))
+        for row in 0..<rows {
+            let rowButtons = Array(buttons[(row * columns)..<min(buttons.count, (row + 1) * columns)])
+            // NSButton's own title/icon inset remains in the measurement. The extra 1% text room is for font
+            // rasterization drift; each row gives its remaining space to its buttons in whole device points.
+            let minimum = rowButtons.map { button in
+                let text = (button.title as NSString).size(withAttributes: [.font: button.font!]).width
+                let inset = max(0, button.intrinsicContentSize.width - text)
+                return Int(ceil(max(button.intrinsicContentSize.width, text * 1.01 + inset)))
+            }
+            let spare = max(0, available - minimum.reduce(0, +))
+            let each = spare / rowButtons.count, remainder = spare % rowButtons.count
+            var x = Int(padding)
+            let y = top - CGFloat(row + 1) * rowHeight - CGFloat(row) * rowGap
+            for (column, button) in rowButtons.enumerated() {
+                let width = minimum[column] + each + (column < remainder ? 1 : 0)
+                button.frame = NSRect(x: CGFloat(x), y: y, width: CGFloat(width), height: rowHeight)
+                x += width
+            }
         }
     }
 

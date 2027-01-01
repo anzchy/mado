@@ -4,7 +4,7 @@ import MadoApplication
 
 // #694 P7-11 CAP-02: 标注 on the Capture Thumbnail. Design pinned at 8848fb3e: capture-thumbnail.html:19-20 order
 // (拷贝 · 标注 · 在 Mado 中打开 · 移到废纸篓; 存储 · 拷贝 · 标注 · 在 Mado 中打开), :125 the 标注 button, :81-83
-// .overlay grid repeat(3, 1fr), gap 4px 0, padding 6px, align-content center; buttons ui-sm white labels.
+// .overlay has three buttons per row, gap 4px 0, padding 6px, align-content center; buttons ui-sm white labels.
 
 private actor Files694App: CaptureFilePort {
     private(set) var written: [String] = []
@@ -128,8 +128,8 @@ private let saved694 = URL(fileURLWithPath: "/tmp/issue694/mado-20261119093012.p
     }
 }
 
-/// .overlay: repeat(3, 1fr) inside 6 pt padding (column pitch (240 − 12) / 3 = 76), row gap 4, the rows centred
-/// vertically; four buttons make two rows, the fourth in row 2 column 1.
+/// #987 gives labels measured widths. Both rows still fill the 6 pt insets, touch at each neighbour,
+/// keep a 4 pt gap, and stay centred vertically.
 @MainActor @Test(.timeLimit(.minutes(2))) func issue694OverlayGridMatchesDesign() throws {
     for saved in [true, false] {
         let (controller, _) = thumbnail694(saved: saved)
@@ -139,12 +139,18 @@ private let saved694 = URL(fileURLWithPath: "/tmp/issue694/mado-20261119093012.p
         let order = saved ? ["copy", "annotate", "openInMado", "recogniseTable", "moveToTrash"] : ["save", "copy", "annotate", "openInMado", "recogniseTable"]
         let frames = try order.map { try button694($0, in: controller.view).frame }
         let thumb = try #require(views694(controller.view).first { $0.accessibilityIdentifier() == "capture.thumbnail.thumb" })
-        for (column, frame) in frames.prefix(3).enumerated() {
-            #expect(abs(frame.minX - (6 + CGFloat(column) * 76)) < 0.5, "column \(column) at \(frame.minX)")
-            #expect(abs(frame.width - 76) < 0.5)
-            #expect(frame.minY == frames[0].minY, "row 1")
+        for row in [Array(frames.prefix(3)), Array(frames.suffix(2))] {
+            #expect(abs(row[0].minX - 6) < 0.5, "first button at the 6 pt inset")
+            #expect(abs(row[row.count - 1].maxX - 234) < 0.5, "last button at the inner edge")
+            for (index, frame) in row.enumerated() {
+                #expect(frame.width > 0)
+                #expect(frame.minY == row[0].minY && frame.maxY == row[0].maxY, "same row edges")
+                if index > 0 {
+                    #expect(abs(frame.minX - row[index - 1].maxX) < 0.5, "neighbours touch")
+                }
+            }
         }
-        #expect(abs(frames[3].minX - 6) < 0.5, "the fourth button in row 2 column 1")
+        #expect(frames[0].minY > frames[3].minY, "first three buttons are above the last two")
         #expect(abs(frames[0].minY - frames[3].maxY - 4) < 0.5, "row gap 4")
         #expect(frames[3].height == frames[0].height)
         #expect(abs((frames[0].maxY + frames[3].minY) / 2 - thumb.bounds.midY) < 0.5, "the rows are centred")
@@ -185,10 +191,12 @@ private let saved694 = URL(fileURLWithPath: "/tmp/issue694/mado-20261119093012.p
         for sibling in ["copy", "openInMado"] {
             let other = try button694(sibling, in: controller.view)
             #expect(annotate.font == other.font)
-            #expect(annotate.frame.size == other.frame.size)
+            #expect(annotate.frame.height == other.frame.height) // Widths differ since #987.
             #expect(annotate.layer?.cornerRadius == other.layer?.cornerRadius)
             #expect(annotate.contentTintColor == other.contentTintColor)
-            #expect(annotate.image?.symbolConfiguration == other.image?.symbolConfiguration)
+            try expectThumbnailIconAt16Points987(annotate, symbol: CaptureThumbnailText.symbol(.annotate))
+            try expectThumbnailIconAt16Points987(other, symbol: sibling == "copy"
+                ? CaptureThumbnailText.symbol(.copy) : CaptureThumbnailText.symbol(.openInMado))
             #expect(annotate.imagePosition == other.imagePosition)
         }
         #expect(annotate.contentTintColor == .white)
