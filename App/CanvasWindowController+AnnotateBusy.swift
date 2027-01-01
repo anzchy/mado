@@ -2,6 +2,7 @@ import AppKit
 import MadoCore
 import MadoApplication
 import MadoMacUI
+import MadoInfrastructure
 
 /// #1221: one scheduled action of the feedback clock; cancelling it stops it from running.
 @MainActor final class AnnotateFeedbackTimer {
@@ -107,30 +108,53 @@ extension CanvasWindowController {
             guard let self else { return .failure(.accessLost) }
             return await self.renderAnnotatedCopy(source, marks: marks, crop: crop)
         }
+        let encoder = annotateClipboardEncoder
+        let encode = annotateCopyEncode ?? { image, limit in await encoder.payload(for: image, limit: limit) }
+        let limit = annotateClipboardLimit
         operation.task = Task { [weak self] in
-            let result = await render(source, marks, crop)
+            let rendered = await render(source, marks, crop)
             // A cancelled render shows nothing (fix1 M2).
             guard !Task.isCancelled else { return }
+            let result: Result<AnnotatedCopyClipboardPayload, AnnotatedCopyError>
+            switch rendered {
+            case .success(let image):
+                // #1237: encoded before the clipboard is touched; one that cannot fit leaves the old content alone.
+                let payload = await encode(image, limit)
+                guard !Task.isCancelled else { return }
+                result = payload.map { .success($0) } ?? .failure(.clipboardRefused)
+            case .failure(let error):
+                result = .failure(error)
+            }
             self?.annotateCopyEnded(operation, result)
+        }
+    }
+
+    /// #1237: a copy's failure never names a file; the reasons about access and the original stay.
+    static func annotateCopyFailure(_ error: AnnotatedCopyError) -> AnnotatedCopyError {
+        switch error {
+        case .encodeFailed, .nameExhausted, .writeFailed: .clipboardRefused
+        default: error
         }
     }
 
     /// The copy's result. Dropped without a trace when it is late: the mode ended (a close, an image change, a save
     /// that left) or was entered again, so the operation is no longer this window's.
-    private func annotateCopyEnded(_ operation: AnnotateBusyOperation, _ result: Result<CGImage, AnnotatedCopyError>) {
+    private func annotateCopyEnded(_ operation: AnnotateBusyOperation,
+                                   _ result: Result<AnnotatedCopyClipboardPayload, AnnotatedCopyError>) {
         guard annotateViews.busy === operation, session.isAnnotating else { return }
         operation.spinnerTimer?.cancel()
         annotateViews.busy = nil
         switch result {
-        case .success(let image):
-            let copied = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-            // OQ-2: the clipboard is cleared only right before this write. OQ-1: a refused write is the existing
-            // alert's closest reason, “The file couldn't be written.”
-            guard annotateClipboardWrite(annotatePasteboard, [copied]) else { return annotateCopyFailed(.writeFailed) }
+        case .success(let payload):
+            // OQ-2: the clipboard is cleared only right before this write. #1237: a refused write says the copy's
+            // own text; the old content is gone by then (the pasteboard takes no data without clearing first).
+            let item = NSPasteboardItem()
+            item.setData(payload.data, forType: NSPasteboard.PasteboardType(payload.type.identifier))
+            guard annotateClipboardWrite(annotatePasteboard, [item]) else { return annotateCopyFailed(.clipboardRefused) }
             syncAnnotateUI()
             showAnnotateResultHUD(.copied)
         case .failure(let error):
-            annotateCopyFailed(error)
+            annotateCopyFailed(Self.annotateCopyFailure(error))
         }
     }
 
@@ -150,7 +174,7 @@ extension CanvasWindowController {
     func showHeldAnnotateCopyFailure() {
         guard let error = annotateViews.heldCopyFailure, session.isAnnotating, !annotateLeavePromptOpen else { return }
         annotateViews.heldCopyFailure = nil
-        annotateUI.showSaveFailure(error, window: window)
+        annotateUI.showCopyFailure(error, window: window)
     }
 
     /// fix1 F1/M2: ends the running copy at once: operation, spinner and render task, and any alert it held back.

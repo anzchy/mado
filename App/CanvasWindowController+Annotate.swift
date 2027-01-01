@@ -139,8 +139,20 @@ struct AnnotatePendingLeave {
         if let window, window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
-    /// Stub-For: i1237-WI-2 (#1237 fix1 M1): the copy's own alert.
-    static func copyFailureAlert(_ error: AnnotatedCopyError) -> NSAlert { NSAlert() }
+    /// #1237 fix1 M1: 「未能拷贝图片。」 over the reason; too large or refused: 「图片可能太大，可以改用存储。」. Together
+    /// they are the owner's sentence split at its full stop. VoiceOver reads the title, then the body.
+    func showCopyFailure(_ error: AnnotatedCopyError, window: NSWindow?) {
+        let alert = Self.copyFailureAlert(error)
+        if let window, window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
+    }
+
+    static func copyFailureAlert(_ error: AnnotatedCopyError) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Couldn’t copy the image.")
+        alert.informativeText = reason(error)
+        return alert
+    }
 
     static func reason(_ error: AnnotatedCopyError) -> String {
         switch error {
@@ -150,7 +162,9 @@ struct AnnotatePendingLeave {
         case .sourceMissing: String(localized: "The original image is no longer available.")
         case .sourceIsTarget: String(localized: "The annotated copy can't replace the original image.")
         case .accessLost: String(localized: "Mado no longer has access to this folder.")
-        case .encodeFailed, .nameExhausted, .writeFailed, .clipboardRefused: String(localized: "The file couldn't be written.")
+        case .encodeFailed, .nameExhausted, .writeFailed: String(localized: "The file couldn't be written.")
+        // #1237 (owner 2026-12-31): a copy never shows the text about a file.
+        case .clipboardRefused: String(localized: "It may be too large; try saving it instead.")
         }
     }
 }
