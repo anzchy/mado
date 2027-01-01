@@ -32,5 +32,20 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(herdr pane read *)",
+      "Bash(sysctl -n vm.loadavg)",
+      "Bash(herdr pane list)",
+      "Bash(.agents/skills/mado-delegator/scripts/gui-lock.sh status)",
+      "Bash(shasum *)",
+      "Bash(herdr agent list)",
+      "Bash(gh run watch *)",
+      "Bash(python3 .agents/skills/mado-delegator/scripts/listen-notify.py status)",
+      "Bash(sysctl -n vm.swapusage)",
+      "Bash(sysctl -n kern.memorystatus_vm_pressure_level)",
+      "Bash(sysctl -n kern.memorystatus_level)"
+    ]
   }
 }
