@@ -498,9 +498,14 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
         window.consumeKey = { [weak self] event in self?.consumePanelKey(event) ?? false }
         // #692 fix r3: while a text mark is typed the window keeps undo:/redo:, which carry out the field editor's
         // typing undo; otherwise Annotate Mode's Undo/Redo go on to the controller and act on the marks.
+        // #1050 fix 2: the viewer with an image hands them on too, so the controller's titles and guards (crop draft,
+        // held save, departure alert) apply, except while a text field of the window is typed. The grid and a
+        // window without an image keep NSWindow's own.
         window.yieldsUndoRedo = { [weak self] in
             guard let self else { return false }
-            return self.session.isAnnotating && self.annotateViews.overlay?.isEditingText != true
+            if self.session.isAnnotating { return self.annotateViews.overlay?.isEditingText != true }
+            guard !self.gridShellVisible, !self.canvas.isHidden, self.canvas.hasImage else { return false }
+            return !(self.window?.firstResponder is NSText)
         }
         window.observeMouseDown = { [weak self, weak window] event in
             guard let self else { return }

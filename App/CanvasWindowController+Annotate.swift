@@ -681,24 +681,27 @@ extension CanvasWindowController: NSMenuItemValidation {
         // #1050 audit r1 M1: Annotate Mode and the blocked states show the plain titles; only the viewer's own undo
         // stack (below) names a crop or a rotation.
         switch item.action {
-        case #selector(undo(_:)): item.title = String(localized: "Undo")
-        case #selector(redo(_:)): item.title = String(localized: "Redo")
+        case #selector(undo(_:)): item.title = localizeUndoTitle("Undo")
+        case #selector(redo(_:)): item.title = localizeUndoTitle("Redo")
         default: break
         }
         if !blocked, !session.isAnnotating {
             // #1048 fix1: outside Annotate Mode, Undo/Redo follow the window's undo manager (the rotations).
+            // #1050 fix 2: a crop is titled exactly from the catalog; a rotation or flip keeps AppKit's title; with
+            // a draft open, a Save Copy or departure running, or nothing to step, the plain title stays.
+            let manager = window?.undoManager
+            let held = session.hasCropDraft || editsHeldForSave
             switch item.action {
-            // #1050: an accepted crop is named by its own action name, so the titles are exactly the owner's strings.
             case #selector(undo(_:)):
-                let manager = window?.undoManager
-                item.title = manager?.undoActionName == CanvasView.cropUndoActionName ? String(localized: "Undo Crop")
-                    : (manager?.undoMenuItemTitle ?? String(localized: "Undo"))
-                return !session.hasCropDraft && !editsHeldForSave && manager?.canUndo == true
+                guard !held, let manager, manager.canUndo else { return false }
+                item.title = manager.undoActionName == CanvasView.cropUndoActionName ? localizeUndoTitle("Undo Crop")
+                    : manager.undoMenuItemTitle
+                return true
             case #selector(redo(_:)):
-                let manager = window?.undoManager
-                item.title = manager?.redoActionName == CanvasView.cropUndoActionName ? String(localized: "Redo Crop")
-                    : (manager?.redoMenuItemTitle ?? String(localized: "Redo"))
-                return !session.hasCropDraft && !editsHeldForSave && manager?.canRedo == true
+                guard !held, let manager, manager.canRedo else { return false }
+                item.title = manager.redoActionName == CanvasView.cropUndoActionName ? localizeUndoTitle("Redo Crop")
+                    : manager.redoMenuItemTitle
+                return true
             default: break
             }
         }

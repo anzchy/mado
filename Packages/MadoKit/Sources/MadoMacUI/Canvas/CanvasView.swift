@@ -141,8 +141,9 @@ open class CanvasView: NSView {
             && EditRecipe.isEditable(formatIdentifier: formatIdentifier)
     }
 
-    /// The undo action name of an accepted crop; the viewer titles its Undo and Redo items from it.
-    public static var cropUndoActionName: String { String(localized: "Undo Crop") }
+    /// The undo action name of an accepted crop: the plain "Crop", so a title AppKit builds from it reads "Undo Crop"
+    /// (#1050 fix 2); the viewer's own Undo and Redo items use the catalog's "Undo Crop" / "Redo Crop" for it.
+    public static var cropUndoActionName: String { String(localized: "Crop") }
 
     /// Internal B1 seam; the eventual viewer command owns exposure and focus routing.
     @discardableResult public func beginInternalCrop(reserveBottom: Bool = false) throws -> Bool {
