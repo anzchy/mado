@@ -255,10 +255,16 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     /// #1221: renders the copied image from the click's snapshot; nil decodes and flattens the original. Tests suspend
     /// or fail it.
     var annotateCopyRender: (@MainActor (URL, [AnnotationMark], CGRect?) async -> Result<CGImage, AnnotatedCopyError>)?
-    /// #1221: clears the pasteboard and writes the image; false when the write was refused. Tests make it refuse.
-    var annotateClipboardWrite: @MainActor (NSPasteboard, NSImage) -> Bool = { pasteboard, image in
+    /// #1237: encodes the copied image for the clipboard; nil uses `annotateClipboardEncoder`. Tests hold or refuse it.
+    var annotateCopyEncode: (@MainActor (CGImage, Int) async -> AnnotatedCopyClipboardPayload?)?
+    /// #1237 fix1 M2: runs one clipboard encode at a time, off the main actor; tests watch their own.
+    var annotateClipboardEncoder = AnnotatedCopyClipboardEncoder.shared
+    /// #1237: the largest clipboard data, in bytes, a copy may write; tests lower it.
+    var annotateClipboardLimit = AnnotatedCopyClipboard.pasteboardLimit
+    /// #1221: clears the pasteboard and writes the copy; false when the write was refused. Tests make it refuse.
+    var annotateClipboardWrite: @MainActor (NSPasteboard, [any NSPasteboardWriting]) -> Bool = { pasteboard, objects in
         pasteboard.clearContents()
-        return pasteboard.writeObjects([image])
+        return pasteboard.writeObjects(objects)
     }
     /// #1221: the VoiceOver announcement of a Result HUD; tests count it.
     var annotateAnnounce: @MainActor (String, NSWindow?) -> Void = { message, window in

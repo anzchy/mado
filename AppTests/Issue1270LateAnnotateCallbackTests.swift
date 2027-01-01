@@ -43,7 +43,7 @@ func issue1270EndChild(_ body: @MainActor @Sendable () async throws -> String?) 
                 w = nil
                 guard released == nil else { return "the helper was not released" }
                 controller.annotateAnnounce("late", controller.window)
-                let wrote = controller.annotateClipboardWrite(pasteboard, NSImage(size: CGSize(width: 1, height: 1)))
+                let wrote = controller.annotateClipboardWrite(pasteboard, [NSImage(size: CGSize(width: 1, height: 1))])
                 guard !wrote, pasteboard.string(forType: .string) == "before" else { return "a late write reached the clipboard" }
                 return nil
             }

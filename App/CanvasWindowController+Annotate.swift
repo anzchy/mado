@@ -42,6 +42,8 @@ enum FolderRegrantPurpose {
     /// #1222: an Annotated Copy was written; the window shows the save Result HUD for it.
     func annotatedCopySaved(_ url: URL, window: NSWindow?)
     func showSaveFailure(_ error: AnnotatedCopyError, window: NSWindow?)
+    /// #1237 fix1 M1: 拷贝 failed; its own title, not the save's.
+    func showCopyFailure(_ error: AnnotatedCopyError, window: NSWindow?)
     /// ADR-006: the system open panel on a root whose stored bookmark refused a write; nil when cancelled.
     func regrantFolder(_ folder: URL, purpose: FolderRegrantPurpose, window: NSWindow?) async -> URL?
 }
@@ -49,6 +51,8 @@ enum FolderRegrantPurpose {
 extension AnnotateNativeUI {
     /// #1222: a surface without its own say (the native one) announces it as any save.
     func annotatedCopySaved(_ url: URL, window: NSWindow?) { showSaved(url, window: window) }
+    /// #1237 fix1: a surface without its own copy alert records it as any failure (the test surfaces).
+    func showCopyFailure(_ error: AnnotatedCopyError, window: NSWindow?) { showSaveFailure(error, window: window) }
 }
 
 /// What to do once a leave that asked 存储/不存储/取消 has been answered (and any save has finished).
@@ -135,6 +139,9 @@ struct AnnotatePendingLeave {
         if let window, window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
+    /// Stub-For: i1237-WI-2 (#1237 fix1 M1): the copy's own alert.
+    static func copyFailureAlert(_ error: AnnotatedCopyError) -> NSAlert { NSAlert() }
+
     static func reason(_ error: AnnotatedCopyError) -> String {
         switch error {
         case .permissionDenied: String(localized: "Mado isn't allowed to write in this folder.")
@@ -143,7 +150,7 @@ struct AnnotatePendingLeave {
         case .sourceMissing: String(localized: "The original image is no longer available.")
         case .sourceIsTarget: String(localized: "The annotated copy can't replace the original image.")
         case .accessLost: String(localized: "Mado no longer has access to this folder.")
-        case .encodeFailed, .nameExhausted, .writeFailed: String(localized: "The file couldn't be written.")
+        case .encodeFailed, .nameExhausted, .writeFailed, .clipboardRefused: String(localized: "The file couldn't be written.")
         }
     }
 }

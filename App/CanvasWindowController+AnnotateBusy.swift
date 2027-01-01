@@ -126,7 +126,7 @@ extension CanvasWindowController {
             let copied = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
             // OQ-2: the clipboard is cleared only right before this write. OQ-1: a refused write is the existing
             // alert's closest reason, “The file couldn't be written.”
-            guard annotateClipboardWrite(annotatePasteboard, copied) else { return annotateCopyFailed(.writeFailed) }
+            guard annotateClipboardWrite(annotatePasteboard, [copied]) else { return annotateCopyFailed(.writeFailed) }
             syncAnnotateUI()
             showAnnotateResultHUD(.copied)
         case .failure(let error):
