@@ -133,7 +133,7 @@ private func decoded(_ data: Data) throws -> (type: String, width: Int, height: 
         let image = try noisy(3000, 2000)
         let limit = 23_000_000
         let running = Task { await encoder.payload(for: image, limit: limit) }
-        await events.wait { $0 == [.started] }
+        try await events.wait { $0 == [.started] }
         running.cancel()
         #expect(await running.value == nil)
         #expect(events.all == [.started, .finished(stopped: true)])
@@ -148,7 +148,7 @@ private func decoded(_ data: Data) throws -> (type: String, width: Int, height: 
         let image = try noisy(3000, 2000)
         let limit = 23_000_000
         let first = Task { await encoder.payload(for: image, limit: limit) }
-        await events.wait { $0 == [.started] }
+        try await events.wait { $0 == [.started] }
         let waiting = Task { await encoder.payload(for: try! flat(8, 8)) }
         waiting.cancel()
         first.cancel()
@@ -189,8 +189,15 @@ private final class Events: @unchecked Sendable {
     private var recorded: [AnnotatedCopyClipboardEncoder.Event] = []
     func record(_ event: AnnotatedCopyClipboardEncoder.Event) { lock.withLock { recorded.append(event) } }
     var all: [AnnotatedCopyClipboardEncoder.Event] { lock.withLock { recorded } }
-    /// Waits, yielding, until `condition` holds; the suite's time limit bounds it.
-    func wait(_ condition: ([AnnotatedCopyClipboardEncoder.Event]) -> Bool) async {
-        while !condition(all) { await Task.yield() }
+    /// Waits until `condition` holds: 10 s of wall time, then the test fails instead of spinning on.
+    func wait(_ condition: ([AnnotatedCopyClipboardEncoder.Event]) -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !condition(all) {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("timed out waiting for the encoder: \(all)")
+                throw CancellationError()
+            }
+            await Task.yield()
+        }
     }
 }
