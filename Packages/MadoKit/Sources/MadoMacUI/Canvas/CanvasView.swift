@@ -76,6 +76,7 @@ open class CanvasView: NSView {
     }
     private var cropDrag: CropDragState?
     private var cropTransformBeforeDraft: CanvasTransform?
+    private var cropViewportBeforeDraft = CGSize.zero
     private var cropBottomReserved = false
     public var onCropChange: (() -> Void)?
     private var sourceSize = CGSize.zero
@@ -130,6 +131,16 @@ open class CanvasView: NSView {
             && current.recipe == input.recipe
     }
 
+    /// True when `beginInternalCrop` would open a box now: the current frame of an editable still image is on screen,
+    /// no recipe render is out and no draft is open. The viewer's Crop… command is greyed otherwise.
+    public var canBeginInternalCrop: Bool {
+        cropFrameIsCurrent && session.mode == .viewing && !session.hasCropDraft
+            && EditRecipe.isEditable(formatIdentifier: formatIdentifier)
+    }
+
+    /// The undo action name of an accepted crop; the viewer titles its Undo and Redo items from it.
+    public static var cropUndoActionName: String { String(localized: "Undo Crop") }
+
     /// Internal B1 seam; the eventual viewer command owns exposure and focus routing.
     @discardableResult public func beginInternalCrop(reserveBottom: Bool = false) throws -> Bool {
         guard cropFrameIsCurrent, session.mode == .viewing, let delivered,
@@ -142,6 +153,7 @@ open class CanvasView: NSView {
         cropBottomReserved = reserveBottom
         if reserveBottom {
             cropTransformBeforeDraft = transform
+            cropViewportBeforeDraft = bounds.size
             fit()
         }
         dragPoint = nil
@@ -202,8 +214,7 @@ open class CanvasView: NSView {
             retireCropOverlay()
             return false
         }
-        let actionName = String(localized: "Crop…").replacingOccurrences(of: "…", with: "")
-        let confirmed = session.confirmCrop(undoManager: undoManager, actionName: actionName)
+        let confirmed = session.confirmCrop(undoManager: undoManager, actionName: Self.cropUndoActionName)
         retireCropOverlay(accepted: confirmed)
         if confirmed {
             session.beginCanvasImage()
@@ -249,7 +260,14 @@ open class CanvasView: NSView {
         cropOverlaySourceSize = nil
         cropDrag = nil
         session.cancelCrop()
-        if !accepted, let previous { transform = previous; publishBackdrop() }
+        if !accepted, var previous {
+            // A resize during the draft moves the zoom and position from before as the same resize would have.
+            previous.viewportChanged(source: sourceSize, from: cropViewportBeforeDraft, to: bounds.size,
+                backingScale: Double(window?.backingScaleFactor ?? 1), mode: session.zoomMode,
+                trailingReserve: Double(trailingReserve))
+            transform = previous
+            publishBackdrop()
+        }
         updateCropAccessibility()
         needsDisplay = true
         onCropChange?()
@@ -526,6 +544,10 @@ open class CanvasView: NSView {
         if recipeRender == nil, let pending = pendingRecipe {
             pendingRecipe = nil
             startRecipeRender(pending)
+        } else if input.token != recipeRenderToken, recipeRender == nil {
+            // #1050 audit r3 M4: a cancelled render that ends last leaves the frame on screen current again; a text
+            // pass that gave up while it was out is scheduled again from this backdrop.
+            publishBackdrop()
         }
     }
 
@@ -709,7 +731,10 @@ open class CanvasView: NSView {
             if event.keyCode == 48 { onTab?(event.modifierFlags.contains(.shift)); return }
             guard cropOverlayIsCurrent else { return }
             if event.keyCode == 36 || event.keyCode == 76 {
-                _ = try? confirmInternalCrop(undoManager: window?.undoManager)
+                // Return and Enter accept only without ⌘, ⌃ or ⌥ (#1050 audit r3 L3).
+                if event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+                    _ = try? confirmInternalCrop(undoManager: window?.undoManager)
+                }
                 return
             }
             if event.modifierFlags.intersection([.command, .control, .option]).isEmpty,

@@ -681,18 +681,17 @@ extension CanvasWindowController: NSMenuItemValidation {
         if !blocked, !session.isAnnotating {
             // #1048 fix1: outside Annotate Mode, Undo/Redo follow the window's undo manager (the rotations).
             switch item.action {
+            // #1050: an accepted crop is named by its own action name, so the titles are exactly the owner's strings.
             case #selector(undo(_:)):
                 let manager = window?.undoManager
-                let cropName = String(localized: "Crop…").replacingOccurrences(of: "…", with: "")
-                item.title = manager?.undoActionName == cropName ? String(localized: "Undo Crop")
+                item.title = manager?.undoActionName == CanvasView.cropUndoActionName ? String(localized: "Undo Crop")
                     : (manager?.undoMenuItemTitle ?? String(localized: "Undo"))
-                return !session.hasCropDraft && !editsHeldForSave && window?.undoManager?.canUndo == true
+                return !session.hasCropDraft && !editsHeldForSave && manager?.canUndo == true
             case #selector(redo(_:)):
                 let manager = window?.undoManager
-                let cropName = String(localized: "Crop…").replacingOccurrences(of: "…", with: "")
-                item.title = manager?.redoActionName == cropName ? String(localized: "Redo Crop")
+                item.title = manager?.redoActionName == CanvasView.cropUndoActionName ? String(localized: "Redo Crop")
                     : (manager?.redoMenuItemTitle ?? String(localized: "Redo"))
-                return !session.hasCropDraft && !editsHeldForSave && window?.undoManager?.canRedo == true
+                return !session.hasCropDraft && !editsHeldForSave && manager?.canRedo == true
             default: break
             }
         }

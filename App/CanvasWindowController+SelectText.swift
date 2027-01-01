@@ -26,7 +26,6 @@ import MadoMacUI
     private var completedGeneration: UUID?
     private var run = UUID()
     private var closed = false
-    private var heldByCropDraft = false
     /// The session's recognition epoch this adapter last acted on. A different epoch means a draft (or a mode round
     /// trip) happened since, even one that opened and ended before any observer ran (#1050 fix3).
     private var handledEpoch: UInt64 = 0
@@ -217,14 +216,14 @@ import MadoMacUI
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, let controller = self.controller else { return }
-                let held = controller.session.hasCropDraft
-                if self.retireOlderEpoch() {
-                    if !held { self.backdropChanged(controller.canvas.backdropFrame) }
-                } else if held { self.cancel() } else if self.heldByCropDraft {
+                // #1050 audit r3 M3: with no draft open, always ask again for the frame now shown. `backdropChanged`
+                // is idempotent (a finished image, a started pass), so no remembered flag decides whether it runs.
+                if controller.session.hasCropDraft {
+                    _ = self.retireOlderEpoch()
                     self.cancel()
+                } else {
                     self.backdropChanged(controller.canvas.backdropFrame)
                 }
-                self.heldByCropDraft = held
                 self.observeCropDraft()
             }
         }

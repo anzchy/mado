@@ -60,6 +60,14 @@ final class CommandMainMenu: NSMenu {
         if MainActor.assumeIsolated({ [flipOwner] in flipOwner?.performViewerFlipKeyEquivalent(flipEvent) == true }) {
             return true
         }
+        // #1050 audit r3 M2: with a crop draft open, bare Esc, ← and → belong to the box, not to the View items
+        // that carry them; a click on those items still works as before.
+        nonisolated(unsafe) let draftEvent = event
+        if MainActor.assumeIsolated({ [commandOwner] in
+            commandOwner?.activeWindowController?.performCropDraftKey(draftEvent) == true
+        }) {
+            return true
+        }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             let allowsBareEquivalent = MainActor.assumeIsolated {
                 NSApp.keyWindow?.windowController is CanvasWindowController

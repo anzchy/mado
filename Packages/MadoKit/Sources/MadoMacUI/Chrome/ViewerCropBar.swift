@@ -10,7 +10,8 @@ import AppKit
         switch event.keyCode {
         case 53: onEscape?()
         case 48: onTab?(event.modifierFlags.contains(.shift))
-        case 36, 76: onReturn?()
+        // Return and Enter act only without ⌘, ⌃ or ⌥ (#1050 audit r3 L3).
+        case 36, 76: if event.modifierFlags.intersection([.command, .control, .option]).isEmpty { onReturn?() }
         case 49: performClick(nil)
         default: super.keyDown(with: event)
         }
@@ -21,7 +22,7 @@ import AppKit
 public final class ViewerCropBar: NSView {
     public static let bottomInset: CGFloat = 14
     public static let gap: CGFloat = 6
-    public static let horizontalPadding: CGFloat = 8
+    public static let horizontalPadding: CGFloat = 8 // variant A `.bar` padding 6px 8px
     public static let verticalPadding: CGFloat = 6
     public static let buttonHeight: CGFloat = 28
 
@@ -41,6 +42,8 @@ public final class ViewerCropBar: NSView {
             guard pixelSize != oldValue else { return }
             sizeLabel.stringValue = pixelSize.map { "\(Int($0.width)) × \(Int($0.height))" } ?? ""
             sizeLabel.setAccessibilityValue(sizeLabel.stringValue)
+            // The bar speaks the size also when a narrow viewer leaves the label out.
+            setAccessibilityValue(pixelSize == nil ? nil : sizeLabel.stringValue)
             needsLayout = true
         }
     }
@@ -129,57 +132,55 @@ public final class ViewerCropBar: NSView {
         }
     }
 
+    /// Variant A's spacing, then the tighter spacing a narrow viewer gets before anything is left out.
+    private struct Spacing: Sendable {
+        let barPadding: CGFloat, buttonPadding: CGFloat, sizePadding: CGFloat, sizeMinimum: CGFloat
+        static let design = Spacing(barPadding: 8, buttonPadding: 12, sizePadding: 6, sizeMinimum: 96)
+        static let tight = Spacing(barPadding: 4, buttonPadding: 8, sizePadding: 2, sizeMinimum: 0)
+    }
+
+    /// The design's font sizes always. When the bar and its side margins do not fit, the padding tightens first,
+    /// then the size and the separator are left out (the bar still speaks the size); Cancel and Accept stay whole.
     public override func layout() {
         super.layout()
-        let fixedWidth = Self.horizontalPadding * 2 + Self.gap * 3 + 1
-        let normalLabelFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        let normalButtonFont = NSFont.systemFont(ofSize: 13)
-        let normalLabel = max(96, ceil((sizeLabel.stringValue as NSString).size(
-            withAttributes: [.font: normalLabelFont]).width) + 12)
-        func normalButtonWidth(_ button: NSButton) -> CGFloat {
-            max(52, ceil((button.title as NSString).size(withAttributes: [.font: normalButtonFont]).width) + 24)
+        func textWidth(_ text: String, _ font: NSFont?) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: font!]).width)
         }
-        let naturalContent = normalLabel + normalButtonWidth(cancelButton) + normalButtonWidth(acceptButton)
-        var scale = min(1, max(0.1, (bounds.width - fixedWidth - 6) / naturalContent))
-        func applyFonts() {
-            guard abs(sizeLabel.font!.pointSize - 12 * scale) > 0.01 else { return }
-            sizeLabel.font = .monospacedDigitSystemFont(ofSize: 12 * scale, weight: .regular)
-            cancelButton.font = .systemFont(ofSize: 13 * scale)
-            acceptButton.font = .systemFont(ofSize: 13 * scale)
-            updateColors()
+        let available = bounds.width - 2 * Self.bottomInset
+        func widths(_ spacing: Spacing, withSize: Bool) -> (size: CGFloat, cancel: CGFloat, accept: CGFloat, bar: CGFloat) {
+            let size = withSize ? max(spacing.sizeMinimum, textWidth(sizeLabel.stringValue, sizeLabel.font)
+                + 2 * spacing.sizePadding) : 0
+            let cancel = textWidth(cancelButton.title, cancelButton.font) + 2 * spacing.buttonPadding
+            let accept = textWidth(acceptButton.title, acceptButton.font) + 2 * spacing.buttonPadding
+            let content = (withSize ? size + Self.gap + 1 + Self.gap : 0) + cancel + Self.gap + accept
+            return (size, cancel, accept, content + 2 * spacing.barPadding)
         }
-        func widths() -> (CGFloat, CGFloat, CGFloat) {
-            let label = max(96 * scale, ceil(sizeLabel.intrinsicContentSize.width) + 12 * scale)
-            func button(_ value: NSButton) -> CGFloat {
-                max(52 * scale, ceil((value.title as NSString).size(withAttributes: [.font: value.font!]).width)
-                    + 24 * scale)
-            }
-            return (label, button(cancelButton), button(acceptButton))
+        let hasSize = !sizeLabel.stringValue.isEmpty
+        let layouts = hasSize ? [(Spacing.design, true), (Spacing.tight, true), (Spacing.tight, false)]
+            : [(Spacing.design, false), (Spacing.tight, false)]
+        var (spacing, showsSize) = layouts[layouts.count - 1]
+        for layout in layouts.dropLast() where widths(layout.0, withSize: layout.1).bar <= available {
+            (spacing, showsSize) = layout
+            break
         }
-        for _ in 0..<4 {
-            applyFonts()
-            let (label, cancel, accept) = widths()
-            let measured = label + cancel + accept
-            if measured + fixedWidth <= bounds.width { break }
-            scale *= max(0.1, (bounds.width - fixedWidth - 2) / measured)
-        }
-        applyFonts()
-        let (labelWidth, cancelWidth, acceptWidth) = widths()
-        let contentWidth = labelWidth + 1 + cancelWidth + acceptWidth + Self.gap * 3
-        let barWidth = contentWidth + Self.horizontalPadding * 2
+        let measured = widths(spacing, withSize: showsSize)
         let barHeight = Self.buttonHeight + Self.verticalPadding * 2
-        let x = (bounds.width - barWidth) / 2
+        let x = ((bounds.width - measured.bar) / 2).rounded(.down)
         let y = Self.bottomInset
-        material.frame = NSRect(x: x, y: y, width: barWidth, height: barHeight)
-        var next = x + Self.horizontalPadding
-        sizeLabel.frame = NSRect(x: next, y: y + Self.verticalPadding + 5, width: labelWidth, height: 18)
-        next += labelWidth + Self.gap
-        separator.frame = NSRect(x: next, y: y + 11, width: 1, height: 18)
-        next += 1 + Self.gap
-        cancelButton.frame = NSRect(x: next, y: y + Self.verticalPadding, width: cancelWidth, height: Self.buttonHeight)
-        next += cancelWidth + Self.gap
-        acceptButton.frame = NSRect(x: next, y: y + Self.verticalPadding, width: acceptWidth, height: Self.buttonHeight)
-        setAccessibilityChildren([sizeLabel, cancelButton, acceptButton])
+        material.frame = NSRect(x: x, y: y, width: measured.bar, height: barHeight)
+        sizeLabel.isHidden = !showsSize
+        separator.isHidden = !showsSize
+        var next = x + spacing.barPadding
+        if showsSize {
+            sizeLabel.frame = NSRect(x: next, y: y + Self.verticalPadding + 5, width: measured.size, height: 18)
+            next += measured.size + Self.gap
+            separator.frame = NSRect(x: next, y: y + 11, width: 1, height: 18)
+            next += 1 + Self.gap
+        }
+        cancelButton.frame = NSRect(x: next, y: y + Self.verticalPadding, width: measured.cancel, height: Self.buttonHeight)
+        next += measured.cancel + Self.gap
+        acceptButton.frame = NSRect(x: next, y: y + Self.verticalPadding, width: measured.accept, height: Self.buttonHeight)
+        setAccessibilityChildren(showsSize ? [sizeLabel, cancelButton, acceptButton] : [cancelButton, acceptButton])
     }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {

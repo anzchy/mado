@@ -145,9 +145,16 @@ import Testing
                 let size = try #require(bar.subviews.first { $0.accessibilityIdentifier() == "viewer.crop.size" } as? NSTextField)
                 #expect(glass.frame.minX >= 0 && glass.frame.maxX <= bar.bounds.maxX,
                         "\(locale) \(theme.rawValue): bar fits the 238-point viewer")
-                expectLayoutFits(layoutLabelMeasure(size.stringValue, font: try #require(size.font), frame: size.frame.size),
-                                 view: size, shown: size.stringValue, locale: locale,
-                                 test: "issue1050CropBarFitsMinimumViewerWidth")
+                #expect(size.font?.pointSize == 12, "\(locale): the design's size font, never scaled down")
+                if size.isHidden {
+                    // Too narrow for the size: it is left out of the bar and stays with accessibility.
+                    #expect(bar.accessibilityValue() as? String == "12000 × 12000")
+                } else {
+                    expectLayoutFits(layoutLabelMeasure(size.stringValue, font: try #require(size.font),
+                                                        frame: size.frame.size),
+                                     view: size, shown: size.stringValue, locale: locale,
+                                     test: "issue1050CropBarFitsMinimumViewerWidth")
+                }
                 for button in [try #require(bar.cancelKeyView as? NSButton), try #require(bar.acceptKeyView as? NSButton)] {
                     let textWidth = (button.title as NSString).size(withAttributes: [.font: try #require(button.font)]).width
                     expectLayoutFits(layoutButtonMeasure(intrinsicWidth: button.intrinsicContentSize.width,
@@ -180,6 +187,9 @@ import Testing
         try await waitUntil("crop layout sidebar shown") { controller.session.isViewerSidebarShown }
         controller.showInspector(true)
         window.setContentSize(NSSize(width: 238, height: 168))
+        // Crop… is offered once the frame on screen is current (a preview still being refined is not).
+        try await waitUntil("crop offered at the narrowest viewer") { try context.enabled("viewer.crop.menu") }
+        #expect(controller.canvas.bounds.width == 238, "the narrowest viewer the window allows")
         try context.perform("viewer.crop.menu")
         controller.cropBar.pixelSize = CGSize(width: 12000, height: 12000)
         controller.cropBar.layoutSubtreeIfNeeded()

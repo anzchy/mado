@@ -2,7 +2,9 @@ import AppKit
 import MadoMacUI
 
 extension CanvasWindowController {
-    var canCropFromMenu: Bool { canRotateFromMenu }
+    /// As rotate and flip, and only while the canvas can open a box now: the current frame is on screen, with no recipe
+    /// render out. A rotation queues on the recipe; a box needs the pixels it is drawn on (#1050 slice 2).
+    var canCropFromMenu: Bool { canRotateFromMenu && canvas.canBeginInternalCrop }
 
     func beginCrop() {
         guard canCropFromMenu else { return }
@@ -32,6 +34,15 @@ extension CanvasWindowController {
         } else {
             chromeOverlay.linkKeyViews(to: canvas)
         }
+    }
+
+    /// Bare Esc, ← and → while a draft is open go to the box (the canvas's own key handling) before the main menu.
+    func performCropDraftKey(_ event: NSEvent) -> Bool {
+        guard session.hasCropDraft, event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              [53, 123, 124].contains(event.keyCode) else { return false }
+        canvas.keyDown(with: event)
+        return true
     }
 
     func cropTab(reverse: Bool) {

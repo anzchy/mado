@@ -155,7 +155,8 @@ private actor CropBarRenderGate {
         try context.perform("viewer.crop.menu")
         try context.perform("command.next.menu")
         try await waitUntil("next image shown", timeout: .seconds(60)) {
-            controller.session.imageLoader.fileURL == context.second && controller.session.imageStatus == .showing
+            controller.session.imageLoader.fileURL?.resolvingSymlinksInPath() == context.second.resolvingSymlinksInPath()
+                && controller.session.imageStatus == .showing
         }
         expectToolsBack(controller, "Next clicked")
     }
