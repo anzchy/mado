@@ -71,6 +71,9 @@ private let redoAction = NSSelectorFromString("redo:")
         #expect(!menuEnabled(window, redoAction), "the move cleared Redo")
     }
 
+    // #1050 fix 2 (device run i1050-smoke-20270101b): the viewer with an image hands Undo/Redo on to the window
+    // controller too, so its titles and guards (crop draft, held save, departure alert) apply; the grid keeps
+    // NSWindow's own.
     @Test(.timeLimit(.minutes(3))) func issue692OutsideAnnotateModeTheWindowKeepsUndoRedo() async throws {
         let context = try await Issue690Context(size: page39Size)
         defer { context.close() }
@@ -78,8 +81,11 @@ private let redoAction = NSSelectorFromString("redo:")
         let window = try #require(controller.window)
         window.makeFirstResponder(controller.canvas)
         #expect(!controller.session.isAnnotating)
-        #expect(chainTarget(window, undoAction) === window, "the viewer keeps NSWindow's own Undo")
-        #expect(chainTarget(window, redoAction) === window, "the viewer keeps NSWindow's own Redo")
+        #expect(chainTarget(window, undoAction) === controller, "the viewer's Undo reaches the window controller")
+        #expect(chainTarget(window, redoAction) === controller, "the viewer's Redo reaches the window controller")
+        controller.showGrid()
+        #expect(chainTarget(window, undoAction) === window, "the grid keeps NSWindow's own Undo")
+        #expect(chainTarget(window, redoAction) === window, "the grid keeps NSWindow's own Redo")
     }
 }
 
