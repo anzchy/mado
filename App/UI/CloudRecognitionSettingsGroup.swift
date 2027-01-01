@@ -123,6 +123,9 @@ struct CloudRecognitionSettingsEnvironment {
     /// The Capture notice's answer (#1295); observed only while the group is in a window, read the same way.
     nonisolated(unsafe) private var answerObserver: NSObjectProtocol?
     private var answerReadID = 0
+    /// Set when Settings closes (the window is kept), cleared when the page reads the model with the window shown
+    /// again (`show()` and choosing 截图 call `refresh()`). Minimised or hidden with ⌘H is still an open page (fix 1).
+    private var closed = false
     /// The 访问密钥 row's geometry, for `layoutKeyRows()`. `testEntry` is Test's place without keys.
     private var keysRow = (top: CGFloat(0), valueX: CGFloat(0), valueWidth: CGFloat(0), width: CGFloat(0),
                            entryBottom: CGFloat(0), testEntry: NSPoint.zero)
@@ -496,9 +499,10 @@ struct CloudRecognitionSettingsEnvironment {
 
     /// Reads the model again and updates only the Capture row (and the key view loop and layout around it), so typed
     /// keys, a running Test and its result, focus and the rest of the page stay as they are. A closed page (the
-    /// window is kept hidden) or another section does nothing; showing it again reads everything (`refresh()`).
+    /// window is kept for reopening) or another section does nothing; showing it again reads everything
+    /// (`refresh()`). A minimised window or a hidden Mado is still open, so its row follows the answer.
     private func captureAnswerChanged() {
-        guard window?.isVisible == true, !isHiddenOrHasHiddenAncestor else { return }
+        guard let window, window.isVisible || !closed, !isHiddenOrHasHiddenAncestor else { return }
         answerReadID += 1
         let id = answerReadID
         let model = environment.model
@@ -524,6 +528,7 @@ struct CloudRecognitionSettingsEnvironment {
     }
 
     func refresh() {
+        if window?.isVisible == true { closed = false }
         refreshID += 1
         let id = refreshID
         Task {
@@ -630,6 +635,7 @@ struct CloudRecognitionSettingsEnvironment {
     }
 
     private func settingsClosed() {
+        closed = true
         stopTest()
         showTest()
         let model = environment.model
