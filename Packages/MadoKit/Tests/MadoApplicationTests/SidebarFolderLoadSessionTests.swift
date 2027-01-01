@@ -72,16 +72,17 @@ private actor FailingSidebarEnumerator: SidebarFolderEnumerating {
     enum Mode: Sendable { case listingCancelled, listingFailed, countCancelled, countFailed }
     let mode: Mode
     let child: URL
-    let onFailure: @Sendable () -> Void
-    init(mode: Mode, child: URL, onFailure: @escaping @Sendable () -> Void) {
-        self.mode = mode; self.child = child; self.onFailure = onFailure
+    private var failures = 0
+    init(mode: Mode, child: URL) {
+        self.mode = mode; self.child = child
     }
+    func failureCount() -> Int { failures }
     func children(in folder: URL, root: URL) throws -> [URL] {
         switch mode {
         case .listingCancelled:
-            onFailure(); throw CancellationError()
+            failures += 1; throw CancellationError()
         case .listingFailed:
-            onFailure(); throw SidebarFailure.unavailable
+            failures += 1; throw SidebarFailure.unavailable
         case .countCancelled, .countFailed:
             return [child]
         }
@@ -90,13 +91,20 @@ private actor FailingSidebarEnumerator: SidebarFolderEnumerating {
         if folder != root { return 3 }
         switch mode {
         case .countCancelled:
-            onFailure(); throw CancellationError()
+            failures += 1; throw CancellationError()
         case .countFailed:
-            onFailure(); throw SidebarFailure.unavailable
+            failures += 1; throw SidebarFailure.unavailable
         case .listingCancelled, .listingFailed:
             return 0
         }
     }
+}
+
+// The enumerator throws before the session handles the error. Await the session task
+// so absence assertions observe the completed load, not an early signal or a delay.
+@MainActor private func awaitSidebarLoadCompletion(_ session: SidebarFolderLoadSession) async throws {
+    let task = try #require(Mirror(reflecting: session).children.first { $0.label == "task" }?.value as? Task<Void, Never>)
+    await task.value
 }
 
 @Test(.timeLimit(.minutes(2))) @MainActor func sidebarFailuresLeaveUnknownCountsBlankAndKeepOtherRows() async throws {
@@ -104,18 +112,15 @@ private actor FailingSidebarEnumerator: SidebarFolderEnumerating {
     let child = root.appendingPathComponent("Child")
     for mode in [FailingSidebarEnumerator.Mode.listingCancelled, .listingFailed,
         .countCancelled, .countFailed] {
-        var streamContinuation: AsyncStream<Void>.Continuation!
-        let events = AsyncStream<Void> { streamContinuation = $0 }
-        let signal = streamContinuation!
-        let counter = FailingSidebarEnumerator(mode: mode, child: child, onFailure: { signal.yield() })
+        let counter = FailingSidebarEnumerator(mode: mode, child: child)
         let session = SidebarFolderLoadSession(browser: SidebarFolderBrowser(
             access: LoadLease(root: root), enumerator: counter))
         var rows: [URL] = [], counts: [URL: Int] = [:]
         session.start(folder: root, rootID: AccessRootID(), onRows: { urls, _ in rows = urls },
             onCount: { counts[$0] = $1 })
-        var iterator = events.makeAsyncIterator()
-        _ = await iterator.next()
-        try await Task.sleep(for: .milliseconds(20))
+        try await awaitSidebarLoadCompletion(session)
+        let failures = await counter.failureCount()
+        #expect(failures == 1)
         switch mode {
         case .listingCancelled, .listingFailed:
             #expect(rows.isEmpty)
