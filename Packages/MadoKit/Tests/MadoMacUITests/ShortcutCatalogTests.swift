@@ -62,16 +62,13 @@ let issue219ExpectedRows: [(String, [String], [String], [String], [String])] = [
     ("viewer", ["command:fit"], ["0"], ["Fit Window"], ["适应窗口"]),
     ("viewer", ["command:actualPixels"], ["1"], ["Actual Pixels"], ["实际像素"]),
     ("viewer", ["command:zoomIn", "command:zoomOut"], ["+", "−"], ["Zoom In / Out"], ["放大 / 缩小"]),
-    ("viewer", ["key:viewer-tab"], ["Tab"], ["Tools / Crop Focus"], ["工具 / 裁剪焦点"]),
+    ("viewer", ["key:viewer-tab"], ["Tab"], ["Recall Tools"], ["唤回工具"]),
     ("viewer", ["menu:Annotate"], ["⌘", "E"], ["Annotate"], ["标注"]),
     ("viewer", ["menu:Save Annotated Copy"], ["⌘", "S"], ["Save Annotated Copy"], ["存储标注副本"]),
     // #1048: View › Rotate Left ⌘R / Rotate Right ⌥⌘R, as in Photos (owner 2026-12-08).
     ("viewer", ["menu:Rotate Left"], ["⌘", "R"], ["Rotate Left"], ["向左旋转"]),
     ("viewer", ["menu:Rotate Right"], ["⌥", "⌘", "R"], ["Rotate Right"], ["向右旋转"]),
     ("viewer", ["menu:Crop…"], ["⌘", "K"], ["Crop…"], ["裁剪…"]),
-    ("viewer", ["key:crop-accept"], ["Return"], ["Accept Crop"], ["裁剪中：确认"]),
-    ("viewer", ["key:crop-cancel"], ["Esc"], ["Cancel Crop"], ["裁剪中：取消"]),
-    ("viewer", ["key:crop-arrows"], ["←", "→", "↑", "↓"], ["Move (⇧10)"], ["移动（⇧10）"]),
     ("viewer", ["command:inspector"], ["⌘", "I"], ["Image Information"], ["图片信息"]),
     ("viewer", ["menu:Enter Full Screen"], ["⌃", "⌘", "F"], ["Toggle Full Screen"], ["进入 / 退出全屏"]),
 ]
@@ -153,7 +150,7 @@ let issue219ExpectedRows: [(String, [String], [String], [String], [String])] = [
     try #require(view.items.first { $0.title == "Enter Full Screen" }).title = "Exit Full Screen"
     let catalog = ShortcutCatalog(menu: menu, language: .english)
     let sources = issue219Flatten(catalog).flatMap(\.1)
-    #expect(sources.count == 31)
+    #expect(sources.count == 28)
     #expect(sources.filter { $0 == "menu:Hide sidebar" }.count == 1)
     #expect(sources.filter { $0 == "menu:Enter Full Screen" }.count == 1)
     #expect(issue219Flatten(catalog).count == issue219ExpectedRows.count)

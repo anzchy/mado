@@ -121,7 +121,7 @@ public struct ShortcutCatalog: Sendable {
             commandRow([.actualPixels], "Actual Pixels", "实际像素"),
             commandRow([.zoomIn, .zoomOut], "Zoom In / Out", "放大 / 缩小",
                 singleNames: [("Zoom In", "放大"), ("Zoom Out", "缩小")]),
-            keyRow("viewer-tab", ["Tab"], "Tools / Crop Focus", "工具 / 裁剪焦点"),
+            keyRow("viewer-tab", ["Tab"], "Recall Tools", "唤回工具"),
             menuRow("enterAnnotate:", "Annotate", "标注"),
             menuRow("saveAnnotatedCopy:", showsAnnotatedSave ? "Save Annotated Copy" : "Save Copy",
                     showsAnnotatedSave ? "存储标注副本" : "保存副本"),
@@ -129,10 +129,8 @@ public struct ShortcutCatalog: Sendable {
             menuRow("rotateRight:", "Rotate Right", "向右旋转"),
             menuRow("flipHorizontal:", "Flip Horizontal", "水平翻转"),
             menuRow("flipVertical:", "Flip Vertical", "垂直翻转"),
+            // Keys that act only while a crop draft is open are on the shortcuts page, as Annotate Mode's are.
             menuRow("startCrop:", "Crop…", "裁剪…"),
-            keyRow("crop-accept", ["Return"], "Accept Crop", "裁剪中：确认"),
-            keyRow("crop-cancel", ["Esc"], "Cancel Crop", "裁剪中：取消"),
-            keyRow("crop-arrows", ["←", "→", "↑", "↓"], "Move (⇧10)", "移动（⇧10）"),
             commandRow([.inspector], "Image Information", "图片信息"),
             menuRow("toggleFullScreen:", "Toggle Full Screen", "进入 / 退出全屏"),
         ].compactMap { $0 }

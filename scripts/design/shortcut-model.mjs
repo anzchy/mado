@@ -42,7 +42,8 @@ export const KEY_HANDLERS = [
   { id: 'key:viewer-tab', file: 'Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift',
     anchor: /if event\.keyCode == 48 \{ onTab\?\(/, keys: ['Tab'] },
   { id: 'key:crop-accept', file: 'Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift',
-    anchor: /if event\.keyCode == 36 \|\| event\.keyCode == 76 \{\s*_ = try\? confirmInternalCrop/, keys: ['Return'] },
+    anchor: /if event\.keyCode == 36 \|\| event\.keyCode == 76 \{\s*\/\/[^\n]*\n\s*if event\.modifierFlags\.intersection\(\[\.command, \.control, \.option\]\)\.isEmpty \{\s*_ = try\? confirmInternalCrop/,
+    keys: ['Return'] },
   { id: 'key:crop-cancel', file: 'Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift',
     anchor: /if event\.keyCode == 53 \{ retireCropOverlay\(\); return \}/, keys: ['Esc'] },
   { id: 'key:crop-arrows', file: 'Packages/MadoKit/Sources/MadoMacUI/Canvas/CanvasView.swift',
@@ -86,6 +87,8 @@ export const KEY_SITES = {
     36: 'key:crop-accept', 49: { excluded: OPEN_KEY_RING },
     76: { excluded: `${OPEN_KEY_RING}; ${CROP_DRAFT_ONLY}` },
     123: 'key:crop-arrows', 124: 'key:crop-arrows', 125: 'key:crop-arrows', 126: 'key:crop-arrows' },
+  // #1050 audit r3 M2: the same draft keys, passed on to the canvas before the View menu sees them.
+  'App/CanvasWindowController+Crop.swift': { 53: 'key:crop-cancel', 123: 'key:crop-arrows', 124: 'key:crop-arrows' },
   'Packages/MadoKit/Sources/MadoMacUI/Chrome/ViewerCropBar.swift': {
     53: { excluded: FOCUSED_CONTROL }, 48: { excluded: FOCUSED_CONTROL },
     36: { excluded: FOCUSED_CONTROL }, 76: { excluded: FOCUSED_CONTROL }, 49: { excluded: FOCUSED_CONTROL } },
