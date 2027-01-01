@@ -288,6 +288,14 @@ private actor Fix2Calls {
             defer { context.close() }
             let controller = try await context.open()
             let window = try #require(controller.window)
+            let nextFolder = context.folder.appendingPathComponent("crop-focus-folder", isDirectory: true)
+            try FileManager.default.createDirectory(at: nextFolder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: context.first, to: nextFolder.appendingPathComponent("a.png"))
+            var scanCompleted = false
+            controller.folderOpenLifecycleObserver = { event in
+                if event.task == "scan", event.kind == .completed { scanCompleted = true }
+            }
+            defer { controller.folderOpenLifecycleObserver = nil }
             if draft {
                 let loop = fix2KeyLoop(controller.canvas)
                 try context.perform("viewer.crop.menu")
@@ -295,7 +303,8 @@ private actor Fix2Calls {
                 #expect(fix2KeyLoop(controller.canvas) == loop, "the key loop after Cancel is the one from before")
                 try context.perform("viewer.crop.menu")
             }
-            controller.openGrantedFolder(context.folder)
+            controller.openGrantedFolder(nextFolder)
+            try await waitUntil("folder scan completed") { scanCompleted }
             try await waitUntil("folder grid shown") { controller.gridShellVisible && controller.gridSearchAvailable }
             try await fix2Drain()
             #expect(!controller.session.hasCropDraft && controller.cropBar.isHidden)
