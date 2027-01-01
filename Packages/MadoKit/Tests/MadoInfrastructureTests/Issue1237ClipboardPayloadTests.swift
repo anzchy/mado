@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
-import MadoInfrastructure
+@testable import MadoInfrastructure
 
 // #1237 (EDIT-08, P7-11): what ⌘C puts on the clipboard. The pasteboard refuses one type's data of 2^28 bytes or more
 // (measured on a private pasteboard, see the #1237 handoff); these tests pass small limits instead of huge images.
@@ -100,6 +100,17 @@ private func decoded(_ data: Data) throws -> (type: String, width: Int, height: 
         let payload = try #require(AnnotatedCopyClipboard.payload(for: image, limit: tiff, stop: AnnotatedCopyClipboardStop()))
         #expect(payload.type == .png)
         #expect(try pixels(payload.data) == (try pixels(try encoded(image, .tiff))))
+    }
+
+    /// fix1 M2: the stoppable reader skips as asked: a crop of it (CoreGraphics skips the rows above it, measured), in
+    /// the middle and at the bottom edge, encodes to the same pixels as the same crop of the source.
+    @Test func issue1237StoppableReaderSkipsToTheRightRows() throws {
+        let image = try noisy(64, 48)
+        for rows in [CGRect(x: 0, y: 20, width: 64, height: 10), CGRect(x: 0, y: 40, width: 64, height: 8)] {
+            let reader = try #require(AnnotatedCopyClipboard.stoppable(image, stop: AnnotatedCopyClipboardStop()))
+            let cropped = try #require(reader.cropping(to: rows)), expected = try #require(image.cropping(to: rows))
+            #expect(try pixels(try encoded(cropped, .png)) == (try pixels(try encoded(expected, .png))), "\(rows)")
+        }
     }
 
     /// fix1 M2: a stop set before the encode gives nothing.

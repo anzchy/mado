@@ -62,8 +62,9 @@ public enum AnnotatedCopyClipboard {
     /// `stop` is set. ImageIO's PNG encoder then ends within about a millisecond (measured: a 4.1 s 9000×6700 encode
     /// stopped after 0.43 s returned 0.000 s later) — with a truncated file, which the caller discards because `stop`
     /// is set. A refusing output consumer does not help: ImageIO writes the whole file in one call at the end
-    /// (measured). nil keeps the image as it is (no stop asked for, or pixels that cannot be read directly).
-    private static func stoppable(_ image: CGImage, stop: AnnotatedCopyClipboardStop?) -> CGImage? {
+    /// (measured). nil keeps the image as it is (no stop asked for, or pixels that cannot be read directly). Internal
+    /// for the tests: only a cropped image makes CoreGraphics skip through the reader (measured), and a copy never crops it.
+    static func stoppable(_ image: CGImage, stop: AnnotatedCopyClipboardStop?) -> CGImage? {
         guard let stop, let space = image.colorSpace, let pixels = image.dataProvider?.data,
               CFDataGetLength(pixels) >= image.bytesPerRow * image.height else { return nil }
         let reader = StoppableReader(pixels, stop: stop)
