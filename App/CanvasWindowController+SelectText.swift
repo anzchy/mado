@@ -27,10 +27,14 @@ import MadoMacUI
     private var run = UUID()
     private var closed = false
     private var heldByCropDraft = false
+    /// The session's recognition epoch this adapter last acted on. A different epoch means a draft (or a mode round
+    /// trip) happened since, even one that opened and ended before any observer ran (#1050 fix3).
+    private var handledEpoch: UInt64 = 0
     nonisolated(unsafe) private var closeObserver: (any NSObjectProtocol)?
 
     init(controller: CanvasWindowController) {
         self.controller = controller
+        handledEpoch = controller.session.recognitionInputEpoch
         if let window = controller.window {
             closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                 object: window, queue: nil) { [weak self] _ in
@@ -45,7 +49,17 @@ import MadoMacUI
     deinit { if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) } }
 
     var hasSelection: Bool {
-        selection.selectedText != nil && !closed && controller?.session.isAnnotating != true && !cropDraftHolds
+        selection.selectedText != nil && !closed && controller?.session.isAnnotating != true && !cropDraftHolds &&
+            epochHandled
+    }
+    /// False from the moment the epoch moves until the adapter has cleared what belonged to the older epoch.
+    private var epochHandled: Bool { controller?.session.recognitionInputEpoch == handledEpoch }
+    /// Retires the pass, lines and selection of an older epoch once; true when it did.
+    @discardableResult private func retireOlderEpoch() -> Bool {
+        guard let epoch = controller?.session.recognitionInputEpoch, epoch != handledEpoch else { return false }
+        handledEpoch = epoch
+        cancel()
+        return true
     }
     /// #1050: an open Crop draft holds the shown image. No pass starts, no result is installed and no text is
     /// selected or copied while it is open; the session's epoch, bumped when a draft opens, retires earlier passes.
@@ -75,13 +89,15 @@ import MadoMacUI
     private func clearSelection() { selection.clear(); overlay?.needsDisplay = true }
     private var isEligible: Bool {
         guard let controller else { return false }
-        return !closed && !controller.session.isAnnotating && !cropDraftHolds && !controller.canvas.isHidden &&
+        return !closed && !controller.session.isAnnotating && !cropDraftHolds && epochHandled &&
+            !controller.canvas.isHidden &&
             !controller.gridShellVisible &&
             controller.canvas.backdropFrame.image != nil && controller.session.imageLoader.presented != nil
     }
 
     func backdropChanged(_ frame: CanvasBackdropFrame) {
         guard let controller else { return }
+        retireOlderEpoch()
         selection.geometry = ImageTextGeometry(transform: frame.transform, imageSize: frame.sourceSize)
         overlay?.needsDisplay = true
         let generation = controller.session.imageLoader.generation
@@ -133,7 +149,7 @@ import MadoMacUI
                 if !result.lines.isEmpty { self.ensureOverlay() }
                 self.overlay?.needsDisplay = true
             } catch {
-                if !Task.isCancelled, self.run == thisRun,
+                if !Task.isCancelled, self.run == thisRun, self.admits(epoch: epoch),
                    controller.session.imageLoader.generation == generation,
                    controller.session.imageLoader.presented?.key.itemID == item {
                     self.completedGeneration = generation
@@ -191,7 +207,8 @@ import MadoMacUI
         }
     }
     /// Opening a draft cancels any pass and clears lines and selection; ending it starts recognition again, as after a
-    /// fresh image, on the recipe now shown.
+    /// fresh image, on the recipe now shown. The epoch decides, so a draft that opened and ended before this ran is
+    /// handled too; a later event with the same epoch does nothing twice.
     private func observeCropDraft() {
         guard let controller else { return }
         withObservationTracking {
@@ -201,7 +218,9 @@ import MadoMacUI
             Task { @MainActor [weak self] in
                 guard let self, let controller = self.controller else { return }
                 let held = controller.session.hasCropDraft
-                if held { self.cancel() } else if self.heldByCropDraft {
+                if self.retireOlderEpoch() {
+                    if !held { self.backdropChanged(controller.canvas.backdropFrame) }
+                } else if held { self.cancel() } else if self.heldByCropDraft {
                     self.cancel()
                     self.backdropChanged(controller.canvas.backdropFrame)
                 }
