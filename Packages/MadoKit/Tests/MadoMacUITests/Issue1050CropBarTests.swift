@@ -220,6 +220,44 @@ import MadoCore
         #expect(scene.canvas.backdropFrame.transform.zoom == before.zoom)
     }
 
+    /// Audit r1 (gpt F1): Cancel after a resize during the draft gives the zoom mode from before the draft and the
+    /// transform the same resize gives with no draft; the resized draft itself is fitted.
+    @Test(.timeLimit(.minutes(2))) @MainActor
+    func issue1050CropBarCancelAfterResizeReplaysTheZoomFromBefore() async throws {
+        let scene = StatesScene(width: 400)
+        defer { scene.window.close() }
+        let pipeline = StatesPipeline(), leases = StatesLeases()
+        await scene.open(URL(fileURLWithPath: "/photos/A.png"), pipeline: pipeline, leases: leases)?.value
+        let bytes = Data(repeating: 255, count: 40 * 30 * 4)
+        let image = try #require(CGImage(width: 40, height: 30, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: 40 * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: CGDataProvider(data: bytes as CFData)!, decode: nil,
+            shouldInterpolate: false, intent: .defaultIntent))
+        scene.canvas.install(DecodedImage(image: image, sourcePixelSize: CGSize(width: 40, height: 30),
+                                          formatIdentifier: "public.png"))
+        let wide = scene.canvas.frame.size, narrow = NSSize(width: wide.width - 80, height: wide.height - 60)
+        func start() {
+            _ = scene.canvas.apply(.fit, from: .menu)
+            scene.canvas.magnify(by: 0.5, at: CGPoint(x: 90, y: 70))
+        }
+        start()
+        let mode = scene.session.zoomMode
+        scene.canvas.setFrameSize(narrow)
+        let expected = scene.canvas.backdropFrame.transform
+        scene.canvas.setFrameSize(wide)
+        start()
+        #expect(scene.session.zoomMode == mode)
+        #expect(try scene.canvas.beginInternalCrop(reserveBottom: true))
+        scene.canvas.magnify(by: 0.3, at: CGPoint(x: 120, y: 60))
+        scene.canvas.setFrameSize(narrow)
+        #expect(scene.session.zoomMode == .fit, "the resized draft is fitted")
+        try scene.canvas.cancelInternalCrop()
+        #expect(scene.session.zoomMode == mode)
+        #expect(scene.canvas.backdropFrame.transform.zoom == expected.zoom)
+        #expect(scene.canvas.backdropFrame.transform.origin == expected.origin)
+    }
+
     /// Item 1: Crop… is offered only when a box can really open: an editable image is the current frame, the
     /// viewer is viewing, and no draft is open already.
     @Test(.timeLimit(.minutes(2))) @MainActor
