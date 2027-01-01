@@ -44,9 +44,9 @@ function scenario(t, { name = 'gpt-imple-9', cwd, processInfo = {} } = {}) {
   const stateFile = path.join(dir, 'state.json');
   fs.writeFileSync(stateFile, JSON.stringify({ phase: 'old', name, status: 'idle', cwd: cwd?.(dir) ?? paneHome, reads: 0, prompts: 0, events: [] }));
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, MADO_FIXTURE_SCENARIO: JSON.stringify({ dialog: true, ...processInfo }),
-    MADO_FIXTURE_STATE: stateFile, MADO_FIXTURE_DIR: freshDir, MADO_FRESH_START_SECS: '0.8',
+    MADO_FIXTURE_STATE: stateFile, MADO_FIXTURE_DIR: freshDir, MADO_FRESH_START_SECS: '60', // #1299: ends when the prompt appears
     MADO_FRESH_CONFIRM_SECS: '0.25', MADO_FRESH_POLL_SECS: '0.02' };
-  const run = (...args) => spawnSync('/bin/bash', [helper, ...args], { env, encoding: 'utf8', timeout: 10000 });
+  const run = (...args) => spawnSync('/bin/bash', [helper, ...args], { env, encoding: 'utf8', timeout: 180000 });
   const state = () => JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   const setState = changes => fs.writeFileSync(stateFile, JSON.stringify({ ...state(), ...changes }));
   return { dir, paneHome, repo, alien, run, state, setState, name };
