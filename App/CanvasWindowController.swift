@@ -242,6 +242,8 @@ final class CanvasWindowController: NSWindowController, NSWindowDelegate {
     }
     /// #1065: the window's Edit Session and its departure (CanvasWindowController+EditSession.swift).
     let editState = EditSessionWindowState()
+    /// #1050 fix 2: looks up the Edit menu's Undo/Redo titles in the App's catalog; tests read another language's.
+    var localizeUndoTitle: (String) -> String = { key in Bundle.main.localizedString(forKey: key, value: nil, table: nil) }
     var editedCopyInFlight: UUID?
     var editedCopySequence: (source: URL, generation: UUID, nextNumber: Int)?
     var editedCopyPanel: (@MainActor (URL, String, UTType, NSWindow?) async -> URL?)?
