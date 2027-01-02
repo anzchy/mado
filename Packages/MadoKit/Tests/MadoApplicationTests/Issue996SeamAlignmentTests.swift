@@ -1,6 +1,151 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import MadoApplication
+
+private extension SeamFixture {
+    private static func remake(_ image: CGImage, _ edit: (inout [UInt8]) -> Void) -> CGImage {
+        var bytes = [UInt8](image.dataProvider!.data! as Data)
+        edit(&bytes)
+        let provider = CGDataProvider(data: Data(bytes) as CFData)!
+        return CGImage(width: image.width, height: image.height, bitsPerComponent: 8,
+                       bitsPerPixel: 32, bytesPerRow: image.width * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+
+    static func nearFar(nearShift: Int, farShift: Int) -> (CGImage, Range<Int>, Range<Int>, Range<Int>) {
+        let (base, band, above, below) = image(shift: nearShift)
+        let farTop = 0..<135, farBottom = (below.lowerBound + 135)..<base.height
+        let changed = remake(base) { bytes in
+            for rows in [farTop, farBottom] {
+                for y in rows {
+                    for x in 0..<base.width {
+                        let p = (y * base.width + x) * 4
+                        bytes[p] = 245; bytes[p + 1] = 245; bytes[p + 2] = 245
+                    }
+                    for x in [30, 82, 146, 228] {
+                        let column = rows.lowerBound == 0 ? x : x - farShift
+                        let p = (y * base.width + column) * 4
+                        bytes[p] = 18; bytes[p + 1] = 18; bytes[p + 2] = 18
+                    }
+                }
+            }
+        }
+        return (changed, band, above, below)
+    }
+
+    static func colouredBlankBandWithRails(shift: Int) -> (CGImage, Range<Int>, Range<Int>, Range<Int>) {
+        let (base, band, above, below) = image(shift: shift)
+        let changed = remake(base) { bytes in
+            for y in band {
+                for x in 0..<base.width {
+                    let p = (y * base.width + x) * 4
+                    bytes[p] = 80; bytes[p + 1] = 160; bytes[p + 2] = 80
+                }
+            }
+            for y in 0..<base.height {
+                for x in [40, 200] {
+                    let p = (y * base.width + x) * 4
+                    bytes[p] = 12; bytes[p + 1] = 12; bytes[p + 2] = 12
+                }
+            }
+        }
+        return (changed, band, above, below)
+    }
+
+    static let sweepFamilies = ["plain", "even", "missing-extra", "beyond", "near-far",
+                                "thick", "rounded", "scrollbar", "colour-dark", "through"]
+
+    static func sweep(family: String, index: Int) -> (CGImage, Range<Int>, Range<Int>, Range<Int>, Int, Bool) {
+        let scale = index % 10 < 8 ? 1.0 : index % 10 == 8 ? 1.5 : 2.0
+        func px(_ points: Int) -> Int { Int((Double(points) * scale).rounded()) }
+        let width = px(84), part = px(family == "near-far" ? 270 : 242), gap = px(8)
+        let height = part * 2 + gap
+        let dark = family == "colour-dark" && index % 2 == 0
+        let coloured = family == "colour-dark" && !dark
+        let background: (UInt8, UInt8, UInt8) = dark ? (12, 24, 30) : coloured ? (80, 160, 80) : (245, 245, 245)
+        let ink: (UInt8, UInt8, UInt8) = dark ? (238, 232, 220) : (18, 18, 18)
+        func packed(_ colour: (UInt8, UInt8, UInt8)) -> UInt32 {
+            UInt32(colour.0) | UInt32(colour.1) << 8 | UInt32(colour.2) << 16 | 255 << 24
+        }
+        let bg = packed(background), fg = packed(ink)
+        var pixels = [UInt32](repeating: bg, count: width * height)
+        func paint(_ x: Int, _ y: Int, _ value: UInt32 = fg) {
+            if x >= 0 && x < width && y >= 0 && y < height { pixels[y * width + x] = value }
+        }
+        var seed = UInt32(truncatingIfNeeded: index * 1_664_525 + family.utf8.reduce(0) { $0 + Int($1) })
+        seed = 1_664_525 &* seed &+ 1_013_904_223
+        let shiftPoints = family == "through" ? 0 : family == "beyond" ? 54 + Int(seed % 7) : Int(seed % 13) - 6
+        let shift = px(shiftPoints)
+        let even = family == "even" || family == "beyond" || family == "missing-extra"
+        let lines = family == "through" ? [24, 42, 59] : even ? [6, 28, 50, 72] : [7, 35, 79]
+        var bottomLines = lines
+        if family == "missing-extra" {
+            if index % 2 == 0 { bottomLines.removeLast() } else { bottomLines.append(63) }
+        }
+        let thickness = family == "thick" ? max(2, px(2)) : max(1, px(1))
+        func line(_ point: Int, y: Int, offset: Int) {
+            let x = px(point) - offset
+            for dx in 0..<thickness { paint(x + dx, y) }
+        }
+        for y in 0..<part {
+            if family != "rounded" || y < part - px(3) {
+                for x in lines { line(x, y: y, offset: 0) }
+            }
+        }
+        for y in (part + gap)..<height {
+            if family != "rounded" || y >= part + gap + px(3) {
+                for x in bottomLines { line(x, y: y, offset: shift) }
+            }
+        }
+        if family == "near-far" {
+            for y in 0..<px(135) {
+                for x in 0..<width { paint(x, y, bg) }
+                for x in [10, 42, 80] { line(x, y: y, offset: 0) }
+            }
+            for y in (part + gap + px(135))..<height {
+                for x in 0..<width { paint(x, y, bg) }
+                for x in [10, 42, 80] { line(x, y: y, offset: -shift) }
+            }
+        }
+        if family == "scrollbar" {
+            for y in 0..<part { paint(px(3), y) }
+            if index % 2 == 0 { for y in (part + gap)..<height { paint(px(3), y) } }
+            if index % 3 == 0 { for y in part..<(part + gap) { paint(px(3), y) } }
+        }
+        if family == "rounded" {
+            for y in (part - px(25))..<part { paint(px(23), y); paint(px(73), y) }
+            for y in (part + gap)..<(part + gap + px(25)) { paint(px(23), y); paint(px(73), y) }
+        }
+        let shouldContinue = family == "through" && index % 2 == 0
+        if family == "through" {
+            for y in part..<(part + gap) { for x in lines { line(x, y: y, offset: 0) } }
+            if shouldContinue {
+                for x in px(7)..<px(77) { paint(x, part + gap / 2) }
+            }
+        }
+        if family == "colour-dark" {
+            for _ in 0..<px(60) {
+                seed = 1_664_525 &* seed &+ 1_013_904_223
+                let x = Int(seed % UInt32(width))
+                seed = 1_664_525 &* seed &+ 1_013_904_223
+                let y = Int(seed % UInt32(height))
+                paint(x, y, dark ? packed((45, 55, 60)) : packed((205, 195, 205)))
+            }
+        }
+        let data = pixels.withUnsafeBytes { Data($0) }
+        let provider = CGDataProvider(data: data as CFData)!
+        let image = CGImage(width: width, height: height, bitsPerComponent: 8,
+                            bitsPerPixel: 32, bytesPerRow: width * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        return (image, part..<(part + gap), 0..<part, (part + gap)..<height, shift, shouldContinue)
+    }
+
+}
 
 @Test(.timeLimit(.minutes(2)), arguments: [1, 2], [-13, 0, 17])
 func issue996KnownShift(scale: Int, points: Int) {
@@ -25,10 +170,107 @@ func issue996ThroughBandRequiresContent() {
                                       below: yes.3, backingScale: 1) == .noShiftNeeded)
     let no = SeamFixture.image(through: true)
     #expect(CutoutSeamDetector.detect(in: no.0, band: no.1, above: no.2,
-                                      below: no.3, backingScale: 1) == .aligned(shift: 0))
+                                      below: no.3, backingScale: 1) == .notAligned)
     let noisy = SeamFixture.image(through: true, noise: 5)
     #expect(CutoutSeamDetector.detect(in: noisy.0, band: noisy.1, above: noisy.2,
                                       below: noisy.3, backingScale: 1) != .noShiftNeeded)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996FixNearSeamColumnsBeatDistantColumns() {
+    let fixture = SeamFixture.nearFar(nearShift: 11, farShift: -7)
+    #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                      above: fixture.2, below: fixture.3,
+                                      backingScale: 1) == .aligned(shift: 11))
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996FixBeyondDmaxAliasRefuses() {
+    for lower in [[28, 98, 168, 238], [28, 98, 168], [28, 98, 168, 238, 252]] {
+        let fixture = SeamFixture.image(shift: 59, lines: [28, 98, 168, 238], lowerLines: lower)
+        #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                          above: fixture.2, below: fixture.3,
+                                          backingScale: 1) == .notAligned)
+    }
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996FixOutsideDmaxRivalVetoesCompleteAlias() {
+    // The fourth lower column is an extra: -11 matches all visible columns, while
+    // the true +59 shift has a rival outside Dmax. There is no unmatched in-image line.
+    let fixture = SeamFixture.image(shift: 59, lines: [28, 98, 168],
+                                    lowerLines: [28, 98, 168, 238])
+    #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                      above: fixture.2, below: fixture.3,
+                                      backingScale: 1) == .notAligned)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996FixMissingVisiblePartnerRefuses() {
+    let fixture = SeamFixture.image(shift: 11, lines: [28, 91, 157, 231],
+                                    lowerLines: [28, 91, 157])
+    #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                      above: fixture.2, below: fixture.3,
+                                      backingScale: 1) == .notAligned)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996FixStationaryScrollbarCannotBiasOnePixelShift() {
+    for index in [22, 26, 40, 56, 74] {
+        let fixture = SeamFixture.sweep(family: "scrollbar", index: index)
+        #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                          above: fixture.2, below: fixture.3,
+                                          backingScale: 1) == .aligned(shift: fixture.4))
+    }
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996FixMidrangePeakWithOnlyClippedMissingLinesRefuses() {
+    // Three of four lines pair at +45. Both unmatched lines are clipped, so
+    // the absolute 0.85 peak guard is the deciding rule (score 0.75).
+    let fixture = SeamFixture.image(shift: 45, lines: [5, 67, 143, 226],
+                                    lowerLines: [67, 143, 226, 290])
+    #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                      above: fixture.2, below: fixture.3,
+                                      backingScale: 1) == .notAligned)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996FixColouredBlankBandDoesNotCountAsInk() {
+    let fixture = SeamFixture.colouredBlankBandWithRails(shift: 11)
+    #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                      above: fixture.2, below: fixture.3,
+                                      backingScale: 1) == .aligned(shift: 11))
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996ScaleEdgesRefuseAndFractionalScaleWorks() {
+    let ordinary = SeamFixture.image(shift: 11, partHeight: 400)
+    #expect(CutoutSeamDetector.detect(in: ordinary.0, band: ordinary.1,
+                                      above: ordinary.2, below: ordinary.3,
+                                      backingScale: 1.5) == .aligned(shift: 11))
+    #expect(CutoutSeamDetector.detect(in: ordinary.0, band: ordinary.1,
+                                      above: ordinary.2, below: ordinary.3,
+                                      backingScale: CGFloat.leastNonzeroMagnitude) == .notAligned)
+    #expect(CutoutSeamDetector.detect(in: ordinary.0, band: ordinary.1,
+                                      above: ordinary.2, below: ordinary.3,
+                                      backingScale: CGFloat.greatestFiniteMagnitude) == .notAligned)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996FixShortBandRuleCrossingKeepsContinuation() {
+    let fixture = SeamFixture.sweep(family: "through", index: 0)
+    #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                      above: fixture.2, below: fixture.3,
+                                      backingScale: 1) == .noShiftNeeded)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996FixBandCrossesAnalysisStripBoundary() {
+    let fixture = SeamFixture.image(bandHeight: 1200, through: true, bandContent: true)
+    #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                      above: fixture.2, below: fixture.3,
+                                      backingScale: 1) == .noShiftNeeded)
 }
 
 @Test(.timeLimit(.minutes(2)))
@@ -138,5 +380,35 @@ func issue996SeededSweepHasNoWrongShifts() {
         }
     }
     print("#996 synthetic sweep: accepted=\(accepted) refused=\(refused) wrong=\(wrong)")
+    #expect(wrong == 0)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996FixSeededMixedSweep() {
+    let started = Date()
+    var wrong = 0
+    for family in SeamFixture.sweepFamilies {
+        var accepted = 0, refused = 0, continued = 0
+        for index in 0..<100 {
+            let fixture = SeamFixture.sweep(family: family, index: index)
+            let scale = index % 10 < 8 ? 1.0 : index % 10 == 8 ? 1.5 : 2.0
+            let result = CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                                    above: fixture.2, below: fixture.3,
+                                                    backingScale: CGFloat(scale))
+            switch result {
+            case .aligned(let shift):
+                accepted += 1
+                if family == "beyond" || fixture.5 || shift != fixture.4 {
+                    wrong += 1; print("#996 wrong family=\(family) index=\(index) shift=\(shift) expected=\(fixture.4)")
+                }
+            case .notAligned: refused += 1
+            case .noShiftNeeded:
+                continued += 1
+                if !fixture.5 { wrong += 1; print("#996 wrong continuation family=\(family) index=\(index)") }
+            }
+        }
+        print("#996 synthetic family=\(family) accepted=\(accepted) refused=\(refused) continued=\(continued)")
+    }
+    print("#996 synthetic mixed sweep seconds=\(Date().timeIntervalSince(started)) wrong=\(wrong)")
     #expect(wrong == 0)
 }

@@ -19,6 +19,8 @@ enum CutoutSeamDetector {
         static let noiseFactor = 2.5, coverage = 0.55, peak = 0.85
         static let runnerRatio = 0.6, matchFraction = 0.6, spanFraction = 0.2
         static let throughFraction = 0.9, bandInkRows = 0.2
+        // M2 tall ImageIO PNG probe: fewer crop draws avoid repeated full decode.
+        static let bandStripRows = 1024
     }
 
     private struct Pixels {
@@ -107,7 +109,7 @@ enum CutoutSeamDetector {
         let content: Bool
     }
 
-    /// Streams every band row in strips of at most 32 rows. Rule F needs those rows.
+    /// Streams every band row in bounded strips. Rule F needs those rows.
     private static func bandEvidence(_ image: CGImage, band: Range<Int>,
                                      candidates: [Int], scale: Double) -> BandEvidence? {
         let xs = Set(candidates)
@@ -117,24 +119,39 @@ enum CutoutSeamDetector {
         }
         var counts: [Int: Int] = [:]
         var inkRows = 0, horizontalRows = 0
-        for start in stride(from: band.lowerBound, to: band.upperBound, by: 32) {
-            guard let pixels = read(image, start..<min(start + 32, band.upperBound)) else { return nil }
+        for start in stride(from: band.lowerBound, to: band.upperBound, by: Rule.bandStripRows) {
+            guard let pixels = read(image, start..<min(start + Rule.bandStripRows, band.upperBound)) else { return nil }
+            // Median RGB from the strip, not a page-edge pixel. A thin horizontal rule
+            // occupies too few rows to become its own background.
+            var samples = [[UInt8]](repeating: [], count: 3)
+            for y in 0..<pixels.height {
+                for sample in 0..<16 {
+                    let x = (2 * sample + 1) * pixels.width / 32
+                    let p = (y * pixels.width + x) * 4
+                    for channel in 0..<3 { samples[channel].append(pixels.rgba[p + channel]) }
+                }
+            }
+            let background = samples.map { values -> Int in
+                let sorted = values.sorted()
+                return Int(sorted[sorted.count / 2])
+            }
             for y in 0..<pixels.height {
                 var extraInk = 0, consecutive = 0, longest = 0
-                let background = Int(pixels.rgba[y * pixels.width * 4])
                 for x in 1..<pixels.width {
                     if ignored[x] { consecutive = 0; continue }
                     let p = (y * pixels.width + x) * 4
-                    if (0..<3).contains(where: { abs(Int(pixels.rgba[p + $0]) - background) >= 12 }) {
+                    if (0..<3).contains(where: { channel in
+                        abs(Int(pixels.rgba[p + channel]) - background[channel]) >= 12
+                    }) {
                         extraInk += 1; consecutive += 1; longest = max(longest, consecutive)
                     } else { consecutive = 0 }
                 }
                 if longest >= 3 { inkRows += 1 }
-                if Double(extraInk) >= Rule.spanFraction * Double(pixels.width) && longest >= 3 {
-                    horizontalRows += 1
-                }
-                for x in xs where x > 0 && x < pixels.width {
-                    if (-1...1).contains(where: { dx in
+                let horizontalRule = Double(extraInk) >= Rule.spanFraction * Double(pixels.width) && longest >= 3
+                if horizontalRule { horizontalRows += 1 }
+                for x in xs {
+                    guard x > 0 && x < pixels.width else { continue }
+                    if horizontalRule || (-1...1).contains(where: { dx in
                         x + dx > 0 && x + dx < pixels.width &&
                             pixels.gradient(x + dx, y) >= Rule.gradientFloor
                     }) { counts[x, default: 0] += 1 }
@@ -157,16 +174,21 @@ enum CutoutSeamDetector {
               below.upperBound <= image.height, !band.isEmpty, !above.isEmpty, !below.isEmpty
         else { return .notAligned }
         let scale = Double(backingScale)
+        let maximumRead = Double(Rule.window + Rule.skip) * scale
+        guard maximumRead.isFinite, maximumRead >= 1,
+              maximumRead < Double(Int.max / 4) else { return .notAligned }
         let window = Int((Double(Rule.window) * scale).rounded())
-        guard above.count >= window, below.count >= window else { return .notAligned }
+        guard window > 0, above.count >= window, below.count >= window else { return .notAligned }
         let skip = Int((Double(Rule.skip) * scale).rounded())
         let topCount = min(above.count, window + skip)
         let bottomCount = min(below.count, window + skip)
         guard let top = read(image, (above.upperBound - topCount)..<above.upperBound),
               let bottom = read(image, below.lowerBound..<(below.lowerBound + bottomCount))
         else { return .notAligned }
-        let a0 = borders(top, fromLastRow: false, window: window, skip: skip, scale: scale)
-        let b0 = borders(bottom, fromLastRow: true, window: window, skip: skip, scale: scale)
+        // Bitmap row zero is the bottom of the crop. The upper side starts at its
+        // last row (the seam), while the lower side starts at its first row.
+        let a0 = borders(top, fromLastRow: true, window: window, skip: skip, scale: scale)
+        let b0 = borders(bottom, fromLastRow: false, window: window, skip: skip, scale: scale)
         guard a0.count >= Rule.minimumLines, b0.count >= Rule.minimumLines,
               let band = bandEvidence(image, band: band, candidates: a0 + b0, scale: scale)
         else { return .notAligned }
@@ -176,32 +198,59 @@ enum CutoutSeamDetector {
             b0.contains { abs($0 - x) <= 1 } && band.through.contains(x)
         }
         if throughInterior.count >= Rule.minimumLines && band.content { return .noShiftNeeded }
-        // Through-lines without band content still enter rule C; the alternative is a safe refusal.
-        let keepThrough = throughInterior.count >= Rule.minimumLines && !band.content
-        let a = keepThrough ? a0 : a0.filter { !band.through.contains($0) }
-        let b = keepThrough ? b0 : b0.filter { !band.through.contains($0) }
+        // Rule F failed: rule C always discards through-band columns as chrome.
+        let a = a0.filter { !band.through.contains($0) }
+        let b = b0.filter { !band.through.contains($0) }
         guard a.count >= Rule.minimumLines, b.count >= Rule.minimumLines else { return .notAligned }
         let radius = max(Int((Double(Rule.minRadius) * scale).rounded()),
                          Int((Double(image.width) * 0.05).rounded()))
-        let deltas = Set(a.flatMap { x in b.map { x - $0 } }.filter { abs($0) <= radius })
-        let scores = deltas.map { delta -> (Int, Double, Int, Int) in
-            var used = Set<Int>(), matched = 0, leftmost = Int.max, rightmost = Int.min
+        // Score every geometrically possible offset. Dmax limits acceptance, not
+        // rival discovery: an out-of-range pitch alias must veto a plausible shift.
+        let deltas = Set(a.flatMap { x in b.map { x - $0 } })
+        let scores = deltas.map { delta -> (Int, Double, Int, Int, Bool, Int) in
+            var used = Set<Int>(), matched = 0, residual = 0, leftmost = Int.max, rightmost = Int.min
             for x in a {
                 if let i = b.indices.first(where: { !used.contains($0) && abs(x - b[$0] - delta) <= 1 }) {
                     used.insert(i); matched += 1
+                    residual += abs(x - b[i] - delta)
                     leftmost = min(leftmost, x); rightmost = max(rightmost, x)
                 }
             }
+            // A missing line is admissible only if this shift would move it out
+            // of the image. Two sides alone cannot distinguish a removed border
+            // from a clipped one, so an in-image missing partner is a refusal.
+            let missingAbove = a.contains { x in
+                let predicted = x - delta
+                return predicted >= 0 && predicted < image.width &&
+                    !b.contains { abs($0 - predicted) <= 1 }
+            }
+            let missingBelow = b.contains { x in
+                let predicted = x + delta
+                return predicted >= 0 && predicted < image.width &&
+                    !a.contains { abs($0 - predicted) <= 1 }
+            }
             let score = Double(matched) / sqrt(Double(a.count * b.count))
-            return (delta, score, matched, matched == 0 ? 0 : rightmost - leftmost)
-        }.sorted { $0.1 == $1.1 ? abs($0.0) < abs($1.0) : $0.1 > $1.1 }
-        guard let best = scores.first, best.1 >= Rule.peak,
+            return (delta, score, matched, matched == 0 ? 0 : rightmost - leftmost,
+                    missingAbove || missingBelow, residual)
+        }.sorted {
+            // The 1 px matching tolerance can tie neighbouring integer shifts;
+            // prefer the one whose matched borders have the least residual.
+            if $0.1 != $1.1 { return $0.1 > $1.1 }
+            if $0.5 != $1.5 { return $0.5 < $1.5 }
+            return abs($0.0) < abs($1.0)
+        }
+        guard let best = scores.first(where: { abs($0.0) <= radius }), best.1 >= Rule.peak,
               best.2 >= Rule.minimumLines,
+              !best.4,
               Double(best.2) >= Rule.matchFraction * Double(max(a.count, b.count)),
-              Double(best.3) >= Rule.spanFraction * Double(image.width),
-              (scores.first { abs($0.0 - best.0) > Int((Double(Rule.runnerExclusion) * scale).rounded()) }?.1 ?? 0)
-                <= Rule.runnerRatio * best.1
+              Double(best.3) >= Rule.spanFraction * Double(image.width)
         else { return .notAligned }
+        let exclusion = Int((Double(Rule.runnerExclusion) * scale).rounded())
+        var rival = 0.0
+        for score in scores {
+            if abs(score.0 - best.0) > exclusion { rival = score.1; break }
+        }
+        guard rival <= Rule.runnerRatio * best.1 else { return .notAligned }
         return .aligned(shift: best.0)
     }
 }
