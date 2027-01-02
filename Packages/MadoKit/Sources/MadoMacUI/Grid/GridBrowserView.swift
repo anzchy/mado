@@ -766,11 +766,11 @@ private enum GridPageMove {
         }
     }
     /// A requested Current Item that is filtered out or gone falls back to the first item in sort order.
-    public func activate(currentItemID: ItemID? = nil) {
+    public func activate(currentItemID: ItemID? = nil, focusGrid: Bool = true) {
         if let currentItemID { self.currentItemID = indices[currentItemID] != nil ? currentItemID : nil }
         if self.currentItemID.flatMap({ indices[$0] }) == nil { self.currentItemID = entries.first?.itemID }
         if let current = self.currentItemID { onCurrentChange?(current) }
-        window?.makeFirstResponder(collectionView)
+        if focusGrid { window?.makeFirstResponder(collectionView) }
     }
     public func setCurrentItemID(_ id: ItemID?) {
         currentItemID = id.flatMap { indices[$0] != nil ? $0 : nil } ?? entries.first?.itemID

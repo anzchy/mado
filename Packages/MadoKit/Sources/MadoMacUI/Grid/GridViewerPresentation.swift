@@ -180,13 +180,24 @@ import MadoCore
     public func showCompletedGrid(_ snapshot: FolderSnapshot, selection: BrowserSelection,
                                   currentItemID: ItemID?, offset: NSPoint?) {
         guard let grid = grid as? GridBrowserView else { return }
+        // Capture before hiding Reading State: AppKit can move its responder when that page disappears.
+        let responder = grid.window?.firstResponder as? NSView
+        let focusOwner: NSView? = if let editor = responder as? NSTextView, editor.isFieldEditor {
+            editor.delegate as? NSView
+        } else { responder }
+        func canKeepFocus(_ view: NSView?) -> Bool {
+            guard let view, let window = grid.window, view.window === window,
+                  !view.isHiddenOrHasHiddenAncestor else { return false }
+            return (view as? NSControl)?.isEnabled != false
+        }
+        let focusWasUsable = canKeepFocus(focusOwner)
         grid.display(snapshot, selection: selection)
         if let shell {
             shell.setSearchStatus(resultCount: snapshot.navigationEntries.count,
                 term: shell.searchField.stringValue)
         }
         showGrid(reading: false)
-        grid.activate(currentItemID: currentItemID)
+        grid.activate(currentItemID: currentItemID, focusGrid: !(focusWasUsable && canKeepFocus(focusOwner)))
         if let offset { grid.restoreContentOffset(offset) }
     }
     /// What Cancel Reading returns to.
