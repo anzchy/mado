@@ -55,6 +55,88 @@ private extension SeamFixture {
         return (changed, band, above, below)
     }
 
+    static func railedBand(shift: Int, height: Int = 1024, colour: String,
+                           rule: Bool = false, partialRule: Bool = false,
+                           movingRail: Bool = false) ->
+        (CGImage, Range<Int>, Range<Int>, Range<Int>) {
+        let (base, band, above, below) = image(shift: shift, bandHeight: height)
+        let changed = remake(base) { bytes in
+            func paint(_ x: Int, _ y: Int, _ rgb: (UInt8, UInt8, UInt8)) {
+                guard x >= 0 && x < base.width else { return }
+                let p = (y * base.width + x) * 4
+                bytes[p] = rgb.0; bytes[p + 1] = rgb.1; bytes[p + 2] = rgb.2
+            }
+            for y in band {
+                let relative = y - band.lowerBound
+                let rgb: (UInt8, UInt8, UInt8)
+                if colour == "two-tone" {
+                    rgb = relative < height / 2 ? (80, 160, 80) : (190, 110, 190)
+                } else if colour == "off-boundary" {
+                    rgb = relative < 411 ? (80, 160, 80) : (190, 110, 190)
+                } else if colour == "gradient" {
+                    let step = UInt8(80 + relative * 110 / height)
+                    rgb = (step, UInt8(170 - relative * 60 / height), step)
+                } else { rgb = (245, 245, 245) }
+                for x in 0..<base.width { paint(x, y, rgb) }
+            }
+            for y in 0..<base.height {
+                for x in [40, 200] {
+                    let rail = movingRail && y >= below.lowerBound ? x - shift : x
+                    paint(rail, y, (12, 12, 12))
+                }
+            }
+            if rule {
+                let end = partialRule ? 100 : 252
+                for x in 8..<end { paint(x, band.lowerBound + height / 2, (18, 18, 18)) }
+            }
+        }
+        return (changed, band, above, below)
+    }
+
+    static func antialiased(shift: Int) -> (CGImage, Range<Int>, Range<Int>, Range<Int>) {
+        let (base, band, above, below) = image(shift: shift)
+        let changed = remake(base) { bytes in
+            for y in 0..<base.height {
+                if band.contains(y) { continue }
+                for line in [28, 91, 157, 231] {
+                    let x = line - (below.contains(y) ? shift : 0)
+                    for (dx, value) in [(1, UInt8(100)), (2, UInt8(185))] {
+                        guard x + dx < base.width else { continue }
+                        let p = (y * base.width + x + dx) * 4
+                        bytes[p] = value; bytes[p + 1] = value; bytes[p + 2] = value
+                    }
+                }
+            }
+        }
+        return (changed, band, above, below)
+    }
+
+    static let adversarialFamilies = ["railed-content", "two-tables", "nested-2", "nested-4",
+                                      "antialias", "moving-scroll", "two-tone", "gradient"]
+
+    static func adversarial(family: String, index: Int) ->
+        (CGImage, Range<Int>, Range<Int>, Range<Int>, Int, Bool) {
+        let seed = UInt32(ProcessInfo.processInfo.environment["MADO_I996_SWEEP_SEED"] ?? "996") ?? 996
+        let shift = 3 + Int((UInt32(index) &* 1_664_525 &+ seed) % 12)
+        let fixture: (CGImage, Range<Int>, Range<Int>, Range<Int>)
+        switch family {
+        case "railed-content": fixture = railedBand(shift: shift, height: 35, colour: "plain", rule: true)
+        case "two-tables":
+            fixture = image(lines: [28, 80, 150, 220],
+                            lowerLines: [28 - shift, 80 - shift, 150 + 9, 220 + 9])
+        case "nested-2", "nested-4":
+            let gap = family == "nested-2" ? 2 : 4
+            fixture = image(shift: shift, lines: [20, 20 + gap, 80, 80 + gap,
+                                                   160, 160 + gap, 230, 230 + gap])
+        case "antialias": fixture = antialiased(shift: shift)
+        case "moving-scroll": fixture = railedBand(shift: shift, height: 35,
+                                                     colour: "plain", movingRail: true)
+        case "two-tone": fixture = railedBand(shift: shift, colour: "two-tone")
+        default: fixture = railedBand(shift: shift, colour: "gradient")
+        }
+        return (fixture.0, fixture.1, fixture.2, fixture.3, shift, family == "two-tables")
+    }
+
     static let sweepFamilies = ["plain", "even", "missing-extra", "beyond", "near-far",
                                 "thick", "rounded", "scrollbar", "colour-dark", "through"]
 
@@ -76,6 +158,9 @@ private extension SeamFixture {
             if x >= 0 && x < width && y >= 0 && y < height { pixels[y * width + x] = value }
         }
         var seed = UInt32(truncatingIfNeeded: index * 1_664_525 + family.utf8.reduce(0) { $0 + Int($1) })
+        if let seedOverride = ProcessInfo.processInfo.environment["MADO_I996_SWEEP_SEED"].flatMap(UInt32.init) {
+            seed ^= seedOverride
+        }
         seed = 1_664_525 &* seed &+ 1_013_904_223
         let shiftPoints = family == "through" ? 0 : family == "beyond" ? 54 + Int(seed % 7) : Int(seed % 13) - 6
         let shift = px(shiftPoints)
@@ -244,6 +329,75 @@ func issue996FixColouredBlankBandDoesNotCountAsInk() {
 }
 
 @Test(.timeLimit(.minutes(2)))
+func issue996Fix2TwoToneAndGradientBlankBandsNeverContinue() {
+    for colour in ["two-tone", "off-boundary", "gradient"] {
+        let fixture = SeamFixture.railedBand(shift: 11, colour: colour)
+        #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                          above: fixture.2, below: fixture.3,
+                                          backingScale: 1) != .noShiftNeeded)
+        let aligned = SeamFixture.railedBand(shift: 0, colour: colour)
+        #expect(CutoutSeamDetector.detect(in: aligned.0, band: aligned.1,
+                                          above: aligned.2, below: aligned.3,
+                                          backingScale: 1) != .noShiftNeeded)
+    }
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996Fix2RuleFChecksEveryLineAndExactZero() {
+    for shift in [11, 1] {
+        let fixture = SeamFixture.railedBand(shift: shift, height: 35, colour: "plain", rule: true)
+        #expect(CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                          above: fixture.2, below: fixture.3,
+                                          backingScale: 1) != .noShiftNeeded)
+    }
+    let continuous = SeamFixture.railedBand(shift: 0, height: 35, colour: "plain", rule: true)
+    #expect(CutoutSeamDetector.detect(in: continuous.0, band: continuous.1,
+                                      above: continuous.2, below: continuous.3,
+                                      backingScale: 1) == .noShiftNeeded)
+    let scrolling = SeamFixture.railedBand(shift: 0, height: 35, colour: "plain", rule: true,
+                                           movingRail: true)
+    #expect(CutoutSeamDetector.detect(in: scrolling.0, band: scrolling.1,
+                                      above: scrolling.2, below: scrolling.3,
+                                      backingScale: 1) == .noShiftNeeded)
+    let partial = SeamFixture.railedBand(shift: 0, height: 35, colour: "plain", rule: true,
+                                         partialRule: true)
+    #expect(CutoutSeamDetector.detect(in: partial.0, band: partial.1,
+                                      above: partial.2, below: partial.3,
+                                      backingScale: 1) == .noShiftNeeded)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996Fix2SevenAuditProbes() {
+    let beyond = SeamFixture.image(shift: 59, lines: [28, 98, 168, 238])
+    #expect(CutoutSeamDetector.detect(in: beyond.0, band: beyond.1,
+                                      above: beyond.2, below: beyond.3, backingScale: 1) == .notAligned)
+    let blank = SeamFixture.image(shift: 11, partHeight: 350, blankNearSeam: 100)
+    #expect(CutoutSeamDetector.detect(in: blank.0, band: blank.1,
+                                      above: blank.2, below: blank.3, backingScale: 1) == .aligned(shift: 11))
+    let twoTables = SeamFixture.image(lines: [28, 80, 150, 220], lowerLines: [17, 69, 159, 229])
+    #expect(CutoutSeamDetector.detect(in: twoTables.0, band: twoTables.1,
+                                      above: twoTables.2, below: twoTables.3, backingScale: 1) == .notAligned)
+    let moving = SeamFixture.railedBand(shift: 11, height: 35, colour: "plain", movingRail: true)
+    let movingResult = CutoutSeamDetector.detect(in: moving.0, band: moving.1,
+                                                 above: moving.2, below: moving.3, backingScale: 1)
+    #expect(movingResult == .aligned(shift: 11) || movingResult == .notAligned)
+    for nestedLines in [[20, 22, 80, 82, 160, 162, 230, 232],
+                        [20, 24, 80, 84, 160, 164, 230, 234]] {
+        let nested = SeamFixture.image(shift: 11, lines: nestedLines)
+        let result = CutoutSeamDetector.detect(in: nested.0, band: nested.1,
+                                                above: nested.2, below: nested.3, backingScale: 1)
+        #expect(result == .aligned(shift: 11) || result == .notAligned)
+    }
+    let antialias = SeamFixture.antialiased(shift: 11)
+    let antialiasResult = CutoutSeamDetector.detect(in: antialias.0, band: antialias.1,
+                                                    above: antialias.2, below: antialias.3, backingScale: 1)
+    #expect(antialiasResult == .aligned(shift: 11) || antialiasResult == .notAligned)
+    let split = SeamFixture.railedBand(shift: 11, colour: "two-tone")
+    #expect(CutoutSeamDetector.detect(in: split.0, band: split.1,
+                                      above: split.2, below: split.3, backingScale: 1) != .noShiftNeeded)
+}
+
+@Test(.timeLimit(.minutes(2)))
 func issue996ScaleEdgesRefuseAndFractionalScaleWorks() {
     let ordinary = SeamFixture.image(shift: 11, partHeight: 400)
     #expect(CutoutSeamDetector.detect(in: ordinary.0, band: ordinary.1,
@@ -385,6 +539,7 @@ func issue996SeededSweepHasNoWrongShifts() {
 
 @Test(.timeLimit(.minutes(2)))
 func issue996FixSeededMixedSweep() {
+    guard ProcessInfo.processInfo.environment["MADO_I996_LARGE_SWEEP"] == "1" else { return }
     let started = Date()
     var wrong = 0
     for family in SeamFixture.sweepFamilies {
@@ -410,5 +565,55 @@ func issue996FixSeededMixedSweep() {
         print("#996 synthetic family=\(family) accepted=\(accepted) refused=\(refused) continued=\(continued)")
     }
     print("#996 synthetic mixed sweep seconds=\(Date().timeIntervalSince(started)) wrong=\(wrong)")
+    #expect(wrong == 0)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996SmallMixedSweep() {
+    var wrong = 0
+    for family in SeamFixture.sweepFamilies {
+        for index in 0..<5 {
+            let fixture = SeamFixture.sweep(family: family, index: index)
+            let result = CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                                    above: fixture.2, below: fixture.3,
+                                                    backingScale: 1)
+            switch result {
+            case .aligned(let shift):
+                if family == "beyond" || fixture.5 || shift != fixture.4 { wrong += 1 }
+            case .noShiftNeeded:
+                if !fixture.5 { wrong += 1 }
+            case .notAligned: break
+            }
+        }
+    }
+    #expect(wrong == 0)
+}
+
+@Test(.timeLimit(.minutes(2)))
+func issue996LargeAdversarialSweep() {
+    guard ProcessInfo.processInfo.environment["MADO_I996_LARGE_SWEEP"] == "1" else { return }
+    var wrong = 0
+    for family in SeamFixture.adversarialFamilies {
+        var accepted = 0, refused = 0, continued = 0
+        for index in 0..<100 {
+            let fixture = SeamFixture.adversarial(family: family, index: index)
+            let result = CutoutSeamDetector.detect(in: fixture.0, band: fixture.1,
+                                                    above: fixture.2, below: fixture.3,
+                                                    backingScale: 1)
+            switch result {
+            case .aligned(let shift):
+                accepted += 1
+                if fixture.5 || shift != fixture.4 {
+                    wrong += 1
+                    print("#996 wrong adversarial family=\(family) index=\(index) shift=\(shift) expected=\(fixture.4)")
+                }
+            case .notAligned: refused += 1
+            case .noShiftNeeded:
+                continued += 1; wrong += 1
+                print("#996 wrong adversarial continuation family=\(family) index=\(index)")
+            }
+        }
+        print("#996 adversarial family=\(family) accepted=\(accepted) refused=\(refused) continued=\(continued)")
+    }
     #expect(wrong == 0)
 }

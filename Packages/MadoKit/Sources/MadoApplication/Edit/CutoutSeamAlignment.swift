@@ -121,21 +121,23 @@ enum CutoutSeamDetector {
         var inkRows = 0, horizontalRows = 0
         for start in stride(from: band.lowerBound, to: band.upperBound, by: Rule.bandStripRows) {
             guard let pixels = read(image, start..<min(start + Rule.bandStripRows, band.upperBound)) else { return nil }
-            // Median RGB from the strip, not a page-edge pixel. A thin horizontal rule
-            // occupies too few rows to become its own background.
-            var samples = [[UInt8]](repeating: [], count: 3)
+            // A band can change colour within a strip. Sample each row independently;
+            // an edge rail cannot control the median of sixteen spread-out pixels.
+            var backgrounds: [[Int]] = []
             for y in 0..<pixels.height {
+                var samples = [[UInt8]](repeating: [], count: 3)
                 for sample in 0..<16 {
                     let x = (2 * sample + 1) * pixels.width / 32
                     let p = (y * pixels.width + x) * 4
                     for channel in 0..<3 { samples[channel].append(pixels.rgba[p + channel]) }
                 }
-            }
-            let background = samples.map { values -> Int in
-                let sorted = values.sorted()
-                return Int(sorted[sorted.count / 2])
+                backgrounds.append(samples.map { values in
+                    let sorted = values.sorted()
+                    return Int(sorted[sorted.count / 2])
+                })
             }
             for y in 0..<pixels.height {
+                let background = backgrounds[y]
                 var extraInk = 0, consecutive = 0, longest = 0
                 for x in 1..<pixels.width {
                     if ignored[x] { consecutive = 0; continue }
@@ -147,7 +149,20 @@ enum CutoutSeamDetector {
                     } else { consecutive = 0 }
                 }
                 if longest >= 3 { inkRows += 1 }
-                let horizontalRule = Double(extraInk) >= Rule.spanFraction * Double(pixels.width) && longest >= 3
+                // A full-width rule becomes the row median. It counts as content
+                // only if both neighbouring rows agree with each other, unlike a
+                // two-colour boundary or a smooth vertical gradient.
+                var uniformRule = false
+                if y > 0 && y + 1 < pixels.height {
+                    let before = backgrounds[y - 1], after = backgrounds[y + 1]
+                    let adjacentAgree = (0..<3).allSatisfy { abs(before[$0] - after[$0]) < 12 }
+                    let rowDiffers = (0..<3).contains { abs(background[$0] - before[$0]) >= 12 }
+                    uniformRule = adjacentAgree && rowDiffers
+                }
+                var horizontalRule = uniformRule
+                if Double(extraInk) >= Rule.spanFraction * Double(pixels.width) {
+                    if longest >= 3 { horizontalRule = true }
+                }
                 if horizontalRule { horizontalRows += 1 }
                 for x in xs {
                     guard x > 0 && x < pixels.width else { continue }
@@ -195,9 +210,14 @@ enum CutoutSeamDetector {
         let margin = Int((Double(Rule.chromeMargin) * scale).rounded())
         let throughInterior = a0.filter { x in
             x >= margin && x <= image.width - margin + 1 &&
-            b0.contains { abs($0 - x) <= 1 } && band.through.contains(x)
+            b0.contains(x) && band.through.contains(x)
         }
-        if throughInterior.count >= Rule.minimumLines && band.content { return .noShiftNeeded }
+        // Continuing rails alone do not prove one table. Every reliable side line
+        // must have an exact zero-offset partner before rule F can return early.
+        let zeroMatches = a0.allSatisfy { b0.contains($0) } && b0.allSatisfy { a0.contains($0) }
+        if throughInterior.count >= Rule.minimumLines && band.content && zeroMatches {
+            return .noShiftNeeded
+        }
         // Rule F failed: rule C always discards through-band columns as chrome.
         let a = a0.filter { !band.through.contains($0) }
         let b = b0.filter { !band.through.contains($0) }
