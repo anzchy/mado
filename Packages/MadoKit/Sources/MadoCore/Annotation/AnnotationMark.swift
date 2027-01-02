@@ -121,4 +121,7 @@ public struct AnnotationMark: Hashable, Sendable {
 public enum AnnotatedCopyError: Error, Equatable, Sendable {
     case permissionDenied, diskFull, folderMissing, sourceMissing, sourceIsTarget
     case encodeFailed, nameExhausted, accessLost, writeFailed
+    /// #1237: ⌘C could not put the image on the clipboard (too large for it, the write was refused, or it did not
+    /// encode).
+    case clipboardRefused
 }

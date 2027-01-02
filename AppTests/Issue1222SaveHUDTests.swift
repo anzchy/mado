@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import MadoCore
 import MadoApplication
 import MadoMacUI
+import MadoInfrastructure
 
 // #1222 (P7-11, EDIT-08, EDIT-07; spec #1218): the 存储 Result HUD for every Annotated Copy save (in Annotate Mode and on
 // the viewer after a save that left it) and the save's busy state. Matrix .claude/tdd-guardian/tests-20261225-i1222.md
@@ -107,10 +108,12 @@ import MadoMacUI
         // #1270: the controller outlives this helper (a save can end after the test); a late call is ignored.
         controller.annotateAnnounce = { [weak self] message, _ in self?.announcements.append(message) }
         controller.annotateRevealInFinder = { [weak self] in self?.revealed.append($0) }
-        controller.annotateClipboardWrite = { pasteboard, image in
+        controller.annotateClipboardWrite = { pasteboard, objects in
             pasteboard.clearContents()
-            return pasteboard.writeObjects([image])
+            return pasteboard.writeObjects(objects)
         }
+        // #1237: the encode runs on the main actor here, so a result is written on the turn it is handled.
+        controller.annotateCopyEncode = { image, limit in AnnotatedCopyClipboard.payload(for: image, limit: limit) }
         controller.enterAnnotateMode()
         controller.window?.makeFirstResponder(controller.canvas)
     }

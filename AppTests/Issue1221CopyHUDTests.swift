@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import MadoCore
 import MadoApplication
 import MadoMacUI
+import MadoInfrastructure
 
 // #1221 (P7-11, EDIT-07, EDIT-08; spec #1218): the 拷贝 Result HUD and the window's busy state in Annotate Mode.
 // Matrix .claude/tdd-guardian/tests-20261225-i1221.md, cases C1–C17 (one per lifecycle row of the brief). Time comes from
@@ -152,13 +153,15 @@ struct Issue1221WaitError: Error, CustomStringConvertible { let description: Str
         controller.annotateCopyRender = render.seam
         // #1270: the controller outlives this helper (a copy can end after the test); a late call is ignored.
         controller.annotateAnnounce = { [weak self] message, _ in self?.announcements.append(message) }
-        controller.annotateClipboardWrite = { [weak self] pasteboard, image in
+        controller.annotateClipboardWrite = { [weak self] pasteboard, objects in
             guard let self else { return false }
             self.writes += 1
             guard self.writeSucceeds else { return false }
             pasteboard.clearContents()
-            return pasteboard.writeObjects([image])
+            return pasteboard.writeObjects(objects)
         }
+        // #1237: the encode runs on the main actor here, so a result is written on the turn it is handled.
+        controller.annotateCopyEncode = { image, limit in AnnotatedCopyClipboard.payload(for: image, limit: limit) }
         // A marker the copy replaces only after a successful write.
         context.pasteboard.clearContents()
         context.pasteboard.setString("before", forType: .string)
@@ -405,7 +408,8 @@ struct Issue1221WaitError: Error, CustomStringConvertible { let description: Str
             w.clock.advance(0.5)
             try await w.finish(.failure(error))
             try await issue1221Bounded("alert \(error)") { w.ui.failures.count == index + 1 }
-            #expect(w.ui.failures.last == error)
+            // #1237: a copy never shows the text about a file; a failed encode says the copy's own text.
+            #expect(w.ui.failures.last == (error == .encodeFailed ? .clipboardRefused : error))
             #expect(w.ui.hudAtFailure.last == false, "\(error): the old HUD is gone before the alert")
             #expect(w.ui.spinnerAtFailure.last == false, "\(error): the button is restored before the alert")
             #expect(w.hud == nil && w.shownHUDs.allSatisfy { $0.superview == nil }, "never ✓")
@@ -418,7 +422,7 @@ struct Issue1221WaitError: Error, CustomStringConvertible { let description: Str
         try await w.waitForRender(5)
         try await w.succeed()
         try await issue1221Bounded("write failure alert") { w.ui.failures.count == 4 }
-        #expect(w.ui.failures.last == .writeFailed, "OQ-1: the closest existing reason")
+        #expect(w.ui.failures.last == .clipboardRefused, "#1237: the copy's own text (was OQ-1's closest reason)")
         #expect(w.hud == nil && w.announcements.count == 1, "no ✓ and no announcement for a refused write")
         #expect(try !w.spinner && !w.busy)
     }

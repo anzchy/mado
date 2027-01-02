@@ -90,6 +90,10 @@ struct AnnotateWindowViews {
         native.showSaveFailure(error, window: window)
     }
 
+    func showCopyFailure(_ error: AnnotatedCopyError, window: NSWindow?) {
+        native.showCopyFailure(error, window: window)
+    }
+
     func regrantFolder(_ folder: URL, purpose: FolderRegrantPurpose, window: NSWindow?) async -> URL? {
         await native.regrantFolder(folder, purpose: purpose, window: window)
     }

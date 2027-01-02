@@ -42,6 +42,8 @@ enum FolderRegrantPurpose {
     /// #1222: an Annotated Copy was written; the window shows the save Result HUD for it.
     func annotatedCopySaved(_ url: URL, window: NSWindow?)
     func showSaveFailure(_ error: AnnotatedCopyError, window: NSWindow?)
+    /// #1237 fix1 M1: 拷贝 failed; its own title, not the save's.
+    func showCopyFailure(_ error: AnnotatedCopyError, window: NSWindow?)
     /// ADR-006: the system open panel on a root whose stored bookmark refused a write; nil when cancelled.
     func regrantFolder(_ folder: URL, purpose: FolderRegrantPurpose, window: NSWindow?) async -> URL?
 }
@@ -49,6 +51,8 @@ enum FolderRegrantPurpose {
 extension AnnotateNativeUI {
     /// #1222: a surface without its own say (the native one) announces it as any save.
     func annotatedCopySaved(_ url: URL, window: NSWindow?) { showSaved(url, window: window) }
+    /// #1237 fix1: a surface without its own copy alert records it as any failure (the test surfaces).
+    func showCopyFailure(_ error: AnnotatedCopyError, window: NSWindow?) { showSaveFailure(error, window: window) }
 }
 
 /// What to do once a leave that asked 存储/不存储/取消 has been answered (and any save has finished).
@@ -135,6 +139,21 @@ struct AnnotatePendingLeave {
         if let window, window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
+    /// #1237 fix1 M1: 「未能拷贝图片。」 over the reason; too large or refused: 「图片可能太大，可以改用存储。」. Together
+    /// they are the owner's sentence split at its full stop. VoiceOver reads the title, then the body.
+    func showCopyFailure(_ error: AnnotatedCopyError, window: NSWindow?) {
+        let alert = Self.copyFailureAlert(error)
+        if let window, window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
+    }
+
+    static func copyFailureAlert(_ error: AnnotatedCopyError) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Couldn’t copy the image.")
+        alert.informativeText = reason(error)
+        return alert
+    }
+
     static func reason(_ error: AnnotatedCopyError) -> String {
         switch error {
         case .permissionDenied: String(localized: "Mado isn't allowed to write in this folder.")
@@ -144,6 +163,8 @@ struct AnnotatePendingLeave {
         case .sourceIsTarget: String(localized: "The annotated copy can't replace the original image.")
         case .accessLost: String(localized: "Mado no longer has access to this folder.")
         case .encodeFailed, .nameExhausted, .writeFailed: String(localized: "The file couldn't be written.")
+        // #1237 (owner 2026-12-31): a copy never shows the text about a file.
+        case .clipboardRefused: String(localized: "It may be too large; try saving it instead.")
         }
     }
 }
