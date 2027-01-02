@@ -33,7 +33,7 @@ private struct Issue1312GatedScanner: FolderScanning {
     }
 }
 
-@MainActor @Test func issue1312FinishedReadKeepsDisplaySliderFocus() async throws {
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1312FinishedReadKeepsDisplaySliderFocus() async throws {
     let context = try await Issue690Context()
     defer { context.close() }
     let gate = Issue1312ScanGate()
@@ -80,4 +80,45 @@ private struct Issue1312GatedScanner: FolderScanning {
     #expect(window.firstResponder === slider, "completion keeps the focused Display slider")
     let grid = try #require(issue1221Views(GridBrowserView.self, in: window.contentView).first)
     #expect(grid.currentItemID != nil)
+}
+
+@MainActor @Test(.timeLimit(.minutes(3))) func issue1312HiddenCanvasAfterTabYieldsToCompletedGrid() async throws {
+    let context = try await Issue690Context()
+    defer { context.close() }
+    let gate = Issue1312ScanGate()
+    let controller = CanvasWindowController(pipeline: ImageIOPipeline(),
+        preferencesStore: InMemoryDisplayPreferencesStore(), accessServices: Task { context.services },
+        motionPolicy: MotionPolicy(source: Issue349Motion()))
+    context.controller = controller
+    controller.annotateUI = context.ui
+    controller.annotatePasteboard = context.pasteboard
+    controller.folderScanningOverride = Issue1312GatedScanner(gate: gate)
+    context.menu = CommandMenu(preferencesStore: InMemoryDisplayPreferencesStore(), openWithoutWindow: {},
+        openSettings: {}, openDiagnostics: {}, windowController: { controller })
+    let window = try #require(controller.window)
+    issue690UnconstrainFrame(window)
+    window.setContentSize(NSSize(width: 1280, height: 800))
+    window.orderOut(nil)
+    controller.openInput([context.first])
+    try await waitUntil("initial image and folder scan completed") {
+        controller.session.imageStatus == .showing && controller.session.imageLoader.fileURL == context.first
+            && controller.session.folderScan?.sourceSnapshot?.isComplete == true
+    }
+    gate.enabled = true
+    defer { gate.release(); controller.folderScanningOverride = nil }
+    controller.openGrantedFolder(context.folder)
+    try await waitUntil("scanner held during folder read") { gate.reached }
+    let cancel = try #require(window.firstResponder as? NSButton)
+    try #require(cancel.identifier?.rawValue == "state.cancel-folder")
+    let tab = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+    window.sendEvent(tab)
+    let canvas = try #require(issue1221Views(CanvasView.self, in: window.contentView).first)
+    try #require(window.firstResponder === canvas && canvas.isHiddenOrHasHiddenAncestor,
+        "Tab from reading Cancel leaves focus on the hidden canvas")
+    gate.release()
+    try await waitUntil("completed grid") { controller.gridSearchAvailable }
+    let grid = try #require(issue1221Views(GridBrowserView.self, in: window.contentView).first)
+    #expect(window.firstResponder === grid.collectionView)
 }

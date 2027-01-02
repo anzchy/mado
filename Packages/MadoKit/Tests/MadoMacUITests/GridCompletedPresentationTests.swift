@@ -72,7 +72,7 @@ import MadoApplication
     override var acceptsFirstResponder: Bool { true }
 }
 
-@MainActor @Test func issue1312CompletedGridTakesFocusFromReadingPageOrInvalidResponder() throws {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1312CompletedGridTakesFocusFromReadingPageOrInvalidResponder() throws {
     _ = NSApplication.shared
     for source in ["reading", "window", "hidden", "disabled", "removed"] {
         let scene = Issue1312CompletionScene()
@@ -95,7 +95,7 @@ import MadoApplication
     }
 }
 
-@MainActor @Test func issue1312CompletedGridKeepsVisibleButtonAndTextEditor() throws {
+@MainActor @Test(.timeLimit(.minutes(2))) func issue1312CompletedGridKeepsVisibleButtonAndTextEditor() throws {
     _ = NSApplication.shared
     let scene = Issue1312CompletionScene()
     defer { scene.close() }
