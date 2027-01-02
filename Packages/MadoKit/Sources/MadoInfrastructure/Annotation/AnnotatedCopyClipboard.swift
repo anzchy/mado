@@ -58,6 +58,22 @@ public enum AnnotatedCopyClipboard {
         return Data(bytesNoCopy: data.mutableBytes, count: data.length, deallocator: .custom { _, _ in owner.release() })
     }
 
+    /// Stub-For: i1237-WI-3 (#1237 fix2): where the stoppable reader takes an image's pixels from.
+    enum PixelSource: Equatable, Sendable {
+        case direct
+        case drawn
+    }
+
+    /// Stub-For: i1237-WI-3: pixels laid out as `layout` says, and where they came from.
+    struct StoppablePixels {
+        let bytes: CFData
+        let layout: CGImage
+        let source: PixelSource
+    }
+
+    /// Stub-For: i1237-WI-3: signature only; nothing calls it yet.
+    static func stoppablePixels(_ image: CGImage) -> StoppablePixels? { nil }
+
     /// fix1 M2: the same pixels, read by the encoder row by row through a provider that hands over nothing once
     /// `stop` is set. ImageIO's PNG encoder then ends within about a millisecond (measured: a 4.1 s 9000×6700 encode
     /// stopped after 0.43 s returned 0.000 s later) — with a truncated file, which the caller discards because `stop`
