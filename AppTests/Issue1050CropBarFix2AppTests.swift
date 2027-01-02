@@ -283,11 +283,20 @@ private actor Fix2Calls {
     // opus M5: a draft ended by opening a folder leaves focus where the grid puts it with no draft; a draft that
     // ends in the viewer gives back the key loop from before it.
     @Test(.timeLimit(.minutes(3))) func issue1050CropFix2GridAndKeyLoopAfterTheDraft() async throws {
-        func gridFocus(draft: Bool) async throws -> (String, FocusContext) {
+        func gridFocus(draft: Bool) async throws -> (Bool, FocusContext) {
             let context = try await Issue690Context()
             defer { context.close() }
             let controller = try await context.open()
             let window = try #require(controller.window)
+            let grid = try #require(issue1221Views(GridBrowserView.self, in: window.contentView).first)
+            var scanCompleted = false
+            var scanNumber: Int?
+            controller.folderOpenLifecycleObserver = { event in
+                guard event.task == "scan" else { return }
+                if event.kind == .entered, scanNumber == nil { scanNumber = event.number }
+                if event.kind == .completed, event.number == scanNumber { scanCompleted = true }
+            }
+            defer { controller.folderOpenLifecycleObserver = nil }
             if draft {
                 let loop = fix2KeyLoop(controller.canvas)
                 try context.perform("viewer.crop.menu")
@@ -296,12 +305,14 @@ private actor Fix2Calls {
                 try context.perform("viewer.crop.menu")
             }
             controller.openGrantedFolder(context.folder)
+            try await waitUntil("folder scan completed") { scanCompleted }
             try await waitUntil("folder grid shown") { controller.gridShellVisible && controller.gridSearchAvailable }
             try await fix2Drain()
             #expect(!controller.session.hasCropDraft && controller.cropBar.isHidden)
-            let responder = window.firstResponder
-            let name = responder === controller.canvas ? "canvas" : responder.map { String(describing: type(of: $0)) }
-            return (name ?? "nil", controller.session.inspectorFocus.focus)
+            let gridFocused = window.firstResponder === grid.collectionView
+            #expect(gridFocused, "the completed folder scan focuses its grid")
+            #expect(controller.session.inspectorFocus.focus == .canvas)
+            return (gridFocused, controller.session.inspectorFocus.focus)
         }
         let plain = try await gridFocus(draft: false)
         let drafted = try await gridFocus(draft: true)
