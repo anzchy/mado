@@ -58,32 +58,56 @@ public enum AnnotatedCopyClipboard {
         return Data(bytesNoCopy: data.mutableBytes, count: data.length, deallocator: .custom { _, _ in owner.release() })
     }
 
-    /// Stub-For: i1237-WI-3 (#1237 fix2): where the stoppable reader takes an image's pixels from.
+    /// fix2: where the stoppable reader takes an image's pixels from.
     enum PixelSource: Equatable, Sendable {
+        /// The image's own bytes: rows of `bytesPerRow`, the last one possibly without its padding.
         case direct
+        /// A bitmap of the same depth and colour space the image was drawn into.
         case drawn
     }
 
-    /// Stub-For: i1237-WI-3: pixels laid out as `layout` says, and where they came from.
+    /// fix2: pixels laid out as `layout` says (size, row bytes, format), and where they came from.
     struct StoppablePixels {
         let bytes: CFData
         let layout: CGImage
         let source: PixelSource
     }
 
-    /// Stub-For: i1237-WI-3: signature only; nothing calls it yet.
-    static func stoppablePixels(_ image: CGImage) -> StoppablePixels? { nil }
+    /// fix2: the image's own bytes when their count is exactly the layout's: `bytesPerRow × height`, or
+    /// `bytesPerRow × (height − 1)` plus the last row's own bytes. A crop (`CGImage.cropping(to:)`, which the flatten
+    /// returns for a cropped copy) starts at the crop's first pixel and leaves the padding off its last row (measured
+    /// for 8-bit, 16-bit and float, off-origin, odd widths, at the edges). Any other count is a layout we do not know,
+    /// so the image is drawn into its own bitmap of the same depth and colour space instead. nil when that bitmap
+    /// cannot be made (a colour space CoreGraphics cannot draw into, such as indexed): the copy then encodes the image
+    /// as it is, which a cancel cannot stop inside the encode.
+    static func stoppablePixels(_ image: CGImage) -> StoppablePixels? {
+        let rowBytes = image.bytesPerRow, height = image.height
+        let lastRow = (image.width * image.bitsPerPixel + 7) / 8
+        if let bytes = image.dataProvider?.data,
+           [rowBytes * height, rowBytes * (height - 1) + lastRow].contains(CFDataGetLength(bytes)) {
+            return StoppablePixels(bytes: bytes, layout: image, source: .direct)
+        }
+        let float = image.bitmapInfo.contains(.floatComponents)
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue | (float ? CGBitmapInfo.floatComponents.rawValue : 0)
+        let depth = float ? 32 : image.bitsPerComponent > 8 ? 16 : 8
+        guard let space = image.colorSpace, let context = CGContext(data: nil, width: image.width, height: height,
+            bitsPerComponent: depth, bytesPerRow: 0, space: space, bitmapInfo: info) else { return nil }
+        context.setBlendMode(.copy)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: height))
+        guard let drawn = context.makeImage(), let bytes = drawn.dataProvider?.data else { return nil }
+        return StoppablePixels(bytes: bytes, layout: drawn, source: .drawn)
+    }
 
     /// fix1 M2: the same pixels, read by the encoder row by row through a provider that hands over nothing once
     /// `stop` is set. ImageIO's PNG encoder then ends within about a millisecond (measured: a 4.1 s 9000×6700 encode
     /// stopped after 0.43 s returned 0.000 s later) — with a truncated file, which the caller discards because `stop`
     /// is set. A refusing output consumer does not help: ImageIO writes the whole file in one call at the end
-    /// (measured). nil keeps the image as it is (no stop asked for, or pixels that cannot be read directly). Internal
-    /// for the tests: only a cropped image makes CoreGraphics skip through the reader (measured), and a copy never crops it.
+    /// (measured). nil keeps the image as it is (no stop asked for, or no bitmap could be made, see `stoppablePixels`).
+    /// Internal for the tests.
     static func stoppable(_ image: CGImage, stop: AnnotatedCopyClipboardStop?) -> CGImage? {
-        guard let stop, let space = image.colorSpace, let pixels = image.dataProvider?.data,
-              CFDataGetLength(pixels) >= image.bytesPerRow * image.height else { return nil }
-        let reader = StoppableReader(pixels, stop: stop)
+        guard let stop, let pixels = stoppablePixels(image), let space = pixels.layout.colorSpace else { return nil }
+        let layout = pixels.layout
+        let reader = StoppableReader(pixels.bytes, total: layout.bytesPerRow * layout.height, stop: stop)
         var callbacks = CGDataProviderSequentialCallbacks(version: 0, getBytes: { info, buffer, count in
             Unmanaged<StoppableReader>.fromOpaque(info!).takeUnretainedValue().read(into: buffer, count: count)
         }, skipForward: { info, count in
@@ -95,15 +119,16 @@ public enum AnnotatedCopyClipboard {
         })
         guard let provider = CGDataProvider(sequentialInfo: Unmanaged.passRetained(reader).toOpaque(),
                                             callbacks: &callbacks) else { return nil }
-        return CGImage(width: image.width, height: image.height, bitsPerComponent: image.bitsPerComponent,
-                       bitsPerPixel: image.bitsPerPixel, bytesPerRow: image.bytesPerRow, space: space,
-                       bitmapInfo: image.bitmapInfo, provider: provider, decode: image.decode,
-                       shouldInterpolate: image.shouldInterpolate, intent: image.renderingIntent)
+        return CGImage(width: layout.width, height: layout.height, bitsPerComponent: layout.bitsPerComponent,
+                       bitsPerPixel: layout.bitsPerPixel, bytesPerRow: layout.bytesPerRow, space: space,
+                       bitmapInfo: layout.bitmapInfo, provider: provider, decode: layout.decode,
+                       shouldInterpolate: layout.shouldInterpolate, intent: layout.renderingIntent)
     }
 }
 
 /// fix1 M2: at most one clipboard encode runs at a time, on its own serial queue (never a cooperative thread). A
-/// cancelled copy stops its running encode early and never starts one that is still waiting.
+/// cancelled copy stops its running encode early and never starts one that is still waiting; fix2: a waiting copy
+/// that is cancelled gives back its image and returns at once, without waiting behind the running encode.
 public final class AnnotatedCopyClipboardEncoder: Sendable {
     public enum Event: Equatable, Sendable {
         case started
@@ -123,24 +148,77 @@ public final class AnnotatedCopyClipboardEncoder: Sendable {
     public init(events: (@Sendable (Event) -> Void)? = nil) { self.events = events }
 
     public func payload(for image: CGImage, limit: Int = AnnotatedCopyClipboard.pasteboardLimit) async -> AnnotatedCopyClipboardPayload? {
-        let stop = AnnotatedCopyClipboardStop()
+        let request = EncodeRequest(image)
         let events = events, queue = queue
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
+                request.install(continuation)
+                // The block holds the request, not the image: a cancel before it runs empties the request.
                 queue.async {
-                    guard !stop.isSet else {
+                    guard let image = request.start() else {
                         events?(.skipped)
-                        return continuation.resume(returning: nil)
+                        return
                     }
                     events?(.started)
-                    let payload = AnnotatedCopyClipboard.payload(for: image, limit: limit, stop: stop)
-                    events?(.finished(stopped: stop.isSet))
-                    continuation.resume(returning: stop.isSet ? nil : payload)
+                    let payload = AnnotatedCopyClipboard.payload(for: image, limit: limit, stop: request.stop)
+                    events?(.finished(stopped: request.stop.isSet))
+                    request.finish(request.stop.isSet ? nil : payload)
                 }
             }
         } onCancel: {
-            stop.set()
+            request.cancel()
         }
+    }
+}
+
+/// fix2: one copy's encode: its image until the queue takes it, and the copy waiting for the result. A cancel stops a
+/// running encode, and empties a waiting one (the image is released and the copy gets nil now).
+private final class EncodeRequest: @unchecked Sendable {
+    let stop = AnnotatedCopyClipboardStop()
+    private let lock = NSLock()
+    private var image: CGImage?
+    private var continuation: CheckedContinuation<AnnotatedCopyClipboardPayload?, Never>?
+    private var cancelled = false
+    private var started = false
+
+    init(_ image: CGImage) { self.image = image }
+
+    /// A request cancelled before its continuation is installed returns at once.
+    func install(_ continuation: CheckedContinuation<AnnotatedCopyClipboardPayload?, Never>) {
+        let now = lock.withLock { () -> Bool in
+            if cancelled { return true }
+            self.continuation = continuation
+            return false
+        }
+        if now { continuation.resume(returning: nil) }
+    }
+
+    /// The image to encode, taken from the request; nil when the copy was cancelled first.
+    func start() -> CGImage? {
+        lock.withLock {
+            guard !cancelled, let image else { return nil }
+            started = true
+            self.image = nil
+            return image
+        }
+    }
+
+    func finish(_ payload: AnnotatedCopyClipboardPayload?) {
+        lock.withLock { () -> CheckedContinuation<AnnotatedCopyClipboardPayload?, Never>? in
+            defer { continuation = nil }
+            return continuation
+        }?.resume(returning: payload)
+    }
+
+    func cancel() {
+        stop.set()
+        lock.withLock { () -> CheckedContinuation<AnnotatedCopyClipboardPayload?, Never>? in
+            cancelled = true
+            guard !started else { return nil }
+            image = nil
+            defer { continuation = nil }
+            return continuation
+        }?.resume(returning: nil)
     }
 }
 
@@ -151,26 +229,31 @@ private final class EncodedBytes: @unchecked Sendable {
     func release() { data = nil }
 }
 
-/// Reads the pixels in order for the encoder, and nothing once the stop is set.
+/// Reads the pixels in order for the encoder, and nothing once the stop is set. `total` is the layout's
+/// `bytesPerRow × height`; a last row without its padding reads as zeros past the pixels (the encoder never uses them).
 private final class StoppableReader {
     let pixels: CFData
+    let total: Int
     let stop: AnnotatedCopyClipboardStop
     var offset = 0
-    init(_ pixels: CFData, stop: AnnotatedCopyClipboardStop) {
+    init(_ pixels: CFData, total: Int, stop: AnnotatedCopyClipboardStop) {
         self.pixels = pixels
+        self.total = total
         self.stop = stop
     }
     func read(into buffer: UnsafeMutableRawPointer, count: Int) -> Int {
         guard !stop.isSet else { return 0 }
-        let length = min(count, CFDataGetLength(pixels) - offset)
+        let length = min(count, total - offset)
         guard length > 0, let base = CFDataGetBytePtr(pixels) else { return 0 }
-        memcpy(buffer, base + offset, length)
+        let present = max(0, min(length, CFDataGetLength(pixels) - offset))
+        memcpy(buffer, base + offset, present)
+        memset(buffer + present, 0, length - present)
         offset += length
         return length
     }
     func skip(_ count: off_t) -> off_t {
-        let length = min(Int(count), CFDataGetLength(pixels) - offset)
-        offset += max(0, length)
-        return off_t(max(0, length))
+        let length = max(0, min(Int(count), total - offset))
+        offset += length
+        return off_t(length)
     }
 }
